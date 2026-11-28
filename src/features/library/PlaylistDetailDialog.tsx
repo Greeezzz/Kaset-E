@@ -118,226 +118,141 @@ export function PlaylistDetailDialog({ playlist, onClose, onSaved, baru }: Props
   const bisaSimpan = nama.trim().length > 0 && !namaPanjang && !deskripsiPanjang && !busy;
 
   return (
-    <div
-      onClick={onClose}
-      style={{
-        position: "fixed",
-        inset: 0,
-        background: "rgba(0,0,0,0.55)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        zIndex: 50,
-        padding: 16,
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={baru ? T.baruPlaylist : T.detailPlaylist}
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: "min(520px, calc(100vw - 32px))",
-          maxHeight: "min(640px, calc(100vh - 32px))",
-          overflowY: "auto",
-          background: "var(--panel)",
-          border: "1px solid var(--line)",
-          boxShadow: "0 12px 40px rgba(0,0,0,0.35)",
-        }}
-      >
-        <header
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "var(--s-2)",
-            padding: "var(--s-3)",
-            borderBottom: "1px solid var(--line)",
-          }}
-        >
-          <span className="label">{baru ? T.playlistBaruCaps : T.detailPlaylistCaps}</span>
-          <span style={{ flex: 1, borderTop: "1px solid var(--line)" }} aria-hidden="true" />
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={T.tutup}
-            style={{ width: 32, height: 32, color: "var(--ink-muted)" }}
-          >
-            <IkonTutup size={16} />
-          </button>
-        </header>
-
-        <div style={{ display: "flex", gap: "var(--s-3)", padding: "var(--s-3)" }}>
-          {/* Pratinjau cover: satu kotak besar, bukan tiga pratinjau kecil.
-              Yang dilihat pengguna adalah hasil akhir, bukan ketiga opsinya. */}
-          <div style={{ flex: "0 0 132px" }}>
-            <PratinjauCover mode={mode} playlist={playlist} url={coverUrl} nama={nama} />
-          </div>
-
+    <div onClick={onClose} className="dlg-overlay">
+      <div className="dlg-shadow" onClick={(e) => e.stopPropagation()}>
+        <div className="chamfer-wrap chamfer-wrap--strong">
           <div
-            style={{
-              flex: 1,
-              minWidth: 0,
-              display: "flex",
-              flexDirection: "column",
-              gap: "var(--s-2)",
-            }}
+            role="dialog"
+            aria-modal="true"
+            aria-label={baru ? T.baruPlaylist : T.detailPlaylist}
+            className="chamfer-inner dlg"
           >
-            <label style={{ display: "block" }}>
-              <span className="label" style={{ display: "block", marginBottom: 4 }}>
-                {T.labelNama}
-              </span>
+            <header className="dlg-head">
+              <span className="dlg-title">{baru ? T.playlistBaruCaps : T.detailPlaylistCaps}</span>
+              <span className="dlg-line" aria-hidden="true" />
+              <button type="button" onClick={onClose} aria-label={T.tutup} className="icon-btn">
+                <IkonTutup size={16} />
+              </button>
+            </header>
+
+            <div className="dlg-body">
+              <div
+                style={{
+                  display: "flex",
+                  gap: "var(--s-3)",
+                  alignItems: "flex-start",
+                  marginBottom: "var(--s-4)",
+                }}
+              >
+                {/* Pratinjau cover: satu kotak besar, bukan tiga pratinjau kecil.
+                    Yang dilihat pengguna adalah hasil akhir, bukan ketiga opsinya. */}
+                <PratinjauCover mode={mode} playlist={playlist} url={coverUrl} nama={nama} />
+
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <label className="dlg-field">
+                    <span className="dlg-label">{T.labelNama}</span>
+                    <input
+                      value={nama}
+                      onChange={(e) => setNama(e.target.value)}
+                      maxLength={120}
+                      autoFocus
+                      aria-invalid={namaPanjang || undefined}
+                      className="dlg-input"
+                    />
+                    <Penghitung n={nama.trim().length} batas={80} />
+                  </label>
+
+                  <label className="dlg-field">
+                    <span className="dlg-label">
+                      {T.labelDeskripsi} <span className="muted">{T.opsional}</span>
+                    </span>
+                    <textarea
+                      value={deskripsi}
+                      onChange={(e) => setDeskripsi(e.target.value)}
+                      rows={2}
+                      maxLength={260}
+                      aria-invalid={deskripsiPanjang || undefined}
+                      className="dlg-input"
+                      style={{ resize: "vertical", minHeight: 56 }}
+                    />
+                    <Penghitung n={deskripsi.length} batas={200} />
+                  </label>
+                </div>
+              </div>
+
+              <span className="dlg-label">{T.labelCover}</span>
+              <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                <OpsiCover
+                  aktif={mode === "auto"}
+                  judul={T.coverOtomatis}
+                  ket={T.coverOtomatisKet}
+                  onClick={() => setMode("auto")}
+                />
+                <OpsiCover
+                  aktif={mode === "custom"}
+                  judul={T.coverUpload}
+                  ket={coverUrl ? T.coverUploadGantiKet : T.coverUploadPilihKet}
+                  onClick={() => {
+                    setMode("custom");
+                    fileRef.current?.click();
+                  }}
+                />
+                <OpsiCover
+                  aktif={mode === "generative"}
+                  judul={T.coverGeneratif}
+                  ket={T.coverGeneratifKet}
+                  onClick={() => setMode("generative")}
+                />
+              </div>
+
+              {mode === "custom" && coverUrl && (
+                <button
+                  type="button"
+                  onClick={() => void hapusCover()}
+                  disabled={busy}
+                  className="k-btn k-btn-xs"
+                  style={{ marginTop: "var(--s-2)" }}
+                >
+                  {T.hapusCover}
+                </button>
+              )}
+
               <input
-                value={nama}
-                onChange={(e) => setNama(e.target.value)}
-                maxLength={120}
-                autoFocus
-                aria-invalid={namaPanjang || undefined}
-                style={inputStyle(namaPanjang)}
+                ref={fileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  // Reset value supaya memilih berkas yang sama dua kali tetap
+                  // memicu onChange.
+                  e.target.value = "";
+                  if (f) void pilihBerkas(f);
+                }}
               />
-              <Penghitung n={nama.trim().length} batas={80} />
-            </label>
 
-            <label style={{ display: "block" }}>
-              <span className="label" style={{ display: "block", marginBottom: 4 }}>
-                {T.labelDeskripsi} <span className="muted">{T.opsional}</span>
-              </span>
-              <textarea
-                value={deskripsi}
-                onChange={(e) => setDeskripsi(e.target.value)}
-                rows={2}
-                maxLength={260}
-                aria-invalid={deskripsiPanjang || undefined}
-                style={{ ...inputStyle(deskripsiPanjang), resize: "vertical", minHeight: 56 }}
-              />
-              <Penghitung n={deskripsi.length} batas={200} />
-            </label>
+              {error && (
+                <p role="alert" className="dlg-alert" style={{ marginTop: "var(--s-3)" }}>
+                  {error}
+                </p>
+              )}
+            </div>
+
+            <footer className="dlg-foot">
+              <button type="button" onClick={onClose} className="k-btn">
+                {T.batal}
+              </button>
+              <button
+                type="button"
+                onClick={() => void simpan()}
+                disabled={!bisaSimpan}
+                className="k-btn k-btn-accent"
+              >
+                {busy ? T.menyimpan : T.simpan}
+              </button>
+            </footer>
           </div>
         </div>
-
-        <div style={{ padding: "0 var(--s-3) var(--s-3)" }}>
-          <span className="label" style={{ display: "block", marginBottom: "var(--s-2)" }}>
-            {T.labelCover}
-          </span>
-          <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <OpsiCover
-              aktif={mode === "auto"}
-              judul={T.coverOtomatis}
-              ket={T.coverOtomatisKet}
-              onClick={() => setMode("auto")}
-            />
-            <OpsiCover
-              aktif={mode === "custom"}
-              judul={T.coverUpload}
-              ket={coverUrl ? T.coverUploadGantiKet : T.coverUploadPilihKet}
-              onClick={() => {
-                setMode("custom");
-                fileRef.current?.click();
-              }}
-            />
-            <OpsiCover
-              aktif={mode === "generative"}
-              judul={T.coverGeneratif}
-              ket={T.coverGeneratifKet}
-              onClick={() => setMode("generative")}
-            />
-          </div>
-
-          {mode === "custom" && coverUrl && (
-            <button
-              type="button"
-              onClick={() => void hapusCover()}
-              disabled={busy}
-              style={{
-                marginTop: "var(--s-2)",
-                padding: "6px 10px",
-                background: "transparent",
-                border: "1px solid var(--line-strong)",
-                color: "var(--ink)",
-                fontFamily: "var(--font-mono)",
-                fontSize: 11,
-                letterSpacing: "0.08em",
-                cursor: "pointer",
-              }}
-            >
-              {T.hapusCover}
-            </button>
-          )}
-
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            style={{ display: "none" }}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              // Reset value supaya memilih berkas yang sama dua kali tetap
-              // memicu onChange.
-              e.target.value = "";
-              if (f) void pilihBerkas(f);
-            }}
-          />
-        </div>
-
-        {error && (
-          <p
-            role="alert"
-            style={{
-              margin: "0 var(--s-3) var(--s-2)",
-              padding: "8px 10px",
-              borderLeft: "3px solid var(--danger)",
-              background: "var(--panel-2)",
-              fontSize: 12,
-            }}
-          >
-            {error}
-          </p>
-        )}
-
-        <footer
-          style={{
-            display: "flex",
-            gap: "var(--s-2)",
-            padding: "var(--s-3)",
-            borderTop: "1px solid var(--line)",
-          }}
-        >
-          <button
-            type="button"
-            onClick={onClose}
-            style={{
-              flex: 1,
-              minHeight: 44,
-              background: "transparent",
-              border: "1px solid var(--line-strong)",
-              color: "var(--ink)",
-              fontFamily: "var(--font-mono)",
-              fontSize: 12,
-              letterSpacing: "0.1em",
-              cursor: "pointer",
-            }}
-          >
-            {T.batal}
-          </button>
-          <button
-            type="button"
-            onClick={() => void simpan()}
-            disabled={!bisaSimpan}
-            style={{
-              flex: 1,
-              minHeight: 44,
-              background: bisaSimpan ? "var(--accent)" : "var(--panel-2)",
-              border: "none",
-              color: bisaSimpan ? "var(--accent-ink)" : "var(--ink-muted)",
-              fontFamily: "var(--font-mono)",
-              fontSize: 12,
-              letterSpacing: "0.1em",
-              fontWeight: 600,
-              cursor: bisaSimpan ? "pointer" : "not-allowed",
-            }}
-          >
-            {busy ? T.menyimpan : T.simpan}
-          </button>
-        </footer>
       </div>
     </div>
   );
@@ -355,26 +270,10 @@ function PratinjauCover({
   url: string | null;
   nama: string;
 }) {
-  const kotak = (isi: React.ReactNode) => (
-    <div
-      style={{
-        width: 132,
-        height: 132,
-        background: "var(--panel-2)",
-        border: "1px solid var(--line)",
-        overflow: "hidden",
-        display: "grid",
-        placeItems: "center",
-      }}
-    >
-      {isi}
-    </div>
-  );
+  const kotak = (isi: React.ReactNode) => <div className="dlg-preview">{isi}</div>;
 
   if (mode === "custom" && url) {
-    return kotak(
-      <img src={url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />,
-    );
+    return kotak(<img src={url} alt="" />);
   }
   if (mode === "generative") {
     return kotak(<CoverArt coverKey={null} title={nama || playlist.name} size={132} radius={0} />);
@@ -399,73 +298,19 @@ function OpsiCover({
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={aktif}
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "flex-start",
-        gap: 1,
-        padding: "8px 10px",
-        minHeight: 44,
-        width: "100%",
-        textAlign: "left",
-        background: aktif ? "var(--accent)" : "transparent",
-        color: aktif ? "var(--accent-ink)" : "var(--ink)",
-        border: "none",
-        cursor: "pointer",
-      }}
-    >
-      <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, letterSpacing: "0.1em" }}>
-        {judul}
-      </span>
-      <span
-        style={{
-          fontSize: 11,
-          opacity: aktif ? 0.8 : 0.65,
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
-          maxWidth: "100%",
-        }}
-      >
-        {ket}
-      </span>
+    <button type="button" onClick={onClick} aria-pressed={aktif} className="dlg-opsi">
+      <span className="dlg-opsi-judul">{judul}</span>
+      <span className="dlg-opsi-ket">{ket}</span>
     </button>
   );
 }
 
 function Penghitung({ n, batas }: { n: number; batas: number }) {
-  const lewat = n > batas;
   return (
-    <span
-      className="mono"
-      style={{
-        display: "block",
-        textAlign: "right",
-        fontSize: 10,
-        letterSpacing: "0.06em",
-        marginTop: 2,
-        color: lewat ? "var(--danger)" : "var(--ink-muted)",
-      }}
-    >
+    <span className={`dlg-count${n > batas ? " is-lewat" : ""}`}>
       {n}/{batas}
     </span>
   );
-}
-
-function inputStyle(invalid: boolean): React.CSSProperties {
-  return {
-    width: "100%",
-    padding: "8px 10px",
-    background: "var(--panel-2)",
-    border: `1px solid ${invalid ? "var(--danger)" : "var(--line)"}`,
-    color: "var(--ink)",
-    fontFamily: "inherit",
-    fontSize: 13,
-  };
 }
 
 function pesanError(e: unknown, fallback: string): string {

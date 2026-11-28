@@ -7,32 +7,23 @@ interface Props {
   action?: ReactNode;
 }
 
+/**
+ * Keadaan kosong bersama: kode mono kecil, judul display, keterangan, aksi.
+ *
+ * Dipakai di pencarian, antrean, riwayat, dan playlist. Bingkainya bergaris
+ * putus-putus dengan kurung sudut supaya terbaca sebagai "slot kosong", bukan
+ * sebagai kartu berisi.
+ */
 export function EmptyState({ kode, title, hint, action }: Props) {
   return (
-    <div
-      className="bracketed page-enter"
-      style={{
-        display: "grid",
-        placeItems: "center",
-        gap: "var(--s-2)",
-        padding: "var(--s-12) var(--s-6)",
-        textAlign: "center",
-        border: "1px dashed var(--line)",
-        maxWidth: 440,
-        margin: "0 auto",
-      }}
-    >
+    <div className="bracketed empty page-enter">
       {kode && (
-        <span className="label" aria-hidden="true" style={{ letterSpacing: "0.1em" }}>
+        <span className="empty-kode" aria-hidden="true">
           {kode}
         </span>
       )}
-      <h3 style={{ fontSize: 16 }}>{title}</h3>
-      {hint && (
-        <p className="muted" style={{ margin: 0, maxWidth: 320 }}>
-          {hint}
-        </p>
-      )}
+      <h3 className="empty-title">{title}</h3>
+      {hint && <p className="empty-hint">{hint}</p>}
       {action}
     </div>
   );

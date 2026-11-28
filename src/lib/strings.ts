@@ -280,6 +280,7 @@ export const T = {
   imporReview: "PERLU DIPERIKSA",
   imporTidakAda: "TIDAK KETEMU",
   imporSemua: "SEMUA",
+  imporFilter: "Saring hasil pencocokan",
   imporDibatalkan: "Dihentikan — hasil di bawah hanya sebagian.",
   imporPilihSemuaReview: "PILIH SEMUA REVIEW",
   imporBatalPilihReview: "LEWATI SEMUA REVIEW",

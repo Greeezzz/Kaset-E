@@ -422,21 +422,7 @@ export function PlaylistPage({
           title={T.noDataStandby}
           hint={playlist ? T.playlistKosongHint : T.favoritKosongHint}
           action={
-            <button
-              type="button"
-              onClick={onGoSearch}
-              style={{
-                marginTop: "var(--s-2)",
-                minHeight: 44,
-                padding: "0 var(--s-4)",
-                background: "var(--accent)",
-                color: "var(--accent-ink)",
-                fontFamily: "var(--font-mono)",
-                fontSize: 11,
-                fontWeight: 600,
-                letterSpacing: "0.1em",
-              }}
-            >
+            <button type="button" onClick={onGoSearch} className="k-btn k-btn-accent">
               {T.cariLagu}
             </button>
           }
@@ -452,17 +438,7 @@ export function PlaylistPage({
                 setKueri("");
                 cariRef.current?.focus();
               }}
-              style={{
-                marginTop: "var(--s-2)",
-                minHeight: 44,
-                padding: "0 var(--s-4)",
-                border: "1px solid var(--line-strong)",
-                color: "var(--ink)",
-                fontFamily: "var(--font-mono)",
-                fontSize: 11,
-                fontWeight: 600,
-                letterSpacing: "0.1em",
-              }}
+              className="k-btn"
             >
               {T.hapusFilterCaps}
             </button>

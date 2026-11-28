@@ -454,3 +454,55 @@ Keputusan teknis:
 
 Verifikasi fase 3: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint`
 0 error (2 warning lama), `prettier --check` bersih, `vite build` sukses.
+
+---
+
+## Redesain Industrial HUD — Fase 4a Dialog
+
+Masih di branch yang sama. Hanya tampilan; alur impor, pencocokan, racikan
+playlist, dan penyimpanan tidak berubah.
+
+Yang dikerjakan:
+
+1. **Primitif dialog** (`src/styles/global.css`): `.dlg-overlay`, `.dlg-shadow`
+   (varian `.is-kecil` 420px, `.is-lebar` 720px), `.dlg` (kolom flex),
+   `.dlg-head`/`.dlg-title`/`.dlg-line`/`.dlg-sub`, `.dlg-body` (satu-satunya
+   area yang menggulir), `.dlg-foot`/`.dlg-foot-field`, `.dlg-list`/`.dlg-item`,
+   `.dlg-field`/`.dlg-label`/`.dlg-input`/`.dlg-count`, `.dlg-opsi*`,
+   `.dlg-preview`, `.dlg-alert`, `.dlg-progress*`, `.dlg-stats`, `.dlg-sep`.
+2. **Menu aksi** (`AksiMenu.tsx`): `.aksi-menu` + `.aksi-item`. Inline
+   `onMouseEnter`/`onMouseLeave` yang menulis `style.background` langsung
+   dihapus; hover sekarang murni CSS, termasuk garis kiri kuning 2px yang
+   selalu ada (transparan saat diam) supaya label tidak bergeser.
+3. **Empty state** (`EmptyState.tsx`): `.empty`, `.empty-kode`, `.empty-title`,
+   `.empty-hint`. Judul memakai font display kapital; bingkai tetap garis putus
+   dengan kurung sudut.
+4. **Dialog playlist** (`PlaylistPicker.tsx`, `PlaylistDetailDialog.tsx`):
+   struktur overlay → bayangan → chamfer → isi. Kepala memakai `.dlg-title` +
+   garis + tombol tutup `.icon-btn` 36px (sebelumnya 32px tanpa hover).
+   Pratinjau cover, opsi cover, penghitung karakter, dan pesan galat pindah ke
+   kelas.
+5. **Impor** (`ImportDialog.tsx`): empat tahap (pilih → cocok → review → hasil)
+   memakai `.dlg-stack`; bilah kemajuan jadi `.dlg-progress`; saringan
+   `SEMUA / PERLU DIPERIKSA / TIDAK KETEMU` memakai `.seg-tab` yang sudah ada;
+   daftar hasil jadi `.impor-list`/`.impor-row` dengan skor berkode warna.
+   Tombol tutup `✕` teks diganti ikon yang sama dengan dialog lain.
+6. **Racikan playlist** (`MixPlaylistDialog.tsx`): `.mix-item` (aktif =
+   `accent-dim` + garis kuning), `.mix-mode` dengan `aria-pressed`,
+   `.mix-foot`. Latar `var(--muted)` yang tidak ada di token diganti.
+
+Keputusan teknis:
+
+- **Bayangan memakai `drop-shadow`, bukan `box-shadow`.** Dialog dipotong
+  `clip-path` chamfer; `box-shadow` akan ikut terpotong. `drop-shadow`
+  mengikuti siluet hasil potongan sehingga bayangan tetap utuh di sudut miring.
+- **Hanya `.dlg-body` yang menggulir**, kepala dan kaki tetap terlihat. Ini yang
+  membuat dialog impor setinggi 720px masih bisa dipakai di jendela pendek.
+- `.k-btn:disabled` ditambahkan (opacity 0.45 + `not-allowed`). Sebelumnya
+  tombol nonaktif tidak punya penanda visual selain warnanya.
+- Teks `imporFilter` ditambahkan ke `strings.ts` untuk `aria-label` grup
+  saringan; sebelumnya tidak ada label sama sekali.
+
+Verifikasi fase 4a: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint`
+0 error (2 warning lama), `prettier --check` bersih untuk semua berkas yang
+disentuh, `vite build` sukses.

@@ -165,6 +165,11 @@ textarea::placeholder {
   transform: translate(1px, 1px);
 }
 
+.k-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* .k-btn-quiet: varian redup bergaris putus-putus */
 .k-btn-quiet {
   border: 1px dashed var(--line);
@@ -2337,4 +2342,632 @@ textarea::placeholder {
 body.no-grid,
 body.no-grid .grid-bg {
   background-image: none;
+}
+
+/* ---------- Dialog (overlay bersama) ---------- */
+
+.dlg-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--s-4);
+  background: rgba(0, 0, 0, 0.55);
+}
+
+/* Bayangan memakai `drop-shadow`, bukan `box-shadow`: dialog dipotong chamfer,
+ * dan `box-shadow` akan ikut terpotong mengikuti bentuk itu. `drop-shadow`
+ * mengikuti siluet hasil potongan, jadi bayangan tetap utuh di sudut miring. */
+.dlg-shadow {
+  width: min(520px, calc(100vw - 32px));
+  max-height: min(680px, calc(100vh - 32px));
+  display: flex;
+  filter: drop-shadow(0 18px 40px rgba(0, 0, 0, 0.45));
+}
+
+/* Dialog kecil (pemilih playlist): satu tingkat lebih sempit. */
+.dlg-shadow.is-kecil {
+  width: min(420px, calc(100vw - 32px));
+}
+
+.dlg-shadow > .chamfer-wrap {
+  display: flex;
+  width: 100%;
+  min-height: 0;
+}
+
+.dlg {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+}
+
+.dlg-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-2) var(--s-2) var(--s-4);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.dlg-title {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dlg-line {
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+/* Baris konteks di bawah kepala: "lagu — artis". Satu baris, dipotong. */
+.dlg-sub {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: var(--s-2) var(--s-4);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dlg-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--s-4);
+}
+
+.dlg-foot {
+  flex: 0 0 auto;
+  display: flex;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4);
+  border-top: 1px solid var(--line);
+}
+
+.dlg-foot > .k-btn {
+  flex: 1;
+}
+
+/* Daftar pilihan di dalam dialog (playlist). */
+.dlg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dlg-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  min-height: 44px;
+  padding: 0 var(--s-2);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+
+.dlg-item:hover:not(:disabled),
+.dlg-item:focus-visible {
+  background: var(--accent-dim);
+  border-color: var(--line);
+}
+
+.dlg-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.dlg-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dlg-item-count {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+/* Bidang isian di dialog. Latar `panel-2` karena dialog sendiri `panel`. */
+.dlg-field {
+  display: block;
+}
+
+.dlg-field + .dlg-field {
+  margin-top: var(--s-3);
+}
+
+.dlg-label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.dlg-input {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+  transition:
+    border-color var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+
+.dlg-input:focus {
+  border-color: var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.dlg-input[aria-invalid="true"] {
+  border-color: var(--danger);
+  box-shadow: inset 0 -2px 0 var(--danger);
+}
+
+.dlg-count {
+  display: block;
+  margin-top: 2px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+}
+
+.dlg-count.is-lewat {
+  color: var(--danger);
+}
+
+/* Opsi cover: blok penuh, menyala kuning saat terpilih. */
+.dlg-opsi {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+
+.dlg-opsi:hover[aria-pressed="false"] {
+  background: var(--accent-dim);
+}
+
+.dlg-opsi[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent-ink);
+  color: var(--accent-ink);
+}
+
+.dlg-opsi-judul {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.dlg-opsi-ket {
+  max-width: 100%;
+  font-size: 11px;
+  opacity: 0.7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dlg-opsi[aria-pressed="true"] .dlg-opsi-ket {
+  opacity: 0.85;
+}
+
+.dlg-preview {
+  width: 132px;
+  height: 132px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.dlg-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.dlg-alert {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--danger);
+  background: var(--panel-2);
+  font-size: 12px;
+}
+
+/* ---------- Menu aksi ---------- */
+
+.aksi-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 200px;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+/* Garis kiri 2px selalu ada (transparan saat diam) supaya label tidak
+ * bergeser saat hover. */
+.aksi-item {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  background: transparent;
+  border: 0;
+  border-left: 2px solid transparent;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+
+.aksi-item:hover:not(:disabled),
+.aksi-item:focus-visible {
+  background: var(--accent-dim);
+  border-left-color: var(--accent);
+}
+
+.aksi-item.is-bahaya {
+  color: var(--danger);
+}
+
+.aksi-item:disabled {
+  color: var(--ink-muted);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* ---------- Empty state ---------- */
+
+.empty {
+  display: grid;
+  place-items: center;
+  gap: var(--s-3);
+  max-width: 460px;
+  margin: 0 auto;
+  padding: var(--s-12) var(--s-6);
+  border: 1px dashed var(--line);
+  text-align: center;
+}
+
+.empty-kode {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.empty-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+}
+
+.empty-hint {
+  margin: 0;
+  max-width: 34ch;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+/* ---------- Dialog: varian lebar & isi ---------- */
+
+.dlg-overlay.is-atas {
+  z-index: 60;
+}
+
+.dlg-shadow.is-lebar {
+  width: min(720px, calc(100vw - 32px));
+}
+
+.dlg-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.dlg-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+/* Garis pemisah antar bagian di dalam dialog. */
+.dlg-sep {
+  width: 100%;
+  height: 1px;
+  margin: 0;
+  border: 0;
+  background: var(--line);
+}
+
+.dlg-progress {
+  height: 6px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.dlg-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 200ms linear;
+}
+
+.dlg-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.dlg-stats b {
+  font-weight: 700;
+}
+
+/* Baris hasil pencocokan impor. */
+.impor-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+
+.impor-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 6px var(--s-1);
+  border-bottom: 1px solid var(--line);
+}
+
+.impor-row.is-kosong {
+  opacity: 0.55;
+}
+
+.impor-row input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.impor-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.impor-judul {
+  display: block;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.impor-meta {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.impor-skor {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.impor-skor.is-review {
+  color: var(--ink-muted);
+}
+
+.impor-skor.is-tidakada {
+  color: var(--danger);
+}
+
+/* Bidang di footer dialog: label + input yang mengisi sisa lebar. */
+.dlg-foot-field {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+/* ---------- Dialog: racikan playlist ---------- */
+
+.mix-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.mix-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+
+.mix-item:hover {
+  border-color: var(--line-strong);
+}
+
+.mix-item.is-on {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+}
+
+.mix-item input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.mix-art {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 14px;
+}
+
+.mix-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.mix-name {
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mix-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.mix-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.mix-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.mix-mode {
+  min-height: 34px;
+  padding: 8px 4px;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+
+.mix-mode:hover:not([aria-pressed="true"]) {
+  border-color: var(--line-strong);
+}
+
+.mix-mode[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent-ink);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.mix-save {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding-top: var(--s-2);
+  border-top: 1px dashed var(--line);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mix-save input[type="checkbox"] {
+  accent-color: var(--accent);
 }
