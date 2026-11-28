@@ -406,3 +406,51 @@ Keputusan teknis:
 Verifikasi fase 2: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint`
 0 error pada berkas yang disentuh, `prettier --check` bersih, `vite build`
 sukses.
+
+---
+
+## Redesain Industrial HUD — Fase 3 Layar (PLAYLIST + PENGATURAN)
+
+Lanjutan Fase 2 di branch yang sama. Hanya tampilan; logika playlist, sort,
+rename, hapus, ekspor/impor, dan sinkron tidak berubah.
+
+Yang dikerjakan:
+
+1. **Primitif layar** (`src/styles/global.css`): `.plp-*` (hero, cover, judul,
+   aksi, tombol, kotak cari, sort), `.pt-*` (kepala tabel, baris, sel, tombol
+   aksi), `.settings-grid`, `.set-card(-head/-title)`, `.set-row`,
+   `.set-label`, `.set-hint`, `.set-control`, `.tele-grid`/`.tele-cell`/
+   `.tele-label`/`.tele-value`, `.theme-grid`/`.theme-card`/`.theme-mini*`.
+2. **PLAYLIST** (`PlaylistPage.tsx`, `PlaylistTable.tsx`): seluruh inline style
+   pindah ke kelas; tombol putar utama jadi `.plp-play` (chamfer 52px, versi
+   nonaktif kembali jadi kotak bergaris); baris tabel jadi `.pt-row` dengan
+   penanda hover/aktif lewat inset `box-shadow` 3px (bukan `border-left`) supaya
+   kolom tidak bergeser 3px dibanding kepala tabel; tombol hati & menu jadi
+   `.pt-act-btn` 36px (sebelumnya 44px, yang memaksa baris 56px naik).
+3. **PENGATURAN** (`Settings.tsx`): disusun ulang jadi grid kartu ber-chamfer
+   mengikuti prototipe — `01 TAMPILAN & TEMA`, `02 LIRIK`, `03 STATISTIK`,
+   `04 CADANGAN & DIAGNOSTIK`, `05 AKUN & SINKRON` (lebar penuh). Tema memakai
+   kartu pratinjau (bukan tombol radio teks), semua saklar memakai
+   `role="switch"` + `aria-checked`, status sistem jadi grid `.tele-cell`.
+4. **Toggle grid latar** (`src/lib/grid.ts` baru, `main.tsx`): preferensi
+   `kaset.grid` di localStorage, kelas `no-grid` di `<body>`, diterapkan sebelum
+   render pertama seperti tema.
+
+Keputusan teknis:
+
+- **Grid latar** dimatikan lewat kelas di `<body>`, bukan state React, supaya
+  satu saklar mengatur seluruh permukaan (termasuk `.grid-bg` yang mungkin
+  dipakai nanti) tanpa prop-drilling.
+- **Kartu tema** memakai warna tetap di CSS untuk pratinjau: kartu "Terminal
+  Kertas" harus tetap terlihat terang saat tema gelap aktif, dan sebaliknya.
+  Ini satu-satunya tempat warna hardcoded di luar token, dan hanya untuk
+  pratinjau.
+- **Baris tabel** memakai inset `box-shadow`, bukan `border-left`, supaya
+  lebar kolom identik dengan kepala tabel dan tidak ada pergeseran 3px.
+- **Kartu AKUN & SINKRON dipindah ke bawah** (dari paling atas): setelan lokal
+  lebih sering dibuka daripada sinkronisasi opsional.
+- `dataLokal` dan hint diagnostik dipindah ke dalam kartu 04 sebagai teks
+  bantuan, bukan baris `dl` terpisah.
+
+Verifikasi fase 3: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint`
+0 error (2 warning lama), `prettier --check` bersih, `vite build` sukses.

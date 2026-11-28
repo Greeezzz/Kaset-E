@@ -19,10 +19,12 @@ import "@fontsource/ibm-plex-mono/700.css";
 import { App } from "./app/App";
 import "./styles/global.css";
 import { applyStoredTheme } from "./lib/theme";
+import { applyStoredGrid } from "./lib/grid";
 
-// Terapkan tema tersimpan SEBELUM render pertama supaya tidak ada kedipan
-// warna salah saat aplikasi dibuka.
+// Terapkan tema & grid tersimpan SEBELUM render pertama supaya tidak ada
+// kedipan warna atau grid yang muncul-hilang saat aplikasi dibuka.
 applyStoredTheme();
+applyStoredGrid();
 
 const rootEl = document.getElementById("root");
 if (!rootEl) throw new Error("#root tidak ditemukan di index.html");

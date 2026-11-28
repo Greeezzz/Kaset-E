@@ -132,31 +132,20 @@ export function PlaylistTable({
 
   return (
     <div ref={rootRef} role="table" aria-label={T.playlist} style={{ width: "100%", minWidth: 0 }}>
-      {/* Header kolom: mono caps 11px, garis bawah --line. */}
+      {/* Header kolom: mono caps 10px, garis bawah tegas. */}
       <div
         role="row"
+        className="pt-head"
         style={{
-          display: "grid",
           gridTemplateColumns: gridCols,
-          alignItems: "center",
-          gap: "var(--s-2)",
-          height: 36,
-          padding: "0 var(--s-2)",
-          borderBottom: "1px solid var(--line)",
         }}
       >
-        <span role="columnheader" className="label" style={{ textAlign: "center" }}>
+        <span role="columnheader" style={{ textAlign: "center" }}>
           #
         </span>
-        <span role="columnheader" className="label">
-          {T.kolomJudul}
-        </span>
-        {tampilAlbum && (
-          <span role="columnheader" className="label">
-            {T.kolomAlbum}
-          </span>
-        )}
-        <span role="columnheader" className="label" style={{ textAlign: "right" }}>
+        <span role="columnheader">{T.kolomJudul}</span>
+        {tampilAlbum && <span role="columnheader">{T.kolomAlbum}</span>}
+        <span role="columnheader" style={{ textAlign: "right" }}>
           {T.kolomDurasi}
         </span>
         <span role="columnheader" aria-hidden="true" />
@@ -267,18 +256,9 @@ function BarisTabel({
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node)) setFokus(false);
       }}
+      className={`pt-row${sorot ? " is-hot" : ""}`}
       style={{
-        display: "grid",
         gridTemplateColumns: gridCols,
-        alignItems: "center",
-        gap: "var(--s-2)",
-        height: ROW_HEIGHT,
-        padding: "0 var(--s-2)",
-        borderBottom: "1px solid var(--line)",
-        background: sorot ? "var(--panel-2)" : "transparent",
-        // Penanda aktif & hover: garis kuning 3px di tepi kiri (DESIGN-LAYOUT §3.3).
-        boxShadow: sorot ? "inset 3px 0 0 var(--accent)" : "none",
-        position: "relative",
         zIndex: menuBuka ? 20 : undefined,
       }}
     >
@@ -307,9 +287,7 @@ function BarisTabel({
             <span />
           </span>
         ) : (
-          <span className="mono muted" style={{ fontSize: 12 }}>
-            {String(index + 1).padStart(2, "0")}
-          </span>
+          <span className="pt-num">{String(index + 1).padStart(2, "0")}</span>
         )}
       </div>
 
@@ -320,60 +298,28 @@ function BarisTabel({
       >
         <CoverArt coverKey={track.coverKey} title={track.title} size={40} radius={0} />
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div
-            style={{
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              fontSize: 14,
-              fontWeight: active ? 600 : 400,
-              color: "var(--ink)",
-            }}
-          >
-            {track.title}
-          </div>
-          <div
-            className="muted"
-            style={{
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              fontSize: 13,
-            }}
-          >
-            {track.artist}
-          </div>
+          <div className={`pt-title${active ? " is-active" : ""}`}>{track.title}</div>
+          <div className="pt-artist">{track.artist}</div>
         </div>
       </div>
 
       {/* Kolom ALBUM (disembunyikan saat area tengah sempit). */}
       {tampilAlbum && (
-        <div
-          role="cell"
-          className="muted"
-          style={{
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            fontSize: 13,
-          }}
-        >
+        <div role="cell" className="pt-album">
           {track.album ?? "—"}
         </div>
       )}
 
       {/* Kolom DURASI: lebar tetap, rata kanan, tabular-nums. */}
-      <div role="cell" className="mono muted" style={{ textAlign: "right", fontSize: 13 }}>
+      <div role="cell" className="pt-dur">
         {formatDuration(track.durationMs)}
       </div>
 
       {/* Aksi per baris: hanya tampil saat hover/fokus/menu terbuka (♡ dan ⋯). */}
       <div
         role="cell"
+        className="pt-actions"
         style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "flex-end",
           opacity: tampilAksi ? 1 : 0,
           pointerEvents: tampilAksi ? "auto" : "none",
           transition: "opacity var(--t-fast) var(--ease)",
@@ -385,29 +331,9 @@ function BarisTabel({
           aria-label={favorite ? T.hapusDariFavorit : T.favoritkan}
           aria-pressed={favorite}
           title={favorite ? T.hapusDariFavorit : T.favoritkan}
-          style={{
-            width: 44,
-            height: 44,
-            display: "grid",
-            placeItems: "center",
-          }}
+          className="pt-act-btn"
         >
-          {/* Kuning hanya sebagai latar + teks hitam agar kontras lolos di
-              kedua tema (DESIGN-ENDFIELD bagian 3). */}
-          <span
-            aria-hidden="true"
-            style={{
-              width: 24,
-              height: 24,
-              display: "grid",
-              placeItems: "center",
-              background: favorite ? "var(--accent)" : "transparent",
-              color: favorite ? "var(--accent-ink)" : "var(--ink-muted)",
-              fontSize: 14,
-            }}
-          >
-            <IkonHati size={15} isi={favorite} />
-          </span>
+          <IkonHati size={15} isi={favorite} />
         </button>
 
         <div ref={menuRef} style={{ position: "relative" }}>
@@ -418,14 +344,7 @@ function BarisTabel({
             aria-haspopup="menu"
             aria-expanded={menuBuka}
             title={T.aksiLain}
-            style={{
-              width: 44,
-              height: 44,
-              display: "grid",
-              placeItems: "center",
-              color: "var(--ink-muted)",
-              fontSize: 16,
-            }}
+            className="pt-act-btn"
           >
             <IkonMenu size={16} />
           </button>

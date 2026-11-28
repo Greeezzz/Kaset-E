@@ -213,63 +213,26 @@ export function PlaylistPage({
 
   return (
     <section style={{ padding: "var(--s-6) var(--s-6) var(--s-12)", minWidth: 0 }}>
-      {/* 3.1 Header: cover besar 200px (corner brackets) + info kanan. */}
-      <header
-        style={{
-          display: "flex",
-          alignItems: "flex-end",
-          gap: "var(--s-6)",
-          flexWrap: "wrap",
-          paddingBottom: "var(--s-6)",
-          borderBottom: "1px solid var(--line)",
-        }}
-      >
-        <div
-          className="bracketed"
-          style={{
-            padding: 6,
-            flex: "0 0 auto",
-            background: "var(--panel)",
-            border: "1px solid var(--line)",
-          }}
-        >
+      {/* 3.1 Hero: cover besar 188px (corner brackets) + identitas kanan. */}
+      <header className="plp-hero">
+        <div className="bracketed plp-cover">
           {playlist ? (
             <PlaylistArt playlist={playlist} size={188} />
           ) : (
-            <div
-              aria-hidden="true"
-              style={{
-                width: 188,
-                height: 188,
-                display: "grid",
-                placeItems: "center",
-                background: "var(--accent)",
-                color: "var(--accent-ink)",
-                fontSize: 72,
-              }}
-            >
+            <div className="plp-cover-fav" aria-hidden="true">
               <IkonHati size={40} isi />
             </div>
           )}
         </div>
 
-        <div style={{ flex: "1 1 280px", minWidth: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "var(--s-2)" }}>
+        <div className="plp-info">
+          <div className="plp-kind">
             <span className="label">{labelJenis}</span>
-            <span style={{ flex: 1, borderTop: "1px solid var(--line)" }} aria-hidden="true" />
+            <span className="plp-kind-line" aria-hidden="true" />
           </div>
 
           {renaming && playlist ? (
-            <form
-              onSubmit={(e) => void simpanRename(e)}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "var(--s-2)",
-                marginTop: "var(--s-2)",
-                flexWrap: "wrap",
-              }}
-            >
+            <form onSubmit={(e) => void simpanRename(e)} className="plp-rename">
               <input
                 autoFocus
                 type="text"
@@ -280,48 +243,12 @@ export function PlaylistPage({
                   if (e.key === "Escape") setRenaming(false);
                 }}
                 aria-label={T.namaBaruUntuk(playlist.name)}
-                style={{
-                  flex: "1 1 240px",
-                  minHeight: 44,
-                  padding: "0 var(--s-3)",
-                  background: "var(--panel)",
-                  border: "1px solid var(--line-strong)",
-                  color: "var(--ink)",
-                  fontFamily: "var(--font-display)",
-                  fontSize: 28,
-                  fontWeight: 700,
-                  textTransform: "uppercase",
-                }}
+                className="plp-rename-input"
               />
-              <button
-                type="submit"
-                disabled={!renameVal.trim()}
-                style={{
-                  minHeight: 44,
-                  padding: "0 var(--s-4)",
-                  background: renameVal.trim() ? "var(--accent)" : "transparent",
-                  color: renameVal.trim() ? "var(--accent-ink)" : "var(--ink-muted)",
-                  border: "1px solid var(--line-strong)",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 11,
-                  letterSpacing: "0.08em",
-                }}
-              >
+              <button type="submit" disabled={!renameVal.trim()} className="plp-btn">
                 {T.simpan}
               </button>
-              <button
-                type="button"
-                onClick={() => setRenaming(false)}
-                style={{
-                  minHeight: 44,
-                  padding: "0 var(--s-3)",
-                  color: "var(--ink-muted)",
-                  border: "1px solid var(--line)",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 11,
-                  letterSpacing: "0.08em",
-                }}
-              >
+              <button type="button" onClick={() => setRenaming(false)} className="plp-btn">
                 {T.batal}
               </button>
             </form>
@@ -330,120 +257,36 @@ export function PlaylistPage({
               type="button"
               onClick={mulaiRename}
               title={T.gantiNama}
-              style={{
-                display: "block",
-                width: "100%",
-                textAlign: "left",
-                padding: 0,
-                marginTop: "var(--s-2)",
-              }}
+              className="plp-title-btn"
             >
-              <h1
-                style={{
-                  fontSize: "clamp(36px, 5vw, 64px)",
-                  lineHeight: 1.02,
-                  display: "-webkit-box",
-                  WebkitLineClamp: 2,
-                  WebkitBoxOrient: "vertical",
-                  overflow: "hidden",
-                  wordBreak: "break-word",
-                }}
-              >
-                {judul}
-              </h1>
+              <h1 className="plp-title">{judul}</h1>
             </button>
           ) : (
-            <h1
-              style={{
-                marginTop: "var(--s-2)",
-                fontSize: "clamp(36px, 5vw, 64px)",
-                lineHeight: 1.02,
-                display: "-webkit-box",
-                WebkitLineClamp: 2,
-                WebkitBoxOrient: "vertical",
-                overflow: "hidden",
-                wordBreak: "break-word",
-              }}
-            >
-              {judul}
-            </h1>
+            <h1 className="plp-title">{judul}</h1>
           )}
 
-          {playlist?.description && (
-            <p
-              style={{
-                margin: "var(--s-2) 0 0",
-                fontSize: 13,
-                color: "var(--ink-muted)",
-                maxWidth: "62ch",
-                display: "-webkit-box",
-                WebkitLineClamp: 2,
-                WebkitBoxOrient: "vertical",
-                overflow: "hidden",
-              }}
-            >
-              {playlist.description}
-            </p>
-          )}
+          {playlist?.description && <p className="plp-desc">{playlist.description}</p>}
 
-          <p className="mono muted" style={{ margin: "var(--s-3) 0 0", fontSize: 12 }}>
+          <p className="plp-meta">
             {adaKueri ? T.hasilCari(tampil.length, tracks.length) : `${tracks.length} ${T.lagu}`}
             {totalDurasi ? ` · ${totalDurasi}` : ""}
           </p>
         </div>
       </header>
 
-      {/* 3.2 Baris aksi: play besar kuning chamfer, ACAK, menu ⋯, sort di kanan. */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "var(--s-3)",
-          flexWrap: "wrap",
-          padding: "var(--s-4) 0",
-        }}
-      >
-        {/* Tombol play utama: blok kuning persegi chamfer, elemen paling mencolok. */}
+      {/* 3.2 Baris aksi: play kuning chamfer, ACAK, menu, cari, urutkan. */}
+      <div className="plp-actions">
         <button
           type="button"
           onClick={klikPutarUtama}
           disabled={!bisaPutar}
           aria-label={isSourcePlaying && isPlaying && !adaKueri ? T.jeda : T.putar}
-          style={{
-            width: 52,
-            height: 52,
-            display: "grid",
-            placeItems: "center",
-            background: bisaPutar ? "var(--accent)" : "transparent",
-            color: bisaPutar ? "var(--accent-ink)" : "var(--ink-muted)",
-            border: bisaPutar ? "none" : "1px solid var(--line)",
-            clipPath: bisaPutar
-              ? "polygon(var(--cut-sm) 0, 100% 0, 100% calc(100% - var(--cut-sm)), calc(100% - var(--cut-sm)) 100%, 0 100%, 0 var(--cut-sm))"
-              : undefined,
-            fontSize: 18,
-            fontWeight: 700,
-            cursor: bisaPutar ? "pointer" : "not-allowed",
-          }}
+          className="plp-play"
         >
           {isSourcePlaying && isPlaying ? <IkonPause size={22} /> : <IkonPlay size={22} />}
         </button>
 
-        <button
-          type="button"
-          onClick={onToggleShuffle}
-          aria-pressed={shuffle}
-          style={{
-            minHeight: 44,
-            padding: "0 var(--s-4)",
-            border: shuffle ? "1px solid var(--accent)" : "1px solid var(--line-strong)",
-            background: shuffle ? "var(--accent)" : "transparent",
-            color: shuffle ? "var(--accent-ink)" : "var(--ink)",
-            fontFamily: "var(--font-mono)",
-            fontSize: 11,
-            letterSpacing: "0.1em",
-            fontWeight: shuffle ? 600 : 400,
-          }}
-        >
+        <button type="button" onClick={onToggleShuffle} aria-pressed={shuffle} className="plp-btn">
           {T.acak}
         </button>
 
@@ -455,15 +298,7 @@ export function PlaylistPage({
               aria-label={T.menuPlaylist(playlist.name)}
               aria-haspopup="menu"
               aria-expanded={menuBuka}
-              style={{
-                width: 44,
-                height: 44,
-                display: "grid",
-                placeItems: "center",
-                border: "1px solid var(--line)",
-                color: "var(--ink)",
-                fontSize: 18,
-              }}
+              className="plp-btn is-icon"
             >
               <IkonMenu size={16} />
             </button>
@@ -494,19 +329,7 @@ export function PlaylistPage({
         )}
 
         {!playlist && onOpenHistory && (
-          <button
-            type="button"
-            onClick={onOpenHistory}
-            style={{
-              minHeight: 44,
-              padding: "0 var(--s-3)",
-              border: "1px solid var(--line)",
-              color: "var(--ink-muted)",
-              fontFamily: "var(--font-mono)",
-              fontSize: 11,
-              letterSpacing: "0.08em",
-            }}
-          >
+          <button type="button" onClick={onOpenHistory} className="plp-btn">
             {T.riwayatPutar}
           </button>
         )}
@@ -515,15 +338,7 @@ export function PlaylistPage({
 
         {/* Kotak cari di dalam playlist. Ditempatkan di baris aksi, bukan
             baris baru, supaya tabel tidak bergeser jauh saat halaman dibuka. */}
-        <div
-          role="search"
-          style={{
-            position: "relative",
-            flex: "1 1 220px",
-            minWidth: 180,
-            maxWidth: 320,
-          }}
-        >
+        <div role="search" className="plp-search">
           <input
             ref={cariRef}
             // `type="text"`, bukan `search`: Ctrl+K global mencari
@@ -556,17 +371,7 @@ export function PlaylistPage({
               }}
               aria-label={T.hapusFilter}
               title={T.hapusFilter}
-              style={{
-                position: "absolute",
-                top: 0,
-                right: 0,
-                width: 40,
-                height: "100%",
-                display: "grid",
-                placeItems: "center",
-                color: "var(--ink-muted)",
-                fontSize: 16,
-              }}
+              className="plp-search-clear"
             >
               ×
             </button>
@@ -591,23 +396,12 @@ export function PlaylistPage({
         </span>
 
         {/* Filter/sort kecil di kanan (DESIGN-LAYOUT §3.2). */}
-        <label style={{ display: "inline-flex", alignItems: "center", gap: "var(--s-2)" }}>
+        <label className="plp-sort">
           <span className="label">{T.urutkan}</span>
           <select
             aria-label={T.urutkan}
             value={sort}
             onChange={(e) => setSort(e.target.value as SortKey)}
-            style={{
-              minHeight: 44,
-              padding: "0 var(--s-3)",
-              background: "var(--panel)",
-              border: "1px solid var(--line)",
-              color: "var(--ink)",
-              fontFamily: "var(--font-mono)",
-              fontSize: 11,
-              letterSpacing: "0.08em",
-              cursor: "pointer",
-            }}
           >
             {SORT_OPS.map((op) => (
               <option key={op.key} value={op.key}>

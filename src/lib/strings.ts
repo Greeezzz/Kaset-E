@@ -40,6 +40,8 @@ export const T = {
   statsCatatHint:
     "Kalau dimatikan, tidak ada data baru yang dicatat. Data lama tetap ada sampai kamu hapus.",
   statsHapus: "HAPUS DATA",
+  statsHapusLabel: "Hapus data statistik",
+  statsHapusHint: "Riwayat mendengar dihapus permanen dari perangkat ini. Tidak bisa dibatalkan.",
   statsDihapus: (n: number) => `${n} peristiwa dihapus.`,
   statsHapusGagal: "Gagal menghapus data.",
   statsCatatanData:
@@ -132,6 +134,10 @@ export const T = {
   pengaturanModeNowPlaying: "Mode Now Playing",
   pengaturanModeHint:
     "Kaset menampilkan dek kaset bergaya perangkat keras. Standar tetap seperti sekarang.",
+  gridLatar: "Grid latar 24px",
+  gridLatarHint: "Garis bantu halus di latar. Matikan kalau terasa terlalu ramai.",
+  modeTerang: "Mode terang",
+  modeGelap: "Mode gelap",
   bukaSedangDiputar: "Lihat detail sedang diputar",
   acakPintar: "PINTAR",
   acakPintarHint:
@@ -244,6 +250,10 @@ export const T = {
   pengaturanData: "Data",
   dataLokal: "Lokal saja — tanpa server, tanpa telemetri.",
   pengaturanCadangan: "Cadangan",
+  pengaturanDiagnostik: "Cadangan & diagnostik",
+  pengaturanAkun: "Akun & sinkron",
+  statusTerhubung: "TERHUBUNG",
+  statusLokal: "OFFLINE / LOKAL",
   eksporJson: "EKSPOR JSON",
   imporJson: "IMPOR JSON",
   eksporBerhasil: "Cadangan JSON berhasil diunduh.",
