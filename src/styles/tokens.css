@@ -31,6 +31,17 @@
    * aktif — kuning murni di elemen yang selalu terlihat cepat melelahkan mata. */
   --accent-dim: rgba(17, 17, 17, 0.1);
   --accent-edge: rgba(255, 230, 0, 0.55);
+
+  /* Segmen (VU meter, progress bersegmen). Di tema terang isi segmen memakai
+   * tinta, bukan kuning: kuning di atas kertas gagal kontras (DESIGN-ENDFIELD
+   * §3, aturan kontras). */
+  --seg-fill: #111111;
+  --seg-empty: rgba(17, 17, 17, 0.14);
+
+  /* LCD selalu gelap di kedua tema — ia layar, bukan permukaan panel. */
+  --lcd-bg: #141517;
+  --lcd-ink: #eeeee8;
+  --lcd-accent: #ffe600;
 }
 
 /* ---------- Tema: dark ---------- */
@@ -52,6 +63,13 @@
 
   --accent-dim: rgba(255, 230, 0, 0.14);
   --accent-edge: rgba(255, 230, 0, 0.7);
+
+  --seg-fill: #ffe600;
+  --seg-empty: rgba(238, 238, 232, 0.16);
+
+  --lcd-bg: #0a0b0c;
+  --lcd-ink: #eeeee8;
+  --lcd-accent: #ffe600;
 }
 
 /* ---------- Tipografi, spacing, bentuk, gerak ---------- */

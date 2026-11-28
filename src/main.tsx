@@ -11,6 +11,10 @@ import "@fontsource/ibm-plex-sans/400.css";
 import "@fontsource/ibm-plex-sans/500.css";
 import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/500.css";
+// 600/700 dipakai label HUD (kepala panel, angka besar). Tanpa ini browser
+// memalsukan tebal (synthetic bold) dan huruf mono jadi kabur.
+import "@fontsource/ibm-plex-mono/600.css";
+import "@fontsource/ibm-plex-mono/700.css";
 
 import { App } from "./app/App";
 import "./styles/global.css";
