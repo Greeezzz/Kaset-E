@@ -25,6 +25,7 @@ export const T = {
   statsLaguUnik: "LAGU UNIK",
   statsArtisUnik: "ARTIS UNIK",
   statsStreak: "STREAK",
+  statsAktivitasHarian: "AKTIVITAS HARIAN",
   statsPerJam: "JAM SIBUK",
   statsLaguTeratas: "LAGU TERATAS",
   statsArtisTeratas: "ARTIS TERATAS",
@@ -48,6 +49,7 @@ export const T = {
   // Umum
   cari: "CARI",
   hasil: "HASIL",
+  hasilPencarian: "HASIL PENCARIAN",
   cobaLagi: "COBA LAGI",
   pencarianTerakhir: "PENCARIAN TERAKHIR",
   laguLagi: (n: number) => `+ ${n} LAGU LAGI`,

@@ -360,9 +360,49 @@ Penyimpangan dari prototipe beserta alasan:
 - Kepala sidebar tidak menulis `01 / LIBRARY` karena tombol navigasi di bawahnya
   sudah memakai nomor 01-03.
 - Chamfer tidak dipakai pada baris daftar (playlist/antrean): `clip-path` per
-  baris memaksa raster ulang saat scroll (DESIGN-ENDFIELD �9).
+  baris memaksa raster ulang saat scroll (DESIGN-ENDFIELD §9).
 
 Verifikasi fase 1: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint`
 0 error (2 warning lama), `prettier --check` bersih pada berkas yang disentuh,
 `vite build` sukses. `cargo test` tidak dijalankan ulang (tidak ada kode Rust
 yang berubah); kegagalan lama `versi_skema_terakhir_tercatat` masih ada.
+
+---
+
+## Redesain Industrial HUD — Fase 2 Layar (CARI + STATISTIK)
+
+Lanjutan Fase 1 di branch yang sama (`feat/redesain-industrial-hud`). Hanya
+tampilan; tidak ada logika, IPC, atau query yang berubah.
+
+Yang dikerjakan:
+
+1. **Primitif layar** (`src/styles/global.css`): `.page-head` (nomor mono,
+   judul display 26px, garis, meta), `.hud-section` + `.sys-head`,
+   `.kpi-grid`/`.kpi-cell`/`.kpi-label`/`.kpi-value`, `.bar-24*` (grafik 24
+   kolom), `.streak-grid`/`.streak-cell`, `.stat-row`/`.stat-bar`,
+   `.seg-tabs`/`.seg-tab`, `.search-row`, `.search-standby`, `.chip-row`,
+   `.link-quiet`, `.suggest-panel`/`.suggest-item`/`.suggest-text`.
+2. **CARI** (`Search.tsx`): form pakai `.search-row`; banner STANDBY
+   menggantikan `EmptyState` kosong; kepala hasil `HASIL PENCARIAN` + jumlah
+   item; riwayat memakai `.chip-row` dan tombol `.link-quiet`.
+3. **Panel saran** (`SuggestionPanel.tsx`): seluruh inline style pindah ke
+   kelas; tombol hapus riwayat memakai `.icon-btn` 24px.
+4. **STATISTIK** (`Stats.tsx`): tab rentang `.seg-tab` (`aria-pressed`), KPI
+   `.kpi-grid`, matriks aktivitas 14 hari, grafik jam `.bar-24`, daftar teratas
+   `.stat-row` + bar bersegmen yang diskalakan per daftar.
+
+Keputusan teknis:
+
+- `per_hari` dari Rust hanya memuat hari yang ADA aktivitasnya (`BTreeMap`),
+  jadi `slice(-14)` akan menampilkan 14 hari aktif terakhir, bukan 14 hari
+  kalender terakhir. Matriks dibangun ulang di frontend: 14 tanggal lokal
+  terakhir, lalu diisi dari peta. Hari kosong tampil sebagai kotak redup, dan
+  hari ini diberi garis tegas.
+- Bar peringkat diskalakan terhadap nilai tertinggi di daftarnya sendiri, bukan
+  skala global — dua daftar dengan satuan berbeda tidak bisa dibandingkan.
+- `.search-row` sengaja tanpa chamfer: `clip-path` pada pembungkus akan
+  memotong panel saran yang keluar dari batas input.
+
+Verifikasi fase 2: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint`
+0 error pada berkas yang disentuh, `prettier --check` bersih, `vite build`
+sukses.

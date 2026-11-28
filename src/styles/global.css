@@ -1134,6 +1134,293 @@ textarea::placeholder {
   background: var(--ink-muted);
 }
 
+/* ---------- Layar: kepala, seksi, telemetri ---------- */
+
+/* Kepala halaman bergaya sistem: nomor mono, judul display, garis, meta. */
+.page-head {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: var(--s-4);
+}
+
+.page-head-title {
+  font-size: 26px;
+  line-height: 1;
+}
+
+.page-head-rule {
+  height: 1px;
+  border-top: 0;
+  background: var(--line);
+}
+
+/* Seksi bertajuk sistem di dalam layar. */
+.hud-section {
+  margin-bottom: var(--s-6);
+}
+
+.hud-section > .sys-head {
+  margin-bottom: var(--s-3);
+}
+
+/* Grid KPI: garis pemisah 1px dari latar grid, bukan border per kotak. */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+  margin-bottom: var(--s-6);
+}
+
+.kpi-cell {
+  background: var(--panel);
+  padding: var(--s-3) var(--s-4);
+  min-width: 0;
+}
+
+.kpi-label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.kpi-value {
+  margin-top: 6px;
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Grafik 24 jam: kolom bersegmen, garis dasar tegas, tanpa animasi. */
+.bar-24 {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 96px;
+  padding-top: var(--s-2);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.bar-24-col {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+}
+
+.bar-24-fill {
+  width: 100%;
+  min-height: 2px;
+  background: var(--accent);
+}
+
+.bar-24-col.is-empty .bar-24-fill {
+  background: var(--panel-2);
+}
+
+.bar-24-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--ink-muted);
+}
+
+/* Matriks aktivitas harian: kotak per hari, terisi = kuning. */
+.streak-grid {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.streak-cell {
+  aspect-ratio: 1;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.streak-cell.is-on {
+  background: var(--accent);
+  border-color: var(--accent-ink);
+}
+
+/* Hari ini: garis tegas supaya mata bisa menemukan ujung kanan matriks. */
+.streak-cell.is-today {
+  border-color: var(--line-strong);
+  border-width: 2px;
+}
+
+.streak-cell.is-on.is-today {
+  border-color: var(--accent-ink);
+}
+
+/* Baris peringkat: indeks mono, teks, bar bersegmen tipis di bawah judul. */
+.stat-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+
+.stat-row:first-child {
+  border-top: none;
+}
+
+.stat-bar {
+  height: 3px;
+  margin-top: 5px;
+  background: var(--panel-2);
+}
+
+.stat-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+/* Tab rentang: blok mono, aktif = kuning penuh. */
+.seg-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.seg-tab {
+  min-height: 32px;
+  padding: 0 var(--s-3);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+
+.seg-tab:hover:not([aria-pressed="true"]) {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.seg-tab[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent-ink);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+/* Baris pencarian: input + tombol rapat, tanpa chamfer pada pembungkus karena
+ * panel saran di dalamnya akan ikut terpotong `clip-path`. */
+.search-row {
+  display: flex;
+  gap: var(--s-2);
+  align-items: stretch;
+}
+
+/* Banner standby: informasi, bukan status palsu — tanpa lencana "aktif". */
+.search-standby {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding: var(--s-4);
+  margin-bottom: var(--s-6);
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.search-standby-kicker {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  margin-bottom: 4px;
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+/* Tombol teks redup (KOSONGKAN, RESET) — target tetap 32px. */
+.link-quiet {
+  min-height: 32px;
+  padding: 0 var(--s-2);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.link-quiet:hover {
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+/* Panel saran pencarian. */
+.suggest-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.suggest-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 36px;
+  padding: 6px 10px;
+  cursor: pointer;
+  border-left: 2px solid transparent;
+}
+
+.suggest-item[aria-selected="true"] {
+  background: var(--accent-dim);
+  border-left-color: var(--accent);
+}
+
+.suggest-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Label teknis mono: metadata saja, jangan untuk teks yang harus dibaca. */
 .label {
   font-family: var(--font-mono);

@@ -130,7 +130,7 @@ export function Search({
     <section style={{ padding: "var(--s-6) var(--s-6) var(--s-8)", minWidth: 0 }}>
       <PageHead title={T.navCari} meta={metaText} />
 
-      <form onSubmit={runSearch} style={{ display: "flex", gap: "var(--s-2)" }}>
+      <form onSubmit={runSearch} className="search-row">
         <div ref={bungkusRef} style={{ position: "relative", flex: 1 }}>
           <input
             type="search"
@@ -216,20 +216,29 @@ export function Search({
         )}
 
         {!loading && !error && results && results.tracks.length > 0 && (
-          <div className="page-enter" style={{ display: "grid", gap: 2 }}>
-            {results.tracks.map((t, i) => (
-              <TrackRow
-                key={t.videoId}
-                track={t}
-                index={i}
-                active={activeVideoId === t.videoId}
-                onPlay={onPlay}
-                onQueue={onQueue}
-                onFavorite={onFavorite}
-                favorite={favoriteIds.has(t.videoId)}
-                onAddToPlaylist={onAddToPlaylist}
-              />
-            ))}
+          <div className="page-enter">
+            <div className="sys-head" style={{ marginBottom: "var(--s-3)" }}>
+              <span className="sys-head-title">{T.hasilPencarian}</span>
+              <span className="sys-head-line" aria-hidden="true" />
+              <span className="label">
+                {results.tracks.length} {T.item}
+              </span>
+            </div>
+            <div style={{ display: "grid", gap: 2 }}>
+              {results.tracks.map((t, i) => (
+                <TrackRow
+                  key={t.videoId}
+                  track={t}
+                  index={i}
+                  active={activeVideoId === t.videoId}
+                  onPlay={onPlay}
+                  onQueue={onQueue}
+                  onFavorite={onFavorite}
+                  favorite={favoriteIds.has(t.videoId)}
+                  onAddToPlaylist={onAddToPlaylist}
+                />
+              ))}
+            </div>
           </div>
         )}
 
@@ -239,35 +248,27 @@ export function Search({
 
         {!loading && !error && !results && (
           <div>
+            <div className="search-standby bracketed">
+              <div>
+                <div className="search-standby-kicker">SYS//STANDBY</div>
+                <div style={{ fontSize: 13.5 }}>{T.mulaiHint}</div>
+              </div>
+            </div>
+
             {saran.riwayat.length > 0 && (
               <div style={{ marginBottom: "var(--s-6)" }}>
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    marginBottom: "var(--s-2)",
-                  }}
-                >
-                  <span className="label" style={{ color: "var(--ink-muted)" }}>
-                    {T.pencarianTerakhir}
-                  </span>
+                <div className="sys-head" style={{ marginBottom: "var(--s-3)" }}>
+                  <span className="sys-head-title">{T.pencarianTerakhir}</span>
+                  <span className="sys-head-line" aria-hidden="true" />
                   <button
                     type="button"
                     onClick={() => void saran.kosongkanRiwayat()}
-                    style={{
-                      fontFamily: "var(--font-mono)",
-                      fontSize: 10,
-                      letterSpacing: "0.08em",
-                      color: "var(--ink-muted)",
-                      cursor: "pointer",
-                      padding: "4px 8px",
-                    }}
+                    className="link-quiet"
                   >
                     {T.kosongkan}
                   </button>
                 </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--s-2)" }}>
+                <div className="chip-row">
                   {saran.riwayat.slice(0, 8).map((r) => (
                     <button
                       key={r.query}
@@ -283,7 +284,6 @@ export function Search({
                 </div>
               </div>
             )}
-            <EmptyState kode="STANDBY" title={T.mulaiDariSini} hint={T.mulaiHint} />
           </div>
         )}
       </div>

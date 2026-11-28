@@ -55,6 +55,12 @@ function durasi(ms: number): string {
   return sisa === 0 ? `${jam} jam` : `${jam} jam ${sisa} mnt`;
 }
 
+/** "2026-11-27" -> "27/11" untuk label hari di matriks aktivitas. */
+function labelHari(tanggal: string): string {
+  const bagian = tanggal.split("-");
+  return bagian.length === 3 ? `${bagian[2]}/${bagian[1]}` : tanggal;
+}
+
 const RENTANG: { id: Rentang; label: string }[] = [
   { id: "hari", label: "24 JAM" },
   { id: "minggu", label: "MINGGU" },
@@ -62,6 +68,9 @@ const RENTANG: { id: Rentang; label: string }[] = [
   { id: "tahun", label: "TAHUN" },
   { id: "semua", label: "SEMUA" },
 ];
+
+/** Jumlah hari yang ditampilkan matriks aktivitas. */
+const HARI_MATRIKS = 14;
 
 export function Stats() {
   const [rentang, setRentang] = useState<Rentang>("minggu");
@@ -102,41 +111,58 @@ export function Stats() {
     [data],
   );
 
+  // `perHari` hanya memuat hari yang ADA aktivitasnya (BTreeMap di Rust), jadi
+  // `slice(-14)` akan menampilkan 14 hari aktif terakhir — bukan 14 hari
+  // kalender terakhir, dan hari kosong jadi tidak terlihat sama sekali.
+  // Di sini 14 hari kalender lokal dibangun ulang, lalu diisi dari peta.
+  const matriks = useMemo(() => {
+    if (!data) return [];
+    const peta = new Map(data.perHari.map((h) => [h.tanggal, h.totalMs]));
+    const sekarang = new Date();
+    const hasil: { tanggal: string; totalMs: number }[] = [];
+    for (let i = HARI_MATRIKS - 1; i >= 0; i--) {
+      const d = new Date(sekarang.getFullYear(), sekarang.getMonth(), sekarang.getDate() - i);
+      const kunci = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+        d.getDate(),
+      ).padStart(2, "0")}`;
+      hasil.push({ tanggal: kunci, totalMs: peta.get(kunci) ?? 0 });
+    }
+    return hasil;
+  }, [data]);
+
   return (
     <section
       className="page-enter"
       style={{ padding: "var(--s-6) var(--s-6) var(--s-8)", maxWidth: 860 }}
     >
-      <PageHead title={T.statsJudul} />
+      <PageHead
+        title={T.statsJudul}
+        meta={data && data.totalMs > 0 ? durasi(data.totalMs) : undefined}
+      />
       <p className="muted" style={{ margin: "-12px 0 var(--s-5)", fontSize: 13 }}>
         {T.statsSubjudul}
       </p>
 
-      <div style={{ display: "flex", gap: 4, marginBottom: "var(--s-5)" }}>
-        {RENTANG.map((r) => {
-          const aktif = rentang === r.id;
-          return (
-            <button
-              key={r.id}
-              onClick={() => setRentang(r.id)}
-              className="mono"
-              style={{
-                padding: "6px 12px",
-                fontSize: 11,
-                letterSpacing: "0.08em",
-                border: "1px solid var(--line-strong)",
-                background: aktif ? "var(--accent)" : "transparent",
-                color: aktif ? "var(--accent-ink)" : "var(--ink)",
-                cursor: "pointer",
-              }}
-            >
-              {r.label}
-            </button>
-          );
-        })}
+      {/* Pemilih rentang: blok mono, aktif = kuning penuh. */}
+      <div className="seg-tabs" style={{ marginBottom: "var(--s-5)" }}>
+        {RENTANG.map((r) => (
+          <button
+            key={r.id}
+            type="button"
+            onClick={() => setRentang(r.id)}
+            aria-pressed={rentang === r.id}
+            className="seg-tab"
+          >
+            {r.label}
+          </button>
+        ))}
       </div>
 
-      {error && <p style={{ color: "var(--danger)", fontSize: 13 }}>{T.statsGagal(error)}</p>}
+      {error && (
+        <p style={{ color: "var(--danger)", fontSize: 13 }} role="alert">
+          {T.statsGagal(error)}
+        </p>
+      )}
 
       {memuat && <p className="muted">{T.memuat}</p>}
 
@@ -144,12 +170,17 @@ export function Stats() {
 
       {!memuat && !error && data && data.totalMs === 0 && (
         <div
+          className="bracketed"
           style={{
             border: "1px solid var(--line)",
-            padding: "var(--s-5)",
+            background: "var(--panel)",
+            padding: "var(--s-6)",
             textAlign: "center",
           }}
         >
+          <div className="kpi-label" style={{ marginBottom: 6 }}>
+            00 / {T.statsJudul}
+          </div>
           <p style={{ margin: 0, fontSize: 14 }}>{T.statsKosong}</p>
           <p className="muted" style={{ margin: "6px 0 0", fontSize: 13 }}>
             {T.statsKosongHint}
@@ -159,17 +190,8 @@ export function Stats() {
 
       {!memuat && !error && data && data.totalMs > 0 && (
         <>
-          {/* Ringkasan angka besar */}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-              gap: 1,
-              background: "var(--line)",
-              border: "1px solid var(--line)",
-              marginBottom: "var(--s-6)",
-            }}
-          >
+          {/* Ringkasan angka besar: grid 1px, bukan border per kotak. */}
+          <div className="kpi-grid">
             <Kotak label={T.statsTotalWaktu} nilai={durasi(data.totalMs)} />
             <Kotak label={T.statsPutaran} nilai={String(data.totalPutaran)} />
             <Kotak label={T.statsLaguUnik} nilai={String(data.totalLaguUnik)} />
@@ -180,34 +202,56 @@ export function Stats() {
             />
           </div>
 
-          {/* Heatmap jam */}
-          <Bagian judul={T.statsPerJam}>
-            <div style={{ display: "flex", alignItems: "flex-end", gap: 3, height: 90 }}>
+          {/* Matriks aktivitas 14 hari kalender: satu kotak per hari. */}
+          {matriks.length > 0 && (
+            <Bagian judul={T.statsAktivitasHarian} meta={`${matriks.length} HARI`}>
+              <div
+                className="streak-grid"
+                role="img"
+                aria-label={`${T.statsAktivitasHarian}: ${matriks.filter((h) => h.totalMs > 0).length} dari ${matriks.length} hari terakhir ada aktivitas`}
+              >
+                {matriks.map((h, i) => (
+                  <span
+                    key={h.tanggal}
+                    className={`streak-cell${h.totalMs > 0 ? " is-on" : ""}${
+                      i === matriks.length - 1 ? " is-today" : ""
+                    }`}
+                    title={`${labelHari(h.tanggal)} — ${durasi(h.totalMs)}`}
+                  />
+                ))}
+              </div>
+              <div
+                className="mono muted"
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  fontSize: 9.5,
+                  marginTop: 6,
+                }}
+              >
+                <span>{labelHari(matriks[0].tanggal)}</span>
+                <span>HARI INI</span>
+              </div>
+            </Bagian>
+          )}
+
+          {/* Grafik jam: 24 kolom, tinggi proporsional terhadap jam tersibuk. */}
+          <Bagian judul={T.statsPerJam} meta="00—23">
+            <div className="bar-24">
               {data.perJam.map((j) => {
-                const tinggi = Math.max(2, Math.round((j.totalMs / jamMaks) * 84));
+                const tinggi = Math.max(2, Math.round((j.totalMs / jamMaks) * 100));
                 return (
                   <div
                     key={j.jam}
+                    className={`bar-24-col${j.totalMs > 0 ? "" : " is-empty"}`}
                     title={`${String(j.jam).padStart(2, "0")}:00 — ${durasi(j.totalMs)}`}
-                    style={{
-                      flex: 1,
-                      height: tinggi,
-                      background: j.totalMs > 0 ? "var(--accent)" : "var(--panel-2)",
-                      alignSelf: "flex-end",
-                    }}
-                  />
+                  >
+                    <span className="bar-24-fill" style={{ height: `${tinggi}%` }} />
+                  </div>
                 );
               })}
             </div>
-            <div
-              className="mono muted"
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                fontSize: 9,
-                marginTop: 4,
-              }}
-            >
+            <div className="bar-24-axis">
               <span>00</span>
               <span>06</span>
               <span>12</span>
@@ -217,12 +261,13 @@ export function Stats() {
           </Bagian>
 
           {/* Lagu teratas */}
-          <Bagian judul={T.statsLaguTeratas}>
+          <Bagian judul={T.statsLaguTeratas} meta={`${data.laguTeratas.length} BARIS`}>
             <Daftar
               baris={data.laguTeratas.map((l) => ({
                 kunci: l.videoId,
                 utama: l.judul,
                 kedua: l.artis,
+                nilai: l.totalMs,
                 kanan: durasi(l.totalMs),
                 tambahan: l.putaran > 0 ? `${l.putaran}x` : "",
               }))}
@@ -231,12 +276,13 @@ export function Stats() {
           </Bagian>
 
           {/* Artis teratas */}
-          <Bagian judul={T.statsArtisTeratas}>
+          <Bagian judul={T.statsArtisTeratas} meta={`${data.artisTeratas.length} BARIS`}>
             <Daftar
               baris={data.artisTeratas.map((a) => ({
                 kunci: a.artis,
                 utama: a.artis,
                 kedua: `${a.jumlahLagu} lagu`,
+                nilai: a.totalMs,
                 kanan: durasi(a.totalMs),
                 tambahan: a.putaran > 0 ? `${a.putaran}x` : "",
               }))}
@@ -255,26 +301,31 @@ export function Stats() {
 
 function Kotak({ label, nilai }: { label: string; nilai: string }) {
   return (
-    <div style={{ background: "var(--panel)", padding: "var(--s-4)" }}>
-      <div className="mono muted" style={{ fontSize: 9, letterSpacing: "0.1em", marginBottom: 4 }}>
-        {label}
-      </div>
-      <div style={{ fontFamily: "var(--font-display)", fontSize: 24, lineHeight: 1.1 }}>
+    <div className="kpi-cell">
+      <div className="kpi-label">{label}</div>
+      <div className="kpi-value" title={nilai}>
         {nilai}
       </div>
     </div>
   );
 }
 
-function Bagian({ judul, children }: { judul: string; children: React.ReactNode }) {
+function Bagian({
+  judul,
+  meta,
+  children,
+}: {
+  judul: string;
+  meta?: string;
+  children: React.ReactNode;
+}) {
   return (
-    <div style={{ marginBottom: "var(--s-6)" }}>
-      <h2
-        className="mono"
-        style={{ fontSize: 10, letterSpacing: "0.12em", margin: "0 0 var(--s-3)" }}
-      >
-        {judul}
-      </h2>
+    <div className="hud-section">
+      <div className="sys-head">
+        <span className="sys-head-title">{judul}</span>
+        <span className="sys-head-line" aria-hidden="true" />
+        {meta && <span className="label">{meta}</span>}
+      </div>
       {children}
     </div>
   );
@@ -284,7 +335,14 @@ function Daftar({
   baris,
   kosong,
 }: {
-  baris: { kunci: string; utama: string; kedua: string; kanan: string; tambahan: string }[];
+  baris: {
+    kunci: string;
+    utama: string;
+    kedua: string;
+    nilai: number;
+    kanan: string;
+    tambahan: string;
+  }[];
   kosong: string;
 }) {
   if (baris.length === 0) {
@@ -294,24 +352,21 @@ function Daftar({
       </p>
     );
   }
+
+  // Skala bar relatif terhadap baris teratas di daftar ini, bukan global —
+  // dua daftar dengan satuan berbeda tidak bisa dibandingkan satu skala.
+  const maks = Math.max(1, ...baris.map((b) => b.nilai));
+
   return (
     <ol style={{ listStyle: "none", margin: 0, padding: 0 }}>
       {baris.map((b, i) => (
-        <li
-          key={b.kunci}
-          style={{
-            display: "flex",
-            alignItems: "baseline",
-            gap: 10,
-            padding: "7px 0",
-            borderTop: i === 0 ? "none" : "1px solid var(--line)",
-          }}
-        >
+        <li key={b.kunci} className="stat-row">
           <span
             className="mono muted"
             style={{ fontSize: 10, width: 18, textAlign: "right", flexShrink: 0 }}
+            aria-hidden="true"
           >
-            {i + 1}
+            {String(i + 1).padStart(2, "0")}
           </span>
           <span style={{ minWidth: 0, flex: 1 }}>
             <span
@@ -336,6 +391,9 @@ function Daftar({
               }}
             >
               {b.kedua}
+            </span>
+            <span className="stat-bar" aria-hidden="true">
+              <i style={{ width: `${Math.round((b.nilai / maks) * 100)}%` }} />
             </span>
           </span>
           {b.tambahan && (

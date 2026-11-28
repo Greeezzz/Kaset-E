@@ -34,25 +34,7 @@ export function SuggestionPanel({
   if (items.length === 0 && !memuat) return null;
 
   return (
-    <ul
-      role="listbox"
-      aria-label={T.saranPencarian}
-      style={{
-        position: "absolute",
-        top: "calc(100% + 4px)",
-        left: 0,
-        right: 0,
-        zIndex: 20,
-        margin: 0,
-        padding: 4,
-        listStyle: "none",
-        background: "var(--panel)",
-        border: "1px solid var(--line-strong)",
-        boxShadow: "0 8px 24px rgba(0,0,0,0.18)",
-        maxHeight: 320,
-        overflowY: "auto",
-      }}
-    >
+    <ul role="listbox" aria-label={T.saranPencarian} className="suggest-panel">
       {items.map((item, i) => {
         const disorot = i === sorot;
         return (
@@ -66,15 +48,7 @@ export function SuggestionPanel({
               e.preventDefault();
               onPilih(item.query);
             }}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "var(--s-2)",
-              padding: "8px 10px",
-              cursor: "pointer",
-              background: disorot ? "var(--accent-dim)" : "transparent",
-              borderLeft: disorot ? "2px solid var(--accent)" : "2px solid transparent",
-            }}
+            className="suggest-item"
           >
             <span
               aria-hidden="true"
@@ -83,17 +57,7 @@ export function SuggestionPanel({
             >
               {item.jenis === "riwayat" ? <IkonRiwayat size={13} /> : <IkonCari size={13} />}
             </span>
-            <span
-              style={{
-                flex: 1,
-                minWidth: 0,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {item.query}
-            </span>
+            <span className="suggest-text">{item.query}</span>
             {item.jenis === "riwayat" && item.hits && item.hits > 1 ? (
               <span className="mono muted" style={{ fontSize: 11 }} title={T.berapaKaliDicari}>
                 ×{item.hits}
@@ -109,17 +73,8 @@ export function SuggestionPanel({
                   e.stopPropagation();
                   onHapus(item.query);
                 }}
-                style={{
-                  minWidth: 24,
-                  minHeight: 24,
-                  display: "grid",
-                  placeItems: "center",
-                  border: "1px solid transparent",
-                  background: "transparent",
-                  color: "var(--ink-muted)",
-                  cursor: "pointer",
-                  fontSize: 12,
-                }}
+                className="icon-btn"
+                style={{ width: 24, height: 24, minWidth: 24 }}
               >
                 <IkonTutup size={12} />
               </button>
@@ -142,16 +97,8 @@ export function SuggestionPanel({
               e.preventDefault();
               onKosongkan();
             }}
-            style={{
-              width: "100%",
-              textAlign: "left",
-              padding: "6px 10px",
-              background: "transparent",
-              border: "none",
-              color: "var(--ink-muted)",
-              cursor: "pointer",
-              fontSize: 12,
-            }}
+            className="link-quiet"
+            style={{ width: "100%", textAlign: "left" }}
           >
             {T.hapusSemuaRiwayat}
           </button>
