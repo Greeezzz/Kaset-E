@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { LrclibCandidate, LrclibMetadata, LyricsResponse, Track, TranslationResult } from "../../types";
+import type {
+  LrclibCandidate,
+  LrclibMetadata,
+  LyricsResponse,
+  Track,
+  TranslationResult,
+} from "../../types";
 import { audioEngine } from "../../lib/audio";
 import { formatDuration } from "../../lib/format";
 import { T } from "../../lib/strings";
@@ -111,7 +117,9 @@ export function LyricsView({
         });
         setTranslation(res);
         if (res.same_language) {
-          setToastMsg(lang === "id" ? "Lirik sudah berbahasa Indonesia" : "Lyrics already in English");
+          setToastMsg(
+            lang === "id" ? "Lirik sudah berbahasa Indonesia" : "Lyrics already in English",
+          );
           setTimeout(() => setToastMsg(null), 3500);
         }
       } catch (e) {
@@ -461,27 +469,11 @@ export function LyricsView({
     <>
       {/* Panel CARI LIRIK (LRCLIB Search) */}
       {manualOpen && (
-        <div
-          className="page-enter"
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: "var(--s-2)",
-            padding: "var(--s-3)",
-            width: "100%",
-            background: "var(--bg)",
-            border: "1px solid var(--line-strong)",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-            <span
-              className="mono muted"
-              style={{ fontSize: 9, letterSpacing: "0.08em", fontWeight: 600 }}
-            >
-              {T.lrclibQueryLabel.toUpperCase()}:
-            </span>
+        <div className="lrclib-panel page-enter">
+          <div className="lrclib-cari">
+            <span className="lrclib-label">{T.lrclibQueryLabel.toUpperCase()}:</span>
             <input
-              className="k-input mono"
+              className="k-input lrclib-input"
               value={manualQuery}
               onChange={(e) => setManualQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -492,14 +484,12 @@ export function LyricsView({
               }}
               placeholder={T.lrclibQueryHint}
               aria-label={T.lrclibQueryLabel}
-              style={{ flex: 1, minWidth: 160, height: 28, fontSize: 11 }}
             />
             <button
               type="button"
               onClick={() => void jalankanCariManual()}
               disabled={manualLoading || !manualQuery.trim()}
-              className="k-btn k-btn-accent"
-              style={{ minHeight: 28, height: 28, padding: "0 12px", fontSize: 10 }}
+              className="k-btn k-btn-accent lrclib-tombol"
             >
               {manualLoading ? T.memuat : T.lrclibTombolCari}
             </button>
@@ -510,105 +500,42 @@ export function LyricsView({
                 setManualResults([]);
                 setManualError(null);
               }}
-              className="k-btn k-btn-quiet"
-              style={{ minHeight: 28, height: 28, width: 28, padding: 0, fontSize: 11 }}
+              className="k-btn k-btn-quiet lrclib-tombol is-ikon"
               aria-label="Tutup pencarian lirik"
             >
               ✕
             </button>
           </div>
 
-          {manualError && (
-            <p className="mono" style={{ fontSize: 10, color: "var(--danger)", margin: 0 }}>
-              {manualError}
-            </p>
-          )}
+          {manualError && <p className="lrclib-galat">{manualError}</p>}
 
           {manualResults.length > 0 && (
-            <div style={{ border: "1px solid var(--line)" }}>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr) 56px 74px",
-                  gap: 8,
-                  padding: "5px 8px",
-                  background: "var(--panel)",
-                  borderBottom: "1px solid var(--line)",
-                }}
-              >
+            <div className="lrclib-tabel">
+              <div className="lrclib-kepala">
                 {[
                   T.lrclibHasilJudul,
                   T.lrclibHasilArtis,
                   T.lrclibHasilDurasi,
                   T.lrclibHasilStatus,
                 ].map((judul) => (
-                  <span
-                    key={judul}
-                    className="mono muted"
-                    style={{ fontSize: 9, letterSpacing: "0.08em", fontWeight: 600 }}
-                  >
-                    {judul}
-                  </span>
+                  <span key={judul}>{judul}</span>
                 ))}
               </div>
-              <div style={{ maxHeight: 220, overflowY: "auto" }}>
+              <div className="lrclib-daftar">
                 {manualResults.map((kandidat) => (
                   <button
                     key={`${kandidat.id ?? "x"}-${kandidat.track_name}-${kandidat.artist_name}`}
                     type="button"
                     onClick={() => void terapkanKandidat(kandidat)}
-                    className="k-lirik-row mono"
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr) 56px 74px",
-                      gap: 8,
-                      width: "100%",
-                      alignItems: "center",
-                      padding: "7px 8px",
-                      background: "transparent",
-                      border: "none",
-                      borderBottom: "1px solid var(--line)",
-                      cursor: "pointer",
-                      textAlign: "left",
-                      color: "var(--ink)",
-                    }}
+                    className="lrclib-baris"
                     title={`${kandidat.track_name} — ${kandidat.artist_name}`}
                   >
-                    <span
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 600,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {kandidat.track_name}
-                    </span>
-                    <span
-                      className="muted"
-                      style={{
-                        fontSize: 10,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {kandidat.artist_name}
-                    </span>
-                    <span className="muted" style={{ fontSize: 10 }}>
+                    <span className="lrclib-judul">{kandidat.track_name}</span>
+                    <span className="lrclib-artis">{kandidat.artist_name}</span>
+                    <span className="lrclib-durasi">
                       {formatDuration(kandidat.duration != null ? kandidat.duration * 1000 : null)}
                     </span>
-                    <span
-                      style={{
-                        fontSize: 9,
-                        padding: "2px 5px",
-                        justifySelf: "start",
-                        letterSpacing: "0.06em",
-                        border: `1px solid ${kandidat.synced ? "var(--ok)" : "var(--line-strong)"}`,
-                        color: kandidat.synced ? "var(--ok)" : "var(--ink-muted)",
-                      }}
-                    >
+                    <span className={`lrclib-status${kandidat.synced ? " is-sync" : ""}`}>
                       {kandidat.synced ? "SYNCED" : "PLAIN"}
                     </span>
                   </button>
@@ -626,22 +553,7 @@ export function LyricsView({
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--s-3)",
-        padding: "var(--s-4)",
-        border: isDragging ? "2px dashed var(--accent)" : "1px solid var(--line)",
-        background: isDragging ? "var(--accent-glow, rgba(255, 230, 0, 0.05))" : "var(--panel)",
-        borderRadius: 0,
-        position: "relative",
-        minHeight: 0,
-        flex: 1,
-        height: "100%",
-        justifyContent: data ? "flex-start" : "center",
-        alignItems: data ? "stretch" : "center",
-        boxSizing: "border-box",
-      }}
+      className={`lirik-panel${isDragging ? " is-drop" : ""}${data ? "" : " is-kosong"}`}
     >
       <input
         ref={fileInputRef}
@@ -656,101 +568,36 @@ export function LyricsView({
       />
 
       {toastMsg && (
-        <div
-          role="status"
-          style={{
-            position: "absolute",
-            top: 12,
-            left: "50%",
-            transform: "translateX(-50%)",
-            background: "var(--panel)",
-            border: "1px solid var(--line-strong)",
-            borderLeft: "4px solid var(--danger)",
-            color: "var(--ink)",
-            padding: "8px 16px",
-            fontFamily: "var(--font-mono)",
-            fontSize: 11,
-            letterSpacing: "0.06em",
-            zIndex: 30,
-            boxShadow: "0 4px 16px rgba(0,0,0,0.4)",
-            whiteSpace: "nowrap",
-          }}
-        >
+        <div role="status" className="lirik-toast">
           {toastMsg}
         </div>
       )}
 
       {loading ? (
-        <p className="mono muted" style={{ fontSize: 11 }}>
-          {T.memuat}
-        </p>
+        <p className="lirik-memuat">{T.memuat}</p>
       ) : data ? (
-        <div
-          style={{
-            width: "100%",
-            height: "100%",
-            minHeight: 0,
-            display: "flex",
-            flexDirection: "column",
-            gap: "var(--s-3)",
-            flex: 1,
-          }}
-        >
-          {/* Header Panel Lirik Industrial ala Referensi HTML */}
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              borderBottom: "1px solid var(--line)",
-              paddingBottom: "var(--s-2)",
-              flexWrap: "wrap",
-              gap: "var(--s-2)",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: "var(--s-2)" }}>
-              <span
-                className="mono"
-                style={{ fontSize: 11, letterSpacing: "0.1em", fontWeight: 700 }}
-              >
-                02 / LYRICS
-              </span>
-              <span
-                style={{
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 10,
-                  padding: "2px 6px",
-                  background: "transparent",
-                  color: data.parsed.is_synced ? "var(--ok)" : "var(--ink-muted)",
-                  fontWeight: 600,
-                  border: data.parsed.is_synced ? "1px solid var(--ok)" : "1px solid var(--line)",
-                }}
-              >
+        <div className="lirik-isi">
+          {/* Kepala panel: judul, lencana sinkron, lalu alat. */}
+          <div className="lirik-head">
+            <div className="lirik-head-kiri">
+              <span className="lirik-judul">02 / LYRICS</span>
+              <span className={`lirik-badge${data.parsed.is_synced ? " is-sync" : ""}`}>
                 {data.parsed.is_synced ? "SYNCED" : "TEXT"}
               </span>
               {offsetMs !== 0 && (
-                <span
-                  className="mono"
-                  style={{
-                    fontSize: 10,
-                    padding: "2px 6px",
-                    border: "1px solid var(--line-strong)",
-                    color: "var(--ink)",
-                  }}
-                >
+                <span className="lirik-badge is-offset">
                   {offsetMs >= 0 ? `+${offsetMs}ms` : `${offsetMs}ms`}
                 </span>
               )}
             </div>
 
-            {/* Utility Toolbar: [ROMAJI] [TERJEMAH] [SYNC TOOLS] [LAYAR PENUH] [⋯] */}
-            <div style={{ display: "flex", alignItems: "center", gap: 6, position: "relative" }}>
+            {/* Alat: ROMAJI, TERJEMAH, SYNC TOOLS, layar penuh, menu. */}
+            <div className="lirik-alat">
               <button
                 type="button"
                 onClick={() => setShowRomaji((r) => !r)}
                 aria-pressed={showRomaji}
-                className={`k-btn ${showRomaji ? "k-btn-accent" : ""}`}
-                style={{ minHeight: 32, height: 32, padding: "0 8px", fontSize: 10 }}
+                className={`k-btn lirik-tombol${showRomaji ? " is-aktif" : ""}`}
                 title="Tampilkan atau sembunyikan baris Romanisasi / Romaji"
               >
                 ROMAJI
@@ -760,14 +607,8 @@ export function LyricsView({
                 type="button"
                 onClick={toggleTranslate}
                 aria-pressed={showTranslate}
-                className={`k-btn ${showTranslate ? "k-btn-accent" : ""}`}
-                style={{
-                  minHeight: 32,
-                  height: 32,
-                  padding: "0 8px",
-                  fontSize: 10,
-                  opacity: translating ? 0.7 : 1,
-                }}
+                className={`k-btn lirik-tombol${showTranslate ? " is-aktif" : ""}`}
+                style={{ opacity: translating ? 0.7 : 1 }}
                 title={`Terjemahkan lirik ke bahasa ${targetLang === "id" ? "Indonesia" : "Inggris"}`}
               >
                 {translating ? "TRANSLATING..." : "TERJEMAH"}
@@ -777,8 +618,7 @@ export function LyricsView({
                 type="button"
                 onClick={() => setSyncToolsOpen((o) => !o)}
                 aria-expanded={syncToolsOpen}
-                className={`k-btn ${syncToolsOpen ? "k-btn-accent" : ""}`}
-                style={{ minHeight: 32, height: 32, padding: "0 8px", fontSize: 10 }}
+                className={`k-btn lirik-tombol${syncToolsOpen ? " is-aktif" : ""}`}
               >
                 SYNC TOOLS
               </button>
@@ -789,82 +629,46 @@ export function LyricsView({
                   onClick={onOpenFullscreen}
                   title={T.fullscreenLirik}
                   aria-label={T.fullscreenLirik}
-                  className="k-btn"
-                  style={{ minHeight: 32, height: 32, width: 32, padding: 0 }}
+                  className="k-btn lirik-tombol is-ikon"
                 >
                   <IkonFullscreen size={14} />
                 </button>
               )}
 
-              {/* Overflow Menu Dropdown [⋯] */}
+              {/* Menu tambahan */}
               <div style={{ position: "relative" }}>
                 <button
                   type="button"
                   onClick={() => setMenuOpen((m) => !m)}
-                  className="k-btn"
-                  style={{ minHeight: 32, height: 32, width: 32, padding: 0, fontSize: 14 }}
+                  className="k-btn lirik-tombol is-ikon"
+                  style={{ fontSize: 14 }}
                   aria-label="Menu opsi lirik lainnya"
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
                 >
                   ⋯
                 </button>
                 {menuOpen && (
-                  <div
-                    style={{
-                      position: "absolute",
-                      right: 0,
-                      marginTop: 4,
-                      width: 160,
-                      background: "var(--panel)",
-                      border: "1px solid var(--line-strong)",
-                      boxShadow: "0 8px 24px rgba(0,0,0,0.25)",
-                      zIndex: 30,
-                      display: "flex",
-                      flexDirection: "column",
-                      padding: "4px 0",
-                    }}
-                  >
+                  <div className="lirik-menu">
                     <button
                       type="button"
                       onClick={() => {
                         void ubahOffset(0);
                         setMenuOpen(false);
                       }}
-                      className="mono"
-                      style={{
-                        padding: "8px 12px",
-                        textAlign: "left",
-                        fontSize: 10,
-                        cursor: "pointer",
-                        display: "flex",
-                        justifyContent: "space-between",
-                        background: "transparent",
-                        border: "none",
-                        color: "var(--ink)",
-                      }}
+                      className="lirik-menu-item"
                     >
                       <span>RESET OFFSET</span>
                       <span className="muted">0ms</span>
                     </button>
-                    <div style={{ height: 1, background: "var(--line)", margin: "4px 0" }} />
+                    <div className="lirik-menu-sep" />
                     <button
                       type="button"
                       onClick={() => {
                         void handleHapus();
                         setMenuOpen(false);
                       }}
-                      className="mono"
-                      style={{
-                        padding: "8px 12px",
-                        textAlign: "left",
-                        fontSize: 10,
-                        cursor: "pointer",
-                        display: "flex",
-                        justifyContent: "space-between",
-                        background: "transparent",
-                        border: "none",
-                        color: "var(--danger)",
-                        fontWeight: 700,
-                      }}
+                      className="lirik-menu-item is-bahaya"
                     >
                       <span>HAPUS LIRIK</span>
                       <span>✕</span>
@@ -875,30 +679,15 @@ export function LyricsView({
             </div>
           </div>
 
-          {/* Drawer SYNC TOOLS (Collapsible) */}
+          {/* Laci SYNC TOOLS */}
           {syncToolsOpen && (
-            <div
-              className="page-enter"
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: "var(--s-2)",
-                padding: "var(--s-2) var(--s-3)",
-                background: "var(--bg)",
-                border: "1px solid var(--line)",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <span className="mono muted" style={{ fontSize: 10 }}>
-                  OFFSET:
-                </span>
+            <div className="lirik-alat-baris page-enter">
+              <div className="lirik-alat-grup">
+                <span className="lrclib-label">OFFSET:</span>
                 <button
                   type="button"
                   onClick={() => void ubahOffset(-1000)}
-                  className="k-btn"
-                  style={{ minHeight: 28, height: 28, padding: "0 8px", fontSize: 10 }}
+                  className="k-btn lirik-tombol"
                   title="Geser 1 detik (untuk MV dengan intro panjang)"
                 >
                   -1s
@@ -906,24 +695,13 @@ export function LyricsView({
                 <button
                   type="button"
                   onClick={() => void ubahOffset(-100)}
-                  className="k-btn"
-                  style={{ minHeight: 28, height: 28, padding: "0 8px", fontSize: 10 }}
+                  className="k-btn lirik-tombol"
                 >
                   -100ms
                 </button>
                 <span
                   onClick={() => void ubahOffset(0)}
-                  className="mono"
-                  style={{
-                    fontSize: 11,
-                    minWidth: 54,
-                    textAlign: "center",
-                    padding: "3px 6px",
-                    background: "var(--panel)",
-                    border: "1px solid var(--line)",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                  }}
+                  className="lirik-offset"
                   title="Klik untuk reset offset ke 0ms"
                 >
                   {offsetMs >= 0 ? `+${offsetMs}ms` : `${offsetMs}ms`}
@@ -931,29 +709,26 @@ export function LyricsView({
                 <button
                   type="button"
                   onClick={() => void ubahOffset(100)}
-                  className="k-btn"
-                  style={{ minHeight: 28, height: 28, padding: "0 8px", fontSize: 10 }}
+                  className="k-btn lirik-tombol"
                 >
                   +100ms
                 </button>
                 <button
                   type="button"
                   onClick={() => void ubahOffset(1000)}
-                  className="k-btn"
-                  style={{ minHeight: 28, height: 28, padding: "0 8px", fontSize: 10 }}
+                  className="k-btn lirik-tombol"
                   title="Geser 1 detik (untuk MV dengan intro panjang)"
                 >
                   +1s
                 </button>
               </div>
 
-              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <div className="lirik-alat-grup">
                 <TombolKasetLyric onGagal={setErrorMsg} />
                 <button
                   type="button"
                   onClick={handlePilihBerkas}
-                  className="k-btn k-btn-quiet"
-                  style={{ minHeight: 28, height: 28, padding: "0 10px", fontSize: 10 }}
+                  className="k-btn k-btn-quiet lirik-tombol"
                 >
                   {T.imporLrc}
                 </button>
@@ -961,8 +736,7 @@ export function LyricsView({
                   type="button"
                   onClick={() => void bukaCariManual()}
                   aria-expanded={manualOpen}
-                  className={`k-btn ${manualOpen ? "k-btn-accent" : ""}`}
-                  style={{ minHeight: 28, height: 28, padding: "0 10px", fontSize: 10 }}
+                  className={`k-btn lirik-tombol${manualOpen ? " is-aktif" : ""}`}
                   title="Cari lirik manual di LRCLIB"
                 >
                   {T.lrclibCari}
@@ -973,30 +747,15 @@ export function LyricsView({
 
           {panelCariLirik}
 
-          {errorMsg && (
-            <p className="mono" style={{ fontSize: 10, color: "var(--danger)" }}>
-              {errorMsg}
-            </p>
-          )}
+          {errorMsg && <p className="lirik-galat">{errorMsg}</p>}
 
-          {/* Area Lirik yang Bisa Di-scroll dengan Top & Bottom Fade Mask */}
+          {/* Area lirik dengan masker gradasi atas-bawah. */}
           <div
             ref={containerRef}
             onWheel={() => setUserScrolled(true)}
             onTouchMove={() => setUserScrolled(true)}
-            className="lyrics-scroll-mask"
-            style={{
-              flex: 1,
-              minHeight: 0,
-              height: "100%",
-              overflowY: "auto",
-              display: "flex",
-              flexDirection: "column",
-              gap: 8,
-              padding: "var(--s-6) 0",
-              position: "relative",
-              scrollBehavior: "smooth",
-            }}
+            className="lirik-scroll"
+            data-sync={data.parsed.is_synced && activeIndex >= 0 ? "synced" : undefined}
           >
             {data.parsed.lines.map((line, idx) => {
               const aktif = data.parsed.is_synced && idx === activeIndex;
@@ -1021,86 +780,28 @@ export function LyricsView({
                       handleLineClick(line.time_ms);
                     }
                   }}
-                  style={{
-                    display: "flex",
-                    alignItems: "flex-start",
-                    gap: 12,
-                    padding: aktif ? "10px 14px" : "6px 12px",
-                    cursor: data.parsed.is_synced ? "pointer" : "default",
-                    transition: "all 0.18s cubic-bezier(0.2, 0, 0, 1)",
-                    background: aktif ? "var(--panel)" : "transparent",
-                    color: aktif
-                      ? "var(--ink)"
-                      : data.parsed.is_synced && activeIndex >= 0
-                        ? "var(--ink-muted)"
-                        : "var(--ink)",
-                    opacity: aktif ? 1 : data.parsed.is_synced && activeIndex >= 0 ? 0.35 : 0.85,
-                    borderLeft: aktif ? "4px solid var(--accent)" : "4px solid transparent",
-                  }}
+                  className={`lirik-baris${aktif ? " is-aktif" : ""}`}
                 >
                   {data.parsed.is_synced && (
-                    <span
-                      style={{
-                        fontFamily: "var(--font-mono)",
-                        fontSize: 10,
-                        padding: "2px 6px",
-                        flexShrink: 0,
-                        letterSpacing: "0.04em",
-                        lineHeight: 1.5,
-                        background: aktif ? "var(--accent)" : "transparent",
-                        color: aktif ? "var(--accent-ink)" : "var(--ink-muted)",
-                        fontWeight: aktif ? 700 : 400,
-                        border: aktif ? "1px solid #111111" : "1px solid transparent",
-                      }}
-                    >
-                      {formatDuration(line.time_ms)}
-                    </span>
+                    <span className="lirik-ts">{formatDuration(line.time_ms)}</span>
                   )}
-                  <div style={{ display: "flex", flexDirection: "column", gap: 3, flexGrow: 1 }}>
-                    <span
-                      style={{
-                        fontSize: aktif ? "1.25rem" : "1rem",
-                        fontWeight: aktif ? 700 : 500,
-                        lineHeight: 1.4,
-                        transition: "font-size 0.18s ease, font-weight 0.18s ease",
-                      }}
-                    >
-                      {line.text}
-                    </span>
+                  <div className="lirik-kolom">
+                    <span className="lirik-teks">{line.text}</span>
                     {showRomaji &&
                       line.romanized &&
                       /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\u0400-\u04ff]/.test(
                         line.text,
                       ) &&
                       line.romanized.trim().toLowerCase() !== line.text.trim().toLowerCase() && (
-                        <span
-                          className="mono muted"
-                          style={{
-                            fontSize: 11,
-                            lineHeight: 1.3,
-                            letterSpacing: "0.02em",
-                            opacity: 0.7,
-                          }}
-                        >
-                          {line.romanized}
-                        </span>
+                        <span className="lirik-romaji">{line.romanized}</span>
                       )}
 
                     {showTranslate &&
                       translation?.lines[idx] &&
                       !translation.same_language &&
-                      translation.lines[idx]!.trim().toLowerCase() !== line.text.trim().toLowerCase() && (
-                        <span
-                          style={{
-                            fontSize: aktif ? "0.95rem" : "0.85rem",
-                            lineHeight: 1.35,
-                            marginTop: 2,
-                            color: aktif ? "var(--ink)" : "var(--ink-muted)",
-                            opacity: aktif ? 0.9 : 0.6,
-                          }}
-                        >
-                          {translation.lines[idx]}
-                        </span>
+                      translation.lines[idx]!.trim().toLowerCase() !==
+                        line.text.trim().toLowerCase() && (
+                        <span className="lirik-terjemahan">{translation.lines[idx]}</span>
                       )}
                   </div>
                 </div>
@@ -1108,26 +809,14 @@ export function LyricsView({
             })}
           </div>
 
-          {/* Tombol Mengambang "KEMBALI KE BARIS AKTIF" saat user scroll manual */}
+          {/* Kembali ke baris aktif setelah pengguna menggulir sendiri. */}
           {userScrolled && activeIndex >= 0 && (
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "center",
-                marginTop: "-8px",
-              }}
-            >
+            <div className="lirik-kembali">
               <button
                 type="button"
                 onClick={scrollToActive}
-                className="k-btn k-btn-accent"
-                style={{
-                  minHeight: 32,
-                  height: 32,
-                  padding: "0 16px",
-                  fontSize: 10,
-                  boxShadow: "0 4px 12px rgba(0,0,0,0.3)",
-                }}
+                className="k-btn k-btn-accent lirik-tombol"
+                style={{ padding: "0 16px", boxShadow: "0 4px 12px rgba(0,0,0,0.3)" }}
               >
                 {T.kembaliKeBarisAktif}
               </button>
@@ -1135,67 +824,31 @@ export function LyricsView({
           )}
         </div>
       ) : (
-        /* Keadaan Kosong (Empty State) */
-        <div
-          style={{ textAlign: "center", display: "grid", gap: "var(--s-3)", placeItems: "center" }}
-        >
-          <p className="muted" style={{ fontSize: 12 }}>
-            {T.lirikTidakAda}
-          </p>
-          <div
-            style={{
-              display: "flex",
-              gap: "var(--s-2)",
-              alignItems: "center",
-              flexWrap: "wrap",
-              justifyContent: "center",
-            }}
-          >
+        /* Keadaan kosong */
+        <div className="lirik-kosong">
+          <p className="lirik-kosong-teks">{T.lirikTidakAda}</p>
+          <div className="lirik-kosong-aksi">
             {/* Hanya saat ada lagu yang diputar: artinya "lirik lagu ini belum
                 ada", bukan "belum ada lagu". */}
             {track ? <TombolKasetLyric variant="utama" onGagal={setErrorMsg} /> : null}
             <button
               type="button"
               onClick={handlePilihBerkas}
-              className="mono"
-              style={{
-                fontSize: 11,
-                padding: "8px 16px",
-                border: "1px solid var(--accent)",
-                background: "var(--accent)",
-                color: "var(--accent-ink)",
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
+              className="k-btn k-btn-accent lirik-tombol"
             >
               {T.imporLrc}
             </button>
             <button
               type="button"
               onClick={() => void bukaCariManual()}
-              className="mono"
-              style={{
-                fontSize: 11,
-                padding: "8px 16px",
-                border: "1px solid var(--line-strong)",
-                background: "transparent",
-                color: "var(--ink)",
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
+              className="k-btn lirik-tombol"
             >
               {T.lrclibCari}
             </button>
           </div>
           {panelCariLirik}
-          <p className="mono muted" style={{ fontSize: 9, letterSpacing: "0.08em" }}>
-            {T.lirikDropHint}
-          </p>
-          {errorMsg && (
-            <p className="mono" style={{ fontSize: 10, color: "var(--danger)" }}>
-              {errorMsg}
-            </p>
-          )}
+          <p className="lirik-petunjuk">{T.lirikDropHint}</p>
+          {errorMsg && <p className="lirik-galat">{errorMsg}</p>}
         </div>
       )}
     </div>

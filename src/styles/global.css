@@ -2340,7 +2340,8 @@ textarea::placeholder {
 /* Toggle grid latar: kelas di <body>, bukan state React, supaya satu saklar
  * mengatur seluruh permukaan termasuk area di luar React. */
 body.no-grid,
-body.no-grid .grid-bg {
+body.no-grid .grid-bg,
+body.no-grid .fs-grid-layar {
   background-image: none;
 }
 
@@ -2970,4 +2971,868 @@ body.no-grid .grid-bg {
 
 .mix-save input[type="checkbox"] {
   accent-color: var(--accent);
+}
+
+/* ---------- Layar: lirik ---------- */
+
+/* Panel lirik mengisi area, jadi tanpa chamfer: chamfer dipakai untuk kartu
+ * yang mengambang di atas latar, bukan untuk permukaan penuh. */
+.lirik-panel {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--s-3);
+  min-height: 0;
+  height: 100%;
+  padding: var(--s-4);
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.lirik-panel.is-drop {
+  border: 2px dashed var(--accent);
+  background: var(--accent-dim);
+}
+
+.lirik-panel.is-kosong {
+  justify-content: center;
+  align-items: center;
+}
+
+.lirik-isi {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--s-3);
+  width: 100%;
+  min-height: 0;
+  height: 100%;
+}
+
+.lirik-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  padding-bottom: var(--s-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.lirik-head-kiri {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.lirik-judul {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.lirik-badge {
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.lirik-badge.is-sync {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.lirik-badge.is-offset {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.lirik-alat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Tombol alat lirik: 32px. Berderet lima-enam tombol, jadi 44px akan
+ * mendorongnya ke baris kedua di jendela sempit. */
+.lirik-tombol {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 9px;
+  font-size: 10px;
+}
+
+.lirik-tombol.is-ikon {
+  width: 32px;
+  padding: 0;
+}
+
+.lirik-tombol.is-aktif {
+  background: var(--accent);
+  border-color: var(--accent-ink);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.lirik-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  width: 190px;
+  padding: 4px 0;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+}
+
+.lirik-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 var(--s-3);
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lirik-menu-item:hover {
+  background: var(--accent-dim);
+}
+
+.lirik-menu-item.is-bahaya {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.lirik-menu-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+
+/* Laci SYNC TOOLS: kontrol offset + impor + cari manual. */
+.lirik-alat-baris {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.lirik-alat-grup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lirik-offset {
+  min-width: 58px;
+  padding: 3px 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+
+.lirik-offset:hover {
+  border-color: var(--line-strong);
+}
+
+/* Area lirik: masker gradasi atas-bawah supaya baris tidak "terpotong" tajam
+ * di tepi kontainer. */
+.lirik-scroll {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  height: 100%;
+  padding: var(--s-6) 0;
+  overflow-y: auto;
+  scroll-behavior: smooth;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 10%,
+    #000 90%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(to bottom, transparent 0, #000 10%, #000 90%, transparent 100%);
+}
+
+/* Baris lirik. Saat tersinkron dan ada baris aktif, yang lain meredup;
+ * lirik teks biasa (belum tersinkron) tetap terbaca. */
+.lirik-baris {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-4);
+  padding: 8px var(--s-3);
+  border-left: 3px solid transparent;
+  opacity: 0.85;
+  transition:
+    opacity var(--t-base) var(--ease),
+    background-color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    padding-left var(--t-base) var(--ease);
+}
+
+.lirik-baris:hover {
+  opacity: 0.85;
+  background: var(--panel-2);
+}
+
+.lirik-scroll[data-sync="synced"] .lirik-baris {
+  opacity: 0.35;
+}
+
+.lirik-scroll[data-sync="synced"] .lirik-baris:hover {
+  opacity: 0.85;
+}
+
+.lirik-baris.is-aktif {
+  opacity: 1;
+  background: var(--panel-2);
+  border-left-color: var(--accent);
+  padding-left: 20px;
+}
+
+.lirik-baris:focus-visible {
+  outline: 2px solid var(--line-strong);
+  outline-offset: -2px;
+}
+
+.lirik-baris[role="button"] {
+  cursor: pointer;
+}
+
+.lirik-kolom {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+}
+
+.lirik-kembali {
+  display: flex;
+  justify-content: center;
+  margin-top: -8px;
+}
+
+.lirik-memuat {
+  margin: 0;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.lirik-ts {
+  flex: 0 0 auto;
+  min-width: 46px;
+  margin-top: 3px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: center;
+}
+
+.lirik-baris.is-aktif .lirik-ts {
+  background: var(--accent);
+  border-color: var(--accent-ink);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.lirik-teks {
+  display: block;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.4;
+  transition: font-size var(--t-base) var(--ease);
+}
+
+.lirik-baris.is-aktif .lirik-teks {
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.lirik-romaji {
+  display: block;
+  margin-top: 3px;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+}
+
+.lirik-terjemahan {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-muted);
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.lirik-baris.is-aktif .lirik-terjemahan {
+  color: var(--ink);
+}
+
+.lirik-kosong {
+  display: grid;
+  place-items: center;
+  gap: var(--s-3);
+  text-align: center;
+}
+
+.lirik-kosong-teks {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.lirik-kosong-aksi {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+
+.lirik-petunjuk {
+  margin: 0;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+}
+
+.lirik-galat {
+  margin: 0;
+  color: var(--danger);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.lirik-toast {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 30;
+  padding: 8px 16px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-left: 4px solid var(--danger);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+/* ---------- Panel cari lirik (LRCLIB) ---------- */
+
+.lrclib-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  width: 100%;
+  padding: var(--s-3);
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+}
+
+.lrclib-cari {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lrclib-label {
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.lrclib-input {
+  flex: 1;
+  min-width: 160px;
+  height: 30px;
+  min-height: 30px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.lrclib-tombol {
+  min-height: 30px;
+  height: 30px;
+  padding: 0 12px;
+  font-size: 10px;
+}
+
+.lrclib-tombol.is-ikon {
+  width: 30px;
+  padding: 0;
+}
+
+.lrclib-galat {
+  margin: 0;
+  color: var(--danger);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.lrclib-tabel {
+  border: 1px solid var(--line);
+}
+
+.lrclib-kepala {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 56px 74px;
+  gap: 8px;
+  padding: 5px 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.lrclib-kepala span {
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.lrclib-daftar {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.lrclib-baris {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 56px 74px;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 7px 8px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.lrclib-baris:hover {
+  background: var(--accent-dim);
+}
+
+.lrclib-baris:focus-visible {
+  outline: 2px solid var(--line-strong);
+  outline-offset: -2px;
+}
+
+.lrclib-judul {
+  font-size: 11px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lrclib-artis,
+.lrclib-durasi {
+  color: var(--ink-muted);
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lrclib-status {
+  justify-self: start;
+  padding: 2px 5px;
+  border: 1px solid var(--line-strong);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+}
+
+.lrclib-status.is-sync {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+/* ---------- Layar penuh: lirik ---------- */
+
+.fs-layar {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg);
+  color: var(--ink);
+}
+
+/* Mode redup selalu gelap, apa pun tema aktifnya: tujuannya menurunkan cahaya,
+ * bukan mengikuti tema. */
+.fs-layar.is-redup {
+  background-color: #080809;
+  color: #eeeee8;
+}
+
+.fs-ambient {
+  position: absolute;
+  inset: -40px;
+  z-index: 0;
+  background-position: center;
+  background-size: cover;
+  filter: blur(80px);
+  opacity: 0.12;
+  pointer-events: none;
+}
+
+.fs-grid-layar {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background-image:
+    linear-gradient(var(--grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+  pointer-events: none;
+}
+
+.fs-atas {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  flex-shrink: 0;
+  min-height: 62px;
+  padding: var(--s-2) var(--s-6);
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.fs-layar.is-redup .fs-atas {
+  background: #111214;
+  border-color: #2a2c2e;
+}
+
+.fs-info {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
+.fs-cover {
+  padding: 2px;
+  flex: 0 0 auto;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+
+.fs-judul {
+  margin: 0;
+  max-width: 420px;
+  font-size: 18px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fs-artis {
+  margin: 2px 0 0;
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.fs-layar.is-redup .fs-judul {
+  color: #eeeee8;
+}
+
+.fs-layar.is-redup .fs-artis {
+  color: #9a9c9e;
+}
+
+.fs-kontrol {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.fs-tombol {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 10px;
+}
+
+/* Pemilih ukuran huruf: satu bingkai, tiga sel. */
+.fs-ukuran {
+  display: flex;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+}
+
+.fs-ukuran-btn {
+  padding: 4px 9px;
+  background: transparent;
+  border: 0;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.fs-ukuran-btn[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.fs-isi {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  min-height: 0;
+  padding: var(--s-12) var(--s-6);
+  overflow-y: auto;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 14%,
+    #000 86%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(to bottom, transparent 0, #000 14%, #000 86%, transparent 100%);
+}
+
+.fs-isi::-webkit-scrollbar {
+  display: none;
+}
+
+.fs-daftar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fs-gap, 20px);
+  width: 100%;
+  max-width: 820px;
+}
+
+.fs-baris {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-4);
+  padding: 6px var(--s-4);
+  border-left: 4px solid transparent;
+  opacity: 0.85;
+  transition:
+    opacity var(--t-base) var(--ease),
+    border-color var(--t-base) var(--ease);
+}
+
+.fs-baris[role="button"] {
+  cursor: pointer;
+}
+
+.fs-isi[data-sync="synced"] .fs-baris {
+  opacity: 0.35;
+}
+
+.fs-isi[data-sync="synced"] .fs-baris:hover {
+  opacity: 0.7;
+}
+
+.fs-baris.is-aktif {
+  opacity: 1;
+  border-left-color: var(--accent);
+}
+
+.fs-baris:focus-visible {
+  outline: 2px solid var(--line-strong);
+  outline-offset: -2px;
+}
+
+.fs-kolom {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fs-teks {
+  font-size: var(--fs-main, 28px);
+  font-weight: 500;
+  line-height: 1.35;
+  transition: font-size var(--t-base) var(--ease);
+}
+
+.fs-baris.is-aktif .fs-teks {
+  font-weight: 700;
+}
+
+.fs-layar.is-redup .fs-baris.is-aktif .fs-teks {
+  color: var(--accent);
+}
+
+.fs-romaji {
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-romaji, 16px);
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  opacity: 0.6;
+}
+
+.fs-baris.is-aktif .fs-romaji {
+  opacity: 0.9;
+}
+
+.fs-terjemahan {
+  margin-top: 3px;
+  color: var(--ink-muted);
+  font-size: calc(var(--fs-main, 28px) * 0.65);
+  line-height: 1.35;
+  opacity: 0.6;
+}
+
+.fs-baris.is-aktif .fs-terjemahan {
+  color: var(--ink);
+  opacity: 0.9;
+}
+
+.fs-layar.is-redup .fs-romaji,
+.fs-layar.is-redup .fs-terjemahan {
+  color: #9a9c9e;
+}
+
+.fs-layar.is-redup .fs-baris.is-aktif .fs-terjemahan {
+  color: #eeeee8;
+}
+
+.fs-kosong {
+  margin: auto;
+  text-align: center;
+}
+
+.fs-kosong p {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 18px;
+}
+
+.fs-kembali {
+  position: absolute;
+  bottom: 96px;
+  left: 50%;
+  z-index: 20;
+  transform: translateX(-50%);
+}
+
+.fs-bawah {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-8);
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+
+.fs-layar.is-redup .fs-bawah {
+  background: #111214;
+  border-color: #2a2c2e;
+}
+
+.fs-transport {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.fs-transport-baris {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-3);
+}
+
+.fs-tombol-nav {
+  width: 44px;
+  height: 44px;
+}
+
+.fs-tombol-putar {
+  width: 52px;
+  height: 52px;
+}
+
+.fs-toast {
+  position: absolute;
+  top: 72px;
+  left: 50%;
+  z-index: 40;
+  padding: 8px 16px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-left: 4px solid var(--danger);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
 }

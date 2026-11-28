@@ -506,3 +506,60 @@ Keputusan teknis:
 Verifikasi fase 4a: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint`
 0 error (2 warning lama), `prettier --check` bersih untuk semua berkas yang
 disentuh, `vite build` sukses.
+
+---
+
+## Redesain Industrial HUD — Fase 4b Lirik
+
+Masih branch yang sama. Hanya tampilan; logika sinkronisasi, offset, LRCLIB,
+terjemahan, dan impor tidak berubah.
+
+Yang dikerjakan:
+
+1. **Panel lirik** (`LyricsView.tsx`): `.lirik-panel` (varian `.is-drop` saat
+   seret berkas, `.is-kosong` saat belum ada lirik), `.lirik-isi`, kepala
+   `.lirik-head` + `.lirik-judul` + `.lirik-badge` (`.is-sync`, `.is-offset`).
+2. **Alat lirik**: `.lirik-tombol` 32px (lebih kecil dari 36px karena lima-enam
+   tombol berderet), `.lirik-tombol.is-aktif` untuk ROMAJI/TERJEMAH/SYNC TOOLS
+   yang menyala, menu luapan `.lirik-menu` + `.lirik-menu-item.is-bahaya`.
+3. **Laci SYNC TOOLS**: `.lirik-alat-baris`, `.lirik-alat-grup`, tombol offset
+   `.lirik-offset` yang bisa diklik untuk reset.
+4. **Area lirik**: `.lirik-scroll` dengan masker gradasi atas-bawah (kelas lama
+   `lyrics-scroll-mask` dipakai di JSX tapi tidak pernah ada di CSS — kini
+   benar-benar ada), `data-sync="synced"` untuk meredupkan baris non-aktif.
+   Baris `.lirik-baris` (aktif = garis kiri kuning + latar `panel-2` + padding
+   kiri 20px), `.lirik-ts`, `.lirik-teks`, `.lirik-romaji`, `.lirik-terjemahan`.
+5. **Panel LRCLIB**: `.lrclib-panel`, `.lrclib-cari`, `.lrclib-tabel` dengan
+   kepala bergrid `.lrclib-kepala` dan baris `.lrclib-baris`; status
+   SYNCED/PLAIN jadi lencana `.lrclib-status.is-sync`.
+6. **Layar penuh lirik** (`FullscreenLyrics.tsx`): `.fs-layar` (varian
+   `.is-redup`), `.fs-ambient` (cover blur 80px), `.fs-grid-layar`, `.fs-atas`,
+   `.fs-info`/`.fs-cover`/`.fs-judul`/`.fs-artis`, `.fs-kontrol`/`.fs-tombol`,
+   pemilih ukuran `.fs-ukuran` + `.fs-ukuran-btn[aria-pressed]`, isi `.fs-isi`
+   (masker, `data-sync`), `.fs-daftar` dengan jarak antar baris dari
+   `--fs-gap`, `.fs-baris`/`.fs-kolom`/`.fs-teks`/`.fs-romaji`/`.fs-terjemahan`,
+   `.fs-kembali`, dan kaki `.fs-bawah`/`.fs-transport`/`.fs-transport-baris`.
+
+Keputusan teknis:
+
+- **Ukuran huruf lewat CSS variable, bukan inline per baris.** `--fs-main`,
+  `--fs-romaji`, dan `--fs-gap` dipasang sekali di `.fs-isi`/`.fs-daftar`;
+  setiap baris hanya membaca var. Sebelumnya setiap baris lirik membawa
+  `fontSize` inline sendiri — untuk lirik ratusan baris itu ratusan style
+  objek yang dihitung ulang setiap render.
+- **Baris lirik layar penuh kini bisa diakses keyboard.** Sebelumnya hanya
+  `role="button"` + `tabIndex` tanpa penanganan `Enter`/`Spasi`, jadi fokus
+  bisa masuk tapi tidak bisa dipakai. Sekarang seek lewat keyboard sama dengan
+  klik, dan `aria-current` menandai baris aktif.
+- **Mode redup selalu gelap.** `.fs-layar.is-redup` memakai warna tetap, tidak
+  mengikuti tema, karena tujuannya menurunkan cahaya ruangan.
+- **Grid latar layar penuh ikut saklar.** `body.no-grid` sekarang juga
+  mematikan `.fs-grid-layar`, supaya preferensi grid berlaku konsisten.
+- `.k-btn:disabled` (dari fase 4a) otomatis menutup tombol transport yang tidak
+  tersedia; sebelumnya hanya `disabled` tanpa penanda visual.
+- `src/lib/mixPlaylist.ts` dirapikan Prettier (hanya pemenggalan parameter,
+  tanpa perubahan perilaku) supaya `prettier --check src` bersih.
+
+Verifikasi fase 4b: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint` 0
+error untuk berkas lirik, `prettier --check src` bersih, `vite build` sukses,
+dev server status 200.

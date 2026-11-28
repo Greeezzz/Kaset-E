@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import type { LyricsResponse, Track, TranslationResult } from "../../types";
 import { audioEngine } from "../../lib/audio";
 import { T } from "../../lib/strings";
@@ -117,7 +118,9 @@ export function FullscreenLyrics({
         });
         setTranslation(res);
         if (res.same_language) {
-          setToastMsg(lang === "id" ? "Lirik sudah berbahasa Indonesia" : "Lyrics already in English");
+          setToastMsg(
+            lang === "id" ? "Lirik sudah berbahasa Indonesia" : "Lyrics already in English",
+          );
           setTimeout(() => setToastMsg(null), 3500);
         }
       } catch (e) {
@@ -264,192 +267,111 @@ export function FullscreenLyrics({
     }
   }, [activeIndex]);
 
-  const fontSizeMap: Record<UkuranFont, { main: number; romaji: number }> = {
-    kecil: { main: 20, romaji: 13 },
-    sedang: { main: 28, romaji: 16 },
-    besar: { main: 36, romaji: 19 },
+  const fontSizeMap: Record<UkuranFont, { main: number; romaji: number; gap: number }> = {
+    kecil: { main: 20, romaji: 13, gap: 14 },
+    sedang: { main: 28, romaji: 16, gap: 20 },
+    besar: { main: 36, romaji: 19, gap: 28 },
   };
 
-  const { main: fsMain, romaji: fsRomaji } = fontSizeMap[ukuranFont];
+  const { main: fsMain, romaji: fsRomaji, gap: fsGap } = fontSizeMap[ukuranFont];
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        width: "100%",
-        height: "100%",
-        zIndex: 100,
-        background: modeRedup ? "#080809" : "var(--bg)",
-        color: "var(--ink)",
-        display: "flex",
-        flexDirection: "column",
-        overflow: "hidden",
-        backgroundImage: `linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px)`,
-        backgroundSize: "24px 24px",
-      }}
-    >
-      {/* Ambient Cover Art Blur di belakang */}
+    <div className={`fs-layar${modeRedup ? " is-redup" : ""}`}>
+      {/* Ambient cover art di belakang grid. */}
       {coverUrl && (
         <div
           aria-hidden="true"
-          style={{
-            position: "absolute",
-            inset: 0,
-            backgroundImage: `url(${coverUrl})`,
-            backgroundPosition: "center",
-            backgroundSize: "cover",
-            filter: "blur(80px)",
-            opacity: 0.08,
-            pointerEvents: "none",
-            transform: "scale(1.2)",
-          }}
+          className="fs-ambient"
+          style={{ backgroundImage: `url(${coverUrl})` }}
         />
       )}
 
+      <div aria-hidden="true" className="fs-grid-layar" />
+
       {toastMsg && (
-        <div
-          role="status"
-          style={{
-            position: "absolute",
-            top: 72,
-            left: "50%",
-            transform: "translateX(-50%)",
-            background: "var(--panel)",
-            border: "1px solid var(--line-strong)",
-            borderLeft: "4px solid var(--danger)",
-            color: "var(--ink)",
-            padding: "8px 16px",
-            fontFamily: "var(--font-mono)",
-            fontSize: 11,
-            letterSpacing: "0.06em",
-            zIndex: 40,
-            boxShadow: "0 4px 16px rgba(0,0,0,0.5)",
-            whiteSpace: "nowrap",
-          }}
-        >
+        <div role="status" className="fs-toast">
           {toastMsg}
         </div>
       )}
 
-      {/* Header Fullscreen: Info Lagu Kiri Atas & Kontrol Kanan Atas */}
-      <header
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: "var(--s-4) var(--s-6)",
-          borderBottom: "1px solid var(--line)",
-          background: "rgba(0,0,0,0.3)",
-          backdropFilter: "blur(8px)",
-          flexShrink: 0,
-          zIndex: 10,
-        }}
-      >
-        {/* Info lagu kiri atas */}
-        <div style={{ display: "flex", alignItems: "center", gap: "var(--s-3)", minWidth: 0 }}>
+      {/* Kepala: info lagu di kiri, kontrol tampilan di kanan. */}
+      <header className="fs-atas">
+        <div className="fs-info">
           {track && (
-            <div
-              className="bracketed"
-              style={{ padding: 2, background: "var(--panel)", border: "1px solid var(--line)" }}
-            >
+            <div className="fs-cover">
               <CoverArt coverKey={track.coverKey} title={track.title} size={44} radius={0} />
             </div>
           )}
           <div style={{ minWidth: 0 }}>
-            <h1
-              style={{
-                fontSize: 18,
-                fontWeight: 700,
-                margin: 0,
-                color: "var(--ink)",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-                maxWidth: 420,
-              }}
-            >
-              {track?.title ?? T.belumAdaLagu}
-            </h1>
-            <p className="muted" style={{ margin: "2px 0 0", fontSize: 13 }}>
-              {track?.artist ?? "—"}
-            </p>
+            <h1 className="fs-judul">{track?.title ?? T.belumAdaLagu}</h1>
+            <p className="fs-artis">{track?.artist ?? "—"}</p>
           </div>
         </div>
 
-        {/* Kontrol kanan atas */}
-        <div style={{ display: "flex", alignItems: "center", gap: "var(--s-2)" }}>
-          {/* Toggle Romanisasi */}
+        <div className="fs-kontrol">
+          {/* Toggle romanisasi */}
           <button
             type="button"
             onClick={() => setTampilRomanisasi((r) => !r)}
-            className={`k-btn ${tampilRomanisasi ? "k-btn-accent" : "k-btn-quiet"}`}
-            style={{ minHeight: 32, height: 32, padding: "0 10px", fontSize: 10 }}
+            aria-pressed={tampilRomanisasi}
+            className={`k-btn fs-tombol${tampilRomanisasi ? " k-btn-accent" : ""}`}
             title="Tampilkan Romaji"
           >
             ROMAJI
           </button>
 
-          {/* Toggle Terjemahan */}
+          {/* Toggle terjemahan */}
           <button
             type="button"
             onClick={toggleTranslate}
-            className={`k-btn ${tampilTerjemah ? "k-btn-accent" : "k-btn-quiet"}`}
-            style={{
-              minHeight: 32,
-              height: 32,
-              padding: "0 10px",
-              fontSize: 10,
-              opacity: translating ? 0.7 : 1,
-            }}
+            aria-pressed={tampilTerjemah}
+            className={`k-btn fs-tombol${tampilTerjemah ? " k-btn-accent" : ""}`}
+            style={{ opacity: translating ? 0.7 : 1 }}
             title={`Terjemahkan lirik ke bahasa ${targetLang === "id" ? "Indonesia" : "Inggris"}`}
           >
             {translating ? "TRANSLATING..." : "TERJEMAH"}
           </button>
 
-          {/* Toggle Ukuran Font */}
-          <div
-            style={{ display: "flex", border: "1px solid var(--line)", background: "var(--panel)" }}
-          >
+          {/* Ukuran huruf: satu bingkai, tiga sel. */}
+          <div className="fs-ukuran" role="group" aria-label="Ukuran huruf lirik">
             {(["kecil", "sedang", "besar"] as const).map((uk) => (
               <button
                 key={uk}
                 type="button"
                 onClick={() => gantiUkuran(uk)}
-                className="mono"
-                style={{
-                  padding: "4px 8px",
-                  fontSize: 10,
-                  border: "none",
-                  background: ukuranFont === uk ? "var(--accent)" : "transparent",
-                  color: ukuranFont === uk ? "var(--accent-ink)" : "var(--ink-muted)",
-                  fontWeight: ukuranFont === uk ? 700 : 400,
-                  cursor: "pointer",
-                }}
+                aria-pressed={ukuranFont === uk}
+                aria-label={
+                  uk === "kecil"
+                    ? "Ukuran kecil"
+                    : uk === "sedang"
+                      ? "Ukuran sedang"
+                      : "Ukuran besar"
+                }
+                className="fs-ukuran-btn"
               >
                 {uk === "kecil" ? "S" : uk === "sedang" ? "M" : "L"}
               </button>
             ))}
           </div>
 
-          {/* Mode Redup */}
+          {/* Mode redup */}
           <button
             type="button"
             onClick={() => setModeRedup((m) => !m)}
-            className={`k-btn ${modeRedup ? "k-btn-accent" : "k-btn-quiet"}`}
-            style={{ minHeight: 32, height: 32, padding: "0 10px", fontSize: 10 }}
+            aria-pressed={modeRedup}
+            className={`k-btn fs-tombol${modeRedup ? " k-btn-accent" : ""}`}
             title="Mode Redup"
           >
             {T.modeRedup}
           </button>
 
-          {/* Tutup Fullscreen (Esc) */}
+          {/* Keluar layar penuh (Esc) */}
           <button
             type="button"
             onClick={onClose}
-            className="k-btn"
-            style={{ minHeight: 32, height: 32, padding: "0 10px", fontSize: 11 }}
+            className="k-btn fs-tombol"
             title="Keluar Layar Penuh (Esc)"
+            aria-label="Keluar layar penuh"
           >
             <IkonFullscreenExit size={16} />
             <span style={{ marginLeft: 4 }}>ESC</span>
@@ -457,35 +379,22 @@ export function FullscreenLyrics({
         </div>
       </header>
 
-      {/* Main Container Lirik Tengah: Mask Fade + Max Width 820px */}
+      {/* Area lirik: masker gradasi, lebar baca 820px. */}
       <main
         ref={containerRef}
         onWheel={() => setUserScrolled(true)}
         onTouchMove={() => setUserScrolled(true)}
-        className="lyrics-scroll-mask"
-        style={{
-          flex: 1,
-          minHeight: 0,
-          overflowY: "auto",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          padding: "var(--s-12) var(--s-6)",
-          scrollBehavior: "smooth",
-          zIndex: 10,
-          scrollbarWidth: "none",
-        }}
+        className="fs-isi"
+        data-sync={lyricsData?.parsed.is_synced && activeIndex >= 0 ? "synced" : undefined}
+        style={
+          {
+            "--fs-main": `${fsMain}px`,
+            "--fs-romaji": `${fsRomaji}px`,
+          } as CSSProperties
+        }
       >
         {lyricsData && lyricsData.parsed.lines.length > 0 ? (
-          <div
-            style={{
-              width: "100%",
-              maxWidth: 820,
-              display: "flex",
-              flexDirection: "column",
-              gap: ukuranFont === "besar" ? 28 : ukuranFont === "sedang" ? 20 : 14,
-            }}
-          >
+          <div className="fs-daftar" style={{ "--fs-gap": `${fsGap}px` } as CSSProperties}>
             {lyricsData.parsed.lines.map((line, idx) => {
               const aktif = lyricsData.parsed.is_synced && idx === activeIndex;
 
@@ -507,63 +416,42 @@ export function FullscreenLyrics({
                   }}
                   role={lyricsData.parsed.is_synced ? "button" : undefined}
                   tabIndex={lyricsData.parsed.is_synced ? 0 : undefined}
-                  style={{
-                    display: "flex",
-                    alignItems: "flex-start",
-                    gap: 16,
-                    padding: "6px 16px",
-                    cursor: lyricsData.parsed.is_synced ? "pointer" : "default",
-                    transition: "all 0.2s ease",
-                    borderLeft: aktif ? "4px solid var(--accent)" : "4px solid transparent",
-                    opacity: aktif ? 1 : activeIndex >= 0 ? 0.35 : 0.85,
+                  aria-current={aktif ? "true" : undefined}
+                  onKeyDown={(e) => {
+                    if (
+                      lyricsData.parsed.is_synced &&
+                      onSeek &&
+                      (e.key === "Enter" || e.key === " ")
+                    ) {
+                      e.preventDefault();
+                      onSeek(
+                        Math.max(
+                          0,
+                          line.time_ms - lyricsData.parsed.file_offset_ms - lyricsData.offset_ms,
+                        ),
+                      );
+                      setUserScrolled(false);
+                    }
                   }}
+                  className={`fs-baris${aktif ? " is-aktif" : ""}`}
                 >
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1 }}>
-                    <span
-                      style={{
-                        fontSize: fsMain,
-                        fontWeight: aktif ? 700 : 500,
-                        lineHeight: 1.35,
-                        color: aktif ? (modeRedup ? "var(--accent)" : "var(--ink)") : "var(--ink)",
-                        transition: "font-size 0.2s ease",
-                      }}
-                    >
-                      {line.text}
-                    </span>
+                  <div className="fs-kolom">
+                    <span className="fs-teks">{line.text}</span>
                     {tampilRomanisasi &&
                       line.romanized &&
                       /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\u0400-\u04ff]/.test(
                         line.text,
                       ) &&
                       line.romanized.trim().toLowerCase() !== line.text.trim().toLowerCase() && (
-                        <span
-                          className="mono muted"
-                          style={{
-                            fontSize: fsRomaji,
-                            lineHeight: 1.3,
-                            letterSpacing: "0.02em",
-                            opacity: aktif ? 0.9 : 0.6,
-                          }}
-                        >
-                          {line.romanized}
-                        </span>
+                        <span className="fs-romaji">{line.romanized}</span>
                       )}
 
                     {tampilTerjemah &&
                       translation?.lines[idx] &&
                       !translation.same_language &&
-                      translation.lines[idx]!.trim().toLowerCase() !== line.text.trim().toLowerCase() && (
-                        <span
-                          style={{
-                            fontSize: Math.round(fsMain * 0.65),
-                            lineHeight: 1.35,
-                            marginTop: 3,
-                            color: aktif ? "var(--ink)" : "var(--ink-muted)",
-                            opacity: aktif ? 0.9 : 0.6,
-                          }}
-                        >
-                          {translation.lines[idx]}
-                        </span>
+                      translation.lines[idx]!.trim().toLowerCase() !==
+                        line.text.trim().toLowerCase() && (
+                        <span className="fs-terjemahan">{translation.lines[idx]}</span>
                       )}
                   </div>
                 </div>
@@ -571,66 +459,29 @@ export function FullscreenLyrics({
             })}
           </div>
         ) : (
-          <div style={{ margin: "auto", textAlign: "center" }}>
-            <p className="muted" style={{ fontSize: 18 }}>
-              {T.lirikTidakAda}
-            </p>
+          <div className="fs-kosong">
+            <p>{T.lirikTidakAda}</p>
           </div>
         )}
       </main>
 
-      {/* Floating: Kembali ke baris aktif */}
+      {/* Kembali ke baris aktif setelah pengguna menggulir sendiri. */}
       {userScrolled && activeIndex >= 0 && (
-        <div
-          style={{
-            position: "absolute",
-            bottom: 96,
-            left: "50%",
-            transform: "translateX(-50%)",
-            zIndex: 20,
-          }}
-        >
+        <div className="fs-kembali">
           <button
             type="button"
             onClick={scrollToActive}
-            className="k-btn k-btn-accent"
-            style={{
-              padding: "0 18px",
-              minHeight: 36,
-              height: 36,
-              fontSize: 11,
-              boxShadow: "0 4px 16px rgba(0,0,0,0.5)",
-            }}
+            className="k-btn k-btn-accent fs-tombol"
+            style={{ padding: "0 18px" }}
           >
             {T.kembaliKeBarisAktif}
           </button>
         </div>
       )}
 
-      {/* Footer: Control Deck Lengkap (Progress bar bersegmen + Transport) */}
-      <footer
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          gap: "var(--s-2)",
-          padding: "var(--s-3) var(--s-8)",
-          borderTop: "1px solid var(--line)",
-          background: "rgba(0,0,0,0.4)",
-          backdropFilter: "blur(10px)",
-          flexShrink: 0,
-          zIndex: 10,
-        }}
-      >
-        <div
-          style={{
-            maxWidth: 720,
-            width: "100%",
-            margin: "0 auto",
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-          }}
-        >
+      {/* Kaki: kontrol pemutaran. */}
+      <footer className="fs-bawah">
+        <div className="fs-transport">
           <SeekBar
             positionMs={positionMs}
             durationMs={durationMs}
@@ -638,21 +489,13 @@ export function FullscreenLyrics({
             disabled={!track || !onSeek}
           />
 
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: "var(--s-3)",
-            }}
-          >
+          <div className="fs-transport-baris">
             <button
               type="button"
               onClick={onPrevious}
               disabled={!onPrevious}
               aria-label={T.laguSebelumnya}
-              className="k-btn"
-              style={{ width: 44, height: 44 }}
+              className="k-btn fs-tombol-nav"
             >
               <IkonPrev size={18} />
             </button>
@@ -662,8 +505,7 @@ export function FullscreenLyrics({
               onClick={onToggle}
               disabled={!onToggle}
               aria-label={isPlaying ? T.jeda : T.putar}
-              className="k-btn k-btn-accent"
-              style={{ width: 52, height: 52 }}
+              className="k-btn k-btn-accent fs-tombol-putar"
             >
               {isPlaying ? <IkonPause size={22} /> : <IkonPlay size={22} />}
             </button>
@@ -673,8 +515,7 @@ export function FullscreenLyrics({
               onClick={onNext}
               disabled={!onNext}
               aria-label={T.laguBerikutnya}
-              className="k-btn"
-              style={{ width: 44, height: 44 }}
+              className="k-btn fs-tombol-nav"
             >
               <IkonNext size={18} />
             </button>
