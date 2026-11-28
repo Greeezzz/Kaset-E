@@ -72,22 +72,14 @@ export function QueuePanel({
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
       {/* Kepala sistem: 04 / ANTREAN ──── N ITEM */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "var(--s-2)",
-          padding: "var(--s-3) var(--s-3) var(--s-2)",
-          flex: "0 0 auto",
-        }}
-      >
+      <div className="sys-head" style={{ padding: "var(--s-3) var(--s-3) var(--s-2)" }}>
         <span className="label" aria-hidden="true">
           04 /
         </span>
         <span className="label" style={{ color: "var(--ink)" }}>
           {T.antrean}
         </span>
-        <span style={{ flex: 1, borderTop: "1px solid var(--line)" }} aria-hidden="true" />
+        <span className="sys-head-line" aria-hidden="true" />
         <span className="label">
           {items.length} {T.item}
         </span>
@@ -107,18 +99,7 @@ export function QueuePanel({
           type="button"
           onClick={onToggleShuffle}
           aria-pressed={shuffle}
-          style={{
-            flex: 1,
-            minHeight: 36,
-            padding: "0 6px",
-            background: shuffle ? "var(--accent)" : "transparent",
-            color: shuffle ? "var(--accent-ink)" : "var(--ink-muted)",
-            border: shuffle ? "1px solid var(--accent)" : "1px solid var(--line)",
-            fontFamily: "var(--font-mono)",
-            fontSize: 10,
-            letterSpacing: "0.08em",
-            fontWeight: shuffle ? 600 : 400,
-          }}
+          className="q-tool-btn"
         >
           {T.acak}
         </button>
@@ -128,18 +109,7 @@ export function QueuePanel({
             onClick={onToggleShufflePintar}
             aria-pressed={shufflePintar}
             title={T.acakPintarHint}
-            style={{
-              flex: 1,
-              minHeight: 36,
-              padding: "0 6px",
-              background: shufflePintar ? "var(--accent)" : "transparent",
-              color: shufflePintar ? "var(--accent-ink)" : "var(--ink-muted)",
-              border: shufflePintar ? "1px solid var(--accent)" : "1px solid var(--line)",
-              fontFamily: "var(--font-mono)",
-              fontSize: 10,
-              letterSpacing: "0.08em",
-              fontWeight: shufflePintar ? 600 : 400,
-            }}
+            className="q-tool-btn"
           >
             {T.acakPintar}
           </button>
@@ -147,18 +117,8 @@ export function QueuePanel({
         <button
           type="button"
           onClick={onCycleRepeat}
-          style={{
-            flex: 1,
-            minHeight: 36,
-            padding: "0 6px",
-            background: repeat !== "off" ? "var(--accent)" : "transparent",
-            color: repeat !== "off" ? "var(--accent-ink)" : "var(--ink-muted)",
-            border: repeat !== "off" ? "1px solid var(--accent)" : "1px solid var(--line)",
-            fontFamily: "var(--font-mono)",
-            fontSize: 10,
-            letterSpacing: "0.08em",
-            fontWeight: repeat !== "off" ? 600 : 400,
-          }}
+          aria-pressed={repeat !== "off"}
+          className="q-tool-btn"
         >
           {REPEAT_LABEL[repeat]}
         </button>
@@ -169,17 +129,7 @@ export function QueuePanel({
             if (confirm(T.konfirmasiKosongkanAntrean)) onClear();
           }}
           disabled={items.length === 0}
-          style={{
-            minHeight: 36,
-            padding: "0 var(--s-2)",
-            border: items.length === 0 ? "1px solid var(--line)" : "1px solid var(--danger)",
-            color: items.length === 0 ? "var(--ink-muted)" : "var(--danger)",
-            opacity: items.length === 0 ? 0.45 : 1,
-            cursor: items.length === 0 ? "default" : "pointer",
-            fontFamily: "var(--font-mono)",
-            fontSize: 10,
-            letterSpacing: "0.08em",
-          }}
+          className="q-tool-btn is-danger"
         >
           {T.kosongkan}
         </button>
@@ -295,16 +245,12 @@ export function QueuePanel({
                     setDragFrom(null);
                     setDragOver(null);
                   }}
+                  className="q-row"
                   style={{
-                    display: "grid",
                     // Lebar tetap untuk handle, indeks, cover, durasi, dan ✕:
                     // judul/artis menyerap sisa dengan ellipsis (tanpa scroll X).
                     gridTemplateColumns: "14px 20px 36px minmax(0, 1fr) 42px 36px",
-                    alignItems: "center",
-                    gap: 6,
-                    padding: "4px 4px",
                     minHeight: 52,
-                    borderBottom: "1px solid var(--line)",
                     borderTop:
                       dragOver === pos && dragFrom !== pos
                         ? "2px solid var(--accent)"

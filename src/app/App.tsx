@@ -1011,17 +1011,17 @@ export function App() {
             bottom: 92,
             left: "50%",
             transform: "translateX(-50%)",
-            background: "var(--panel-2)",
-            border: "1px solid var(--danger)",
-            color: "var(--ink)",
-            padding: "var(--s-2) var(--s-4)",
-            borderRadius: "var(--r-sm)",
-            fontSize: 13,
-            maxWidth: "min(520px, 90vw)",
             zIndex: 50,
+            maxWidth: "min(520px, 90vw)",
+            pointerEvents: "none",
           }}
         >
-          {toast}
+          {/* Bentuk strip: kotak status + teks mono. Warna border tetap merah
+              karena semua toast saat ini dipakai untuk peringatan. */}
+          <div className="toast-box is-error">
+            <span className="toast-sq" aria-hidden="true" />
+            <span>{toast}</span>
+          </div>
         </div>
       )}
     </div>

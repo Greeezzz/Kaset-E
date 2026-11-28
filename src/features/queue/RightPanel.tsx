@@ -56,16 +56,7 @@ export function RightPanel({
       }}
     >
       {/* Header Sticky Atas: Status 03 / SEDANG DIPUTAR + Tombol Tutup */}
-      <header
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: "var(--s-2) var(--s-3)",
-          borderBottom: "1px solid var(--line)",
-          flex: "0 0 auto",
-        }}
-      >
+      <header className="rp-head">
         <div style={{ display: "flex", alignItems: "center", gap: "var(--s-2)" }}>
           <span className="label" aria-hidden="true">
             03 /
@@ -90,15 +81,8 @@ export function RightPanel({
           onClick={onClose}
           aria-label={T.tutup}
           title={`${T.tutup} (Ctrl+Q)`}
-          style={{
-            width: 32,
-            height: 32,
-            display: "grid",
-            placeItems: "center",
-            color: "var(--ink-muted)",
-            fontSize: 14,
-            cursor: "pointer",
-          }}
+          className="icon-btn"
+          style={{ width: 32, height: 32, minWidth: 32 }}
         >
           <IkonTutup size={16} />
         </button>
@@ -106,92 +90,84 @@ export function RightPanel({
 
       {/* Bagian Atas (Sticky): Kartu Sedang Diputar (Cover 1:1, Judul, Artis, Favorit) */}
       {activeTrack && (
-        <div
-          style={{
-            flex: "0 0 auto",
-            padding: "var(--s-3)",
-            borderBottom: "1px solid var(--line)",
-            background: "var(--bg)",
-            display: "flex",
-            flexDirection: "column",
-            gap: "var(--s-2)",
-          }}
-        >
-          <div
-            className="bracketed"
-            style={{
-              padding: 4,
-              background: "var(--panel)",
-              border: "1px solid var(--line)",
-              display: "grid",
-              placeItems: "center",
-            }}
-          >
-            <CoverArt
-              coverKey={activeTrack.coverKey}
-              title={activeTrack.title}
-              size={240}
-              radius={0}
-            />
-          </div>
-
-          <div
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              justifyContent: "space-between",
-              gap: "var(--s-2)",
-              minWidth: 0,
-            }}
-          >
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <h2
-                style={{
-                  fontSize: 18,
-                  lineHeight: 1.2,
-                  display: "-webkit-box",
-                  WebkitLineClamp: 2,
-                  WebkitBoxOrient: "vertical",
-                  overflow: "hidden",
-                  wordBreak: "break-word",
-                  margin: 0,
-                }}
-              >
-                {activeTrack.title}
-              </h2>
-              <p
-                className="muted"
-                style={{
-                  margin: "2px 0 0",
-                  fontSize: 13,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {activeTrack.artist}
-              </p>
+        <div className="rp-now">
+          <div className="rp-now-card">
+            <div
+              className="bracketed"
+              style={{
+                padding: 4,
+                background: "var(--panel)",
+                border: "1px solid var(--line)",
+                display: "grid",
+                placeItems: "center",
+              }}
+            >
+              <CoverArt
+                coverKey={activeTrack.coverKey}
+                title={activeTrack.title}
+                size={240}
+                radius={0}
+              />
             </div>
 
-            {onFavorite && (
-              <button
-                type="button"
-                onClick={() => onFavorite(activeTrack)}
-                className={`k-btn ${isFavorite ? "k-btn-accent" : "k-btn-quiet"}`}
-                style={{
-                  width: 36,
-                  height: 36,
-                  minWidth: 36,
-                  minHeight: 36,
-                  padding: 0,
-                  flexShrink: 0,
-                }}
-                title={isFavorite ? "Hapus dari favorit" : "Tambah ke favorit"}
-                aria-label={isFavorite ? "Hapus dari favorit" : "Tambah ke favorit"}
-              >
-                <IkonHati size={16} isi={isFavorite} />
-              </button>
-            )}
+            <div
+              style={{
+                display: "flex",
+                alignItems: "flex-start",
+                justifyContent: "space-between",
+                gap: "var(--s-2)",
+                minWidth: 0,
+              }}
+            >
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <h2
+                  style={{
+                    fontSize: 18,
+                    lineHeight: 1.2,
+                    display: "-webkit-box",
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: "vertical",
+                    overflow: "hidden",
+                    wordBreak: "break-word",
+                    margin: 0,
+                  }}
+                >
+                  {activeTrack.title}
+                </h2>
+                <p
+                  className="muted"
+                  style={{
+                    margin: "2px 0 0",
+                    fontSize: 13,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {activeTrack.artist}
+                </p>
+              </div>
+
+              {onFavorite && (
+                <button
+                  type="button"
+                  onClick={() => onFavorite(activeTrack)}
+                  className={`k-btn ${isFavorite ? "k-btn-accent" : "k-btn-quiet"}`}
+                  style={{
+                    width: 36,
+                    height: 36,
+                    minWidth: 36,
+                    minHeight: 36,
+                    padding: 0,
+                    flexShrink: 0,
+                  }}
+                  title={isFavorite ? "Hapus dari favorit" : "Tambah ke favorit"}
+                  aria-label={isFavorite ? "Hapus dari favorit" : "Tambah ke favorit"}
+                >
+                  <IkonHati size={16} isi={isFavorite} />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

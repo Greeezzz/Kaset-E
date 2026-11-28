@@ -121,156 +121,123 @@ export function Sidebar({
         overflow: "hidden",
       }}
     >
-      {/* Kepala panel: nomor + judul, mono caps (gaya sistem Endfield). */}
-      <div
-        style={{
-          padding: "var(--s-4) var(--s-4) var(--s-2)",
-          display: "flex",
-          alignItems: "baseline",
-          gap: "var(--s-2)",
-          flex: "0 0 auto",
-        }}
-      >
-        {rel ? (
-          // Rel ikon: nomor bab saja, judul tidak muat dan akan terpotong.
-          <span
-            className="mono muted"
-            style={{ fontSize: 11, letterSpacing: "0.14em", margin: "0 auto" }}
-            aria-hidden="true"
-          >
-            01
-          </span>
-        ) : (
-          <>
+      {/* Kepala panel: label library + jumlah playlist. Nomor urut dipakai
+          tombol navigasi di bawah, jadi kepala tidak mengulang nomor yang sama
+          (penyimpangan sadar dari prototipe yang menulis "01 / LIBRARY" lalu
+          "01 CARI" tepat di bawahnya). */}
+      <div style={{ padding: "var(--s-3) var(--s-3) var(--s-2)", flex: "0 0 auto" }}>
+        <div className="sb-head">
+          {rel ? (
             <span
               className="mono muted"
-              style={{ fontSize: 11, letterSpacing: "0.14em" }}
+              style={{ fontSize: 9, letterSpacing: "0.1em", margin: "0 auto" }}
               aria-hidden="true"
             >
-              01 /
+              LIB
             </span>
-            <span
-              style={{
-                fontFamily: "var(--font-display)",
-                fontSize: 18,
-                fontWeight: 600,
-                letterSpacing: "0.04em",
-                flex: 1,
-              }}
-            >
-              {T.navLibrary}
-            </span>
-            <span className="mono muted" style={{ fontSize: 11 }} aria-hidden="true">
-              {playlists.length}
-            </span>
-          </>
-        )}
+          ) : (
+            <>
+              <span
+                className="mono"
+                style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.12em" }}
+              >
+                {T.navLibrary}
+              </span>
+              <span className="mono muted" style={{ fontSize: 10 }} aria-hidden="true">
+                {String(playlists.length).padStart(2, "0")}
+              </span>
+            </>
+          )}
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          {NAV.map((it, i) => {
+            const aktif = route === it.id;
+            return (
+              <button
+                key={it.id}
+                type="button"
+                className={`sb-nav-btn${rel ? " is-rel" : ""}`}
+                aria-current={aktif ? "page" : undefined}
+                onClick={() => onNavigate(it.id)}
+                aria-label={it.label}
+                title={rel ? it.label : undefined}
+              >
+                {rel ? (
+                  it.ikon
+                ) : (
+                  <>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                      <span aria-hidden="true" style={{ opacity: 0.6 }}>
+                        {String(i + 1).padStart(2, "0")}
+                      </span>
+                      {it.label}
+                    </span>
+                    <span aria-hidden="true" style={{ opacity: 0.55, display: "inline-flex" }}>
+                      {it.ikon}
+                    </span>
+                  </>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div
         style={{
-          padding: "0 var(--s-3) var(--s-2)",
+          padding: "0 var(--s-3) var(--s-3)",
           display: "flex",
           flexDirection: "column",
           gap: 2,
           flex: "0 0 auto",
         }}
       >
-        {NAV.map((it) => {
-          const aktif = route === it.id;
-          return (
-            <button
-              key={it.id}
-              type="button"
-              className="k-nav"
-              aria-current={aktif ? "page" : undefined}
-              onClick={() => onNavigate(it.id)}
-              aria-label={it.label}
-              title={rel ? it.label : undefined}
-              style={{
-                padding: rel ? 0 : "10px var(--s-3)",
-                display: rel ? "grid" : undefined,
-                placeItems: rel ? "center" : undefined,
-                textAlign: rel ? "center" : "left",
-              }}
-            >
-              {rel ? it.ikon : it.label}
-            </button>
-          );
-        })}
-
-        {/* Tombol buat playlist: outline, bukan kuning — kuning hanya untuk
-            keadaan aktif, supaya tidak ada dua ajakan yang bersaing. */}
-        <button
-          type="button"
-          className="k-btn"
-          onClick={() => {
-            // Di rel ikon, form inline selebar 72px tidak terbaca. Langsung
-            // buat playlist lalu buka dialog Nama & Detail yang punya ruang.
-            if (rel) {
-              void onCreatePlaylist("Playlist baru");
-              return;
-            }
-            setBuatBuka((b) => !b);
-            setNamaBaru("");
-          }}
-          aria-expanded={buatBuka}
-          aria-label={T.baruPlaylist}
-          title={rel ? T.baruPlaylist : undefined}
-          style={{
-            marginTop: "var(--s-2)",
-            padding: rel ? 0 : "10px var(--s-3)",
-            display: rel ? "grid" : "inline-flex",
-            placeItems: rel ? "center" : undefined,
-            textAlign: rel ? "center" : "left",
-            justifyContent: rel ? "center" : "flex-start",
-          }}
-        >
-          {rel ? <IkonTambah size={18} /> : T.baru}
-        </button>
-
-        <button
-          type="button"
-          className="k-btn k-btn-quiet"
-          onClick={onImportPlaylist}
-          aria-label={T.imporPlaylistBaru}
-          title={rel ? T.imporPlaylistBaru : undefined}
-          style={{
-            padding: rel ? 0 : "10px var(--s-3)",
-            display: rel ? "grid" : "inline-flex",
-            placeItems: rel ? "center" : undefined,
-            textAlign: rel ? "center" : "left",
-            justifyContent: rel ? "center" : "flex-start",
-            textTransform: "none",
-          }}
-        >
-          {rel ? <IkonTambah size={18} /> : `↓ ${T.imporPlaylistBaru}`}
-        </button>
-
-        {onOpenMix && (
+        {/* Aksi library: blok mono kecil, bukan tombol besar. Kuning tetap
+            hanya untuk keadaan aktif supaya tidak ada dua ajakan bersaing. */}
+        <div className="sb-actions" style={rel ? { gridTemplateColumns: "1fr" } : undefined}>
           <button
             type="button"
-            className="k-btn k-btn-quiet"
-            onClick={onOpenMix}
-            aria-label="Mix Playlist"
-            title={rel ? "Mix Playlist" : undefined}
-            style={{
-              padding: rel ? 0 : "10px var(--s-3)",
-              display: rel ? "grid" : "inline-flex",
-              placeItems: rel ? "center" : undefined,
-              textAlign: rel ? "center" : "left",
-              justifyContent: rel ? "center" : "flex-start",
-              textTransform: "none",
-              color: "var(--accent)",
+            className="sb-action-btn"
+            onClick={() => {
+              // Di rel ikon, form inline selebar 72px tidak terbaca. Langsung
+              // buat playlist lalu buka dialog Nama & Detail yang punya ruang.
+              if (rel) {
+                void onCreatePlaylist("Playlist baru");
+                return;
+              }
+              setBuatBuka((b) => !b);
+              setNamaBaru("");
             }}
+            aria-expanded={buatBuka}
+            aria-label={T.baruPlaylist}
+            title={rel ? T.baruPlaylist : undefined}
           >
-            {rel ? (
-              <span style={{ fontSize: 16 }}>⚡</span>
-            ) : (
-              <span>⚡ Mix Playlist</span>
-            )}
+            {rel ? <IkonTambah size={16} /> : `+ ${T.baru}`}
           </button>
-        )}
+
+          <button
+            type="button"
+            className="sb-action-btn"
+            onClick={onImportPlaylist}
+            aria-label={T.imporPlaylistBaru}
+            title={rel ? T.imporPlaylistBaru : undefined}
+          >
+            {rel ? <IkonTambah size={16} /> : `↓ ${T.imporPlaylistBaru}`}
+          </button>
+
+          {onOpenMix && (
+            <button
+              type="button"
+              className="sb-action-btn is-wide"
+              onClick={onOpenMix}
+              aria-label="Mix Playlist"
+              title={rel ? "Mix Playlist" : undefined}
+            >
+              {rel ? <span style={{ fontSize: 14 }}>⚡</span> : <span>⚡ Mix Playlist</span>}
+            </button>
+          )}
+        </div>
 
         {buatBuka && !rel && (
           <form
@@ -529,14 +496,7 @@ function BarisLibrary({
 
   return (
     <div
-      style={{
-        position: "relative",
-        display: "flex",
-        alignItems: "center",
-        width: "100%",
-        background: aktif ? "var(--accent)" : hover ? "var(--panel-2)" : "transparent",
-        color: aktif ? "var(--accent-ink)" : "var(--ink)",
-      }}
+      className={`pl-item${aktif ? " is-active" : ""}`}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       onFocus={() => setFokus(true)}
@@ -555,53 +515,14 @@ function BarisLibrary({
         aria-current={aktif ? "page" : undefined}
         aria-label={rel ? judul : undefined}
         title={rel ? judul : undefined}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: rel ? "center" : undefined,
-          gap: rel ? 0 : "var(--s-2)",
-          padding: rel ? 4 : "6px 8px",
-          minHeight: 56,
-          minWidth: 0,
-          flex: 1,
-          textAlign: "left",
-          background: "transparent",
-          color: "inherit",
-          border: "none",
-          cursor: "pointer",
-        }}
+        className={`pl-item-main${rel ? " is-rel" : ""}`}
       >
         {cover}
         <span style={{ minWidth: 0, flex: 1, display: rel ? "none" : undefined }}>
-          <span
-            style={{
-              display: "block",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              fontSize: 14,
-              fontWeight: aktif ? 600 : 400,
-            }}
-          >
-            {judul}
-          </span>
-          <span
-            className="mono"
-            style={{
-              display: "block",
-              fontSize: 10,
-              letterSpacing: "0.06em",
-              // Metadata ikut berubah warna saat aktif supaya tetap terbaca
-              // di atas blok kuning.
-              color: aktif ? "var(--accent-ink)" : "var(--ink-muted)",
-              opacity: aktif ? 0.75 : 1,
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {meta.toUpperCase()}
-          </span>
+          <span className="pl-name">{judul}</span>
+          {/* Metadata ikut berubah warna saat aktif lewat `.pl-item.is-active`
+              di CSS, supaya tetap terbaca di atas blok kuning. */}
+          <span className="pl-meta">{meta.toUpperCase()}</span>
         </span>
         {sedangDiputar && (
           <span className="eq-bars" aria-label={T.sedangDiputar}>

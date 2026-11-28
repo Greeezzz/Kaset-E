@@ -328,3 +328,41 @@ Dengan selesainya 3 item ini, Fase 1 Desktop MVP berstatus **35/35 (100% selesai
 - `yt-dlp` tidak dibundel (aturan `AGENTS.md`). Dev lokal menaruhnya di `.tools/` (di-gitignore) dan set `KASET_YTDLP_PATH`; untuk pengguna akhir diunduh otomatis ke folder data aplikasi.
 - Jebakan build Windows dan cara verifikasi audio lewat CDP ada di `SETUP.md` §8–9. Yang paling sering kena: build gagal dengan `Access is denied` kalau `kaset.exe` masih berjalan.
 - Dua aturan di `FEATURES-V2.md` sudah dikoreksi sebelum dikerjakan: timezone, dan ambang delta seek (lihat `REVIEW-V2.md` §2–3).
+
+---
+
+## Redesain Industrial HUD ?" Fase 1 Fondasi (SELESAI)
+
+Sumber visual: edesignKaset/kaset_7_screen_industrial_hud_redesign.html (7 layar).
+Prototipe hanya referensi; token, font, dan primitif tetap memakai sistem repo.
+
+Yang dikerjakan:
+
+1. **Token** (src/styles/tokens.css): --seg-fill, --seg-empty, --lcd-bg,
+   --lcd-ink, --lcd-accent untuk kedua tema. Di tema terang isi segmen memakai
+   tinta, bukan kuning (kontras).
+2. **Font** (src/main.tsx): tambah IBM Plex Mono 600/700 dari paket
+   `@fontsource` yang sudah terpasang. Tanpa dependensi baru, tetap offline.
+3. **Primitif** (src/styles/global.css): `chamfer-wrap`/`chamfer-inner`/
+   `chamfer-sm`, `bracketed-mini`, `grid-bg`, `sys-head`, `badge-synced`,
+   `ind-toggle`, `scan-line`, `k-btn-xs`, `icon-btn`, scrollbar 6px.
+4. **Cangkang**: sidebar (navigasi bernomor, aksi mono, baris library berkelas),
+   panel kanan (kepala sistem, kartu sedang diputar), antrean (tombol alat 36px,
+   baris `q-row`), playerbar (cover bracket, tombol putar chamfer, ikon
+   `icon-btn`), toast strip.
+
+Penyimpangan dari prototipe beserta alasan:
+
+- Tanpa titlebar 34px: jendela memakai dekorasi native. Quick-jump 7 layar dan
+  tombol jendela tiruan tidak diimplementasikan.
+- Lebar kolom tetap 268/336/88 (bukan 236/310/78) supaya target sentuh 44px dan
+  layout yang sudah diuji tidak berubah.
+- Kepala sidebar tidak menulis `01 / LIBRARY` karena tombol navigasi di bawahnya
+  sudah memakai nomor 01-03.
+- Chamfer tidak dipakai pada baris daftar (playlist/antrean): `clip-path` per
+  baris memaksa raster ulang saat scroll (DESIGN-ENDFIELD �9).
+
+Verifikasi fase 1: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint`
+0 error (2 warning lama), `prettier --check` bersih pada berkas yang disentuh,
+`vite build` sukses. `cargo test` tidak dijalankan ulang (tidak ada kode Rust
+yang berubah); kegagalan lama `versi_skema_terakhir_tercatat` masih ada.
