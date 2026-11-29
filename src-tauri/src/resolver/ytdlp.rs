@@ -47,6 +47,7 @@ const TIMEOUT: Duration = Duration::from_secs(25);
 ///
 /// Sesuai AGENTS.md, binary yt-dlp TIDAK dibundel ke repo/aplikasi. Kita memakai
 /// yang ada di PATH pengguna. Kalau tidak ada, error-nya harus ramah.
+#[cfg(not(target_os = "android"))]
 pub struct YtDlpResolver {
     binary: PathBuf,
 }

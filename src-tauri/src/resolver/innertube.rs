@@ -36,6 +36,7 @@ struct StreamingData {
     formats: Vec<FormatItem>,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 struct FormatItem {
     itag: Option<u32>,

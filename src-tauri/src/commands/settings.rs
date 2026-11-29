@@ -27,10 +27,10 @@ pub async fn setting_set(
 }
 
 #[tauri::command]
-pub async fn start_oauth_server(app: tauri::AppHandle) -> AppResult<()> {
+pub async fn start_oauth_server(_app: tauri::AppHandle) -> AppResult<()> {
     #[cfg(desktop)]
     {
-        crate::auth_server::start_oauth_listener(app)
+        crate::auth_server::start_oauth_listener(_app)
             .await
             .map_err(AppError::invalid)?;
     }
