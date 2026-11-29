@@ -318,6 +318,8 @@ export const T = {
   lirikUkuranMaks: "Ukuran berkas melebihi batas 1 MB.",
   lirikFormatTidakValid: "Berkas tidak memiliki baris lirik yang dapat dibaca.",
   lirikDropHint: "Tarik & lepas berkas .lrc ke sini",
+  lirikUnduhHint:
+    "Mau lirik yang lebih akurat? Unduh berkas .lrc romaji dari KasetLyric, lalu impor ke sini.",
   kembaliKeBarisAktif: "KEMBALI KE BARIS AKTIF",
   offset: "OFFSET",
   lirikOffsetHint: "Atur sinkronisasi waktu",

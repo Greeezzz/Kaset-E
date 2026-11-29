@@ -828,9 +828,6 @@ export function LyricsView({
         <div className="lirik-kosong">
           <p className="lirik-kosong-teks">{T.lirikTidakAda}</p>
           <div className="lirik-kosong-aksi">
-            {/* Hanya saat ada lagu yang diputar: artinya "lirik lagu ini belum
-                ada", bukan "belum ada lagu". */}
-            {track ? <TombolKasetLyric variant="utama" onGagal={setErrorMsg} /> : null}
             <button
               type="button"
               onClick={handlePilihBerkas}
@@ -847,6 +844,15 @@ export function LyricsView({
             </button>
           </div>
           {panelCariLirik}
+          {/* Jalur kedua: unduh .lrc romaji dari KasetLyric. Diberi penjelasan
+              sendiri supaya tidak terlihat sebagai aksi utama yang setara
+              dengan IMPOR .LRC. Hanya saat ada lagu yang diputar. */}
+          {track && (
+            <div className="lirik-unduh">
+              <p className="lirik-unduh-teks">{T.lirikUnduhHint}</p>
+              <TombolKasetLyric variant="utama" onGagal={setErrorMsg} />
+            </div>
+          )}
           <p className="lirik-petunjuk">{T.lirikDropHint}</p>
           {errorMsg && <p className="lirik-galat">{errorMsg}</p>}
         </div>

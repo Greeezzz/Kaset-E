@@ -3630,6 +3630,29 @@ body.no-grid .fs-grid-layar {
   flex-wrap: wrap;
 }
 
+/* Jalur unduh .lrc romaji: penjelasan + tombol, dipisah dari aksi utama
+ * supaya tidak terbaca sebagai tiga tombol setara. */
+.lirik-unduh {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  max-width: 520px;
+  padding: var(--s-2) var(--s-3);
+  background: var(--bg);
+  border: 1px dashed var(--line);
+}
+
+.lirik-unduh-teks {
+  margin: 0;
+  max-width: 34ch;
+  color: var(--ink-muted);
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: left;
+}
+
 .lirik-petunjuk {
   margin: 0;
   color: var(--ink-muted);
