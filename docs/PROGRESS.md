@@ -617,3 +617,29 @@ error, `prettier --check` bersih, `vite build` sukses (CSS 71,2 kB), dev server
 status 200. Build Tauri rilis dari commit 4b juga sudah jadi:
 `src-tauri/target/release/kaset.exe`, `bundle/msi/Kaset_0.0.0_x64_en-US.msi`,
 `bundle/nsis/Kaset_0.0.0_x64-setup.exe`.
+
+---
+
+## Perbaikan setelah redesain
+
+1. **Nama playlist baru ditanya dua kali.** Tombol `+ BARU` di sidebar dulu
+   membuka form nama kecil; nama yang diketik di sana tidak pernah dipakai
+   karena `handleCreatePlaylist` membuat playlist dengan nama sementara lalu
+   dialog Nama & Detail menanyakannya lagi. Form sidebar dihapus: `+ BARU`
+   sekarang langsung membuat playlist kosong dan membuka dialog, jadi nama
+   diketik sekali di tempat yang punya pratinjau cover.
+2. **Batal di dialog membuang playlist kosongnya.** Selama dialog belum
+   disimpan, `onClose` menghapus playlist sementara itu (lewat
+   `handleDeletePlaylist` yang sama, jadi pemilihan tab dan sumber pemutaran
+   ikut dibersihkan). Penanda `detailTersimpanRef` membedakan "ditutup setelah
+   simpan" dari "dibatalkan", karena keduanya memanggil `onClose` yang sama.
+3. **Tombol `UNDUH LRC ROMAJI` seragam.** Dulu 28px inline, sementara
+   `IMPOR .LRC` dan `CARI LIRIK` memakai `.lirik-tombol` 32px. Sekarang ketiganya
+   memakai kelas yang sama; test `TombolKasetLyric` diperbarui agar memeriksa
+   kelas, bukan angka inline.
+4. **Keadaan kosong lirik diberi keterangan.** Jalur unduh `.lrc` romaji
+   dipindah ke kotak bergaris putus dengan kalimat penjelas, bukan tombol
+   kuning kedua yang bersaing dengan `IMPOR .LRC`.
+
+Verifikasi: `tsc` bersih, `vitest` 44/44, `eslint` 0 error (1 warning lama),
+`prettier --check src` bersih, `vite build` sukses.
