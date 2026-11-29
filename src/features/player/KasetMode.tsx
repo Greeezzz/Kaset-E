@@ -86,221 +86,110 @@ export function KasetMode({
   const { activeLineText, hasSyncedLyrics } = useActiveLyric(state.track?.videoId, memutar);
 
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        flex: 1,
-        minHeight: 0,
-        height: "100%",
-        justifyContent: "center",
-        alignItems: "center",
-        padding: "var(--s-4)",
-        boxSizing: "border-box",
-      }}
-    >
-      <div
-        style={{
-          display: "grid",
-          gap: "var(--s-4)",
-          padding: "var(--s-4)",
-          border: "1px solid var(--line-strong)",
-          background: "var(--panel)",
-          minWidth: 0,
-          width: "100%",
-          maxWidth: 960,
-          boxShadow: "0 8px 24px rgba(0,0,0,0.12)",
-        }}
-      >
-        {/* Strip Hazard Atas Industrial ala Referensi HTML */}
-        <div
-          style={{
-            height: 6,
-            background: "repeating-linear-gradient(-45deg, #FFE600 0 8px, #111111 8px 16px)",
-            margin: "-8px -8px 4px -8px",
-            borderBottom: "1px solid #111111",
-          }}
-          aria-hidden="true"
-        />
+    <div className="kaset-panel">
+      <div className="kaset-box chamfer-wrap chamfer-wrap--strong">
+        <div className="chamfer-inner">
+          <div className="hazard kaset-hazard" aria-hidden="true" />
 
-        {/* Header telemetry kaset */}
-        <div
-          className="mono muted"
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            fontSize: 10,
-            letterSpacing: "0.08em",
-            borderBottom: "1px solid var(--line)",
-            paddingBottom: "var(--s-2)",
-          }}
-        >
-          <span>┌─ 01 / ANALOG TAPE TERMINAL ──────────────────────</span>
-          <button
-            type="button"
-            onClick={() => setIsDocked((d) => !d)}
-            className="k-btn k-btn-quiet"
-            style={{ minHeight: 28, height: 28, padding: "0 8px", fontSize: 9 }}
-            title="Ubah posisi kaset miring atau masuk slot"
-          >
-            {isDocked ? "⇅ SLOT [DOCKED]" : "⇅ TILT [STANDBY]"}
-          </button>
-        </div>
-
-        <div className="kaset-layout">
-          <div
-            className="kaset-panggung"
-            style={{
-              transform: isDocked ? "rotate(0deg) translateY(6px)" : "rotate(-2deg)",
-              transition: "transform var(--t-base) var(--ease)",
-              cursor: "pointer",
-            }}
-            onClick={onToggle}
-            title="Klik kaset untuk memutar atau menjeda"
-          >
-            {jenisLabel === "cover" ? (
-              <KasetSvgBercover
-                track={state.track}
-                berputar={berputar}
-                progres={progres}
-                kurangiGerak={kurangiGerak}
-              />
-            ) : (
-              <KasetSvg
-                track={state.track}
-                berputar={berputar}
-                progres={progres}
-                kurangiGerak={kurangiGerak}
-              />
-            )}
+          {/* Kepala terminal: judul, garis, status kepala pita. */}
+          <div className="kaset-kepala">
+            <span className="kaset-kepala-judul">01 / ANALOG TAPE TERMINAL</span>
+            <span className="sys-head-line" aria-hidden="true" />
+            <span className="kaset-kepala-status">
+              {isDocked ? "[SLOT ENGAGED]" : "[HEAD ENGAGED]"}
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsDocked((d) => !d)}
+              className="k-btn k-btn-quiet kaset-tombol-kecil"
+              aria-pressed={isDocked}
+              title="Ubah posisi kaset miring atau masuk slot"
+            >
+              {isDocked ? "SLOT" : "TILT"}
+            </button>
           </div>
 
-          <div className="kaset-dek">
-            {/* Groove dekoratif slot kaset */}
-            <div
-              style={{
-                height: 10,
-                background: "var(--bg)",
-                border: "1px solid var(--line-strong)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                marginBottom: -4,
-              }}
-            >
-              <span
-                className="mono muted"
-                style={{ fontSize: 8, letterSpacing: "0.15em", textTransform: "uppercase" }}
-              >
-                ▼ TAPE DECK SLOT // HEAD ENGAGED ▼
-              </span>
-            </div>
-
-            <Lcd
-              status={state.status}
-              judul={state.track?.title ?? T.belumAdaLagu}
-              artis={state.track?.artist ?? "\u2014"}
-              lirikAktif={activeLineText}
-              adaLirik={hasSyncedLyrics}
-              kurangiGerak={kurangiGerak}
-              terlihat={terlihat}
-              memutar={memutar}
-            />
-
-            {/* Counter mono: posisi / durasi. Angka tabular */}
-            <div
-              className="mono"
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "baseline",
-                fontSize: 12,
-                padding: "4px 8px",
-                background: "var(--bg)",
-                border: "1px solid var(--line)",
-              }}
-            >
-              <span style={{ color: "var(--ink)", fontWeight: 600 }}>
-                {formatDuration(state.positionMs)}
-              </span>
-              <span className="muted" style={{ fontSize: 9, letterSpacing: "0.12em" }}>
-                {T.kasetCounter}
-              </span>
-              <span className="muted">{formatDuration(state.durationMs)}</span>
-            </div>
-
-            {/* Visualizer Bersegmen ala Terminal Tape Deck */}
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: 4,
-                padding: "8px",
-                background: "var(--bg)",
-                border: "1px solid var(--line)",
-              }}
-              aria-hidden="true"
-            >
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 8,
-                  color: "var(--ink-muted)",
-                  letterSpacing: "0.1em",
-                }}
-              >
-                <span>VU / SPECTRUM</span>
-                <span>{hasSyncedLyrics ? "SYNCED" : "UNSYNCED"}</span>
+          <div className="kaset-grid">
+            {/* Sisi kaset: slot, lalu panggung kaset. */}
+            <div className="kaset-sisi">
+              <div className="kaset-slot" aria-hidden="true">
+                TAPE DECK SLOT // HEAD ENGAGED
               </div>
+
               <div
+                className="kaset-panggung"
                 style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(20, 1fr)",
-                  gap: 2,
-                  height: 18,
-                  alignItems: "flex-end",
+                  transform: isDocked ? "rotate(0deg) translateY(6px)" : "rotate(-2deg)",
+                  transition: "transform var(--t-base) var(--ease)",
+                  cursor: "pointer",
                 }}
+                onClick={onToggle}
+                title="Klik kaset untuk memutar atau menjeda"
               >
-                {Array.from({ length: 20 }).map((_, i) => {
-                  const tinggiPct = memutar
-                    ? Math.max(15, Math.sin((i + 1) * 0.8 + state.positionMs / 300) * 40 + 55)
-                    : 10;
-                  const isPeak = tinggiPct > 75;
-                  return (
-                    <div
-                      key={i}
-                      style={{
-                        width: "100%",
-                        height: `${tinggiPct}%`,
-                        background: isPeak ? "var(--accent)" : "var(--line-strong)",
-                        opacity: memutar ? 1 : 0.4,
-                        transition: "height 0.1s ease",
-                      }}
-                    />
-                  );
-                })}
+                {jenisLabel === "cover" ? (
+                  <KasetSvgBercover
+                    track={state.track}
+                    berputar={berputar}
+                    progres={progres}
+                    kurangiGerak={kurangiGerak}
+                  />
+                ) : (
+                  <KasetSvg
+                    track={state.track}
+                    berputar={berputar}
+                    progres={progres}
+                    kurangiGerak={kurangiGerak}
+                  />
+                )}
               </div>
             </div>
 
-            {/* Indikator Teknis & Metadata */}
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "var(--s-3)",
-                flexWrap: "wrap",
-                padding: "4px 0",
-                borderTop: "1px solid var(--line)",
-              }}
-            >
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                <LedStatus status={state.status} terlihat={terlihat} />
-                <span className="mono muted" style={{ fontSize: 9, letterSpacing: "0.12em" }}>
+            <div className="kaset-dek">
+              <Lcd
+                status={state.status}
+                judul={state.track?.title ?? T.belumAdaLagu}
+                artis={state.track?.artist ?? "\u2014"}
+                lirikAktif={activeLineText}
+                adaLirik={hasSyncedLyrics}
+                kurangiGerak={kurangiGerak}
+                terlihat={terlihat}
+                memutar={memutar}
+              />
+
+              {/* Counter mono: posisi / label / durasi. Angka tabular. */}
+              <div className="kaset-counter">
+                <span className="kaset-counter-nilai">{formatDuration(state.positionMs)}</span>
+                <span className="kaset-counter-label">{T.kasetCounter}</span>
+                <span className="kaset-counter-durasi">{formatDuration(state.durationMs)}</span>
+              </div>
+
+              {/* VU bersegmen 20 kolom. */}
+              <div className={`kaset-vu${memutar ? " is-aktif" : ""}`} aria-hidden="true">
+                <div className="kaset-vu-kepala">
+                  <span>VU / SPECTRUM</span>
+                  <span>{hasSyncedLyrics ? "SYNCED" : "UNSYNCED"}</span>
+                </div>
+                <div className="kaset-vu-bar">
+                  {Array.from({ length: 20 }).map((_, i) => {
+                    const tinggiPct = memutar
+                      ? Math.max(15, Math.sin((i + 1) * 0.8 + state.positionMs / 300) * 40 + 55)
+                      : 10;
+                    const isPeak = tinggiPct > 75;
+                    return (
+                      <div
+                        key={i}
+                        className={`kaset-vu-seg${isPeak ? " is-puncak" : ""}`}
+                        style={{ height: `${tinggiPct}%` }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Status pemutaran + indikator shuffle. */}
+              <div className="kaset-led-baris">
+                <span className="kaset-led-item">
+                  <LedStatus status={state.status} terlihat={terlihat} />
                   {memutar
                     ? T.memutar
                     : memuat
@@ -309,57 +198,39 @@ export function KasetMode({
                         ? T.gagal
                         : T.dijeda}
                 </span>
-              </span>
 
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                <span
-                  aria-hidden="true"
-                  className="kaset-led"
-                  style={{
-                    display: "inline-block",
-                    width: 8,
-                    height: 8,
-                    background: state.shuffle ? "var(--accent)" : "var(--line)",
-                    border: "1px solid var(--line-strong)",
-                    opacity: state.shuffle ? 1 : 0.35,
-                  }}
-                />
-                <span className="mono muted" style={{ fontSize: 9, letterSpacing: "0.12em" }}>
+                <span className="kaset-led-item">
+                  <span
+                    aria-hidden="true"
+                    className={`kaset-led${state.shuffle ? " kaset-led-aktif" : ""}`}
+                    style={{
+                      display: "inline-block",
+                      width: 8,
+                      height: 8,
+                      background: state.shuffle ? "var(--accent)" : "var(--line)",
+                      border: "1px solid var(--line-strong)",
+                      opacity: state.shuffle ? 1 : 0.35,
+                    }}
+                  />
                   {state.shuffle ? T.kasetShuffleAktif : T.kasetShuffle}
                 </span>
-              </span>
-            </div>
+              </div>
 
-            {/* Opsi Label: GENERATIF | COVER */}
-            <div style={{ display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
-              <span className="mono muted" style={{ fontSize: 9, letterSpacing: "0.1em" }}>
-                {T.kasetLabel}
-              </span>
-              {(["generatif", "cover"] as const).map((j) => {
-                const aktif = jenisLabel === j;
-                return (
+              {/* Saklar label: GENERATIF | COVER. */}
+              <div className="kaset-saklar">
+                <span className="kaset-saklar-label">{T.kasetLabel}</span>
+                {(["generatif", "cover"] as const).map((j) => (
                   <button
                     key={j}
                     type="button"
                     onClick={() => ubahLabel(j)}
-                    aria-pressed={aktif}
-                    className="mono"
-                    style={{
-                      minHeight: 32,
-                      padding: "0 10px",
-                      fontSize: 9,
-                      letterSpacing: "0.08em",
-                      border: aktif ? "1px solid var(--accent)" : "1px solid var(--line)",
-                      background: aktif ? "var(--accent)" : "transparent",
-                      color: aktif ? "var(--accent-ink)" : "var(--ink-muted)",
-                      fontWeight: aktif ? 600 : 400,
-                      cursor: "pointer",
-                    }}
+                    aria-pressed={jenisLabel === j}
+                    className="kaset-saklar-btn"
                   >
                     {j === "generatif" ? T.kasetLabelGeneratif : T.kasetLabelCover}
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
           </div>
         </div>

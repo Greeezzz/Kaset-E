@@ -563,3 +563,57 @@ Keputusan teknis:
 Verifikasi fase 4b: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint` 0
 error untuk berkas lirik, `prettier --check src` bersih, `vite build` sukses,
 dev server status 200.
+
+---
+
+## Redesain Industrial HUD — Fase 4c Mode Kaset
+
+Masih branch yang sama, fase terakhir dari redesign. Hanya tampilan; animasi
+reel, progres pita, marquee LCD, dan saklar label tidak berubah.
+
+Yang dikerjakan (`KasetMode.tsx` 578 → 396 baris):
+
+1. **Panel terminal**: `.kaset-panel` (panggung penuh) → `.kaset-box`
+   ber-chamfer kuat, lalu `.hazard` sebagai bibir atas. Panel lama memakai
+   `box-shadow` kotak lurus tanpa chamfer.
+2. **Kepala**: `.kaset-kepala` + `.kaset-kepala-judul` + garis `sys-head-line`
+   + `.kaset-kepala-status` (`[HEAD ENGAGED]` / `[SLOT ENGAGED]`). Tombol
+   tilt/slot jadi `k-btn k-btn-quiet .kaset-tombol-kecil` dengan `aria-pressed`
+   — sebelumnya hanya teks `⇅ TILT [STANDBY]` tanpa status aksesibel.
+3. **Grid dua kolom** `.kaset-grid` (1.08fr / 0.92fr) menggantikan
+   `.kaset-layout` (420px / 1fr). Slot pita `.kaset-slot` pindah ke sisi kaset,
+   bukan lagi menempel di atas LCD — sebelumnya strip slot berada di kolom
+   kanan, jadi terlihat seperti bagian dari dek, bukan tempat kaset duduk.
+4. **LCD**: `.kaset-lcd-kepala`, `.kaset-lcd-nyala` (LED kecil, menyala saat
+   memutar), `.kaset-lcd-jendela`, `.kaset-lcd-lirik` / `-judul` / `-artis`,
+   dan `.kaset-lcd-vu` (24 kolom). Padding, jarak, dan tinggi minimum pindah
+   dari inline ke kelas.
+5. **Counter**: `.kaset-counter` + `-nilai` / `-label` / `-durasi`.
+6. **VU 20 kolom**: `.kaset-vu`, `.kaset-vu-kepala`, `.kaset-vu-bar`,
+   `.kaset-vu-seg` (+`.is-puncak`). Redup saat diam sekarang lewat
+   `.is-aktif` di induk, bukan `opacity` inline per batang.
+7. **Telemetri**: `.kaset-led-baris` + `.kaset-led-item` untuk status
+   pemutaran dan indikator shuffle. LED shuffle ikut berdenyut
+   (`kaset-led-aktif`) saat aktif, sama seperti LED status.
+8. **Saklar label**: `.kaset-saklar` + `.kaset-saklar-btn[aria-pressed]`.
+   Ukuran 32px → 28px supaya satu baris dengan label, dan hover-nya kini ada.
+
+Keputusan teknis:
+
+- **Tidak ada sel telemetri baru.** Prototipe menampilkan POSISI / OFFSET /
+  SOURCE; `KasetMode` tidak menerima offset maupun sumber lirik, jadi sel itu
+  akan jadi angka palsu. Yang ada tetap: status, posisi/durasi (counter), dan
+  indikator sinkron lirik di kepala VU.
+- **Chamfer hanya di panel terluar.** Kaset SVG dan baris VU tidak dipotong:
+  `clip-path` di banyak elemen kecil memaksa raster ulang tiap frame animasi.
+- **Responsif 600px**: `.kaset-grid` jadi satu kolom, kepala boleh membungkus,
+  kaset tetap `max-width: 420px` di kolom penuh.
+- `.kaset-layout` dihapus karena tidak dipakai lagi; `.kaset-tombol*` dan
+  `.kaset-dek-kontrol` memang sudah tidak dipakai sebelum fase ini dan
+  dibiarkan apa adanya (di luar lingkup).
+
+Verifikasi fase 4c: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint` 0
+error, `prettier --check` bersih, `vite build` sukses (CSS 71,2 kB), dev server
+status 200. Build Tauri rilis dari commit 4b juga sudah jadi:
+`src-tauri/target/release/kaset.exe`, `bundle/msi/Kaset_0.0.0_x64_en-US.msi`,
+`bundle/nsis/Kaset_0.0.0_x64-setup.exe`.

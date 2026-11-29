@@ -1613,6 +1613,11 @@ textarea::placeholder {
   overflow: hidden;
   background: var(--bg);
   border: 1px solid var(--line-strong);
+  padding: var(--s-2) var(--s-3);
+  display: grid;
+  gap: 4px;
+  min-height: 76px;
+  align-content: center;
   /* Garis pindai: gradien 2px berulang, sangat tipis. Tidak memakai animasi
    * supaya tidak menambah beban render di area yang selalu terlihat. */
   background-image: repeating-linear-gradient(
@@ -1722,15 +1727,6 @@ textarea::placeholder {
   color: var(--ink-muted);
 }
 
-/* Tata letak dek: kaset di kiri, kontrol di kanan saat layar lebar. */
-.kaset-layout {
-  display: grid;
-  gap: var(--s-4);
-  grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
-  align-items: center;
-  min-width: 0;
-}
-
 /* Dek: baris kontrol. Di layar sempit berubah jadi kolom supaya tombol tidak
  * pernah terpotong atau memaksa scroll horizontal. */
 .kaset-dek {
@@ -1745,6 +1741,311 @@ textarea::placeholder {
   align-items: center;
   justify-content: center;
   gap: var(--s-3);
+}
+
+/* ---------- Mode kaset: terminal pita (Fase 4c) ---------- */
+
+/* Panggung: panel penuh, kaset dan dek ditengahkan. */
+.kaset-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  height: 100%;
+  padding: var(--s-4);
+}
+
+.kaset-box {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 960px;
+  min-width: 0;
+}
+
+/* Strip hazard dipasang di bibir panel, tanpa jarak. */
+.kaset-hazard {
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--ink);
+}
+
+.kaset-kepala {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 10px var(--s-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.kaset-kepala-judul {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.kaset-kepala-status {
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.kaset-tombol-kecil {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 9px;
+}
+
+.kaset-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  gap: var(--s-4);
+  align-items: stretch;
+  padding: var(--s-4);
+}
+
+/* Sisi kaset: slot di atas, kaset menggantung di bawahnya. */
+.kaset-sisi {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  min-width: 0;
+  padding: var(--s-2);
+}
+
+.kaset-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 420px;
+  height: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}
+
+/* Dek kanan: LCD, counter, VU, telemetri, saklar. */
+.kaset-dek {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
+.kaset-lcd-kepala {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+}
+
+.kaset-lcd-nyala {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  background: var(--ink-muted);
+}
+
+.kaset-lcd-nyala.is-aktif {
+  background: var(--accent);
+}
+
+.kaset-lcd-lirik {
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.kaset-lcd-judul {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.kaset-lcd-artis {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.kaset-lcd-jendela {
+  overflow: hidden;
+  min-width: 0;
+  padding: 2px 0;
+}
+
+.kaset-lcd-vu {
+  display: grid;
+  grid-template-columns: repeat(24, 1fr);
+  align-items: flex-end;
+  gap: 2px;
+  height: 8px;
+  margin-top: 2px;
+  padding-top: 2px;
+  border-top: 1px solid var(--line);
+}
+
+.kaset-lcd-vu span {
+  width: 100%;
+  background: var(--line);
+  opacity: 0.25;
+  transition: height 120ms linear;
+}
+
+.kaset-lcd-vu.is-aktif span {
+  background: var(--accent);
+  opacity: 0.85;
+}
+
+.kaset-counter {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 4px 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.kaset-counter-nilai {
+  font-weight: 600;
+}
+
+.kaset-counter-label {
+  color: var(--ink-muted);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+}
+
+.kaset-counter-durasi {
+  color: var(--ink-muted);
+}
+
+/* VU / spectrum: tinggi batang dihitung di JSX, jadi hanya transisi di sini. */
+.kaset-vu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding: var(--s-2);
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.kaset-vu-kepala {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.1em;
+}
+
+.kaset-vu-bar {
+  display: grid;
+  grid-template-columns: repeat(20, 1fr);
+  align-items: flex-end;
+  gap: 2px;
+  height: 18px;
+}
+
+.kaset-vu-seg {
+  width: 100%;
+  background: var(--line-strong);
+  opacity: 0.4;
+  transition: height 100ms linear;
+}
+
+.kaset-vu.is-aktif .kaset-vu-seg {
+  opacity: 1;
+}
+
+.kaset-vu-seg.is-puncak {
+  background: var(--accent);
+}
+
+/* Telemetri: status dan indikator, satu baris. */
+.kaset-led-baris {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  padding-top: var(--s-2);
+  border-top: 1px solid var(--line);
+}
+
+.kaset-led-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+}
+
+.kaset-saklar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.kaset-saklar-label {
+  margin-right: 2px;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+}
+
+.kaset-saklar-btn {
+  min-height: 28px;
+  padding: 0 10px;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+
+.kaset-saklar-btn:hover:not([aria-pressed="true"]) {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.kaset-saklar-btn[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent-ink);
+  color: var(--accent-ink);
+  font-weight: 600;
 }
 
 /* < 600 px: susun VERTIKAL (§K4). Kaset di atas, kontrol di bawah. */
@@ -1765,12 +2066,19 @@ textarea::placeholder {
 }
 
 @media (max-width: 600px) {
-  .kaset-layout {
+  .kaset-grid {
     grid-template-columns: minmax(0, 1fr);
+    padding: var(--s-3);
   }
 
   .kaset-panggung {
     max-width: 100%;
+  }
+
+  .kaset-kepala {
+    flex-wrap: wrap;
+    gap: var(--s-2);
+    padding: var(--s-2) var(--s-3);
   }
 
   .kaset-dek-kontrol {
