@@ -68,8 +68,13 @@ export function App() {
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const [cachedLyrics, setCachedLyrics] = useState<LyricsResponse | null>(null);
 
-  // Panel kanan: default TERBUKA di desktop (3-column layout)
-  const [queueOpen, setQueueOpen] = useState(true);
+  // Panel kanan: default TERBUKA di desktop (≥600px), tertutup di jendela sempit (<600px)
+  const [queueOpen, setQueueOpen] = useState(() => {
+    if (typeof window !== "undefined" && window.matchMedia) {
+      return window.matchMedia("(min-width: 600px)").matches;
+    }
+    return true;
+  });
   const [query, setQuery] = useState("");
   const [libTab, setLibTab] = useState<"Playlist" | "Favorit" | "History">("Playlist");
   // Playlist yang sedang dipilih di sidebar (null = Lagu Disukai).
@@ -141,6 +146,18 @@ export function App() {
     setToast(message);
     setTimeout(() => setToast(null), 4000);
   }
+
+  // Tangkap event toast custom (misal dari useSetting bila penyimpanan gagal)
+  useEffect(() => {
+    function onCustomToast(e: Event) {
+      const msg = (e as CustomEvent<string>).detail;
+      if (typeof msg === "string") {
+        notifyError(msg);
+      }
+    }
+    window.addEventListener("kaset:toast", onCustomToast);
+    return () => window.removeEventListener("kaset:toast", onCustomToast);
+  }, []);
 
   // Sambungkan engine audio ke store. Engine hanya aktuator; UI tetap cerminan
   // dari apa yang benar-benar terjadi pada audio.

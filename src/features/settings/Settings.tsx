@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { invoke, listen, runningInTauri } from "../../lib/tauri";
 import { currentTheme, setTheme, type Theme } from "../../lib/theme";
 import { gridAktif, setGridAktif } from "../../lib/grid";
-import { T } from "../../lib/strings";
+import { T, getAppLanguage, setAppLanguage, subscribeAppLanguage, type AppLang } from "../../lib/strings";
+import { useSetting } from "../../hooks/useSetting";
 import { PageHead } from "../../components/PageHead";
 import {
   supabase,
@@ -32,11 +33,33 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
   const [backupBusy, setBackupBusy] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   // Statistik (Fase 4b)
-  const [statsAktif, setStatsAktif] = useState(true);
+  const [statsAktif, setStatsAktif] = useSetting<boolean>("listen_stats", true, {
+    serialize: (v) => (v ? "1" : "0"),
+    deserialize: (raw) => raw !== "0",
+  });
   const [statsMsg, setStatsMsg] = useState<string | null>(null);
-  const [modeNp, setModeNp] = useState<"standar" | "kaset">("standar");
-  const [lrclibAktif, setLrclibAktif] = useState(false);
-  const [targetLang, setTargetLang] = useState<"id" | "en">("id");
+  const [statsSiapHapus, setStatsSiapHapus] = useState(false);
+  const statsTimeoutRef = useRef<number | null>(null);
+
+  const [modeNp, setModeNp] = useSetting<"standar" | "kaset">("nowplaying.mode", "standar", {
+    deserialize: (raw) => (raw === "kaset" ? "kaset" : "standar"),
+  });
+  const [lrclibAktif, setLrclibAktif] = useSetting<boolean>("lirik.lrclib", false, {
+    serialize: (v) => (v ? "1" : "0"),
+    deserialize: (raw) => raw === "1",
+  });
+  const [targetLang, setTargetLang] = useSetting<"id" | "en">(
+    "lirik.target_lang",
+    (localStorage.getItem("kaset.lirik.target_lang") as "id" | "en") || "id",
+    {
+      deserialize: (raw) => (raw === "en" ? "en" : "id"),
+    },
+  );
+  const [appLang, setAppLangState] = useState<AppLang>(() => getAppLanguage());
+
+  useEffect(() => {
+    return subscribeAppLanguage((l) => setAppLangState(l));
+  }, []);
 
   // Cloud Sync Supabase (Fase 6)
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({
@@ -199,26 +222,6 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
 
   useEffect(() => {
     if (!runningInTauri) return;
-    void invoke<string | null>("setting_get", { key: "nowplaying.mode" })
-      .then((v) => {
-        if (v === "kaset" || v === "standar") setModeNp(v);
-      })
-      .catch(() => {});
-    void invoke<string | null>("setting_get", { key: "listen_stats" })
-      .then((v) => setStatsAktif(v !== "0"))
-      .catch(() => setStatsAktif(true));
-    void invoke<string | null>("setting_get", { key: "lirik.lrclib" })
-      .then((v) => setLrclibAktif(v === "1"))
-      .catch(() => setLrclibAktif(false));
-    void invoke<string | null>("setting_get", { key: "lirik.target_lang" })
-      .then((v) => {
-        if (v === "en" || v === "id") setTargetLang(v);
-        else {
-          const local = localStorage.getItem("kaset.lirik.target_lang");
-          if (local === "en" || local === "id") setTargetLang(local);
-        }
-      })
-      .catch(() => {});
 
     // Periksa status auth Supabase
     void supabase.auth.getSession().then(({ data: { session } }) => {
@@ -372,35 +375,29 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
     }
   }
 
-  async function ubahPencatatan(aktif: boolean) {
-    setStatsAktif(aktif);
-    try {
-      await invoke("setting_set", { key: "listen_stats", value: aktif ? "1" : "0" });
-    } catch {
-      // Gagal simpan: kembalikan saklar supaya UI tidak berbohong.
-      setStatsAktif(!aktif);
-    }
-  }
-
-  // Mode Now Playing (FEATURES-V3 K1). Dibaca dari tabel `settings` yang sama
-  // dengan hook di App; di sini hanya untuk menampilkan pilihan.
-  async function ubahModeNowPlaying(m: "standar" | "kaset") {
-    setModeNp(m);
-    try {
-      await invoke("setting_set", { key: "nowplaying.mode", value: m });
-    } catch {
-      setModeNp((v) => (v === m ? (m === "kaset" ? "standar" : "kaset") : v));
-    }
-  }
-
   async function hapusStatistik() {
     setStatsMsg(null);
     try {
       const n = await invoke<number>("listen_clear");
       setStatsMsg(T.statsDihapus(n));
+      setStatsSiapHapus(false);
+      if (statsTimeoutRef.current) clearTimeout(statsTimeoutRef.current);
     } catch {
       setStatsMsg(T.statsHapusGagal);
+      setStatsSiapHapus(false);
     }
+  }
+
+  function handleHapusDuaKetukan() {
+    if (!statsSiapHapus) {
+      setStatsSiapHapus(true);
+      if (statsTimeoutRef.current) clearTimeout(statsTimeoutRef.current);
+      statsTimeoutRef.current = window.setTimeout(() => {
+        setStatsSiapHapus(false);
+      }, 4000);
+      return;
+    }
+    void hapusStatistik();
   }
 
   const statusText =
@@ -414,14 +411,27 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
       <PageHead title={T.pengaturan} meta="SYS//CONFIG" />
 
       <div className="settings-grid">
-        {/* 01 / TAMPILAN — kartu pratinjau tema, grid latar, mode now playing. */}
+        {/* 01 / TAMPILAN — kartu pratinjau tema, grid latar, mode now playing, bahasa aplikasi. */}
         <Kartu no="01" judul={`${T.pengaturanTampilan} & ${T.pengaturanTema}`}>
-          <div className="theme-grid" role="radiogroup" aria-label={T.pengaturanTema}>
+          <div
+            className="theme-grid"
+            role="radiogroup"
+            aria-label={T.pengaturanTema}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                e.preventDefault();
+                const nextTheme = theme === "light" ? "dark" : "light";
+                setTheme(nextTheme);
+                setThemeState(nextTheme);
+              }
+            }}
+          >
             {(["light", "dark"] as const).map((t) => (
               <button
                 key={t}
                 type="button"
                 role="radio"
+                tabIndex={theme === t ? 0 : -1}
                 aria-checked={theme === t}
                 data-preview={t}
                 className="theme-card"
@@ -441,6 +451,40 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
           </div>
 
           <Baris
+            label={T.pengaturanBahasa}
+            hint={T.pengaturanBahasaHint}
+            tumpuk
+            kontrol={
+              <div
+                className="seg-tabs"
+                role="radiogroup"
+                aria-label={T.pengaturanBahasa}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    e.preventDefault();
+                    setAppLanguage(appLang === "en" ? "id" : "en");
+                  }
+                }}
+              >
+                {(["en", "id"] as const).map((l) => (
+                  <button
+                    key={l}
+                    type="button"
+                    role="radio"
+                    tabIndex={appLang === l ? 0 : -1}
+                    aria-checked={appLang === l}
+                    aria-pressed={appLang === l}
+                    onClick={() => setAppLanguage(l)}
+                    className="seg-tab"
+                  >
+                    {l === "en" ? "ENGLISH" : "INDONESIA"}
+                  </button>
+                ))}
+              </div>
+            }
+          />
+
+          <Baris
             label={T.gridLatar}
             hint={T.gridLatarHint}
             kontrol={
@@ -458,14 +502,28 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
           <Baris
             label={T.pengaturanModeNowPlaying}
             hint={T.pengaturanModeHint}
+            tumpuk
             kontrol={
-              <div className="seg-tabs">
+              <div
+                className="seg-tabs"
+                role="radiogroup"
+                aria-label={T.pengaturanModeNowPlaying}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    e.preventDefault();
+                    setModeNp(modeNp === "standar" ? "kaset" : "standar");
+                  }
+                }}
+              >
                 {(["standar", "kaset"] as const).map((m) => (
                   <button
                     key={m}
                     type="button"
-                    onClick={() => void ubahModeNowPlaying(m)}
+                    role="radio"
+                    tabIndex={modeNp === m ? 0 : -1}
+                    aria-checked={modeNp === m}
                     aria-pressed={modeNp === m}
+                    onClick={() => setModeNp(m)}
                     className="seg-tab"
                   >
                     {m === "standar" ? T.modeStandar : T.modeKaset}
@@ -485,13 +543,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
               <Saklar
                 aktif={lrclibAktif}
                 label={T.lrclibAktif}
-                onChange={(v) => {
-                  setLrclibAktif(v);
-                  void invoke("setting_set", {
-                    key: "lirik.lrclib",
-                    value: v ? "1" : "0",
-                  }).catch(() => setLrclibAktif(!v));
-                }}
+                onChange={(v) => setLrclibAktif(v)}
               />
             }
           />
@@ -499,19 +551,32 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
           <Baris
             label="Bahasa terjemahan"
             hint="Bahasa tujuan saat tombol TERJEMAH di lirik diaktifkan."
+            tumpuk
             kontrol={
-              <div className="seg-tabs">
+              <div
+                className="seg-tabs"
+                role="radiogroup"
+                aria-label="Bahasa terjemahan"
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    e.preventDefault();
+                    const next = targetLang === "id" ? "en" : "id";
+                    setTargetLang(next);
+                    localStorage.setItem("kaset.lirik.target_lang", next);
+                  }
+                }}
+              >
                 {(["id", "en"] as const).map((lang) => (
                   <button
                     key={lang}
                     type="button"
+                    role="radio"
+                    tabIndex={targetLang === lang ? 0 : -1}
+                    aria-checked={targetLang === lang}
                     aria-pressed={targetLang === lang}
                     onClick={() => {
                       setTargetLang(lang);
                       localStorage.setItem("kaset.lirik.target_lang", lang);
-                      if (runningInTauri) {
-                        void invoke("setting_set", { key: "lirik.target_lang", value: lang });
-                      }
                     }}
                     className="seg-tab"
                   >
@@ -532,7 +597,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
               <Saklar
                 aktif={statsAktif}
                 label={T.statsCatat}
-                onChange={(v) => void ubahPencatatan(v)}
+                onChange={(v) => setStatsAktif(v)}
               />
             }
           />
@@ -549,15 +614,10 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                 )}
                 <button
                   type="button"
-                  onClick={() => void hapusStatistik()}
-                  className="k-btn k-btn-xs"
-                  style={{
-                    borderColor: "var(--danger)",
-                    color: "var(--danger)",
-                    minHeight: 32,
-                  }}
+                  onClick={handleHapusDuaKetukan}
+                  className={`k-btn k-btn-xs btn-bahaya${statsSiapHapus ? " is-siap" : ""}`}
                 >
-                  {T.statsHapus}
+                  {statsSiapHapus ? T.statsHapusYakin : T.statsHapus}
                 </button>
               </div>
             }
@@ -593,7 +653,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
             />
           </div>
 
-          <p className="set-hint" style={{ margin: 0 }}>
+          <p className="set-hint">
             {T.laguTersimpanHint}
           </p>
           {catalogLive === false && <p className="set-hint">{T.katalogMockHint}</p>}
@@ -799,6 +859,12 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                 <div style={{ display: "flex", gap: "var(--s-2)", flexWrap: "wrap" }}>
                   <input
                     type="email"
+                    name="email"
+                    autoComplete="email"
+                    inputMode="email"
+                    enterKeyHint="next"
+                    autoCapitalize="none"
+                    spellCheck={false}
                     placeholder="Email"
                     aria-label="Email"
                     value={authEmail}
@@ -809,6 +875,9 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                   />
                   <input
                     type="password"
+                    name="password"
+                    autoComplete={authMode === "login" ? "current-password" : "new-password"}
+                    enterKeyHint="done"
                     placeholder="Kata sandi (min. 6 karakter)"
                     aria-label="Kata sandi"
                     value={authPassword}
@@ -861,6 +930,32 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
             </p>
           )}
         </Kartu>
+
+        {/* 06 / SARAN & MASUKAN — Tautan langsung ke pengembang di Telegram @grreeedd1 */}
+        <Kartu no="06" judul={T.saranMasukanJudul} lebar>
+          <Baris
+            label={T.saranMasukanLabel}
+            hint={T.saranMasukanHint}
+            kontrol={
+              <button
+                type="button"
+                className="k-btn k-btn-accent"
+                onClick={() => {
+                  const url = "https://t.me/grreeedd1";
+                  if (runningInTauri) {
+                    void invoke("plugin:opener|open_url", { url }).catch(() => {
+                      window.open(url, "_blank");
+                    });
+                  } else {
+                    window.open(url, "_blank");
+                  }
+                }}
+              >
+                {T.bukaTelegram}
+              </button>
+            }
+          />
+        </Kartu>
       </div>
 
       <p className="muted" style={{ marginTop: "var(--s-6)", fontSize: 12 }}>
@@ -904,14 +999,16 @@ function Kartu({
 function Baris({
   label,
   hint,
+  tumpuk = false,
   kontrol,
 }: {
   label: string;
   hint?: string;
+  tumpuk?: boolean;
   kontrol: React.ReactNode;
 }) {
   return (
-    <div className="set-row">
+    <div className={`set-row${tumpuk ? " is-stack" : ""}`}>
       <div style={{ minWidth: 0 }}>
         <span className="set-label">{label}</span>
         {hint && <span className="set-hint">{hint}</span>}

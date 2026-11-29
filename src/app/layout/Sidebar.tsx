@@ -192,7 +192,7 @@ export function Sidebar({
             aria-label={T.baruPlaylist}
             title={rel ? T.baruPlaylist : undefined}
           >
-            {rel ? <IkonTambah size={16} /> : `+ ${T.baru}`}
+            {rel ? <IkonTambah size={16} /> : T.baru}
           </button>
 
           <button
@@ -202,7 +202,7 @@ export function Sidebar({
             aria-label={T.imporPlaylistBaru}
             title={rel ? T.imporPlaylistBaru : undefined}
           >
-            {rel ? <IkonTambah size={16} /> : `↓ ${T.imporPlaylistBaru}`}
+            {rel ? <IkonTambah size={16} /> : `↓ ${T.impor}`}
           </button>
 
           {onOpenMix && (

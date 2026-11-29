@@ -143,7 +143,12 @@ export class AudioEngine {
   }
 
   setVolume(volume: number) {
-    this.el.volume = Math.min(1, Math.max(0, volume));
+    const clamped = Math.min(1, Math.max(0, volume));
+    // Pendengaran manusia bersifat logaritmik terhadap amplitude/daya suara.
+    // Menetapkan `el.volume` secara linear (misal 0.8) membuat volume 80% terdengar
+    // hampir sama kerasnya dengan 100%. Kurva kuadratik (perceptual square curve)
+    // memberikan respons logaritmik yang alami dan halus di telinga.
+    this.el.volume = clamped * clamped;
   }
 
   positionMs(): number {

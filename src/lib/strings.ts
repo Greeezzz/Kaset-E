@@ -1,15 +1,10 @@
 /**
- * Semua teks yang dilihat user, di satu tempat.
- *
- * Alasannya bukan sekadar kerapian: sebelumnya UI mencampur bahasa
- * ("SEARCH" di sidebar, "KOSONGKAN" di antrean, "MULAI DARI SINI" di empty
- * state). Mengumpulkannya di sini membuat campuran itu terlihat sekilas, dan
- * nanti siap dilokalisasi tanpa menyisir seluruh komponen.
- *
- * Aturan: satu bahasa untuk label UI, yaitu Indonesia. Istilah yang lazim
- * dipakai apa adanya (Library, Playlist, Antrean) dibiarkan.
+ * Kamus teks antarmuka Kaset (Multi-bahasa: English default & Bahasa Indonesia).
  */
-export const T = {
+
+export type AppLang = "en" | "id";
+
+const ID_STRINGS = {
   // Navigasi
   navCari: "CARI",
   navLibrary: "LIBRARY",
@@ -40,6 +35,7 @@ export const T = {
   statsCatatHint:
     "Kalau dimatikan, tidak ada data baru yang dicatat. Data lama tetap ada sampai kamu hapus.",
   statsHapus: "HAPUS DATA",
+  statsHapusYakin: "YAKIN HAPUS?",
   statsHapusLabel: "Hapus data statistik",
   statsHapusHint: "Riwayat mendengar dihapus permanen dari perangkat ini. Tidak bisa dibatalkan.",
   statsDihapus: (n: number) => `${n} peristiwa dihapus.`,
@@ -65,6 +61,7 @@ export const T = {
   detailCover: "DETAIL & COVER",
   baru: "+ BARU",
   baruPlaylist: "Playlist baru",
+  impor: "IMPOR",
   memuat: "MEMUAT…",
   gagal: "GAGAL",
   standby: "STANDBY",
@@ -228,6 +225,8 @@ export const T = {
 
   // Pengaturan
   pengaturan: "PENGATURAN",
+  pengaturanBahasa: "Bahasa Aplikasi",
+  pengaturanBahasaHint: "Pilih bahasa tampilan antarmuka (English atau Bahasa Indonesia).",
   pengaturanShell: "Shell",
   shellDesktop: "Tauri (desktop)",
   shellBrowser: "Browser (mock)",
@@ -261,6 +260,12 @@ export const T = {
   imporGagal: "Gagal mengimpor berkas JSON.",
   imporHasil: (fav: number, pl: number, tr: number) =>
     `Impor selesai: ${fav} favorit baru, ${pl} playlist baru, ${tr} lagu ditambahkan.`,
+
+  // Saran & Masukan
+  saranMasukanJudul: "Saran & Masukan",
+  saranMasukanLabel: "Kirim masukan ke pengembang",
+  saranMasukanHint: "Punya ide, kritik, atau menemukan bug? Hubungi langsung via Telegram @grreeedd1.",
+  bukaTelegram: "HUBUNGI DI TELEGRAM",
 
   // Impor playlist dari berkas pihak ketiga (Fase 5)
   imporJudul: "IMPOR PLAYLIST",
@@ -320,9 +325,6 @@ export const T = {
   lirikDropHint: "Tarik & lepas berkas .lrc ke sini",
   lirikUnduhHint:
     "Mau lirik yang lebih akurat? Unduh berkas .lrc latin dari KasetLyric, lalu impor ke sini.",
-  // Dua tombol bentuk teks lirik. "AKSARA" dipilih, bukan "ASLI": pasangan
-  // LATIN / AKSARA langsung terbaca sebagai dua bentuk tulisan yang sama,
-  // sementara "ASLI" bisa disalahpahami sebagai lirik yang benar/lebih akurat.
   lirikAksara: "AKSARA",
   lirikAksaraTip: "Tampilkan atau sembunyikan aksara asli Jepang / China / Korea",
   lirikLatin: "LATIN",
@@ -367,4 +369,419 @@ export const T = {
     "Simpan favorit dan playlist sebagai berkas JSON untuk cadangan atau dipindah ke perangkat lain. Impor menggabungkan data tanpa menghapus yang sudah ada.",
   disclaimer:
     "Kaset adalah proyek pribadi/edukasi dan tidak berafiliasi dengan Google atau YouTube.",
-} as const;
+};
+
+const EN_STRINGS: typeof ID_STRINGS = {
+  // Navigasi
+  navCari: "SEARCH",
+  navLibrary: "LIBRARY",
+  menyiapkanPemutar: "INITIALIZING PLAYER…",
+  menyiapkanPemutarHint:
+    "Downloading playback engine once (22.8 MB). Playback is immediately available after, with background updates.",
+  navStats: "STATS",
+  statsJudul: "STATS",
+  statsSubjudul:
+    "Your listening habits, computed locally on this device only. No data is sent anywhere.",
+  statsTotalWaktu: "TOTAL TIME",
+  statsPutaran: "PLAYS",
+  statsLaguUnik: "UNIQUE TRACKS",
+  statsArtisUnik: "UNIQUE ARTISTS",
+  statsStreak: "STREAK",
+  statsAktivitasHarian: "DAILY ACTIVITY",
+  statsPerJam: "PEAK HOURS",
+  statsLaguTeratas: "TOP TRACKS",
+  statsArtisTeratas: "TOP ARTISTS",
+  statsTidakAdaData: "No data available in this range.",
+  statsKosong: "No listening data yet.",
+  statsKosongHint:
+    "Statistics are collected automatically as you listen. The more you use it, the more accurate it gets.",
+  statsHanyaDesktop: "Stats are only available in the desktop app.",
+  statsGagal: (pesan: string) => `Failed to load stats: ${pesan}`,
+  statsPengaturan: "Listening statistics",
+  statsCatat: "Record listening statistics",
+  statsCatatHint:
+    "If disabled, no new data will be recorded. Existing data remains until you clear it.",
+  statsHapus: "CLEAR DATA",
+  statsHapusYakin: "CONFIRM CLEAR?",
+  statsHapusLabel: "Clear statistics data",
+  statsHapusHint: "Listening history will be permanently deleted from this device. Cannot be undone.",
+  statsDihapus: (n: number) => `${n} events deleted.`,
+  statsHapusGagal: "Failed to delete data.",
+  statsCatatanData:
+    "Time is computed from actual playback segments: seeking and pausing do not add time. Data is saved locally and can be cleared in Settings.",
+  navPengaturan: "SETTINGS",
+
+  // Umum
+  cari: "SEARCH",
+  hasil: "RESULTS",
+  hasilPencarian: "SEARCH RESULTS",
+  cobaLagi: "TRY AGAIN",
+  pencarianTerakhir: "RECENT SEARCHES",
+  laguLagi: (n: number) => `+ ${n} MORE TRACKS`,
+  batal: "CANCEL",
+  simpan: "SAVE",
+  menyimpan: "SAVING…",
+  buat: "CREATE",
+  tutup: "Close",
+  hapus: "DELETE",
+  gantiNama: "RENAME",
+  detailCover: "DETAILS & COVER",
+  baru: "+ NEW",
+  baruPlaylist: "New playlist",
+  impor: "IMPORT",
+  memuat: "LOADING…",
+  gagal: "FAILED",
+  standby: "STANDBY",
+
+  // Pencarian
+  cariPlaceholder: "Search tracks, artists, or albums",
+  labelKataKunci: "Search keywords",
+  sedangMencari: "Searching…",
+  pencarianGagal: "Search failed",
+  tidakAdaHasil: "NO RESULTS",
+  tidakAdaHasilHint: "Try different keywords.",
+  mulaiDariSini: "START HERE",
+  saranPencarian: "Search suggestions",
+  mencariSaran: "searching suggestions…",
+  berapaKaliDicari: "Search count",
+  hapusDariRiwayat: "Remove from history",
+  hapusRiwayat: (q: string) => `Remove history ${q}`,
+  hapusSemuaRiwayat: "Clear all history",
+  mulaiHint: "Type a track title or artist, then press Enter. Down arrow opens history.",
+
+  // Pemutar
+  putar: "Play",
+  jeda: "Pause",
+  laguBerikutnya: "Next track",
+  laguSebelumnya: "Previous track",
+  posisiPemutaran: "Playback position",
+  volume: "Volume",
+  bisukan: "Mute",
+  bunyikan: "Unmute",
+  belumAdaLagu: "No track loaded",
+  bukaPemutarPenuh: "Open full player",
+  tutupPemutarPenuh: "Close full player",
+  pilihLaguDariCari: "Select a track from Search.",
+  antreanKosongFullHint: "Tracks you play will appear here.",
+
+  // Antrean & Panel Kanan
+  antrean: "QUEUE",
+  antreanPrioritas: "YOUR QUEUE",
+  antreanPrioritasHint:
+    "Tracks added manually. Always played before playlist queue, in addition order.",
+  antreanKosong: "QUEUE EMPTY",
+  antreanKosongHint: "Add tracks from search results or playlists.",
+  sedangDiputar: "NOW PLAYING",
+  berikutnya: "UP NEXT",
+  kosongkan: "CLEAR",
+  konfirmasiKosongkanAntrean: "Clear entire playback queue?",
+  tidakAdaBerikutnya: "No tracks after this.",
+  hapusDariAntrean: "Remove from queue",
+  tutupPanel: "Close panel",
+  item: "ITEMS",
+  memutar: "PLAYING",
+  dijeda: "PAUSED",
+  belumAdaLaguHint: "Pick a song from search or a playlist to start playback.",
+  modeTampilan: "VIEW",
+  modeStandar: "STANDARD",
+  modeKaset: "CASSETTE",
+  kasetLabel: "LABEL",
+  kasetLabelGeneratif: "GENERATIVE",
+  kasetLabelCover: "COVER",
+  kasetDeck: "DECK",
+  kasetLcd: "LCD",
+  kasetCounter: "COUNTER",
+  kasetShuffle: "SHUFFLE",
+  kasetShuffleAktif: "SHUFFLE ACTIVE",
+  modeKasetSegera: "Cassette mode coming soon.",
+  pengaturanTampilan: "Appearance",
+  pengaturanModeNowPlaying: "Now Playing Mode",
+  pengaturanModeHint:
+    "Cassette shows a hardware-inspired tape deck. Standard keeps the sleek HUD.",
+  gridLatar: "Background 24px grid",
+  gridLatarHint: "Subtle background coordinate lines. Turn off if it looks too busy.",
+  modeTerang: "Light mode",
+  modeGelap: "Dark mode",
+  bukaSedangDiputar: "View now playing details",
+  acakPintar: "SMART",
+  acakPintarHint:
+    "Smart shuffle: frequently completed songs appear more often, skipped songs appear less. New songs are not penalized.",
+  acak: "SHUFFLE",
+  repeat: "REPEAT",
+  repeatOff: "REPEAT OFF",
+  repeatAll: "REPEAT ALL",
+  repeatOne: "REPEAT ONE",
+
+  // Aksi per baris lagu
+  tambahKeAntrean: "Add to queue",
+  tambahKePlaylist: "Add to playlist",
+  favoritkan: "Add to favorites",
+  hapusDariFavorit: "Remove from favorites",
+  aksiLain: "More actions",
+
+  // Library
+  laguDisukai: "FAVORITE SONGS",
+  koleksiDipin: "COLLECTION · PINNED",
+  playlist: "PLAYLIST",
+  favorit: "FAVORITES",
+  riwayat: "HISTORY",
+  riwayatPutar: "PLAY HISTORY",
+  hapusRiwayatSemua: "CLEAR HISTORY",
+  konfirmasiHapusRiwayat: "Clear all play history?",
+  belumAdaFavorit: "NO FAVORITES YET",
+  belumAdaPlaylist: "NO PLAYLISTS YET",
+  belumAdaPlaylistSidebar: "No playlists yet. Click + NEW.",
+  namaPlaylistBaru: "New playlist name",
+  menuPlaylist: (nama: string) => `Playlist menu for ${nama}`,
+  namaBaruUntuk: (nama: string) => `New name for ${nama}`,
+  konfirmasiHapusPlaylist: (nama: string) =>
+    `Delete playlist "${nama}"? Tracks inside will not be deleted.`,
+  hapusDariPlaylist: "Remove from playlist",
+  hapusPlaylist: "Delete playlist",
+  noDataStandby: "NO DATA / STANDBY",
+  playlistKosongHint: "No tracks here yet. Search for songs to fill it up.",
+  favoritKosongHint: "Click the heart on songs you love to collect them here.",
+  cariLagu: "FIND TRACKS",
+  riwayatKosong: "HISTORY EMPTY",
+  riwayatKosongHint: "Songs you play will be recorded here.",
+  lagu: "TRACKS",
+  laguTerakhir: "RECENT TRACKS",
+
+  // Tabel lagu & urutan
+  kolomJudul: "TITLE",
+  kolomAlbum: "ALBUM",
+  kolomDurasi: "DURATION",
+  urutkan: "Sort tracks",
+  urutAsli: "DEFAULT",
+  urutJudul: "TITLE",
+  urutArtis: "ARTIST",
+  urutDurasi: "DURATION",
+
+  // Pencarian di dalam playlist
+  cariDiPlaylist: "Search playlist",
+  cariDiPlaylistPlaceholder: "Search title, artist, album…",
+  cariDiPlaylistPintasan: "Press / to search",
+  hapusFilter: "Clear search filter",
+  hasilCari: (cocok: number, total: number) => `${cocok} of ${total} tracks`,
+  tidakAdaHasilCari: (kueri: string) => `No tracks matching "${kueri}".`,
+  hapusFilterCaps: "CLEAR FILTER",
+
+  // Dialog playlist
+  tambahKePlaylistCaps: "ADD TO PLAYLIST",
+  belumAdaPlaylistPicker: "No playlists available. Create one below.",
+  playlistBaruPlaceholder: "New playlist…",
+  playlistBaruCaps: "NEW PLAYLIST",
+  detailPlaylist: "Playlist details",
+  detailPlaylistCaps: "PLAYLIST DETAILS",
+  labelNama: "NAME",
+  labelDeskripsi: "DESCRIPTION",
+  opsional: "(optional)",
+  labelCover: "COVER",
+  coverOtomatis: "AUTO",
+  coverOtomatisKet: "4-track cover mosaic",
+  coverUpload: "UPLOAD",
+  coverUploadGantiKet: "Image uploaded — select to replace",
+  coverUploadPilihKet: "Choose image from disk (PNG/JPG/WebP)",
+  coverGeneratif: "GENERATIVE",
+  coverGeneratifKet: "Algorithmic pattern from initials",
+  hapusCover: "REMOVE COVER",
+  errNamaPlaylistKosong: "Playlist name cannot be empty.",
+  errGambarGagal: "Failed to process image. Try another file.",
+  errCoverGagalHapus: "Failed to delete cover.",
+  errGagalSimpan: "Failed to save.",
+
+  // Pengaturan
+  pengaturan: "SETTINGS",
+  pengaturanBahasa: "App Language",
+  pengaturanBahasaHint: "Choose interface language (English or Bahasa Indonesia).",
+  pengaturanShell: "Shell",
+  shellDesktop: "Tauri (desktop)",
+  shellBrowser: "Browser (mock)",
+  pengaturanKatalog: "Catalog",
+  memeriksa: "Checking…",
+  katalogAktif: "YouTube Music (active)",
+  katalogMock: "Mock (sample)",
+  katalogMockHint: "Search is using sample data. Usually caused by missing connection.",
+  pengaturanLaguTersimpan: "Saved tracks",
+  laguTersimpanHint:
+    "Track metadata indexed in database. Required before favoriting, queuing, or saving to playlists.",
+  pengaturanPemutaran: "Playback",
+  pemutaranAktif: "Active (yt-dlp)",
+  pemutaranBelumTersedia: "Unavailable",
+  pemutaranHint:
+    "Kaset downloads yt-dlp once automatically on first run. If this persists, connect to internet and restart.",
+  pengaturanTema: "Theme",
+  temaTerang: "Paper Terminal",
+  temaGelap: "Night Terminal",
+  pengaturanData: "Data",
+  dataLokal: "Local only — no server, zero telemetry.",
+  pengaturanCadangan: "Backup",
+  pengaturanDiagnostik: "Backup & diagnostics",
+  pengaturanAkun: "Account & sync",
+  statusTerhubung: "CONNECTED",
+  statusLokal: "OFFLINE / LOCAL",
+  eksporJson: "EXPORT JSON",
+  imporJson: "IMPORT JSON",
+  eksporBerhasil: "JSON backup downloaded successfully.",
+  eksporGagal: "Failed to export library.",
+  imporGagal: "Failed to import JSON file.",
+  imporHasil: (fav: number, pl: number, tr: number) =>
+    `Import complete: ${fav} new favorites, ${pl} new playlists, ${tr} tracks added.`,
+
+  // Saran & Masukan
+  saranMasukanJudul: "Feedback & Suggestions",
+  saranMasukanLabel: "Send feedback to developer",
+  saranMasukanHint: "Have ideas, feedback, or found a bug? Reach out directly via Telegram @grreeedd1.",
+  bukaTelegram: "CONTACT ON TELEGRAM",
+
+  // Impor playlist dari berkas pihak ketiga (Fase 5)
+  imporJudul: "IMPORT PLAYLIST",
+  imporHint:
+    "Export playlists from Spotify (Exportify), Apple Music, or CSV/JSON files with title and artist columns. Each track is matched with YouTube — review before saving.",
+  imporPilihBerkas: "CHOOSE FILE",
+  imporMembaca: "READING FILE…",
+  imporMencocokkan: "MATCHING",
+  imporBatalkan: "CANCEL",
+  imporKosong: "File contains no readable tracks.",
+  imporEkspor: "EXPORT UNMATCHED",
+  imporEksporJudul: "Save list of unmatched tracks",
+  imporEksporBerhasil: (n: number, path: string) => `${n} tracks exported to ${path}`,
+  imporEksporGagal: (pesan: string) => `Failed to export: ${pesan}`,
+  imporTotal: "TOTAL",
+  imporOtomatis: "MATCHED",
+  imporReview: "NEEDS REVIEW",
+  imporTidakAda: "NOT FOUND",
+  imporSemua: "ALL",
+  imporFilter: "Filter match results",
+  imporDibatalkan: "Stopped — results below are partial.",
+  imporPilihSemuaReview: "SELECT ALL REVIEWS",
+  imporBatalPilihReview: "SKIP ALL REVIEWS",
+  imporTidakKetemu: "not found on YouTube",
+  imporNamaPlaylist: "PLAYLIST NAME",
+  imporSimpanKePlaylist: (n: number) => `SAVE ${n} TRACKS`,
+  imporTidakAdaYangDipilih: "Select at least one track to save.",
+  imporMenyimpan: "SAVING…",
+  imporHasilSimpan: (a: number, l: number) =>
+    `${a} tracks added${l ? `, ${l} skipped (already exists)` : ""}.`,
+  imporPlaylistBaru: "Import playlist from file",
+  imporPilih: "Select",
+
+  // Impor playlist dari tautan YouTube (Fase 5)
+  imporTautanJudul: "FROM LINK",
+  imporTautanHint:
+    "Paste YouTube or YouTube Music playlist link. Only metadata is read (title, artist, duration) — nothing is downloaded.",
+  imporTautanLabel: "YouTube playlist link",
+  imporTautanPlaceholder: "https://music.youtube.com/playlist?list=…",
+  imporTautanTombol: "IMPORT LINK",
+  imporTautanSibuk: "READING PLAYLIST.",
+  imporTautanGagal: "Failed to import link.",
+  imporTautanHasil: (a: number, d: number, l: number) =>
+    `${a} tracks added${d ? `, ${d} duplicate` : ""}${l ? `, ${l} skipped` : ""}.`,
+  selesai: "DONE",
+
+  // Lirik (FEATURES-V3 §4)
+  lirik: "LYRICS",
+  lirikTidakAda: "No lyrics available for this track",
+  imporLrc: "IMPORT .LRC FILE",
+  hapusLirik: "DELETE LYRICS",
+  lirikTersinkron: "Synced",
+  lirikTeksBiasa: "Plain text",
+  lirikGagalBaca: "Failed to read lyrics file.",
+  lirikUkuranMaks: "File exceeds 1 MB limit.",
+  lirikFormatTidakValid: "File contains no readable lyrics lines.",
+  lirikDropHint: "Drag & drop .lrc file here",
+  lirikUnduhHint:
+    "Want more accurate romanized lyrics? Download .lrc from KasetLyric and import here.",
+  lirikAksara: "SCRIPT",
+  lirikAksaraTip: "Show or hide original Japanese / Chinese / Korean script",
+  lirikLatin: "LATIN",
+  lirikLatinTip: "Show or hide latin romanization",
+  kembaliKeBarisAktif: "RETURN TO CURRENT LINE",
+  offset: "OFFSET",
+  lirikOffsetHint: "Adjust timing sync",
+  fullscreenLirik: "FULLSCREEN",
+  keluarFullscreen: "EXIT FULLSCREEN (Esc)",
+  ukuranFontLirik: "TEXT SIZE",
+  modeRedup: "DIM MODE",
+
+  // KasetLyric
+  kasetlyricTombol: "DOWNLOAD LATIN .LRC FILE",
+  kasetlyricTip: "Open KasetLyric to download latin .lrc lyrics",
+  kasetlyricGagal: "Failed to open KasetLyric. Try again or open the link manually.",
+
+  // LRCLIB (L5)
+  pengaturanLirik: "Lyrics",
+  lrclibAktif: "Auto fetch lyrics (LRCLIB)",
+  lrclibKet:
+    "Automatically fetches lyrics from lrclib.net based on track title and artist when viewing lyrics. Zero telemetry.",
+  lrclibMencari: "Searching lyrics on LRCLIB…",
+  lrclibCari: "SEARCH LYRICS",
+  lrclibCariManual: "SEARCH LYRICS (LRCLIB)",
+  lrclibQueryLabel: "Keywords",
+  lrclibQueryHint: "Song title, or artist - title",
+  lrclibTombolCari: "SEARCH",
+  lrclibKosong: "No results. Try other keywords.",
+  lrclibGagal: "Failed to search lyrics on LRCLIB.",
+  lrclibGagalSimpan: "Lyrics found but failed to save.",
+  lrclibHasilJudul: "TITLE",
+  lrclibHasilArtis: "ARTIST",
+  lrclibHasilDurasi: "DURATION",
+  lrclibHasilStatus: "STATUS",
+
+  // Romanisasi (L6)
+  romanisasi: "ROMANIZATION",
+  toggleRomanisasi: "Show latin romanized line",
+
+  cadanganHint:
+    "Save favorites and playlists as JSON file for backup or transferring to other devices. Import merges without deleting existing data.",
+  disclaimer:
+    "Kaset is a personal/educational project and is not affiliated with Google or YouTube.",
+};
+
+const STORAGE_LANG_KEY = "kaset.app_lang";
+
+let currentLang: AppLang = (() => {
+  try {
+    const val = localStorage.getItem(STORAGE_LANG_KEY);
+    if (val === "id" || val === "en") return val;
+  } catch {
+    // fallback
+  }
+  return "en"; // Default bahasa adalah ENGLISH
+})();
+
+type LangListener = (lang: AppLang) => void;
+const listeners = new Set<LangListener>();
+
+export function getAppLanguage(): AppLang {
+  return currentLang;
+}
+
+export function setAppLanguage(lang: AppLang) {
+  if (currentLang === lang) return;
+  currentLang = lang;
+  try {
+    localStorage.setItem(STORAGE_LANG_KEY, lang);
+  } catch {
+    // ignore
+  }
+  listeners.forEach((l) => l(lang));
+}
+
+export function subscribeAppLanguage(listener: LangListener): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/**
+ * Proksi reaktif T yang selalu mengembalikan string dari bahasa saat ini.
+ * Default: English ("en").
+ */
+export const T = new Proxy({} as typeof EN_STRINGS, {
+  get(_target, prop: string) {
+    const dict = currentLang === "id" ? ID_STRINGS : EN_STRINGS;
+    return (dict as Record<string, unknown>)[prop] ?? (EN_STRINGS as Record<string, unknown>)[prop];
+  },
+});
