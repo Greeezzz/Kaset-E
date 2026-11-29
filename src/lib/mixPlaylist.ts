@@ -6,7 +6,10 @@ export type MixMode = "interleaved" | "shuffle" | "sequential";
  * Mencampur daftar lagu dari beberapa playlist menjadi satu antrean.
  * Menghilangkan lagu duplikat berdasarkan `videoId`.
  */
-export function mixPlaylists(playlistTrackLists: Track[][], mode: MixMode = "interleaved"): Track[] {
+export function mixPlaylists(
+  playlistTrackLists: Track[][],
+  mode: MixMode = "interleaved",
+): Track[] {
   if (playlistTrackLists.length === 0) return [];
   if (playlistTrackLists.length === 1) return [...playlistTrackLists[0]];
 

@@ -20,12 +20,13 @@ describe("TombolKasetLyric", () => {
   });
 
   it("memakai gaya tombol Kaset, bukan gaya baru", () => {
-    expect(render()).toContain('class="k-btn k-btn-quiet"');
-    expect(render({ variant: "utama" })).toContain('class="k-btn k-btn-accent"');
+    expect(render()).toContain('class="k-btn k-btn-quiet lirik-tombol"');
+    expect(render({ variant: "utama" })).toContain('class="k-btn k-btn-accent lirik-tombol"');
   });
 
-  it("setinggi tombol lirik lain (28 px), bukan 44 px", () => {
-    expect(render()).toContain("height:28px");
-    expect(render()).toContain("font-size:10px");
+  it("tingginya ikut kelas .lirik-tombol, bukan gaya inline", () => {
+    const html = render();
+    expect(html).not.toContain("height:28px");
+    expect(html).not.toContain("font-size:10px");
   });
 });

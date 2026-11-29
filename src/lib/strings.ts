@@ -25,6 +25,7 @@ export const T = {
   statsLaguUnik: "LAGU UNIK",
   statsArtisUnik: "ARTIS UNIK",
   statsStreak: "STREAK",
+  statsAktivitasHarian: "AKTIVITAS HARIAN",
   statsPerJam: "JAM SIBUK",
   statsLaguTeratas: "LAGU TERATAS",
   statsArtisTeratas: "ARTIS TERATAS",
@@ -39,6 +40,8 @@ export const T = {
   statsCatatHint:
     "Kalau dimatikan, tidak ada data baru yang dicatat. Data lama tetap ada sampai kamu hapus.",
   statsHapus: "HAPUS DATA",
+  statsHapusLabel: "Hapus data statistik",
+  statsHapusHint: "Riwayat mendengar dihapus permanen dari perangkat ini. Tidak bisa dibatalkan.",
   statsDihapus: (n: number) => `${n} peristiwa dihapus.`,
   statsHapusGagal: "Gagal menghapus data.",
   statsCatatanData:
@@ -48,6 +51,7 @@ export const T = {
   // Umum
   cari: "CARI",
   hasil: "HASIL",
+  hasilPencarian: "HASIL PENCARIAN",
   cobaLagi: "COBA LAGI",
   pencarianTerakhir: "PENCARIAN TERAKHIR",
   laguLagi: (n: number) => `+ ${n} LAGU LAGI`,
@@ -130,6 +134,10 @@ export const T = {
   pengaturanModeNowPlaying: "Mode Now Playing",
   pengaturanModeHint:
     "Kaset menampilkan dek kaset bergaya perangkat keras. Standar tetap seperti sekarang.",
+  gridLatar: "Grid latar 24px",
+  gridLatarHint: "Garis bantu halus di latar. Matikan kalau terasa terlalu ramai.",
+  modeTerang: "Mode terang",
+  modeGelap: "Mode gelap",
   bukaSedangDiputar: "Lihat detail sedang diputar",
   acakPintar: "PINTAR",
   acakPintarHint:
@@ -242,6 +250,10 @@ export const T = {
   pengaturanData: "Data",
   dataLokal: "Lokal saja — tanpa server, tanpa telemetri.",
   pengaturanCadangan: "Cadangan",
+  pengaturanDiagnostik: "Cadangan & diagnostik",
+  pengaturanAkun: "Akun & sinkron",
+  statusTerhubung: "TERHUBUNG",
+  statusLokal: "OFFLINE / LOKAL",
   eksporJson: "EKSPOR JSON",
   imporJson: "IMPOR JSON",
   eksporBerhasil: "Cadangan JSON berhasil diunduh.",
@@ -268,6 +280,7 @@ export const T = {
   imporReview: "PERLU DIPERIKSA",
   imporTidakAda: "TIDAK KETEMU",
   imporSemua: "SEMUA",
+  imporFilter: "Saring hasil pencocokan",
   imporDibatalkan: "Dihentikan — hasil di bawah hanya sebagian.",
   imporPilihSemuaReview: "PILIH SEMUA REVIEW",
   imporBatalPilihReview: "LEWATI SEMUA REVIEW",
@@ -305,6 +318,8 @@ export const T = {
   lirikUkuranMaks: "Ukuran berkas melebihi batas 1 MB.",
   lirikFormatTidakValid: "Berkas tidak memiliki baris lirik yang dapat dibaca.",
   lirikDropHint: "Tarik & lepas berkas .lrc ke sini",
+  lirikUnduhHint:
+    "Mau lirik yang lebih akurat? Unduh berkas .lrc romaji dari KasetLyric, lalu impor ke sini.",
   kembaliKeBarisAktif: "KEMBALI KE BARIS AKTIF",
   offset: "OFFSET",
   lirikOffsetHint: "Atur sinkronisasi waktu",

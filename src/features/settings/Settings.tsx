@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, listen, runningInTauri } from "../../lib/tauri";
 import { currentTheme, setTheme, type Theme } from "../../lib/theme";
+import { gridAktif, setGridAktif } from "../../lib/grid";
 import { T } from "../../lib/strings";
 import { PageHead } from "../../components/PageHead";
 import {
@@ -25,6 +26,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
   const [catalogLive, setCatalogLive] = useState<boolean | null>(null);
   const [trackCount, setTrackCount] = useState<number | null>(null);
   const [theme, setThemeState] = useState<Theme>(() => currentTheme());
+  const [gridOn, setGridOn] = useState<boolean>(() => gridAktif());
   const [resolverLive, setResolverLive] = useState<boolean | null>(null);
   const [backupMsg, setBackupMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
@@ -407,113 +409,313 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
   return (
     <section
       className="page-enter"
-      style={{ padding: "var(--s-6) var(--s-6) var(--s-8)", maxWidth: 720 }}
+      style={{ padding: "var(--s-6) var(--s-6) var(--s-8)", maxWidth: 960 }}
     >
-      <PageHead title={T.pengaturan} />
+      <PageHead title={T.pengaturan} meta="SYS//CONFIG" />
 
-      {/* Cloud Sync & Akun (Fase 6) */}
-      <div
-        style={{
-          border: "1px solid var(--line)",
-          background: "var(--bg-elevated, var(--bg))",
-          padding: "var(--s-4)",
-          marginBottom: "var(--s-6)",
-        }}
-      >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--s-3)" }}>
-          <h2 style={{ fontSize: 14, margin: 0, letterSpacing: "0.06em", textTransform: "uppercase" }} className="mono">
-            // CLOUD SYNC & AKUN
-          </h2>
-          <span
-            className="mono"
-            style={{
-              fontSize: 10,
-              padding: "2px 6px",
-              background: syncStatus.isLoggedIn ? "rgba(34, 197, 94, 0.15)" : "var(--line)",
-              color: syncStatus.isLoggedIn ? "var(--ok, #22c55e)" : "var(--muted)",
-              borderRadius: 2,
-            }}
-          >
-            {syncStatus.isLoggedIn ? "TERHUBUNG" : "OFFLINE / LOCAL ONLY"}
-          </span>
-        </div>
-
-        {syncStatus.isLoggedIn ? (
-          <div>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
-              <div>
-                <span className="mono muted" style={{ fontSize: 11, display: "block" }}>
-                  MASUK SEBAGAI
+      <div className="settings-grid">
+        {/* 01 / TAMPILAN — kartu pratinjau tema, grid latar, mode now playing. */}
+        <Kartu no="01" judul={`${T.pengaturanTampilan} & ${T.pengaturanTema}`}>
+          <div className="theme-grid" role="radiogroup" aria-label={T.pengaturanTema}>
+            {(["light", "dark"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="radio"
+                aria-checked={theme === t}
+                data-preview={t}
+                className="theme-card"
+                onClick={() => {
+                  setTheme(t);
+                  setThemeState(t);
+                }}
+              >
+                <span className="theme-mini" aria-hidden="true">
+                  <span className="theme-mini-accent" />
+                  <span className="theme-mini-line" />
                 </span>
-                <span style={{ fontSize: 14, fontWeight: 600 }}>{syncStatus.userEmail}</span>
+                <span className="theme-name">{t === "light" ? T.temaTerang : T.temaGelap}</span>
+                <span className="theme-sub">{t === "light" ? T.modeTerang : T.modeGelap}</span>
+              </button>
+            ))}
+          </div>
+
+          <Baris
+            label={T.gridLatar}
+            hint={T.gridLatarHint}
+            kontrol={
+              <Saklar
+                aktif={gridOn}
+                label={T.gridLatar}
+                onChange={(v) => {
+                  setGridOn(v);
+                  setGridAktif(v);
+                }}
+              />
+            }
+          />
+
+          <Baris
+            label={T.pengaturanModeNowPlaying}
+            hint={T.pengaturanModeHint}
+            kontrol={
+              <div className="seg-tabs">
+                {(["standar", "kaset"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => void ubahModeNowPlaying(m)}
+                    aria-pressed={modeNp === m}
+                    className="seg-tab"
+                  >
+                    {m === "standar" ? T.modeStandar : T.modeKaset}
+                  </button>
+                ))}
               </div>
-              <div style={{ display: "flex", gap: 8 }}>
+            }
+          />
+        </Kartu>
+
+        {/* 02 / LIRIK — LRCLIB otomatis + bahasa terjemahan. */}
+        <Kartu no="02" judul={T.pengaturanLirik}>
+          <Baris
+            label={T.lrclibAktif}
+            hint={T.lrclibKet}
+            kontrol={
+              <Saklar
+                aktif={lrclibAktif}
+                label={T.lrclibAktif}
+                onChange={(v) => {
+                  setLrclibAktif(v);
+                  void invoke("setting_set", {
+                    key: "lirik.lrclib",
+                    value: v ? "1" : "0",
+                  }).catch(() => setLrclibAktif(!v));
+                }}
+              />
+            }
+          />
+
+          <Baris
+            label="Bahasa terjemahan"
+            hint="Bahasa tujuan saat tombol TERJEMAH di lirik diaktifkan."
+            kontrol={
+              <div className="seg-tabs">
+                {(["id", "en"] as const).map((lang) => (
+                  <button
+                    key={lang}
+                    type="button"
+                    aria-pressed={targetLang === lang}
+                    onClick={() => {
+                      setTargetLang(lang);
+                      localStorage.setItem("kaset.lirik.target_lang", lang);
+                      if (runningInTauri) {
+                        void invoke("setting_set", { key: "lirik.target_lang", value: lang });
+                      }
+                    }}
+                    className="seg-tab"
+                  >
+                    {lang === "id" ? "INDONESIA" : "ENGLISH"}
+                  </button>
+                ))}
+              </div>
+            }
+          />
+        </Kartu>
+
+        {/* 03 / STATISTIK — pencatatan + hapus data. */}
+        <Kartu no="03" judul={T.statsPengaturan}>
+          <Baris
+            label={T.statsCatat}
+            hint={T.statsCatatHint}
+            kontrol={
+              <Saklar
+                aktif={statsAktif}
+                label={T.statsCatat}
+                onChange={(v) => void ubahPencatatan(v)}
+              />
+            }
+          />
+
+          <Baris
+            label={T.statsHapusLabel}
+            hint={T.statsHapusHint}
+            kontrol={
+              <div style={{ display: "flex", alignItems: "center", gap: "var(--s-2)" }}>
+                {statsMsg && (
+                  <span className="muted" style={{ fontSize: 11.5 }} role="status">
+                    {statsMsg}
+                  </span>
+                )}
                 <button
                   type="button"
-                  onClick={() => void handleSync()}
-                  disabled={syncStatus.isSyncing}
-                  className="mono"
+                  onClick={() => void hapusStatistik()}
+                  className="k-btn k-btn-xs"
                   style={{
-                    padding: "6px 12px",
-                    background: "var(--accent)",
-                    color: "var(--accent-ink)",
-                    border: "none",
-                    fontWeight: 700,
-                    fontSize: 11,
-                  }}
-                >
-                  {syncStatus.isSyncing ? "MENYINKRONKAN..." : "SINKRONKAN SEKARANG"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleLogout()}
-                  disabled={authBusy}
-                  className="mono"
-                  style={{
-                    padding: "6px 12px",
-                    background: "transparent",
+                    borderColor: "var(--danger)",
                     color: "var(--danger)",
-                    border: "1px solid var(--line-strong)",
-                    fontSize: 11,
+                    minHeight: 32,
                   }}
                 >
-                  KELUAR
+                  {T.statsHapus}
                 </button>
+              </div>
+            }
+          />
+        </Kartu>
+
+        {/* 04 / CADANGAN & DIAGNOSTIK — status sistem + ekspor/impor. */}
+        <Kartu no="04" judul={T.pengaturanDiagnostik}>
+          <div className="tele-grid">
+            <Sel
+              label={T.pengaturanShell}
+              nilai={runningInTauri ? T.shellDesktop : T.shellBrowser}
+            />
+            <Sel
+              label={T.pengaturanKatalog}
+              nilai={statusText}
+              nada={catalogLive === null ? undefined : catalogLive ? "ok" : "warn"}
+            />
+            <Sel
+              label={T.pengaturanLaguTersimpan}
+              nilai={trackCount === null ? "—" : `${trackCount} ${T.lagu.toLowerCase()}`}
+            />
+            <Sel
+              label={T.pengaturanPemutaran}
+              nilai={
+                resolverLive === null
+                  ? T.memeriksa
+                  : resolverLive
+                    ? T.pemutaranAktif
+                    : T.pemutaranBelumTersedia
+              }
+              nada={resolverLive === null ? undefined : resolverLive ? "ok" : "warn"}
+            />
+          </div>
+
+          <p className="set-hint" style={{ margin: 0 }}>
+            {T.laguTersimpanHint}
+          </p>
+          {catalogLive === false && <p className="set-hint">{T.katalogMockHint}</p>}
+          {resolverLive === false && <p className="set-hint">{T.pemutaranHint}</p>}
+          <p className="set-hint">{T.dataLokal}</p>
+
+          <div style={{ display: "flex", gap: "var(--s-2)", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              disabled={backupBusy}
+              onClick={() => void ekspor()}
+              className="k-btn"
+            >
+              {T.eksporJson}
+            </button>
+            <button
+              type="button"
+              disabled={backupBusy}
+              onClick={() => importInputRef.current?.click()}
+              className="k-btn"
+            >
+              {T.imporJson}
+            </button>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept="application/json,.json"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) void impor(f);
+              }}
+            />
+          </div>
+          <p className="set-hint">{T.cadanganHint}</p>
+          {backupMsg && (
+            <p
+              role={backupMsg.error ? "alert" : "status"}
+              style={{
+                margin: 0,
+                fontSize: 12.5,
+                color: backupMsg.error ? "var(--danger)" : "var(--ok)",
+              }}
+            >
+              {backupMsg.text}
+            </p>
+          )}
+        </Kartu>
+
+        {/* 05 / AKUN & SINKRON — lebar penuh, di bawah setelan lokal. */}
+        <Kartu
+          no="05"
+          judul={T.pengaturanAkun}
+          lebar
+          lencana={
+            <span
+              className="badge-synced"
+              style={
+                syncStatus.isLoggedIn
+                  ? undefined
+                  : { borderColor: "var(--line-strong)", color: "var(--ink-muted)" }
+              }
+            >
+              {syncStatus.isLoggedIn ? T.statusTerhubung : T.statusLokal}
+            </span>
+          }
+        >
+          {syncStatus.isLoggedIn ? (
+            <div>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: "var(--s-3)",
+                }}
+              >
+                <div>
+                  <div className="tele-label">MASUK SEBAGAI</div>
+                  <div style={{ fontSize: 14, fontWeight: 600 }}>{syncStatus.userEmail}</div>
+                  {syncStatus.lastSyncAt && (
+                    <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>
+                      Terakhir sinkron: {new Date(syncStatus.lastSyncAt).toLocaleString("id-ID")}
+                    </div>
+                  )}
+                </div>
+                <div style={{ display: "flex", gap: "var(--s-2)" }}>
+                  <button
+                    type="button"
+                    onClick={() => void handleSync()}
+                    disabled={syncStatus.isSyncing}
+                    className="k-btn k-btn-accent"
+                  >
+                    {syncStatus.isSyncing ? "MENYINKRONKAN…" : "SINKRONKAN SEKARANG"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleLogout()}
+                    disabled={authBusy}
+                    className="k-btn"
+                    style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
+                  >
+                    KELUAR
+                  </button>
+                </div>
               </div>
             </div>
-            {syncStatus.lastSyncAt && (
-              <span className="muted" style={{ display: "block", fontSize: 12, marginTop: 10 }}>
-                Terakhir sinkron: {new Date(syncStatus.lastSyncAt).toLocaleString("id-ID")}
-              </span>
-            )}
-          </div>
-        ) : (
-          <div>
-            <p style={{ margin: "0 0 var(--s-3)", fontSize: 13, color: "var(--muted)" }}>
-              Masuk dengan akun Google agar playlist dan lagu favoritmu otomatis tersinkronisasi antara Desktop dan Android.
-            </p>
-            {/* Tombol Google OAuth */}
+          ) : (
             <div>
+              <p className="set-hint" style={{ marginTop: 0 }}>
+                Masuk dengan akun Google agar playlist dan lagu favoritmu otomatis tersinkronisasi
+                antara Desktop dan Android.
+              </p>
+
               <button
                 type="button"
                 onClick={() => void handleGoogleLogin()}
                 disabled={authBusy}
-                className="mono"
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 10,
-                  width: "100%",
-                  padding: "10px 16px",
-                  background: "var(--bg)",
-                  color: "var(--ink)",
-                  border: "1px solid var(--accent)",
-                  fontWeight: 700,
-                  fontSize: 12,
-                  letterSpacing: "0.06em",
-                  cursor: "pointer",
-                }}
+                className="k-btn"
+                style={{ width: "100%", gap: 10 }}
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -535,127 +737,98 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                 </svg>
                 MASUK DENGAN GOOGLE
               </button>
-            </div>
 
-            {/* Alternatif Tempel URL jika browser diblokir atau gagal auto-redirect */}
-            <div style={{ marginTop: 12 }}>
               <button
                 type="button"
                 onClick={() => setShowManualToken((s) => !s)}
-                style={{
-                  background: "transparent",
-                  border: "none",
-                  color: "var(--muted)",
-                  fontSize: 11,
-                  textDecoration: "underline",
-                  cursor: "pointer",
-                  padding: 0,
-                }}
+                className="link-quiet"
+                style={{ marginTop: "var(--s-2)", textTransform: "none", letterSpacing: 0 }}
               >
-                {showManualToken ? "Sembunyikan opsi tempel URL" : "Browser menolak sambungan (connection refused)? Klik di sini"}
+                {showManualToken
+                  ? "Sembunyikan opsi tempel URL"
+                  : "Browser menolak sambungan? Tempel URL callback di sini"}
               </button>
 
               {showManualToken && (
-                <div style={{ marginTop: 8, padding: 10, background: "rgba(0,0,0,0.15)", border: "1px dashed var(--line)" }}>
-                  <p style={{ margin: "0 0 6px", fontSize: 11, color: "var(--muted)" }}>
-                    Salin seluruh URL dari address bar browser setelah login Google (yang berawalan <code>http://localhost:3000/#access_token=...</code>) dan tempel di bawah:
+                <div style={{ marginTop: "var(--s-2)" }}>
+                  <p className="set-hint">
+                    Salin seluruh URL dari address bar browser setelah login Google (yang berawalan{" "}
+                    <code>http://localhost:3000/#access_token=...</code>) lalu tempel di bawah.
                   </p>
-                  <div style={{ display: "flex", gap: 8 }}>
+                  <div style={{ display: "flex", gap: "var(--s-2)", marginTop: 6 }}>
                     <input
                       type="text"
-                      placeholder="Tempel URL callback di sini..."
+                      placeholder="Tempel URL callback di sini…"
                       value={manualTokenInput}
                       onChange={(e) => setManualTokenInput(e.target.value)}
-                      style={{
-                        flex: 1,
-                        padding: "6px 10px",
-                        background: "var(--bg)",
-                        border: "1px solid var(--line-strong)",
-                        color: "var(--ink)",
-                        fontSize: 12,
-                        fontFamily: "monospace",
-                      }}
+                      aria-label="URL callback autentikasi"
+                      className="k-input"
+                      style={{ flex: 1, minWidth: 0 }}
                     />
                     <button
                       type="button"
                       onClick={() => void processAuthHash(manualTokenInput)}
                       disabled={!manualTokenInput.trim() || authBusy}
-                      className="mono"
-                      style={{
-                        padding: "6px 14px",
-                        background: "var(--accent)",
-                        color: "var(--accent-ink)",
-                        border: "none",
-                        fontWeight: 700,
-                        fontSize: 11,
-                      }}
+                      className="k-btn k-btn-accent"
                     >
                       MASUK
                     </button>
                   </div>
                 </div>
               )}
-            </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "var(--s-3) 0" }}>
-              <div style={{ flex: 1, height: 1, background: "var(--line)" }} />
-              <span className="mono muted" style={{ fontSize: 10, letterSpacing: "0.1em" }}>
-                ATAU DENGAN EMAIL
-              </span>
-              <div style={{ flex: 1, height: 1, background: "var(--line)" }} />
-            </div>
-
-            <form onSubmit={(e) => void handleAuthSubmit(e)} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                <input
-                  type="email"
-                  placeholder="Email"
-                  value={authEmail}
-                  onChange={(e) => setAuthEmail(e.target.value)}
-                  required
-                  style={{
-                    flex: "1 1 200px",
-                    padding: "8px 12px",
-                    background: "var(--bg)",
-                    border: "1px solid var(--line-strong)",
-                    color: "var(--ink)",
-                    fontSize: 13,
-                  }}
-                />
-                <input
-                  type="password"
-                  placeholder="Kata Sandi (min. 6 karakter)"
-                  value={authPassword}
-                  onChange={(e) => setAuthPassword(e.target.value)}
-                  required
-                  minLength={6}
-                  style={{
-                    flex: "1 1 200px",
-                    padding: "8px 12px",
-                    background: "var(--bg)",
-                    border: "1px solid var(--line-strong)",
-                    color: "var(--ink)",
-                    fontSize: 13,
-                  }}
-                />
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "var(--s-3)",
+                  margin: "var(--s-4) 0",
+                }}
+              >
+                <span className="sys-head-line" aria-hidden="true" />
+                <span className="tele-label" style={{ flex: "0 0 auto" }}>
+                  ATAU DENGAN EMAIL
+                </span>
+                <span className="sys-head-line" aria-hidden="true" />
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button
-                    type="submit"
-                    disabled={authBusy}
-                    className="mono"
-                    style={{
-                      padding: "8px 18px",
-                      background: "var(--accent)",
-                      color: "var(--accent-ink)",
-                      border: "none",
-                      fontWeight: 700,
-                      fontSize: 11,
-                      letterSpacing: "0.08em",
-                    }}
-                  >
-                    {authBusy ? "MEMPROSES..." : authMode === "login" ? "MASUK" : "DAFTAR AKUN BARU"}
+
+              <form
+                onSubmit={(e) => void handleAuthSubmit(e)}
+                style={{ display: "flex", flexDirection: "column", gap: "var(--s-2)" }}
+              >
+                <div style={{ display: "flex", gap: "var(--s-2)", flexWrap: "wrap" }}>
+                  <input
+                    type="email"
+                    placeholder="Email"
+                    aria-label="Email"
+                    value={authEmail}
+                    onChange={(e) => setAuthEmail(e.target.value)}
+                    required
+                    className="k-input"
+                    style={{ flex: "1 1 200px", minWidth: 0 }}
+                  />
+                  <input
+                    type="password"
+                    placeholder="Kata sandi (min. 6 karakter)"
+                    aria-label="Kata sandi"
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                    required
+                    minLength={6}
+                    className="k-input"
+                    style={{ flex: "1 1 200px", minWidth: 0 }}
+                  />
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "var(--s-3)",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <button type="submit" disabled={authBusy} className="k-btn k-btn-accent">
+                    {authBusy ? "MEMPROSES…" : authMode === "login" ? "MASUK" : "DAFTAR AKUN BARU"}
                   </button>
                   <button
                     type="button"
@@ -663,322 +836,124 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                       setAuthMode((m) => (m === "login" ? "register" : "login"));
                       setAuthMsg(null);
                     }}
-                    style={{
-                      background: "transparent",
-                      border: "none",
-                      color: "var(--ink)",
-                      fontSize: 12,
-                      textDecoration: "underline",
-                      cursor: "pointer",
-                    }}
+                    className="link-quiet"
+                    style={{ textTransform: "none", letterSpacing: 0 }}
                   >
-                    {authMode === "login" ? "Belum punya akun? Buat akun" : "Sudah punya akun? Masuk"}
+                    {authMode === "login"
+                      ? "Belum punya akun? Buat akun"
+                      : "Sudah punya akun? Masuk"}
                   </button>
                 </div>
-              </div>
-            </form>
-          </div>
-        )}
-        {authMsg && (
-          <p
-            style={{
-              margin: "10px 0 0",
-              fontSize: 12,
-              color: authMsg.error ? "var(--danger)" : "var(--ok)",
-            }}
-          >
-            {authMsg.text}
-          </p>
-        )}
-      </div>
-
-      <dl
-        style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "var(--s-2) var(--s-4)" }}
-      >
-        <dt className="muted">{T.pengaturanShell}</dt>
-        <dd style={{ margin: 0 }}>{runningInTauri ? T.shellDesktop : T.shellBrowser}</dd>
-
-        <dt className="muted">{T.pengaturanKatalog}</dt>
-        <dd style={{ margin: 0 }}>
-          {statusText}
-          {catalogLive === false && (
-            <span className="muted" style={{ display: "block", fontSize: 13 }}>
-              {T.katalogMockHint}
-            </span>
-          )}
-        </dd>
-
-        <dt className="muted">{T.pengaturanLaguTersimpan}</dt>
-        <dd style={{ margin: 0 }}>
-          {trackCount === null ? "—" : `${trackCount} ${T.lagu.toLowerCase()}`}
-          <span className="muted" style={{ display: "block", fontSize: 13 }}>
-            {T.laguTersimpanHint}
-          </span>
-        </dd>
-
-        <dt className="muted">{T.pengaturanPemutaran}</dt>
-        <dd style={{ margin: 0 }}>
-          {resolverLive === null
-            ? T.memeriksa
-            : resolverLive
-              ? T.pemutaranAktif
-              : T.pemutaranBelumTersedia}
-          {resolverLive === false && (
-            <span className="muted" style={{ display: "block", fontSize: 13 }}>
-              {T.pemutaranHint}
-            </span>
-          )}
-        </dd>
-
-        <dt className="muted">{T.pengaturanTema}</dt>
-        <dd style={{ margin: 0 }}>
-          <div
-            role="radiogroup"
-            aria-label={T.pengaturanTema}
-            style={{ display: "flex", gap: "var(--s-2)" }}
-          >
-            {(["light", "dark"] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                role="radio"
-                aria-checked={theme === t}
-                onClick={() => {
-                  setTheme(t);
-                  setThemeState(t);
-                }}
-                style={{
-                  minHeight: 44,
-                  padding: "0 var(--s-3)",
-                  border: "1px solid var(--line)",
-                  background: theme === t ? "var(--accent)" : "transparent",
-                  color: theme === t ? "var(--accent-ink)" : "var(--ink)",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 12,
-                  letterSpacing: "0.08em",
-                  textTransform: "uppercase",
-                }}
-              >
-                {t === "light" ? T.temaTerang : T.temaGelap}
-              </button>
-            ))}
-          </div>
-        </dd>
-
-        <dt className="muted">{T.pengaturanLirik}</dt>
-        <dd style={{ margin: 0 }}>
-          <label
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: "var(--s-3)",
-              cursor: "pointer",
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={lrclibAktif}
-              onChange={async (e) => {
-                const checked = e.target.checked;
-                setLrclibAktif(checked);
-                try {
-                  await invoke("setting_set", {
-                    key: "lirik.lrclib",
-                    value: checked ? "1" : "0",
-                  });
-                } catch {
-                  setLrclibAktif(!checked);
-                }
-              }}
-              style={{
-                width: 18,
-                height: 18,
-                accentColor: "var(--accent)",
-                marginTop: 2,
-              }}
-            />
-            <div style={{ display: "grid", gap: 4 }}>
-              <span style={{ fontWeight: 600 }}>{T.lrclibAktif}</span>
-              <span className="muted" style={{ fontSize: 12, lineHeight: 1.4 }}>
-                {T.lrclibKet}
-              </span>
+              </form>
             </div>
-          </label>
+          )}
 
-          <div style={{ marginTop: "var(--s-3)" }}>
-            <span className="muted mono" style={{ fontSize: 11, display: "block", marginBottom: 6 }}>
-              BAHASA TERJEMAHAN (GOOGLE TRANSLATE)
-            </span>
-            <div style={{ display: "flex", gap: "var(--s-2)" }}>
-              {(["id", "en"] as const).map((lang) => (
-                <button
-                  key={lang}
-                  type="button"
-                  onClick={() => {
-                    setTargetLang(lang);
-                    localStorage.setItem("kaset.lirik.target_lang", lang);
-                    if (runningInTauri) {
-                      void invoke("setting_set", { key: "lirik.target_lang", value: lang });
-                    }
-                  }}
-                  style={{
-                    minHeight: 36,
-                    padding: "0 var(--s-3)",
-                    border: targetLang === lang ? "1px solid var(--accent)" : "1px solid var(--line)",
-                    background: targetLang === lang ? "var(--accent)" : "transparent",
-                    color: targetLang === lang ? "var(--accent-ink)" : "var(--ink)",
-                    fontFamily: "var(--font-mono)",
-                    fontSize: 11,
-                    letterSpacing: "0.08em",
-                    fontWeight: targetLang === lang ? 700 : 400,
-                  }}
-                >
-                  {lang === "id" ? "INDONESIA (ID)" : "ENGLISH (EN)"}
-                </button>
-              ))}
-            </div>
-            <span className="muted" style={{ display: "block", fontSize: 12, marginTop: 4 }}>
-              Bahasa tujuan saat tombol TERJEMAH di lirik diaktifkan.
-            </span>
-          </div>
-        </dd>
-
-        <dt className="muted">{T.pengaturanData}</dt>
-        <dd style={{ margin: 0 }}>{T.dataLokal}</dd>
-
-        <dt className="muted">{T.pengaturanCadangan}</dt>
-        <dd style={{ margin: 0 }}>
-          <div style={{ display: "flex", gap: "var(--s-2)", flexWrap: "wrap" }}>
-            <button
-              type="button"
-              disabled={backupBusy}
-              onClick={() => void ekspor()}
-              style={{
-                minHeight: 44,
-                padding: "0 var(--s-3)",
-                border: "1px solid var(--line-strong)",
-                background: "transparent",
-                color: "var(--ink)",
-                fontFamily: "var(--font-mono)",
-                fontSize: 11,
-                letterSpacing: "0.08em",
-              }}
-            >
-              {T.eksporJson}
-            </button>
-            <button
-              type="button"
-              disabled={backupBusy}
-              onClick={() => importInputRef.current?.click()}
-              style={{
-                minHeight: 44,
-                padding: "0 var(--s-3)",
-                border: "1px solid var(--line-strong)",
-                background: "transparent",
-                color: "var(--ink)",
-                fontFamily: "var(--font-mono)",
-                fontSize: 11,
-                letterSpacing: "0.08em",
-              }}
-            >
-              {T.imporJson}
-            </button>
-            <input
-              ref={importInputRef}
-              type="file"
-              accept="application/json,.json"
-              style={{ display: "none" }}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                e.target.value = "";
-                if (f) void impor(f);
-              }}
-            />
-          </div>
-          <span className="muted" style={{ display: "block", fontSize: 13, marginTop: 6 }}>
-            {T.cadanganHint}
-          </span>
-          {backupMsg && (
+          {authMsg && (
             <p
-              role={backupMsg.error ? "alert" : "status"}
+              role={authMsg.error ? "alert" : "status"}
               style={{
-                margin: "6px 0 0",
-                fontSize: 13,
-                color: backupMsg.error ? "var(--danger)" : "var(--ok)",
+                margin: 0,
+                fontSize: 12.5,
+                color: authMsg.error ? "var(--danger)" : "var(--ok)",
               }}
             >
-              {backupMsg.text}
+              {authMsg.text}
             </p>
           )}
-        </dd>
-      </dl>
-
-      <h2 style={{ fontSize: 15, margin: "var(--s-6) 0 var(--s-2)" }}>{T.pengaturanTampilan}</h2>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 13 }}>{T.pengaturanModeNowPlaying}</span>
-        {(["standar", "kaset"] as const).map((m) => (
-          <button
-            key={m}
-            type="button"
-            onClick={() => void ubahModeNowPlaying(m)}
-            aria-pressed={modeNp === m}
-            className="mono"
-            style={{
-              padding: "6px 12px",
-              fontSize: 11,
-              letterSpacing: "0.08em",
-              border: modeNp === m ? "1px solid var(--accent)" : "1px solid var(--line-strong)",
-              background: modeNp === m ? "var(--accent)" : "transparent",
-              color: modeNp === m ? "var(--accent-ink)" : "var(--ink)",
-              fontWeight: modeNp === m ? 600 : 400,
-            }}
-          >
-            {m === "standar" ? T.modeStandar : T.modeKaset}
-          </button>
-        ))}
+        </Kartu>
       </div>
-      <span className="muted" style={{ display: "block", fontSize: 12, marginTop: 6 }}>
-        {T.pengaturanModeHint}
-      </span>
 
-      <h2 style={{ fontSize: 15, margin: "var(--s-6) 0 var(--s-2)" }}>{T.statsPengaturan}</h2>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <label style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13 }}>
-          <input
-            type="checkbox"
-            checked={statsAktif}
-            onChange={(e) => void ubahPencatatan(e.target.checked)}
-          />
-          {T.statsCatat}
-        </label>
-        <button
-          type="button"
-          onClick={() => void hapusStatistik()}
-          style={{
-            padding: "6px 12px",
-            border: "1px solid var(--line-strong)",
-            background: "transparent",
-            color: "var(--danger)",
-            fontFamily: "var(--font-mono)",
-            fontSize: 11,
-            letterSpacing: "0.06em",
-          }}
-        >
-          {T.statsHapus}
-        </button>
-        {statsMsg && (
-          <span className="muted" style={{ fontSize: 12 }}>
-            {statsMsg}
-          </span>
-        )}
-      </div>
-      <span className="muted" style={{ display: "block", fontSize: 12, marginTop: 6 }}>
-        {T.statsCatatHint}
-      </span>
-
-      <p className="muted" style={{ marginTop: "var(--s-6)", fontSize: 13 }}>
+      <p className="muted" style={{ marginTop: "var(--s-6)", fontSize: 12 }}>
         {T.disclaimer}
       </p>
     </section>
+  );
+}
+
+/** Kartu setelan ber-chamfer dengan kepala bernomor. */
+function Kartu({
+  no,
+  judul,
+  lebar = false,
+  lencana,
+  children,
+}: {
+  no: string;
+  judul: string;
+  lebar?: boolean;
+  lencana?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={`chamfer-wrap${lebar ? " is-wide" : ""}`}>
+      <div className={`chamfer-inner set-card${lebar ? " is-wide" : ""}`}>
+        <div className="set-card-head">
+          <span className="set-card-title">
+            <span aria-hidden="true">{no} // </span>
+            {judul}
+          </span>
+          {lencana}
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Baris opsi: label + keterangan di kiri, kontrol di kanan. */
+function Baris({
+  label,
+  hint,
+  kontrol,
+}: {
+  label: string;
+  hint?: string;
+  kontrol: React.ReactNode;
+}) {
+  return (
+    <div className="set-row">
+      <div style={{ minWidth: 0 }}>
+        <span className="set-label">{label}</span>
+        {hint && <span className="set-hint">{hint}</span>}
+      </div>
+      <div className="set-control">{kontrol}</div>
+    </div>
+  );
+}
+
+/**
+ * Saklar industrial. `role="switch"` + `aria-checked` supaya pembaca layar
+ * mengumumkan keadaan; kelas `.is-on` hanya mengatur tampilan.
+ */
+function Saklar({
+  aktif,
+  label,
+  onChange,
+}: {
+  aktif: boolean;
+  label: string;
+  onChange: (aktif: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={aktif}
+      aria-label={label}
+      className={`ind-toggle${aktif ? " is-on" : ""}`}
+      onClick={() => onChange(!aktif)}
+    />
+  );
+}
+
+/** Sel diagnostik: label mono kecil + nilai. */
+function Sel({ label, nilai, nada }: { label: string; nilai: string; nada?: "ok" | "warn" }) {
+  return (
+    <div className="tele-cell">
+      <div className="tele-label">{label}</div>
+      <div className={`tele-value${nada === "ok" ? " is-ok" : nada === "warn" ? " is-warn" : ""}`}>
+        {nilai}
+      </div>
+    </div>
   );
 }

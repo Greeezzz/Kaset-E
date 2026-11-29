@@ -328,3 +328,318 @@ Dengan selesainya 3 item ini, Fase 1 Desktop MVP berstatus **35/35 (100% selesai
 - `yt-dlp` tidak dibundel (aturan `AGENTS.md`). Dev lokal menaruhnya di `.tools/` (di-gitignore) dan set `KASET_YTDLP_PATH`; untuk pengguna akhir diunduh otomatis ke folder data aplikasi.
 - Jebakan build Windows dan cara verifikasi audio lewat CDP ada di `SETUP.md` §8–9. Yang paling sering kena: build gagal dengan `Access is denied` kalau `kaset.exe` masih berjalan.
 - Dua aturan di `FEATURES-V2.md` sudah dikoreksi sebelum dikerjakan: timezone, dan ambang delta seek (lihat `REVIEW-V2.md` §2–3).
+
+---
+
+## Redesain Industrial HUD ?" Fase 1 Fondasi (SELESAI)
+
+Sumber visual: edesignKaset/kaset_7_screen_industrial_hud_redesign.html (7 layar).
+Prototipe hanya referensi; token, font, dan primitif tetap memakai sistem repo.
+
+Yang dikerjakan:
+
+1. **Token** (src/styles/tokens.css): --seg-fill, --seg-empty, --lcd-bg,
+   --lcd-ink, --lcd-accent untuk kedua tema. Di tema terang isi segmen memakai
+   tinta, bukan kuning (kontras).
+2. **Font** (src/main.tsx): tambah IBM Plex Mono 600/700 dari paket
+   `@fontsource` yang sudah terpasang. Tanpa dependensi baru, tetap offline.
+3. **Primitif** (src/styles/global.css): `chamfer-wrap`/`chamfer-inner`/
+   `chamfer-sm`, `bracketed-mini`, `grid-bg`, `sys-head`, `badge-synced`,
+   `ind-toggle`, `scan-line`, `k-btn-xs`, `icon-btn`, scrollbar 6px.
+4. **Cangkang**: sidebar (navigasi bernomor, aksi mono, baris library berkelas),
+   panel kanan (kepala sistem, kartu sedang diputar), antrean (tombol alat 36px,
+   baris `q-row`), playerbar (cover bracket, tombol putar chamfer, ikon
+   `icon-btn`), toast strip.
+
+Penyimpangan dari prototipe beserta alasan:
+
+- Tanpa titlebar 34px: jendela memakai dekorasi native. Quick-jump 7 layar dan
+  tombol jendela tiruan tidak diimplementasikan.
+- Lebar kolom tetap 268/336/88 (bukan 236/310/78) supaya target sentuh 44px dan
+  layout yang sudah diuji tidak berubah.
+- Kepala sidebar tidak menulis `01 / LIBRARY` karena tombol navigasi di bawahnya
+  sudah memakai nomor 01-03.
+- Chamfer tidak dipakai pada baris daftar (playlist/antrean): `clip-path` per
+  baris memaksa raster ulang saat scroll (DESIGN-ENDFIELD §9).
+
+Verifikasi fase 1: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint`
+0 error (2 warning lama), `prettier --check` bersih pada berkas yang disentuh,
+`vite build` sukses. `cargo test` tidak dijalankan ulang (tidak ada kode Rust
+yang berubah); kegagalan lama `versi_skema_terakhir_tercatat` masih ada.
+
+---
+
+## Redesain Industrial HUD — Fase 2 Layar (CARI + STATISTIK)
+
+Lanjutan Fase 1 di branch yang sama (`feat/redesain-industrial-hud`). Hanya
+tampilan; tidak ada logika, IPC, atau query yang berubah.
+
+Yang dikerjakan:
+
+1. **Primitif layar** (`src/styles/global.css`): `.page-head` (nomor mono,
+   judul display 26px, garis, meta), `.hud-section` + `.sys-head`,
+   `.kpi-grid`/`.kpi-cell`/`.kpi-label`/`.kpi-value`, `.bar-24*` (grafik 24
+   kolom), `.streak-grid`/`.streak-cell`, `.stat-row`/`.stat-bar`,
+   `.seg-tabs`/`.seg-tab`, `.search-row`, `.search-standby`, `.chip-row`,
+   `.link-quiet`, `.suggest-panel`/`.suggest-item`/`.suggest-text`.
+2. **CARI** (`Search.tsx`): form pakai `.search-row`; banner STANDBY
+   menggantikan `EmptyState` kosong; kepala hasil `HASIL PENCARIAN` + jumlah
+   item; riwayat memakai `.chip-row` dan tombol `.link-quiet`.
+3. **Panel saran** (`SuggestionPanel.tsx`): seluruh inline style pindah ke
+   kelas; tombol hapus riwayat memakai `.icon-btn` 24px.
+4. **STATISTIK** (`Stats.tsx`): tab rentang `.seg-tab` (`aria-pressed`), KPI
+   `.kpi-grid`, matriks aktivitas 14 hari, grafik jam `.bar-24`, daftar teratas
+   `.stat-row` + bar bersegmen yang diskalakan per daftar.
+
+Keputusan teknis:
+
+- `per_hari` dari Rust hanya memuat hari yang ADA aktivitasnya (`BTreeMap`),
+  jadi `slice(-14)` akan menampilkan 14 hari aktif terakhir, bukan 14 hari
+  kalender terakhir. Matriks dibangun ulang di frontend: 14 tanggal lokal
+  terakhir, lalu diisi dari peta. Hari kosong tampil sebagai kotak redup, dan
+  hari ini diberi garis tegas.
+- Bar peringkat diskalakan terhadap nilai tertinggi di daftarnya sendiri, bukan
+  skala global — dua daftar dengan satuan berbeda tidak bisa dibandingkan.
+- `.search-row` sengaja tanpa chamfer: `clip-path` pada pembungkus akan
+  memotong panel saran yang keluar dari batas input.
+
+Verifikasi fase 2: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint`
+0 error pada berkas yang disentuh, `prettier --check` bersih, `vite build`
+sukses.
+
+---
+
+## Redesain Industrial HUD — Fase 3 Layar (PLAYLIST + PENGATURAN)
+
+Lanjutan Fase 2 di branch yang sama. Hanya tampilan; logika playlist, sort,
+rename, hapus, ekspor/impor, dan sinkron tidak berubah.
+
+Yang dikerjakan:
+
+1. **Primitif layar** (`src/styles/global.css`): `.plp-*` (hero, cover, judul,
+   aksi, tombol, kotak cari, sort), `.pt-*` (kepala tabel, baris, sel, tombol
+   aksi), `.settings-grid`, `.set-card(-head/-title)`, `.set-row`,
+   `.set-label`, `.set-hint`, `.set-control`, `.tele-grid`/`.tele-cell`/
+   `.tele-label`/`.tele-value`, `.theme-grid`/`.theme-card`/`.theme-mini*`.
+2. **PLAYLIST** (`PlaylistPage.tsx`, `PlaylistTable.tsx`): seluruh inline style
+   pindah ke kelas; tombol putar utama jadi `.plp-play` (chamfer 52px, versi
+   nonaktif kembali jadi kotak bergaris); baris tabel jadi `.pt-row` dengan
+   penanda hover/aktif lewat inset `box-shadow` 3px (bukan `border-left`) supaya
+   kolom tidak bergeser 3px dibanding kepala tabel; tombol hati & menu jadi
+   `.pt-act-btn` 36px (sebelumnya 44px, yang memaksa baris 56px naik).
+3. **PENGATURAN** (`Settings.tsx`): disusun ulang jadi grid kartu ber-chamfer
+   mengikuti prototipe — `01 TAMPILAN & TEMA`, `02 LIRIK`, `03 STATISTIK`,
+   `04 CADANGAN & DIAGNOSTIK`, `05 AKUN & SINKRON` (lebar penuh). Tema memakai
+   kartu pratinjau (bukan tombol radio teks), semua saklar memakai
+   `role="switch"` + `aria-checked`, status sistem jadi grid `.tele-cell`.
+4. **Toggle grid latar** (`src/lib/grid.ts` baru, `main.tsx`): preferensi
+   `kaset.grid` di localStorage, kelas `no-grid` di `<body>`, diterapkan sebelum
+   render pertama seperti tema.
+
+Keputusan teknis:
+
+- **Grid latar** dimatikan lewat kelas di `<body>`, bukan state React, supaya
+  satu saklar mengatur seluruh permukaan (termasuk `.grid-bg` yang mungkin
+  dipakai nanti) tanpa prop-drilling.
+- **Kartu tema** memakai warna tetap di CSS untuk pratinjau: kartu "Terminal
+  Kertas" harus tetap terlihat terang saat tema gelap aktif, dan sebaliknya.
+  Ini satu-satunya tempat warna hardcoded di luar token, dan hanya untuk
+  pratinjau.
+- **Baris tabel** memakai inset `box-shadow`, bukan `border-left`, supaya
+  lebar kolom identik dengan kepala tabel dan tidak ada pergeseran 3px.
+- **Kartu AKUN & SINKRON dipindah ke bawah** (dari paling atas): setelan lokal
+  lebih sering dibuka daripada sinkronisasi opsional.
+- `dataLokal` dan hint diagnostik dipindah ke dalam kartu 04 sebagai teks
+  bantuan, bukan baris `dl` terpisah.
+
+Verifikasi fase 3: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint`
+0 error (2 warning lama), `prettier --check` bersih, `vite build` sukses.
+
+---
+
+## Redesain Industrial HUD — Fase 4a Dialog
+
+Masih di branch yang sama. Hanya tampilan; alur impor, pencocokan, racikan
+playlist, dan penyimpanan tidak berubah.
+
+Yang dikerjakan:
+
+1. **Primitif dialog** (`src/styles/global.css`): `.dlg-overlay`, `.dlg-shadow`
+   (varian `.is-kecil` 420px, `.is-lebar` 720px), `.dlg` (kolom flex),
+   `.dlg-head`/`.dlg-title`/`.dlg-line`/`.dlg-sub`, `.dlg-body` (satu-satunya
+   area yang menggulir), `.dlg-foot`/`.dlg-foot-field`, `.dlg-list`/`.dlg-item`,
+   `.dlg-field`/`.dlg-label`/`.dlg-input`/`.dlg-count`, `.dlg-opsi*`,
+   `.dlg-preview`, `.dlg-alert`, `.dlg-progress*`, `.dlg-stats`, `.dlg-sep`.
+2. **Menu aksi** (`AksiMenu.tsx`): `.aksi-menu` + `.aksi-item`. Inline
+   `onMouseEnter`/`onMouseLeave` yang menulis `style.background` langsung
+   dihapus; hover sekarang murni CSS, termasuk garis kiri kuning 2px yang
+   selalu ada (transparan saat diam) supaya label tidak bergeser.
+3. **Empty state** (`EmptyState.tsx`): `.empty`, `.empty-kode`, `.empty-title`,
+   `.empty-hint`. Judul memakai font display kapital; bingkai tetap garis putus
+   dengan kurung sudut.
+4. **Dialog playlist** (`PlaylistPicker.tsx`, `PlaylistDetailDialog.tsx`):
+   struktur overlay → bayangan → chamfer → isi. Kepala memakai `.dlg-title` +
+   garis + tombol tutup `.icon-btn` 36px (sebelumnya 32px tanpa hover).
+   Pratinjau cover, opsi cover, penghitung karakter, dan pesan galat pindah ke
+   kelas.
+5. **Impor** (`ImportDialog.tsx`): empat tahap (pilih → cocok → review → hasil)
+   memakai `.dlg-stack`; bilah kemajuan jadi `.dlg-progress`; saringan
+   `SEMUA / PERLU DIPERIKSA / TIDAK KETEMU` memakai `.seg-tab` yang sudah ada;
+   daftar hasil jadi `.impor-list`/`.impor-row` dengan skor berkode warna.
+   Tombol tutup `✕` teks diganti ikon yang sama dengan dialog lain.
+6. **Racikan playlist** (`MixPlaylistDialog.tsx`): `.mix-item` (aktif =
+   `accent-dim` + garis kuning), `.mix-mode` dengan `aria-pressed`,
+   `.mix-foot`. Latar `var(--muted)` yang tidak ada di token diganti.
+
+Keputusan teknis:
+
+- **Bayangan memakai `drop-shadow`, bukan `box-shadow`.** Dialog dipotong
+  `clip-path` chamfer; `box-shadow` akan ikut terpotong. `drop-shadow`
+  mengikuti siluet hasil potongan sehingga bayangan tetap utuh di sudut miring.
+- **Hanya `.dlg-body` yang menggulir**, kepala dan kaki tetap terlihat. Ini yang
+  membuat dialog impor setinggi 720px masih bisa dipakai di jendela pendek.
+- `.k-btn:disabled` ditambahkan (opacity 0.45 + `not-allowed`). Sebelumnya
+  tombol nonaktif tidak punya penanda visual selain warnanya.
+- Teks `imporFilter` ditambahkan ke `strings.ts` untuk `aria-label` grup
+  saringan; sebelumnya tidak ada label sama sekali.
+
+Verifikasi fase 4a: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint`
+0 error (2 warning lama), `prettier --check` bersih untuk semua berkas yang
+disentuh, `vite build` sukses.
+
+---
+
+## Redesain Industrial HUD — Fase 4b Lirik
+
+Masih branch yang sama. Hanya tampilan; logika sinkronisasi, offset, LRCLIB,
+terjemahan, dan impor tidak berubah.
+
+Yang dikerjakan:
+
+1. **Panel lirik** (`LyricsView.tsx`): `.lirik-panel` (varian `.is-drop` saat
+   seret berkas, `.is-kosong` saat belum ada lirik), `.lirik-isi`, kepala
+   `.lirik-head` + `.lirik-judul` + `.lirik-badge` (`.is-sync`, `.is-offset`).
+2. **Alat lirik**: `.lirik-tombol` 32px (lebih kecil dari 36px karena lima-enam
+   tombol berderet), `.lirik-tombol.is-aktif` untuk ROMAJI/TERJEMAH/SYNC TOOLS
+   yang menyala, menu luapan `.lirik-menu` + `.lirik-menu-item.is-bahaya`.
+3. **Laci SYNC TOOLS**: `.lirik-alat-baris`, `.lirik-alat-grup`, tombol offset
+   `.lirik-offset` yang bisa diklik untuk reset.
+4. **Area lirik**: `.lirik-scroll` dengan masker gradasi atas-bawah (kelas lama
+   `lyrics-scroll-mask` dipakai di JSX tapi tidak pernah ada di CSS — kini
+   benar-benar ada), `data-sync="synced"` untuk meredupkan baris non-aktif.
+   Baris `.lirik-baris` (aktif = garis kiri kuning + latar `panel-2` + padding
+   kiri 20px), `.lirik-ts`, `.lirik-teks`, `.lirik-romaji`, `.lirik-terjemahan`.
+5. **Panel LRCLIB**: `.lrclib-panel`, `.lrclib-cari`, `.lrclib-tabel` dengan
+   kepala bergrid `.lrclib-kepala` dan baris `.lrclib-baris`; status
+   SYNCED/PLAIN jadi lencana `.lrclib-status.is-sync`.
+6. **Layar penuh lirik** (`FullscreenLyrics.tsx`): `.fs-layar` (varian
+   `.is-redup`), `.fs-ambient` (cover blur 80px), `.fs-grid-layar`, `.fs-atas`,
+   `.fs-info`/`.fs-cover`/`.fs-judul`/`.fs-artis`, `.fs-kontrol`/`.fs-tombol`,
+   pemilih ukuran `.fs-ukuran` + `.fs-ukuran-btn[aria-pressed]`, isi `.fs-isi`
+   (masker, `data-sync`), `.fs-daftar` dengan jarak antar baris dari
+   `--fs-gap`, `.fs-baris`/`.fs-kolom`/`.fs-teks`/`.fs-romaji`/`.fs-terjemahan`,
+   `.fs-kembali`, dan kaki `.fs-bawah`/`.fs-transport`/`.fs-transport-baris`.
+
+Keputusan teknis:
+
+- **Ukuran huruf lewat CSS variable, bukan inline per baris.** `--fs-main`,
+  `--fs-romaji`, dan `--fs-gap` dipasang sekali di `.fs-isi`/`.fs-daftar`;
+  setiap baris hanya membaca var. Sebelumnya setiap baris lirik membawa
+  `fontSize` inline sendiri — untuk lirik ratusan baris itu ratusan style
+  objek yang dihitung ulang setiap render.
+- **Baris lirik layar penuh kini bisa diakses keyboard.** Sebelumnya hanya
+  `role="button"` + `tabIndex` tanpa penanganan `Enter`/`Spasi`, jadi fokus
+  bisa masuk tapi tidak bisa dipakai. Sekarang seek lewat keyboard sama dengan
+  klik, dan `aria-current` menandai baris aktif.
+- **Mode redup selalu gelap.** `.fs-layar.is-redup` memakai warna tetap, tidak
+  mengikuti tema, karena tujuannya menurunkan cahaya ruangan.
+- **Grid latar layar penuh ikut saklar.** `body.no-grid` sekarang juga
+  mematikan `.fs-grid-layar`, supaya preferensi grid berlaku konsisten.
+- `.k-btn:disabled` (dari fase 4a) otomatis menutup tombol transport yang tidak
+  tersedia; sebelumnya hanya `disabled` tanpa penanda visual.
+- `src/lib/mixPlaylist.ts` dirapikan Prettier (hanya pemenggalan parameter,
+  tanpa perubahan perilaku) supaya `prettier --check src` bersih.
+
+Verifikasi fase 4b: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint` 0
+error untuk berkas lirik, `prettier --check src` bersih, `vite build` sukses,
+dev server status 200.
+
+---
+
+## Redesain Industrial HUD — Fase 4c Mode Kaset
+
+Masih branch yang sama, fase terakhir dari redesign. Hanya tampilan; animasi
+reel, progres pita, marquee LCD, dan saklar label tidak berubah.
+
+Yang dikerjakan (`KasetMode.tsx` 578 → 396 baris):
+
+1. **Panel terminal**: `.kaset-panel` (panggung penuh) → `.kaset-box`
+   ber-chamfer kuat, lalu `.hazard` sebagai bibir atas. Panel lama memakai
+   `box-shadow` kotak lurus tanpa chamfer.
+2. **Kepala**: `.kaset-kepala` + `.kaset-kepala-judul` + garis `sys-head-line`
+   + `.kaset-kepala-status` (`[HEAD ENGAGED]` / `[SLOT ENGAGED]`). Tombol
+   tilt/slot jadi `k-btn k-btn-quiet .kaset-tombol-kecil` dengan `aria-pressed`
+   — sebelumnya hanya teks `⇅ TILT [STANDBY]` tanpa status aksesibel.
+3. **Grid dua kolom** `.kaset-grid` (1.08fr / 0.92fr) menggantikan
+   `.kaset-layout` (420px / 1fr). Slot pita `.kaset-slot` pindah ke sisi kaset,
+   bukan lagi menempel di atas LCD — sebelumnya strip slot berada di kolom
+   kanan, jadi terlihat seperti bagian dari dek, bukan tempat kaset duduk.
+4. **LCD**: `.kaset-lcd-kepala`, `.kaset-lcd-nyala` (LED kecil, menyala saat
+   memutar), `.kaset-lcd-jendela`, `.kaset-lcd-lirik` / `-judul` / `-artis`,
+   dan `.kaset-lcd-vu` (24 kolom). Padding, jarak, dan tinggi minimum pindah
+   dari inline ke kelas.
+5. **Counter**: `.kaset-counter` + `-nilai` / `-label` / `-durasi`.
+6. **VU 20 kolom**: `.kaset-vu`, `.kaset-vu-kepala`, `.kaset-vu-bar`,
+   `.kaset-vu-seg` (+`.is-puncak`). Redup saat diam sekarang lewat
+   `.is-aktif` di induk, bukan `opacity` inline per batang.
+7. **Telemetri**: `.kaset-led-baris` + `.kaset-led-item` untuk status
+   pemutaran dan indikator shuffle. LED shuffle ikut berdenyut
+   (`kaset-led-aktif`) saat aktif, sama seperti LED status.
+8. **Saklar label**: `.kaset-saklar` + `.kaset-saklar-btn[aria-pressed]`.
+   Ukuran 32px → 28px supaya satu baris dengan label, dan hover-nya kini ada.
+
+Keputusan teknis:
+
+- **Tidak ada sel telemetri baru.** Prototipe menampilkan POSISI / OFFSET /
+  SOURCE; `KasetMode` tidak menerima offset maupun sumber lirik, jadi sel itu
+  akan jadi angka palsu. Yang ada tetap: status, posisi/durasi (counter), dan
+  indikator sinkron lirik di kepala VU.
+- **Chamfer hanya di panel terluar.** Kaset SVG dan baris VU tidak dipotong:
+  `clip-path` di banyak elemen kecil memaksa raster ulang tiap frame animasi.
+- **Responsif 600px**: `.kaset-grid` jadi satu kolom, kepala boleh membungkus,
+  kaset tetap `max-width: 420px` di kolom penuh.
+- `.kaset-layout` dihapus karena tidak dipakai lagi; `.kaset-tombol*` dan
+  `.kaset-dek-kontrol` memang sudah tidak dipakai sebelum fase ini dan
+  dibiarkan apa adanya (di luar lingkup).
+
+Verifikasi fase 4c: `tsc --noEmit` bersih, `vitest` 44/44 lulus, `eslint` 0
+error, `prettier --check` bersih, `vite build` sukses (CSS 71,2 kB), dev server
+status 200. Build Tauri rilis dari commit 4b juga sudah jadi:
+`src-tauri/target/release/kaset.exe`, `bundle/msi/Kaset_0.0.0_x64_en-US.msi`,
+`bundle/nsis/Kaset_0.0.0_x64-setup.exe`.
+
+---
+
+## Perbaikan setelah redesain
+
+1. **Nama playlist baru ditanya dua kali.** Tombol `+ BARU` di sidebar dulu
+   membuka form nama kecil; nama yang diketik di sana tidak pernah dipakai
+   karena `handleCreatePlaylist` membuat playlist dengan nama sementara lalu
+   dialog Nama & Detail menanyakannya lagi. Form sidebar dihapus: `+ BARU`
+   sekarang langsung membuat playlist kosong dan membuka dialog, jadi nama
+   diketik sekali di tempat yang punya pratinjau cover.
+2. **Batal di dialog membuang playlist kosongnya.** Selama dialog belum
+   disimpan, `onClose` menghapus playlist sementara itu (lewat
+   `handleDeletePlaylist` yang sama, jadi pemilihan tab dan sumber pemutaran
+   ikut dibersihkan). Penanda `detailTersimpanRef` membedakan "ditutup setelah
+   simpan" dari "dibatalkan", karena keduanya memanggil `onClose` yang sama.
+3. **Tombol `UNDUH LRC ROMAJI` seragam.** Dulu 28px inline, sementara
+   `IMPOR .LRC` dan `CARI LIRIK` memakai `.lirik-tombol` 32px. Sekarang ketiganya
+   memakai kelas yang sama; test `TombolKasetLyric` diperbarui agar memeriksa
+   kelas, bukan angka inline.
+4. **Keadaan kosong lirik diberi keterangan.** Jalur unduh `.lrc` romaji
+   dipindah ke kotak bergaris putus dengan kalimat penjelas, bukan tombol
+   kuning kedua yang bersaing dengan `IMPOR .LRC`.
+
+Verifikasi: `tsc` bersih, `vitest` 44/44, `eslint` 0 error (1 warning lama),
+`prettier --check src` bersih, `vite build` sukses.

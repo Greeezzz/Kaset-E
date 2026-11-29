@@ -89,6 +89,10 @@ export function App() {
   // `true` di state kedua menandai playlist baru (judul dialog berbeda).
   const [detailId, setDetailId] = useState<number | null>(null);
   const [detailBaru, setDetailBaru] = useState(false);
+  // Penanda bahwa dialog detail sudah disimpan. Dipakai untuk membedakan
+  // "ditutup setelah simpan" dari "dibatalkan", karena keduanya memanggil
+  // onClose yang sama.
+  const detailTersimpanRef = useRef(false);
   // Dialog impor playlist dari berkas (Fase 5).
   const [importBuka, setImportBuka] = useState(false);
   // Dialog Mix Playlist
@@ -527,8 +531,8 @@ export function App() {
    * Buat playlist lalu langsung buka dialog detailnya.
    *
    * Playlist baru dibuat dengan nama sementara karena dialog bisa dibatalkan —
-   * kalau batal dan playlist dibuang, pengguna tidak melihat playlist kosong
-   * bernama "Playlist baru" menumpuk di sidebar.
+   * kalau batal, `onClose` dialog membuang playlist kosong ini lagi supaya
+   * tidak menumpuk bernama "Playlist baru" di sidebar.
    */
   async function handleCreatePlaylist() {
     try {
@@ -536,6 +540,7 @@ export function App() {
       setSelectedPlaylistId(p.id);
       setLibTab("Playlist");
       setRoute("library");
+      detailTersimpanRef.current = false;
       setDetailBaru(true);
       setDetailId(p.id);
     } catch (err) {
@@ -941,10 +946,20 @@ export function App() {
               playlist={pl}
               baru={detailBaru}
               onClose={() => {
+                const id = detailId;
+                // Dibatalkan setelah dibuat otomatis oleh + BARU: playlist
+                // kosong ini belum berisi apa pun dan namanya masih sementara,
+                // jadi dibuang bersama dialognya.
+                const buang = detailBaru && !detailTersimpanRef.current && id !== null;
+                detailTersimpanRef.current = false;
                 setDetailId(null);
                 setDetailBaru(false);
+                if (buang) void handleDeletePlaylist(id);
               }}
-              onSaved={() => void lib.refreshPlaylists()}
+              onSaved={() => {
+                detailTersimpanRef.current = true;
+                void lib.refreshPlaylists();
+              }}
             />
           );
         })()}
@@ -1011,17 +1026,17 @@ export function App() {
             bottom: 92,
             left: "50%",
             transform: "translateX(-50%)",
-            background: "var(--panel-2)",
-            border: "1px solid var(--danger)",
-            color: "var(--ink)",
-            padding: "var(--s-2) var(--s-4)",
-            borderRadius: "var(--r-sm)",
-            fontSize: 13,
-            maxWidth: "min(520px, 90vw)",
             zIndex: 50,
+            maxWidth: "min(520px, 90vw)",
+            pointerEvents: "none",
           }}
         >
-          {toast}
+          {/* Bentuk strip: kotak status + teks mono. Warna border tetap merah
+              karena semua toast saat ini dipakai untuk peringatan. */}
+          <div className="toast-box is-error">
+            <span className="toast-sq" aria-hidden="true" />
+            <span>{toast}</span>
+          </div>
         </div>
       )}
     </div>

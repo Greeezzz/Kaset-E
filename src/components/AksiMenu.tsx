@@ -113,17 +113,11 @@ export function AksiMenu({ aksi, onClose, anchor }: Props) {
       ref={ref}
       role="menu"
       aria-label="Aksi"
+      className="aksi-menu"
       style={{
-        position: "fixed",
         top: kotak ? (bukaKeAtas ? undefined : kotak.bottom + 2) : undefined,
         bottom: kotak && bukaKeAtas ? window.innerHeight - kotak.top + 2 : undefined,
         right: kotak ? Math.max(8, window.innerWidth - kotak.right) : undefined,
-        zIndex: 60,
-        minWidth: 200,
-        padding: 4,
-        background: "var(--panel)",
-        border: "1px solid var(--line-strong)",
-        boxShadow: "0 8px 24px rgba(0,0,0,0.28)",
       }}
     >
       {aksi.map((a) => (
@@ -136,26 +130,7 @@ export function AksiMenu({ aksi, onClose, anchor }: Props) {
             onClose();
             a.onClick();
           }}
-          style={{
-            display: "block",
-            width: "100%",
-            textAlign: "left",
-            padding: "10px 12px",
-            // 44px: area sentuh minimum (DESIGN-LAYOUT §8).
-            minHeight: 44,
-            background: "transparent",
-            border: "none",
-            cursor: a.nonaktif ? "not-allowed" : "pointer",
-            color: a.nonaktif ? "var(--ink-muted)" : a.bahaya ? "var(--danger)" : "var(--ink)",
-            fontSize: 13,
-            opacity: a.nonaktif ? 0.55 : 1,
-          }}
-          onMouseEnter={(e) => {
-            if (!a.nonaktif) e.currentTarget.style.background = "var(--accent-dim)";
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.background = "transparent";
-          }}
+          className={`aksi-item${a.bahaya ? " is-bahaya" : ""}`}
         >
           {a.label}
         </button>

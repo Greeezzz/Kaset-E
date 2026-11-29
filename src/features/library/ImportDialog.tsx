@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { invoke, listen, runningInTauri } from "../../lib/tauri";
 import { T } from "../../lib/strings";
+import { IkonTutup } from "../../components/icons";
 
 /**
  * Dialog import playlist dari berkas pihak ketiga (Fase 5).
@@ -230,500 +231,331 @@ export function ImportDialog({ onClose, onSelesai }: Props) {
   const terpilih = ringkas?.baris.filter((b) => b.pilih && b.kandidat).length ?? 0;
 
   return (
-    <div
-      onClick={onClose}
-      style={{
-        position: "fixed",
-        inset: 0,
-        background: "rgba(0,0,0,0.55)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        zIndex: 60,
-        padding: 16,
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={T.imporJudul}
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: "min(720px, calc(100vw - 32px))",
-          maxHeight: "min(720px, calc(100vh - 32px))",
-          display: "flex",
-          flexDirection: "column",
-          background: "var(--panel)",
-          border: "1px solid var(--line)",
-          boxShadow: "0 12px 40px rgba(0,0,0,0.4)",
-        }}
-      >
-        <header
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "var(--s-2)",
-            padding: "var(--s-3)",
-            borderBottom: "1px solid var(--line)",
-            flex: "0 0 auto",
-          }}
-        >
-          <span className="label">{T.imporJudul}</span>
-          <span style={{ flex: 1, borderTop: "1px solid var(--line)" }} aria-hidden="true" />
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={T.tutup}
-            style={{ width: 44, height: 44, color: "var(--ink-muted)" }}
+    <div onClick={onClose} className="dlg-overlay is-atas">
+      <div className="dlg-shadow is-lebar" onClick={(e) => e.stopPropagation()}>
+        <div className="chamfer-wrap chamfer-wrap--strong">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={T.imporJudul}
+            className="chamfer-inner dlg"
           >
-            ✕
-          </button>
-        </header>
-
-        <div style={{ overflowY: "auto", flex: 1, minHeight: 0, padding: "var(--s-3)" }}>
-          {/* Tahap 1: pilih berkas */}
-          {tahap === "pilih" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "var(--s-3)" }}>
-              <p style={{ margin: 0, fontSize: 13, color: "var(--ink-muted)" }}>{T.imporHint}</p>
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                style={{
-                  minHeight: 44,
-                  padding: "0 var(--s-4)",
-                  alignSelf: "flex-start",
-                  background: "var(--accent)",
-                  color: "var(--accent-ink)",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 12,
-                  letterSpacing: "0.1em",
-                  fontWeight: 600,
-                }}
-              >
-                {T.imporPilihBerkas}
+            <header className="dlg-head">
+              <span className="dlg-title">{T.imporJudul}</span>
+              <span className="dlg-line" aria-hidden="true" />
+              <button type="button" onClick={onClose} aria-label={T.tutup} className="icon-btn">
+                <IkonTutup size={16} />
               </button>
-              <input
-                ref={fileRef}
-                type="file"
-                accept=".csv,.json,.txt,text/csv,application/json"
-                style={{ display: "none" }}
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  e.target.value = "";
-                  if (f) void pilihBerkas(f);
-                }}
-              />
+            </header>
 
-              {/* Jalur kedua: tautan playlist YouTube. Tidak butuh pencocokan,
-                  jadi hasilnya langsung masuk playlist baru. */}
-              {runningInTauri && (
-                <>
-                  <hr
-                    style={{
-                      width: "100%",
-                      border: 0,
-                      borderTop: "1px solid var(--line)",
-                      margin: "var(--s-2) 0 0",
-                    }}
-                  />
-                  <span className="label">{T.imporTautanJudul}</span>
-                  <p style={{ margin: 0, fontSize: 13, color: "var(--ink-muted)" }}>
-                    {T.imporTautanHint}
-                  </p>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void imporTautan();
-                    }}
-                    style={{ display: "flex", gap: "var(--s-2)", flexWrap: "wrap" }}
+            <div className="dlg-body">
+              {/* Tahap 1: pilih berkas */}
+              {tahap === "pilih" && (
+                <div className="dlg-stack">
+                  <p className="dlg-hint">{T.imporHint}</p>
+                  <button
+                    type="button"
+                    onClick={() => fileRef.current?.click()}
+                    className="k-btn k-btn-accent"
+                    style={{ alignSelf: "flex-start" }}
                   >
-                    <input
-                      type="url"
-                      className="k-input"
-                      value={tautan}
-                      onChange={(e) => setTautan(e.target.value)}
-                      placeholder={T.imporTautanPlaceholder}
-                      aria-label={T.imporTautanLabel}
-                      autoComplete="off"
-                      spellCheck={false}
-                      disabled={tautanSibuk}
-                      style={{ flex: "1 1 260px", minWidth: 0 }}
-                    />
-                    <button
-                      type="submit"
-                      disabled={!tautan.trim() || tautanSibuk}
-                      style={{
-                        minHeight: 44,
-                        padding: "0 var(--s-4)",
-                        border: "1px solid var(--line-strong)",
-                        fontFamily: "var(--font-mono)",
-                        fontSize: 12,
-                        letterSpacing: "0.1em",
-                        fontWeight: 600,
-                        opacity: !tautan.trim() || tautanSibuk ? 0.55 : 1,
-                      }}
-                    >
-                      {tautanSibuk ? T.imporTautanSibuk : T.imporTautanTombol}
-                    </button>
-                  </form>
-                  {tautanHasil && (
-                    <p
-                      role="status"
-                      aria-live="polite"
-                      className="mono"
-                      style={{ margin: 0, fontSize: 12, color: "var(--ink)" }}
-                    >
-                      {T.imporTautanHasil(
-                        tautanHasil.ditambahkan,
-                        tautanHasil.dobel,
-                        tautanHasil.dilewati,
-                      )}
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-
-          {/* Tahap 2: progress */}
-          {tahap === "cocok" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "var(--s-3)" }}>
-              <p style={{ margin: 0 }} className="mono">
-                {progress
-                  ? `${T.imporMencocokkan} ${progress.selesai}/${progress.total}`
-                  : T.imporMembaca}
-              </p>
-              {progress && (
-                <div
-                  role="progressbar"
-                  aria-valuenow={progress.selesai}
-                  aria-valuemin={0}
-                  aria-valuemax={progress.total}
-                  style={{ height: 6, background: "var(--panel-2)", overflow: "hidden" }}
-                >
-                  <div
-                    style={{
-                      width: `${(progress.selesai / Math.max(1, progress.total)) * 100}%`,
-                      height: "100%",
-                      background: "var(--accent)",
-                      transition: "width 200ms linear",
+                    {T.imporPilihBerkas}
+                  </button>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept=".csv,.json,.txt,text/csv,application/json"
+                    style={{ display: "none" }}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (f) void pilihBerkas(f);
                     }}
                   />
+
+                  {/* Jalur kedua: tautan playlist YouTube. Tidak butuh pencocokan,
+                      jadi hasilnya langsung masuk playlist baru. */}
+                  {runningInTauri && (
+                    <>
+                      <hr className="dlg-sep" style={{ marginTop: "var(--s-2)" }} />
+                      <span className="dlg-label">{T.imporTautanJudul}</span>
+                      <p className="dlg-hint">{T.imporTautanHint}</p>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void imporTautan();
+                        }}
+                        style={{ display: "flex", gap: "var(--s-2)", flexWrap: "wrap" }}
+                      >
+                        <input
+                          type="url"
+                          className="k-input"
+                          value={tautan}
+                          onChange={(e) => setTautan(e.target.value)}
+                          placeholder={T.imporTautanPlaceholder}
+                          aria-label={T.imporTautanLabel}
+                          autoComplete="off"
+                          spellCheck={false}
+                          disabled={tautanSibuk}
+                          style={{ flex: "1 1 260px", minWidth: 0 }}
+                        />
+                        <button
+                          type="submit"
+                          disabled={!tautan.trim() || tautanSibuk}
+                          className="k-btn"
+                        >
+                          {tautanSibuk ? T.imporTautanSibuk : T.imporTautanTombol}
+                        </button>
+                      </form>
+                      {tautanHasil && (
+                        <p
+                          role="status"
+                          aria-live="polite"
+                          className="mono"
+                          style={{ margin: 0, fontSize: 12 }}
+                        >
+                          {T.imporTautanHasil(
+                            tautanHasil.ditambahkan,
+                            tautanHasil.dobel,
+                            tautanHasil.dilewati,
+                          )}
+                        </p>
+                      )}
+                    </>
+                  )}
                 </div>
               )}
-              <p className="mono muted" style={{ margin: 0, fontSize: 11 }}>
-                {progress?.judul ?? ""}
-              </p>
-              <button
-                type="button"
-                onClick={() => void batalkan()}
-                style={{
-                  minHeight: 44,
-                  padding: "0 var(--s-4)",
-                  alignSelf: "flex-start",
-                  border: "1px solid var(--line-strong)",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 12,
-                  letterSpacing: "0.1em",
-                }}
-              >
-                {T.imporBatalkan}
-              </button>
-            </div>
-          )}
 
-          {/* Tahap 3: review */}
-          {tahap === "review" && ringkas && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "var(--s-2)" }}>
-              <div style={{ display: "flex", gap: "var(--s-3)", flexWrap: "wrap", fontSize: 12 }}>
-                <span className="mono">
-                  {T.imporTotal}: <b>{ringkas.total}</b>
-                </span>
-                <span className="mono" style={{ color: "var(--accent-ink)" }}>
-                  {T.imporOtomatis}: <b>{ringkas.otomatis}</b>
-                </span>
-                <span className="mono">
-                  {T.imporReview}: <b>{ringkas.perluReview}</b>
-                </span>
-                <span className="mono muted">
-                  {T.imporTidakAda}: <b>{ringkas.tidakAda}</b>
-                </span>
-              </div>
-
-              {ringkas.batal && (
-                <p className="mono" style={{ margin: 0, fontSize: 12, color: "var(--danger)" }}>
-                  {T.imporDibatalkan}
-                </p>
-              )}
-
-              <div style={{ display: "flex", gap: "var(--s-2)", flexWrap: "wrap" }}>
-                {(["semua", "review", "tidakada"] as const).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => setFilter(f)}
-                    aria-pressed={filter === f}
-                    style={{
-                      minHeight: 32,
-                      padding: "0 var(--s-2)",
-                      fontFamily: "var(--font-mono)",
-                      fontSize: 11,
-                      letterSpacing: "0.06em",
-                      background: filter === f ? "var(--accent)" : "transparent",
-                      color: filter === f ? "var(--accent-ink)" : "var(--ink)",
-                      border: "1px solid var(--line)",
-                    }}
-                  >
-                    {f === "semua"
-                      ? T.imporSemua
-                      : f === "review"
-                        ? T.imporReview
-                        : T.imporTidakAda}
-                  </button>
-                ))}
-                {ringkas.perluReview > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => pilihSemuaReview(true)}
-                      style={{
-                        minHeight: 32,
-                        padding: "0 var(--s-2)",
-                        fontSize: 11,
-                        border: "1px solid var(--line)",
-                      }}
+              {/* Tahap 2: progress */}
+              {tahap === "cocok" && (
+                <div className="dlg-stack">
+                  <p className="mono" style={{ margin: 0 }}>
+                    {progress
+                      ? `${T.imporMencocokkan} ${progress.selesai}/${progress.total}`
+                      : T.imporMembaca}
+                  </p>
+                  {progress && (
+                    <div
+                      role="progressbar"
+                      aria-valuenow={progress.selesai}
+                      aria-valuemin={0}
+                      aria-valuemax={progress.total}
+                      className="dlg-progress"
                     >
-                      {T.imporPilihSemuaReview}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => pilihSemuaReview(false)}
-                      style={{
-                        minHeight: 32,
-                        padding: "0 var(--s-2)",
-                        fontSize: 11,
-                        border: "1px solid var(--line)",
-                      }}
-                    >
-                      {T.imporBatalPilihReview}
-                    </button>
-                  </>
-                )}
-                {runningInTauri && (ringkas.tidakAda > 0 || ringkas.perluReview > 0) && (
-                  <button
-                    type="button"
-                    onClick={() => void eksporTidakMasuk()}
-                    style={{
-                      minHeight: 32,
-                      padding: "0 var(--s-2)",
-                      fontFamily: "var(--font-mono)",
-                      fontSize: 11,
-                      letterSpacing: "0.06em",
-                      border: "1px solid var(--line-strong)",
-                      background: "transparent",
-                    }}
-                  >
-                    {T.imporEkspor}
-                  </button>
-                )}
-              </div>
-
-              {eksporPesan && (
-                <p
-                  role="status"
-                  className="mono"
-                  style={{ margin: 0, fontSize: 11, color: "var(--ok)" }}
-                >
-                  {eksporPesan}
-                </p>
-              )}
-
-              <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
-                {ringkas.baris.map((b, i) => {
-                  if (filter === "review" && b.keputusan !== "review") return null;
-                  if (filter === "tidakada" && b.keputusan !== "tidakada") return null;
-                  return (
-                    <li
-                      key={`${b.baris}-${b.judulImpor}`}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "var(--s-2)",
-                        padding: "6px 0",
-                        borderBottom: "1px solid var(--line)",
-                        opacity: b.kandidat ? 1 : 0.55,
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={b.pilih}
-                        disabled={!b.kandidat}
-                        onChange={(e) => ubahPilih(i, e.target.checked)}
-                        aria-label={`${T.imporPilih}: ${b.judulImpor}`}
-                        style={{ width: 20, height: 20, flex: "0 0 auto" }}
-                      />
-                      <span style={{ minWidth: 0, flex: 1 }}>
-                        <span
-                          style={{
-                            display: "block",
-                            fontSize: 13,
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {b.kandidat ? b.kandidat.judul : b.judulImpor}
-                        </span>
-                        <span className="mono muted" style={{ display: "block", fontSize: 11 }}>
-                          {b.kandidat
-                            ? `${b.kandidat.artis} · ${b.alasan.join(", ")}`
-                            : `${b.artisImpor} · ${T.imporTidakKetemu}`}
-                        </span>
-                      </span>
-                      <span
-                        className="mono"
+                      <div
+                        className="dlg-progress-fill"
                         style={{
-                          fontSize: 11,
-                          flex: "0 0 auto",
-                          color:
-                            b.keputusan === "otomatis"
-                              ? "var(--ink)"
-                              : b.keputusan === "review"
-                                ? "var(--ink-muted)"
-                                : "var(--danger)",
+                          width: `${(progress.selesai / Math.max(1, progress.total)) * 100}%`,
                         }}
-                      >
-                        {b.skor.toFixed(2)}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-
-          {/* Tahap 4: hasil */}
-          {tahap === "simpan" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "var(--s-2)" }}>
-              {hasil ? (
-                <>
-                  <p style={{ margin: 0 }} className="mono">
-                    {T.imporHasilSimpan(hasil.ditambahkan, hasil.dilewati)}
+                      />
+                    </div>
+                  )}
+                  <p className="mono muted" style={{ margin: 0, fontSize: 11 }}>
+                    {progress?.judul ?? ""}
                   </p>
                   <button
                     type="button"
-                    onClick={onClose}
+                    onClick={() => void batalkan()}
+                    className="k-btn"
+                    style={{ alignSelf: "flex-start" }}
+                  >
+                    {T.imporBatalkan}
+                  </button>
+                </div>
+              )}
+
+              {/* Tahap 3: review */}
+              {tahap === "review" && ringkas && (
+                <div className="dlg-stack" style={{ gap: "var(--s-2)" }}>
+                  <div className="dlg-stats">
+                    <span>
+                      {T.imporTotal}: <b>{ringkas.total}</b>
+                    </span>
+                    <span>
+                      {T.imporOtomatis}: <b>{ringkas.otomatis}</b>
+                    </span>
+                    <span>
+                      {T.imporReview}: <b>{ringkas.perluReview}</b>
+                    </span>
+                    <span className="muted">
+                      {T.imporTidakAda}: <b>{ringkas.tidakAda}</b>
+                    </span>
+                  </div>
+
+                  {ringkas.batal && (
+                    <p className="mono" style={{ margin: 0, fontSize: 12, color: "var(--danger)" }}>
+                      {T.imporDibatalkan}
+                    </p>
+                  )}
+
+                  <div
                     style={{
-                      minHeight: 44,
-                      padding: "0 var(--s-4)",
-                      alignSelf: "flex-start",
-                      background: "var(--accent)",
-                      color: "var(--accent-ink)",
-                      fontFamily: "var(--font-mono)",
-                      fontSize: 12,
-                      letterSpacing: "0.1em",
-                      fontWeight: 600,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "var(--s-2)",
+                      flexWrap: "wrap",
                     }}
                   >
-                    {T.selesai}
-                  </button>
-                </>
-              ) : (
-                <p style={{ margin: 0 }} className="mono">
-                  {T.imporMenyimpan}
+                    <div className="seg-tabs" role="group" aria-label={T.imporFilter}>
+                      {(["semua", "review", "tidakada"] as const).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setFilter(f)}
+                          aria-pressed={filter === f}
+                          className="seg-tab"
+                        >
+                          {f === "semua"
+                            ? T.imporSemua
+                            : f === "review"
+                              ? T.imporReview
+                              : T.imporTidakAda}
+                        </button>
+                      ))}
+                    </div>
+                    {ringkas.perluReview > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => pilihSemuaReview(true)}
+                          className="k-btn k-btn-xs"
+                        >
+                          {T.imporPilihSemuaReview}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => pilihSemuaReview(false)}
+                          className="k-btn k-btn-xs"
+                        >
+                          {T.imporBatalPilihReview}
+                        </button>
+                      </>
+                    )}
+                    {runningInTauri && (ringkas.tidakAda > 0 || ringkas.perluReview > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => void eksporTidakMasuk()}
+                        className="k-btn k-btn-xs"
+                      >
+                        {T.imporEkspor}
+                      </button>
+                    )}
+                  </div>
+
+                  {eksporPesan && (
+                    <p
+                      role="status"
+                      className="mono"
+                      style={{ margin: 0, fontSize: 11, color: "var(--ok)" }}
+                    >
+                      {eksporPesan}
+                    </p>
+                  )}
+
+                  <ul className="impor-list">
+                    {ringkas.baris.map((b, i) => {
+                      if (filter === "review" && b.keputusan !== "review") return null;
+                      if (filter === "tidakada" && b.keputusan !== "tidakada") return null;
+                      return (
+                        <li
+                          key={`${b.baris}-${b.judulImpor}`}
+                          className={`impor-row${b.kandidat ? "" : " is-kosong"}`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={b.pilih}
+                            disabled={!b.kandidat}
+                            onChange={(e) => ubahPilih(i, e.target.checked)}
+                            aria-label={`${T.imporPilih}: ${b.judulImpor}`}
+                          />
+                          <span className="impor-main">
+                            <span className="impor-judul">
+                              {b.kandidat ? b.kandidat.judul : b.judulImpor}
+                            </span>
+                            <span className="impor-meta">
+                              {b.kandidat
+                                ? `${b.kandidat.artis} · ${b.alasan.join(", ")}`
+                                : `${b.artisImpor} · ${T.imporTidakKetemu}`}
+                            </span>
+                          </span>
+                          <span className={`impor-skor is-${b.keputusan}`}>
+                            {b.skor.toFixed(2)}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
+              {/* Tahap 4: hasil */}
+              {tahap === "simpan" && (
+                <div className="dlg-stack" style={{ gap: "var(--s-2)" }}>
+                  {hasil ? (
+                    <>
+                      <p className="mono" style={{ margin: 0 }}>
+                        {T.imporHasilSimpan(hasil.ditambahkan, hasil.dilewati)}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className="k-btn k-btn-accent"
+                        style={{ alignSelf: "flex-start" }}
+                      >
+                        {T.selesai}
+                      </button>
+                    </>
+                  ) : (
+                    <p className="mono" style={{ margin: 0 }}>
+                      {T.imporMenyimpan}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {error && (
+                <p role="alert" className="dlg-alert" style={{ marginTop: "var(--s-2)" }}>
+                  {error}
                 </p>
               )}
             </div>
-          )}
 
-          {error && (
-            <p
-              role="alert"
-              style={{
-                marginTop: "var(--s-2)",
-                padding: "8px 10px",
-                borderLeft: "3px solid var(--danger)",
-                background: "var(--panel-2)",
-                fontSize: 12,
-              }}
-            >
-              {error}
-            </p>
-          )}
+            {/* Footer: nama playlist + tombol simpan, hanya di tahap review */}
+            {tahap === "review" && ringkas && (
+              <footer className="dlg-foot" style={{ flexWrap: "wrap" }}>
+                <label className="dlg-foot-field">
+                  <span className="dlg-label" style={{ marginBottom: 0, flex: "0 0 auto" }}>
+                    {T.imporNamaPlaylist}
+                  </span>
+                  <input
+                    value={namaPlaylist}
+                    onChange={(e) => setNamaPlaylist(e.target.value)}
+                    maxLength={80}
+                    className="dlg-input"
+                    style={{ flex: 1, minWidth: 0 }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="k-btn"
+                  style={{ flex: "0 0 auto" }}
+                >
+                  {T.batal}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void simpan()}
+                  disabled={terpilih === 0 || !namaPlaylist.trim()}
+                  className="k-btn k-btn-accent"
+                  style={{ flex: "0 0 auto" }}
+                >
+                  {T.imporSimpanKePlaylist(terpilih)}
+                </button>
+              </footer>
+            )}
+          </div>
         </div>
-
-        {/* Footer: nama playlist + tombol simpan, hanya di tahap review */}
-        {tahap === "review" && ringkas && (
-          <footer
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "var(--s-2)",
-              padding: "var(--s-3)",
-              borderTop: "1px solid var(--line)",
-              flex: "0 0 auto",
-              flexWrap: "wrap",
-            }}
-          >
-            <label
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "var(--s-2)",
-                flex: 1,
-                minWidth: 200,
-              }}
-            >
-              <span className="label">{T.imporNamaPlaylist}</span>
-              <input
-                value={namaPlaylist}
-                onChange={(e) => setNamaPlaylist(e.target.value)}
-                maxLength={80}
-                style={{
-                  flex: 1,
-                  minHeight: 36,
-                  padding: "0 var(--s-2)",
-                  background: "var(--panel-2)",
-                  border: "1px solid var(--line)",
-                  color: "var(--ink)",
-                  fontSize: 13,
-                }}
-              />
-            </label>
-            <button
-              type="button"
-              onClick={onClose}
-              style={{
-                minHeight: 44,
-                padding: "0 var(--s-4)",
-                border: "1px solid var(--line-strong)",
-                fontFamily: "var(--font-mono)",
-                fontSize: 12,
-                letterSpacing: "0.1em",
-              }}
-            >
-              {T.batal}
-            </button>
-            <button
-              type="button"
-              onClick={() => void simpan()}
-              disabled={terpilih === 0 || !namaPlaylist.trim()}
-              style={{
-                minHeight: 44,
-                padding: "0 var(--s-4)",
-                background: terpilih ? "var(--accent)" : "var(--panel-2)",
-                color: terpilih ? "var(--accent-ink)" : "var(--ink-muted)",
-                fontFamily: "var(--font-mono)",
-                fontSize: 12,
-                letterSpacing: "0.1em",
-                fontWeight: 600,
-                cursor: terpilih ? "pointer" : "not-allowed",
-              }}
-            >
-              {T.imporSimpanKePlaylist(terpilih)}
-            </button>
-          </footer>
-        )}
       </div>
     </div>
   );

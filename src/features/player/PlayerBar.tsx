@@ -62,7 +62,8 @@ export function PlayerBar({
       style={{
         height: "var(--playerbar-h)",
         flex: "0 0 var(--playerbar-h)",
-        borderTop: "1px solid var(--line)",
+        // Garis atas tegas: playerbar adalah dek kontrol, bukan panel biasa.
+        borderTop: "1px solid var(--line-strong)",
         background: "var(--panel)",
         display: "grid",
         gridTemplateColumns: "minmax(0, 1fr) minmax(320px, 2.2fr) minmax(0, 1.25fr)",
@@ -83,16 +84,7 @@ export function PlayerBar({
           padding: 0,
         }}
       >
-        <span
-          className="bracketed"
-          style={{
-            padding: 3,
-            flex: "0 0 auto",
-            background: "var(--bg)",
-            border: "1px solid var(--line)",
-            display: "inline-flex",
-          }}
-        >
+        <span className="bracketed pb-cover">
           {ada ? (
             <CoverArt
               coverKey={state.track!.coverKey}
@@ -113,29 +105,9 @@ export function PlayerBar({
           )}
         </span>
 
-        <div style={{ minWidth: 0, overflow: "hidden" }}>
-          <div
-            style={{
-              fontSize: 14,
-              fontWeight: 600,
-              color: "var(--ink)",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {state.track?.title ?? T.belumAdaLagu}
-          </div>
-          <div
-            className="muted"
-            style={{
-              fontSize: 12,
-              marginTop: 2,
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-          >
+        <div className="pb-identity">
+          <div className="pb-title">{state.track?.title ?? T.belumAdaLagu}</div>
+          <div className="pb-artist">
             {failed ? "Gagal memutar audio" : (state.track?.artist ?? "\u2014")}
           </div>
         </div>
@@ -162,19 +134,7 @@ export function PlayerBar({
             disabled={!ada}
             aria-label={playing ? T.jeda : T.putar}
             title={playing ? T.jeda : T.putar}
-            style={{
-              width: 52,
-              height: 52,
-              background: "var(--accent)",
-              color: "var(--accent-ink)",
-              border: "1px solid #111111",
-              display: "grid",
-              placeItems: "center",
-              cursor: ada ? "pointer" : "not-allowed",
-              opacity: ada ? 1 : 0.5,
-              clipPath:
-                "polygon(var(--cut-sm) 0, 100% 0, 100% calc(100% - var(--cut-sm)), calc(100% - var(--cut-sm)) 100%, 0 100%, 0 var(--cut-sm))",
-            }}
+            className="pb-play"
           >
             {loading ? (
               <span aria-hidden="true" style={{ fontSize: 18, letterSpacing: 1 }}>
@@ -248,23 +208,13 @@ export function PlayerBar({
         )}
 
         {/* Divider Vertikal */}
-        <div
-          style={{
-            width: 1,
-            height: 20,
-            background: "var(--line)",
-            margin: "0 2px",
-          }}
-          aria-hidden="true"
-        />
+        <div className="pb-divider" aria-hidden="true" />
 
         {/* Volume */}
         {onVolume ? (
           <VolumeControl volume={state.volume} onChange={onVolume} />
         ) : (
-          <span className="muted mono" style={{ fontSize: 12 }}>
-            {Math.round(state.volume * 100)}%
-          </span>
+          <span className="pb-volume-readout">{Math.round(state.volume * 100)}%</span>
         )}
 
         {/* 4. Fullscreen / Expand */}
@@ -309,18 +259,7 @@ function TombolAksiIkon({
       aria-label={label}
       aria-pressed={aktif}
       title={title ?? label}
-      style={{
-        width: 36,
-        height: 36,
-        minWidth: 36,
-        display: "grid",
-        placeItems: "center",
-        background: aktif ? "var(--accent)" : "transparent",
-        color: aktif ? "var(--accent-ink)" : "var(--ink-muted)",
-        border: aktif ? "1px solid #111111" : "1px solid transparent",
-        cursor: disabled ? "not-allowed" : "pointer",
-        transition: "background var(--t-fast) var(--ease), color var(--t-fast) var(--ease)",
-      }}
+      className="icon-btn"
     >
       {children}
     </button>
@@ -348,18 +287,8 @@ function TombolIkon({
       disabled={disabled}
       aria-label={label}
       title={label}
-      style={{
-        width: 44,
-        height: 44,
-        display: "grid",
-        placeItems: "center",
-        fontSize: 14,
-        background: "transparent",
-        border: "none",
-        color: disabled ? "var(--ink-muted)" : "var(--ink)",
-        opacity: disabled ? 0.5 : 1,
-        cursor: disabled ? "not-allowed" : "pointer",
-      }}
+      className="icon-btn"
+      style={{ width: 44, height: 44, minWidth: 44, color: "var(--ink)" }}
     >
       {children}
     </button>
