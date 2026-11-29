@@ -65,6 +65,12 @@ pub async fn catalog_status(state: State<'_, AppState>) -> AppResult<bool> {
     Ok(state.catalog_is_live())
 }
 
+/// Status error terakhir katalog (jika ada).
+#[tauri::command]
+pub async fn catalog_last_error(state: State<'_, AppState>) -> AppResult<Option<String>> {
+    Ok(state.last_catalog_error.read().clone())
+}
+
 /// Status pemutaran: apakah resolver nyata (yt-dlp) sudah aktif.
 ///
 /// Penting untuk UI: kalau false, pemutaran memang belum tersedia (mis. yt-dlp
@@ -73,6 +79,12 @@ pub async fn catalog_status(state: State<'_, AppState>) -> AppResult<bool> {
 #[tauri::command]
 pub async fn resolver_status(state: State<'_, AppState>) -> AppResult<bool> {
     Ok(state.resolver_is_live())
+}
+
+/// Status error terakhir resolver (jika ada).
+#[tauri::command]
+pub async fn resolver_last_error(state: State<'_, AppState>) -> AppResult<Option<String>> {
+    Ok(state.last_resolver_error.read().clone())
 }
 
 /// Apakah pemutar sedang disiapkan (unduh + ekstrak yt-dlp pertama kali).

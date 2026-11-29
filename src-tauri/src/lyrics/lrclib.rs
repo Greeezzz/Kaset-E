@@ -512,7 +512,7 @@ pub async fn fetch_lrclib(
     artist: &str,
     duration_secs: Option<f64>,
 ) -> Result<Option<String>, String> {
-    let client = reqwest::Client::builder()
+    let client = crate::http_client::new_client_builder()
         .user_agent(USER_AGENT)
         .timeout(TIMEOUT_PERMINTAAN)
         .build()
@@ -659,7 +659,7 @@ pub async fn cari_lrclib(
         return Ok(Vec::new());
     }
 
-    let client = reqwest::Client::builder()
+    let client = crate::http_client::new_client_builder()
         .user_agent(USER_AGENT)
         .timeout(TIMEOUT_PERMINTAAN)
         .build()

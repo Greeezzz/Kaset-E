@@ -33,7 +33,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Katalog metadata YouTube Music. Client-nya menyimpan connection pool, jadi
 # dibuat sekali di AppState, bukan per request.
-ytmapi-rs = "0.3"
+ytmapi-rs = { version = "0.3", features = ["reqwest"] }
 
 # Dipakai untuk mengunduh binary yt-dlp saat pertama kali dijalankan, supaya
 # pengguna tidak perlu memasang apa pun manual. Fitur TLS-nya bernama "rustls"
@@ -71,6 +71,8 @@ parking_lot = "0.13"
 # `lyrics/romanize.rs`).
 ib-romaji = "0.2"
 pinyin = { version = "0.11", default-features = false, features = ["plain", "with_tone"] }
+rustls = "0.23.46"
+webpki-root-certs = "1.0.12"
 
 [dev-dependencies]
 tempfile = "3"

@@ -221,7 +221,7 @@ pub async fn translate_lyrics_lines(
         });
     }
 
-    let client = reqwest::Client::builder()
+    let client = crate::http_client::new_client_builder()
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| AppError::Network(format!("Gagal membuat HTTP client: {e}")))?;

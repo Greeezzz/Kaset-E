@@ -51,18 +51,14 @@ struct FormatItem {
 }
 
 impl InnerTubeResolver {
-    pub fn new() -> Self {
-        let client = reqwest::Client::builder()
+    pub fn new() -> AppResult<Self> {
+        let client = crate::http_client::new_client_builder()
             .timeout(Duration::from_secs(15))
             .build()
-            .unwrap_or_default();
-        Self { client }
-    }
-}
-
-impl Default for InnerTubeResolver {
-    fn default() -> Self {
-        Self::new()
+            .map_err(|e| {
+                AppError::stream(format!("gagal membuat HTTP client InnerTube: {e}"), false)
+            })?;
+        Ok(Self { client })
     }
 }
 

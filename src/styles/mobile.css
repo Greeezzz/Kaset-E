@@ -1,6 +1,10 @@
-/* ==========================================================================
-   MOBILE PORT & INDUSTRIAL HANDHELD TERMINAL (ANDROID & SMALL SCREENS)
-   ========================================================================== */
+@media (max-width: 860px) {
+  /* Di perangkat mobile, tambahkan safe-area-inset-top agar header/teks atas
+     (mis. 02 / SEARCH, Settings) tidak bertabrakan dengan status bar / notch */
+  .page-head {
+    padding-top: calc(env(safe-area-inset-top, 0px) + var(--s-2));
+  }
+}
 
 /* Top bar ringkas mobile */
 .mob-topbar {

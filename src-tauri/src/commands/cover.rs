@@ -147,7 +147,7 @@ pub async fn cover_download(
         reqwest::header::HeaderValue::from_static("image/avif,image/webp,image/*,*/*;q=0.8"),
     );
 
-    let client = reqwest::Client::builder()
+    let client = crate::http_client::new_client_builder()
         // UA harus menyerupai browser sungguhan. Dengan UA ringkas seperti
         // "Kaset/1.0", i.ytimg.com membalas 200 tapi body kosong — bukan
         // error HTTP, jadi tanpa validasi magic bytes ini akan tersimpan

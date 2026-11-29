@@ -19,6 +19,10 @@ pub struct AppState {
     /// pernah menunggu jaringan saat membuka aplikasi.
     catalog: RwLock<Arc<dyn MusicCatalog>>,
     resolver: RwLock<Arc<dyn StreamResolver>>,
+    /// Catatan error terakhir saat upgrade katalog/resolver di background,
+    /// untuk diekspos ke panel DBG.
+    pub last_catalog_error: RwLock<Option<String>>,
+    pub last_resolver_error: RwLock<Option<String>>,
     /// Antrean pemutaran. Di belakang Mutex karena setiap mutasi harus
     /// serialisasi — dua mutation bersamaan bisa membuat cursor dan order
     /// tidak sinkron.
@@ -59,6 +63,8 @@ impl AppState {
             db,
             catalog: RwLock::new(mock),
             resolver: RwLock::new(resolver),
+            last_catalog_error: RwLock::new(None),
+            last_resolver_error: RwLock::new(None),
             queue: Mutex::new(queue),
             data_dir,
         })
@@ -112,11 +118,14 @@ impl AppState {
         match YouTubeMusicCatalog::new().await {
             Ok(yt) => {
                 *self.catalog.write() = Arc::new(yt);
+                *self.last_catalog_error.write() = None;
                 tracing::info!("katalog YouTube Music aktif");
                 true
             }
             Err(e) => {
-                tracing::warn!(error = %e, "katalog nyata gagal dibuat; tetap memakai mock");
+                let err_str = e.to_string();
+                tracing::warn!(error = %err_str, "katalog nyata gagal dibuat; tetap memakai mock");
+                *self.last_catalog_error.write() = Some(err_str);
                 false
             }
         }
@@ -131,12 +140,22 @@ impl AppState {
     pub async fn upgrade_resolver(&self) -> bool {
         #[cfg(target_os = "android")]
         {
-            let real: Arc<dyn StreamResolver> = Arc::new(ResilientResolver::new(Box::new(
-                crate::resolver::InnerTubeResolver::new(),
-            )));
-            *self.resolver.write() = real;
-            tracing::info!("resolver InnerTube murni Rust aktif untuk Android");
-            return true;
+            match crate::resolver::InnerTubeResolver::new() {
+                Ok(inner) => {
+                    let real: Arc<dyn StreamResolver> =
+                        Arc::new(ResilientResolver::new(Box::new(inner)));
+                    *self.resolver.write() = real;
+                    *self.last_resolver_error.write() = None;
+                    tracing::info!("resolver InnerTube murni Rust aktif untuk Android");
+                    true
+                }
+                Err(e) => {
+                    let err_str = e.to_string();
+                    tracing::warn!(error = %err_str, "resolver InnerTube Android gagal dibuat");
+                    *self.last_resolver_error.write() = Some(err_str);
+                    false
+                }
+            }
         }
 
         #[cfg(not(target_os = "android"))]
@@ -146,6 +165,7 @@ impl AppState {
                     YtDlpResolver::with_binary(path.clone()),
                 )));
                 *self.resolver.write() = real;
+                *self.last_resolver_error.write() = None;
                 tracing::info!(path = %path.display(), "resolver yt-dlp aktif");
 
                 // Setelah resolver hidup, periksa versi baru di background.
@@ -159,13 +179,24 @@ impl AppState {
                 true
             }
             Err(e) => {
-                tracing::warn!(error = %e, "yt-dlp belum tersedia; mencoba fallback InnerTube murni Rust");
-                let fallback: Arc<dyn StreamResolver> = Arc::new(ResilientResolver::new(Box::new(
-                    crate::resolver::InnerTubeResolver::new(),
-                )));
-                *self.resolver.write() = fallback;
-                tracing::info!("fallback resolver InnerTube murni Rust aktif");
-                true
+                let ytdlp_err = e.to_string();
+                tracing::warn!(error = %ytdlp_err, "yt-dlp belum tersedia; mencoba fallback InnerTube murni Rust");
+                match crate::resolver::InnerTubeResolver::new() {
+                    Ok(inner) => {
+                        let fallback: Arc<dyn StreamResolver> =
+                            Arc::new(ResilientResolver::new(Box::new(inner)));
+                        *self.resolver.write() = fallback;
+                        *self.last_resolver_error.write() = None;
+                        tracing::info!("fallback resolver InnerTube murni Rust aktif");
+                        true
+                    }
+                    Err(ie) => {
+                        let err_str = format!("yt-dlp: {ytdlp_err}; innertube: {ie}");
+                        tracing::warn!(error = %err_str, "fallback resolver InnerTube gagal dibuat");
+                        *self.last_resolver_error.write() = Some(err_str);
+                        false
+                    }
+                }
             }
         }
     }

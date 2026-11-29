@@ -4,6 +4,7 @@ pub mod catalog;
 pub mod commands;
 pub mod db;
 pub mod error;
+pub mod http_client;
 pub mod import;
 pub mod lyrics;
 #[cfg(desktop)]
@@ -67,12 +68,18 @@ pub fn run() {
                 });
             }
 
-            // Upgrade katalog dan resolver di background: jendela tidak menunggu
-            // jaringan. Kalau gagal, aplikasi tetap jalan dengan mock.
-            let handle2 = handle.clone();
+            // Upgrade katalog dan resolver di background secara independen:
+            // jendela tidak menunggu jaringan, dan kegagalan salah satunya
+            // tidak mematikan yang lain.
+            let handle_catalog = handle.clone();
             tauri::async_runtime::spawn(async move {
-                let state = handle.state::<state::AppState>();
+                let state = handle_catalog.state::<state::AppState>();
                 state.upgrade_catalog().await;
+            });
+
+            let handle_resolver = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let state = handle_resolver.state::<state::AppState>();
                 state.upgrade_resolver().await;
                 // Pembersihan cadangan tidak butuh jaringan; jalankan setelah
                 // resolver siap supaya tidak berebut disk saat unduhan.
@@ -83,9 +90,10 @@ pub fn run() {
             // Bersihkan cache cover sekali saat start, setelah katalog siap.
             // Dijalankan di task terpisah supaya eviction tidak menunda apa pun;
             // kalau gagal, cache hanya tetap besar — bukan alasan gagal buka app.
+            let handle_cover = handle.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-                let state = handle2.state::<state::AppState>();
+                let state = handle_cover.state::<state::AppState>();
                 match commands::cover_evict(state.clone()).await {
                     Ok(r) if r.dihapus > 0 => {
                         tracing::info!(dihapus = r.dihapus, "cache cover dibersihkan saat start")
@@ -105,7 +113,9 @@ pub fn run() {
             commands::search_history_clear,
             commands::track,
             commands::catalog_status,
+            commands::catalog_last_error,
             commands::resolver_status,
+            commands::resolver_last_error,
             commands::resolver_preparing,
             commands::tracks_count,
             commands::resolve_stream,

@@ -21,7 +21,11 @@ pub struct YouTubeMusicCatalog {
 impl YouTubeMusicCatalog {
     /// Membuat client. Butuh jaringan; panggil sekali saat setup aplikasi.
     pub async fn new() -> AppResult<Self> {
-        let yt = YtMusic::new_unauthenticated()
+        let reqwest_client = crate::http_client::new_ytmapi_client()
+            .map_err(|e| AppError::catalog(format!("gagal membuat HTTP client WebPKI: {e}")))?;
+        let yt_client = ytmapi_rs::Client::new_from_reqwest_client(reqwest_client);
+        let yt = ytmapi_rs::builder::YtMusicBuilder::new_with_client(yt_client)
+            .build()
             .await
             .map_err(|e| AppError::catalog(format!("gagal membuat client YouTube Music: {e}")))?;
         Ok(Self { yt })

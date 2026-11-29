@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { adaTauri } from "../lib/tauri";
+import { adaTauri, invoke } from "../lib/tauri";
 
 /**
  * Panel debug melayang — HANYA pada build pengembangan.
@@ -46,6 +46,10 @@ export function DebugPanel() {
   const [catatan, setCatatan] = useState<CatatanError[]>([]);
   const [tauriAda, setTauriAda] = useState(false);
   const [cekUlang, setCekUlang] = useState(0);
+  const [catalogLive, setCatalogLive] = useState<boolean | null>(null);
+  const [resolverLive, setResolverLive] = useState<boolean | null>(null);
+  const [catalogErr, setCatalogErr] = useState<string | null>(null);
+  const [resolverErr, setResolverErr] = useState<string | null>(null);
   const infoRef = useRef<{ internals: boolean; versi: string | null }>({
     internals: false,
     versi: null,
@@ -68,6 +72,12 @@ export function DebugPanel() {
     }
     infoRef.current = { internals, versi };
     setTauriAda(adaTauri());
+
+    // Periksa status backend dan error terakhir
+    void invoke<boolean>("catalog_status").then(setCatalogLive).catch(() => {});
+    void invoke<boolean>("resolver_status").then(setResolverLive).catch(() => {});
+    void invoke<string | null>("catalog_last_error").then(setCatalogErr).catch(() => {});
+    void invoke<string | null>("resolver_last_error").then(setResolverErr).catch(() => {});
   }, [cekUlang, buka]);
 
   // Tangkap error dari tiga sumber: console.error, promise yang tidak ditangani,
@@ -215,6 +225,20 @@ export function DebugPanel() {
           <b style={{ color: infoRef.current.internals ? "#7ee787" : "#ff7b72" }}>
             {String(infoRef.current.internals)}
           </b>
+        </div>
+        <div>
+          CATALOG:{" "}
+          <b style={{ color: catalogLive ? "#7ee787" : "#ffcc00" }}>
+            {catalogLive === null ? "..." : catalogLive ? "Live" : "Mock"}
+          </b>
+          {catalogErr && <div style={{ color: "#ffa198", wordBreak: "break-all" }}>err: {catalogErr}</div>}
+        </div>
+        <div>
+          RESOLVER:{" "}
+          <b style={{ color: resolverLive ? "#7ee787" : "#ffcc00" }}>
+            {resolverLive === null ? "..." : resolverLive ? "Live" : "Unavailable/Mock"}
+          </b>
+          {resolverErr && <div style={{ color: "#ffa198", wordBreak: "break-all" }}>err: {resolverErr}</div>}
         </div>
         <div>metadata: {infoRef.current.versi ?? "—"}</div>
         <div>platform: {navigator.userAgent.slice(0, 60)}</div>

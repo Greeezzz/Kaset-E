@@ -238,6 +238,8 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
   switch (cmd) {
     case "catalog_status":
       return false as T;
+    case "catalog_last_error":
+      return null as T;
     case "tracks_count":
       return 0 as T;
     case "resolver_preparing":
@@ -245,6 +247,8 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
     case "resolver_status":
       // Di browser tidak ada yt-dlp; pemutaran nyata memang tidak tersedia.
       return false as T;
+    case "resolver_last_error":
+      return null as T;
     case "list_favorites":
       return mockLib.favorites as T;
     case "is_favorite":
