@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, runningInTauri } from "../lib/tauri";
 
 /** Event nama untuk memunculkan HUD toast notifikasi */
