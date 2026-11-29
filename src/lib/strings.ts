@@ -310,7 +310,7 @@ export const T = {
   // Lirik (FEATURES-V3 §4)
   lirik: "LIRIK",
   lirikTidakAda: "Lirik belum ada untuk lagu ini",
-  imporLrc: "IMPOR .LRC",
+  imporLrc: "IMPOR FILE .LRC",
   hapusLirik: "HAPUS LIRIK",
   lirikTersinkron: "Tersinkron",
   lirikTeksBiasa: "Teks polos",
@@ -319,7 +319,14 @@ export const T = {
   lirikFormatTidakValid: "Berkas tidak memiliki baris lirik yang dapat dibaca.",
   lirikDropHint: "Tarik & lepas berkas .lrc ke sini",
   lirikUnduhHint:
-    "Mau lirik yang lebih akurat? Unduh berkas .lrc romaji dari KasetLyric, lalu impor ke sini.",
+    "Mau lirik yang lebih akurat? Unduh berkas .lrc latin dari KasetLyric, lalu impor ke sini.",
+  // Dua tombol bentuk teks lirik. "AKSARA" dipilih, bukan "ASLI": pasangan
+  // LATIN / AKSARA langsung terbaca sebagai dua bentuk tulisan yang sama,
+  // sementara "ASLI" bisa disalahpahami sebagai lirik yang benar/lebih akurat.
+  lirikAksara: "AKSARA",
+  lirikAksaraTip: "Tampilkan atau sembunyikan aksara asli Jepang / China / Korea",
+  lirikLatin: "LATIN",
+  lirikLatinTip: "Tampilkan atau sembunyikan baris latin (romanisasi)",
   kembaliKeBarisAktif: "KEMBALI KE BARIS AKTIF",
   offset: "OFFSET",
   lirikOffsetHint: "Atur sinkronisasi waktu",
@@ -328,9 +335,9 @@ export const T = {
   ukuranFontLirik: "UKURAN TEKS",
   modeRedup: "MODE REDUP",
 
-  // KasetLyric — situs terpisah untuk mengunduh .lrc berromaji.
-  kasetlyricTombol: "UNDUH LRC ROMAJI",
-  kasetlyricTip: "Buka KasetLyric untuk mengunduh lirik romaji (.lrc)",
+  // KasetLyric — situs terpisah untuk mengunduh .lrc beraksara latin.
+  kasetlyricTombol: "UNDUH FILE .LRC LATIN",
+  kasetlyricTip: "Buka KasetLyric untuk mengunduh berkas .lrc latin",
   kasetlyricGagal: "Gagal membuka KasetLyric. Coba lagi atau buka tautannya manual.",
 
   // LRCLIB (L5)
@@ -354,7 +361,7 @@ export const T = {
 
   // Romanisasi (L6)
   romanisasi: "ROMANISASI",
-  toggleRomanisasi: "Tampilkan Romanisasi / Romaji",
+  toggleRomanisasi: "Tampilkan baris latin (romanisasi)",
 
   cadanganHint:
     "Simpan favorit dan playlist sebagai berkas JSON untuk cadangan atau dipindah ke perangkat lain. Impor menggabungkan data tanpa menghapus yang sudah ada.",

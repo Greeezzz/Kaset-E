@@ -7,6 +7,7 @@ import type {
   TranslationResult,
 } from "../../types";
 import { audioEngine } from "../../lib/audio";
+import { teksBaris } from "../../lib/aksara";
 import { formatDuration } from "../../lib/format";
 import { T } from "../../lib/strings";
 import { IkonFullscreen } from "../../components/icons";
@@ -53,7 +54,8 @@ export function LyricsView({
   const [activeIndex, setActiveIndex] = useState<number>(-1);
   const [userScrolled, setUserScrolled] = useState(false);
   const [offsetMs, setOffsetMs] = useState(0);
-  const [showRomaji, setShowRomaji] = useState(true);
+  const [tampilLatin, setTampilLatin] = useState(true);
+  const [tampilAksara, setTampilAksara] = useState(true);
   const [showTranslate, setShowTranslate] = useState(false);
   const [targetLang, setTargetLang] = useState<"id" | "en">("id");
   const [translating, setTranslating] = useState(false);
@@ -591,16 +593,29 @@ export function LyricsView({
               )}
             </div>
 
-            {/* Alat: ROMAJI, TERJEMAH, SYNC TOOLS, layar penuh, menu. */}
+            {/* Alat: AKSARA, LATIN, TERJEMAH, SYNC TOOLS, layar penuh, menu. */}
             <div className="lirik-alat">
+              {/* AKSARA di kiri LATIN: urutannya mengikuti tampilan baris
+                  (aksara asli di atas, latin di bawah), jadi mata turun
+                  searah dengan tombolnya. */}
               <button
                 type="button"
-                onClick={() => setShowRomaji((r) => !r)}
-                aria-pressed={showRomaji}
-                className={`k-btn lirik-tombol${showRomaji ? " is-aktif" : ""}`}
-                title="Tampilkan atau sembunyikan baris Romanisasi / Romaji"
+                onClick={() => setTampilAksara((a) => !a)}
+                aria-pressed={tampilAksara}
+                className={`k-btn lirik-tombol${tampilAksara ? " is-aktif" : ""}`}
+                title={T.lirikAksaraTip}
               >
-                ROMAJI
+                {T.lirikAksara}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTampilLatin((r) => !r)}
+                aria-pressed={tampilLatin}
+                className={`k-btn lirik-tombol${tampilLatin ? " is-aktif" : ""}`}
+                title={T.lirikLatinTip}
+              >
+                {T.lirikLatin}
               </button>
 
               <button
@@ -759,6 +774,7 @@ export function LyricsView({
           >
             {data.parsed.lines.map((line, idx) => {
               const aktif = data.parsed.is_synced && idx === activeIndex;
+              const bentuk = teksBaris(line, { tampilAksara, tampilLatin });
 
               return (
                 <div
@@ -785,16 +801,9 @@ export function LyricsView({
                   {data.parsed.is_synced && (
                     <span className="lirik-ts">{formatDuration(line.time_ms)}</span>
                   )}
-                  <div className="lirik-kolom">
-                    <span className="lirik-teks">{line.text}</span>
-                    {showRomaji &&
-                      line.romanized &&
-                      /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\u0400-\u04ff]/.test(
-                        line.text,
-                      ) &&
-                      line.romanized.trim().toLowerCase() !== line.text.trim().toLowerCase() && (
-                        <span className="lirik-romaji">{line.romanized}</span>
-                      )}
+                  <div className={`lirik-kolom${bentuk.asli === null ? " is-latin-saja" : ""}`}>
+                    {bentuk.asli !== null && <span className="lirik-teks">{bentuk.asli}</span>}
+                    {bentuk.latin && <span className="lirik-romaji">{bentuk.latin}</span>}
 
                     {showTranslate &&
                       translation?.lines[idx] &&
@@ -827,32 +836,36 @@ export function LyricsView({
         /* Keadaan kosong */
         <div className="lirik-kosong">
           <p className="lirik-kosong-teks">{T.lirikTidakAda}</p>
-          <div className="lirik-kosong-aksi">
-            <button
-              type="button"
-              onClick={handlePilihBerkas}
-              className="k-btn k-btn-accent lirik-tombol"
-            >
-              {T.imporLrc}
-            </button>
-            <button
-              type="button"
-              onClick={() => void bukaCariManual()}
-              className="k-btn lirik-tombol"
-            >
-              {T.lrclibCari}
-            </button>
-          </div>
+
+          {/* Satu aksi per baris, dari yang paling ringan: cari otomatis di
+              LRCLIB, lalu jalur manual (unduh .lrc latin dari KasetLyric),
+              lalu impor berkas sendiri. Sebelumnya ketiganya berdesakan dalam
+              satu baris sehingga tidak jelas mana yang harus ditekan dulu. */}
+          <button
+            type="button"
+            onClick={() => void bukaCariManual()}
+            aria-expanded={manualOpen}
+            className="k-btn lirik-tombol lirik-kosong-lebar"
+          >
+            {T.lrclibCari}
+          </button>
+
           {panelCariLirik}
-          {/* Jalur kedua: unduh .lrc romaji dari KasetLyric. Diberi penjelasan
-              sendiri supaya tidak terlihat sebagai aksi utama yang setara
-              dengan IMPOR .LRC. Hanya saat ada lagu yang diputar. */}
+
           {track && (
             <div className="lirik-unduh">
               <p className="lirik-unduh-teks">{T.lirikUnduhHint}</p>
-              <TombolKasetLyric variant="utama" onGagal={setErrorMsg} />
+              <TombolKasetLyric onGagal={setErrorMsg} />
             </div>
           )}
+
+          <button
+            type="button"
+            onClick={handlePilihBerkas}
+            className="k-btn k-btn-accent lirik-tombol lirik-kosong-lebar"
+          >
+            {T.imporLrc}
+          </button>
           <p className="lirik-petunjuk">{T.lirikDropHint}</p>
           {errorMsg && <p className="lirik-galat">{errorMsg}</p>}
         </div>

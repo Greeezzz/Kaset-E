@@ -7,19 +7,16 @@ import { bukaKasetLyric } from "../lib/tauri";
  * menjadi romaji di browser. Kaset hanya membuka tautannya; tidak ada judul,
  * artis, atau isi lirik yang dikirim.
  *
- * Ukuran mengikuti `.lirik-tombol` (32 px) supaya sepadan dengan `IMPOR .LRC`
- * dan `CARI LIRIK` di sebelahnya. Ini penyimpangan sadar dari DESIGN.md §7
- * (area sentuh 44×44) atas keputusan pemilik proyek: tombol ini jarang dipakai
- * dan konsistensi baris alat lebih penting di sini.
+ * Gayanya sengaja `quiet`, bukan aksen: di keadaan kosong lirik tombol ini
+ * berada di dalam kotak penjelas, dan hanya `IMPOR FILE .LRC` yang boleh
+ * berwarna kuning supaya tidak ada dua ajakan utama di satu layar.
+ *
+ * Ukuran mengikuti `.lirik-tombol` (32 px) supaya sepadan dengan tombol lirik
+ * lain. Ini penyimpangan sadar dari DESIGN.md §7 (area sentuh 44×44) atas
+ * keputusan pemilik proyek: tombol ini jarang dipakai dan konsistensi baris
+ * alat lebih penting di sini.
  */
-export function TombolKasetLyric({
-  onGagal,
-  variant = "quiet",
-}: {
-  onGagal?: (pesan: string) => void;
-  /** `quiet` untuk baris alat, `utama` untuk keadaan kosong. */
-  variant?: "quiet" | "utama";
-}) {
+export function TombolKasetLyric({ onGagal }: { onGagal?: (pesan: string) => void }) {
   const [membuka, setMembuka] = useState(false);
 
   async function klik() {
@@ -41,9 +38,7 @@ export function TombolKasetLyric({
       type="button"
       onClick={() => void klik()}
       disabled={membuka}
-      className={
-        variant === "utama" ? "k-btn k-btn-accent lirik-tombol" : "k-btn k-btn-quiet lirik-tombol"
-      }
+      className="k-btn k-btn-quiet lirik-tombol"
       title={T.kasetlyricTip}
       aria-label={T.kasetlyricTip}
     >
