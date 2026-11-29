@@ -1,6 +1,6 @@
 [package]
 name = "kaset"
-version = "0.0.0"
+version = "0.1.0"
 description = "Kaset — pemutar musik pribadi tanpa iklan"
 authors = ["Kaset"]
 edition = "2021"
