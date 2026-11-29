@@ -7,7 +7,9 @@ use crate::catalog::youtube_music::YouTubeMusicCatalog;
 use crate::catalog::{MusicCatalog, StreamResolver};
 use crate::db::Db;
 use crate::queue::QueueManager;
-use crate::resolver::{ResilientResolver, YtDlpResolver};
+use crate::resolver::ResilientResolver;
+#[cfg(not(target_os = "android"))]
+use crate::resolver::YtDlpResolver;
 
 /// State global aplikasi yang dibagikan ke setiap command.
 pub struct AppState {

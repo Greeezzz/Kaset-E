@@ -82,7 +82,14 @@ pub async fn resolver_status(state: State<'_, AppState>) -> AppResult<bool> {
 /// pengguna akan mengira aplikasinya rusak.
 #[tauri::command]
 pub async fn resolver_preparing() -> AppResult<bool> {
-    Ok(crate::resolver::ytdlp::sedang_menyiapkan())
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(crate::resolver::ytdlp::sedang_menyiapkan())
+    }
+    #[cfg(target_os = "android")]
+    {
+        Ok(false)
+    }
 }
 
 #[tauri::command]

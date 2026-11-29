@@ -10,14 +10,20 @@
 //! dihitung, bukan disimpan sebagai lagu tanpa judul yang nanti gagal diputar.
 
 use std::collections::HashSet;
-use std::process::Stdio;
 use std::time::Duration;
 
+#[cfg(not(target_os = "android"))]
+use std::process::Stdio;
+
 use serde::Deserialize;
+
+#[cfg(not(target_os = "android"))]
 use tokio::process::Command;
 
 use crate::error::{AppError, AppResult};
 use crate::models::Track;
+
+#[cfg(not(target_os = "android"))]
 use crate::resolver::ytdlp::{ensure_available, tanpa_jendela};
 
 /// Batas waktu baca metadata. Jauh lebih longgar daripada resolve satu lagu
@@ -61,6 +67,7 @@ struct EntriJson {
 }
 
 /// Ambil metadata playlist dari URL kanonis hasil `tautan::parse`.
+#[cfg(not(target_os = "android"))]
 pub async fn ambil(url: &str) -> AppResult<HasilAmbil> {
     let biner = ensure_available().await?;
 
@@ -100,6 +107,14 @@ pub async fn ambil(url: &str) -> AppResult<HasilAmbil> {
     }
 
     urai_json(&output.stdout)
+}
+
+/// Fallback untuk Android: impor playlist tautan YouTube via yt-dlp belum didukung di mobile.
+#[cfg(target_os = "android")]
+pub async fn ambil(_url: &str) -> AppResult<HasilAmbil> {
+    Err(AppError::invalid(
+        "Fitur impor tautan playlist YouTube via yt-dlp belum tersedia di versi Android.",
+    ))
 }
 
 /// Pisahkan parsing dari eksekusi proses supaya bisa diuji tanpa jaringan.
@@ -212,6 +227,7 @@ fn entri_tidak_tersedia(judul: &str) -> bool {
 ///
 /// Playlist privat/dihapus bersifat permanen — mengulang tidak akan menolong.
 /// Sisanya (jaringan, rate limit) layak dicoba lagi.
+#[cfg(not(target_os = "android"))]
 fn galat_ytdlp(stderr: &str) -> AppError {
     let low = stderr.to_lowercase();
     let permanen = [
