@@ -127,6 +127,17 @@ impl AppState {
     /// Kalau gagal — mis. offline — aplikasi tetap jalan dengan resolver mock,
     /// dan statusnya terlihat lewat command `resolver_status`.
     pub async fn upgrade_resolver(&self) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            let real: Arc<dyn StreamResolver> = Arc::new(ResilientResolver::new(Box::new(
+                crate::resolver::InnerTubeResolver::new(),
+            )));
+            *self.resolver.write() = real;
+            tracing::info!("resolver InnerTube murni Rust aktif untuk Android");
+            return true;
+        }
+
+        #[cfg(not(target_os = "android"))]
         match crate::resolver::ytdlp::ensure_available().await {
             Ok(path) => {
                 let real: Arc<dyn StreamResolver> = Arc::new(ResilientResolver::new(Box::new(
@@ -136,8 +147,6 @@ impl AppState {
                 tracing::info!(path = %path.display(), "resolver yt-dlp aktif");
 
                 // Setelah resolver hidup, periksa versi baru di background.
-                // Sengaja SETELAH aktif: pemutaran tidak boleh menunggu jaringan,
-                // dan kalau pemeriksaan ini gagal biner yang ada tetap dipakai.
                 #[cfg(windows)]
                 {
                     let db = self.db.clone();
@@ -148,8 +157,13 @@ impl AppState {
                 true
             }
             Err(e) => {
-                tracing::warn!(error = %e, "yt-dlp belum tersedia; pemutaran nonaktif");
-                false
+                tracing::warn!(error = %e, "yt-dlp belum tersedia; mencoba fallback InnerTube murni Rust");
+                let fallback: Arc<dyn StreamResolver> = Arc::new(ResilientResolver::new(Box::new(
+                    crate::resolver::InnerTubeResolver::new(),
+                )));
+                *self.resolver.write() = fallback;
+                tracing::info!("fallback resolver InnerTube murni Rust aktif");
+                true
             }
         }
     }

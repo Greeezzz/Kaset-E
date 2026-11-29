@@ -38,10 +38,21 @@
   --seg-fill: #111111;
   --seg-empty: rgba(17, 17, 17, 0.14);
 
+  /* Aman untuk notch/gesture bar ponsel Android/iOS */
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+
   /* LCD selalu gelap di kedua tema — ia layar, bukan permukaan panel. */
   --lcd-bg: #141517;
   --lcd-ink: #eeeee8;
   --lcd-accent: #ffe600;
+
+  /* Dimensi Shell Mobile */
+  --topbar-h: calc(48px + var(--sat));
+  --bottomnav-h: calc(56px + var(--sab));
+  --miniplayer-h: 58px;
 }
 
 /* ---------- Tema: dark ---------- */

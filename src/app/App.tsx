@@ -3,8 +3,6 @@ import type { Route } from "./routes";
 import { invoke, listen } from "../lib/tauri";
 import type { LyricsResponse, PlayerState, Track } from "../types";
 import { Sidebar } from "./layout/Sidebar";
-import { BottomNav } from "./layout/BottomNav";
-import { MiniPlayer } from "./layout/MiniPlayer";
 import { PlayerBar } from "../features/player/PlayerBar";
 import { useMenyiapkanPemutar } from "../hooks/useMenyiapkanPemutar";
 import { T } from "../lib/strings";
@@ -31,6 +29,10 @@ import { PlaylistPicker } from "../features/library/PlaylistPicker";
 import { PlaylistDetailDialog } from "../features/library/PlaylistDetailDialog";
 import { ImportDialog } from "../features/library/ImportDialog";
 import { MixPlaylistDialog } from "../features/library/MixPlaylistDialog";
+import { MobileMiniPlayer } from "../components/mobile/MobileMiniPlayer";
+import { MobileBottomNav } from "../components/mobile/MobileBottomNav";
+import { TacticalWalkmanSheet } from "../components/mobile/TacticalWalkmanSheet";
+import { MediaSessionBridge } from "../lib/mediaSession";
 
 const KasetMode = lazy(() =>
   import("../features/player/KasetMode").then((m) => ({ default: m.KasetMode })),
@@ -66,6 +68,7 @@ export function App() {
   // Mode panggung tengah: null = rute biasa (Search, Library, Stats, dll); "kaset" = KasetMode; "lyrics" = LyricsView
   const [centerMode, setCenterMode] = useState<"kaset" | "lyrics" | null>(null);
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  const [walkmanMobileBuka, setWalkmanMobileBuka] = useState(false);
   const [cachedLyrics, setCachedLyrics] = useState<LyricsResponse | null>(null);
 
   // Panel kanan: default TERBUKA di desktop (≥600px), tertutup di jendela sempit (<600px)
@@ -168,6 +171,8 @@ export function App() {
           state: { ...s.state, positionMs, durationMs: durationMs || s.state.durationMs },
         }));
 
+        MediaSessionBridge.updatePositionState(positionMs, durationMs || 0);
+
         // Catat waktu mendengar (Fase 4a). Akumulator yang memutuskan kapan
         // menulis; di sini cuma meneruskan posisi.
         pencatatMendengar.catat(positionMs);
@@ -203,8 +208,12 @@ export function App() {
           );
         }
         setPlaying(true);
+        MediaSessionBridge.updatePlaybackState(true);
       },
-      onPaused: () => setPlaying(false),
+      onPaused: () => {
+        setPlaying(false);
+        MediaSessionBridge.updatePlaybackState(false);
+      },
       onEnded: () => {
         // Lagu selesai: lanjut otomatis ke antrean berikutnya. Kalau antrean
         // habis (repeat off), pemutaran berhenti — bukan error.
@@ -342,7 +351,45 @@ export function App() {
     };
   }, [refreshQueue]);
 
-  // Shortcut desktop (DESIGN.md). Ctrl+K fokus pencarian, Ctrl+Q toggle queue.
+  // Handler Hardware Back Button Android & navigasi riwayat:
+  // Tutup dialog modal/bottom sheet -> Tutup Walkman Mobile -> Kembali ke tab sebelumnya -> Keluar.
+  useEffect(() => {
+    function onPopState(e: PopStateEvent) {
+      if (walkmanMobileBuka) {
+        e.preventDefault();
+        setWalkmanMobileBuka(false);
+        return;
+      }
+      if (fullscreenOpen) {
+        e.preventDefault();
+        setFullscreenOpen(false);
+        return;
+      }
+      if (importBuka) {
+        e.preventDefault();
+        setImportBuka(false);
+        return;
+      }
+      if (mixBuka) {
+        e.preventDefault();
+        setMixBuka(false);
+        return;
+      }
+      if (pickTarget) {
+        e.preventDefault();
+        setPickTarget(null);
+        return;
+      }
+      if (detailId !== null) {
+        e.preventDefault();
+        setDetailId(null);
+        return;
+      }
+    }
+
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [walkmanMobileBuka, fullscreenOpen, importBuka, mixBuka, pickTarget, detailId]);
   useEffect(() => {
     if (!isWide) return;
     function onKey(e: KeyboardEvent) {
@@ -376,6 +423,7 @@ export function App() {
     } else {
       setTrack(t);
     }
+    MediaSessionBridge.updateMetadata(t);
     setStatus("loading");
     // Riwayat dicatat di sini karena inilah titik lagu benar-benar diminta
     // diputar — bukan saat diklik dan resolve-nya gagal.
@@ -927,14 +975,72 @@ export function App() {
           />
         </>
       ) : (
-        <MiniPlayer
-          track={state.track}
-          playing={state.status === "playing"}
+        <>
+          <MobileMiniPlayer
+            track={state.track}
+            playing={state.status === "playing"}
+            positionMs={state.positionMs}
+            durationMs={state.durationMs}
+            isFavorite={state.track ? lib.favorites.some((f) => f.videoId === state.track?.videoId) : false}
+            onToggleFavorite={() => {
+              if (state.track) void lib.toggleFavorite(state.track);
+            }}
+            onToggle={togglePlay}
+            onOpen={() => setWalkmanMobileBuka(true)}
+            onNext={() => void playNextInQueue()}
+            onPrevious={() => void playPreviousInQueue()}
+          />
+          <MobileBottomNav route={route} onNavigate={setRoute} />
+        </>
+      )}
+
+      {/* Tactical Walkman Sheet untuk Mobile/Portrait */}
+      {walkmanMobileBuka && (
+        <TacticalWalkmanSheet
+          buka={walkmanMobileBuka}
+          onTutup={() => setWalkmanMobileBuka(false)}
+          state={state}
+          queue={queue.view.items}
+          isFavorite={state.track ? lib.favorites.some((f) => f.videoId === state.track?.videoId) : false}
+          onToggleFavorite={() => {
+            if (state.track) void lib.toggleFavorite(state.track);
+          }}
           onToggle={togglePlay}
-          onOpen={() => setCenterMode("kaset")}
+          onNext={() => void playNextInQueue()}
+          onPrevious={() => void playPreviousInQueue()}
+          onSeek={handleSeek}
+          repeatMode={queue.view.repeat}
+          onCycleRepeat={() => {
+            const nextMode =
+              queue.view.repeat === "off"
+                ? "all"
+                : queue.view.repeat === "all"
+                  ? "one"
+                  : "off";
+            void queue.setRepeat(nextMode);
+          }}
+          shuffleMode={
+            !queue.view.shuffle
+              ? "off"
+              : queue.view.shufflePintar
+                ? "smart"
+                : "random"
+          }
+          onCycleShuffle={() => {
+            if (!queue.view.shuffle) {
+              void queue.setShuffle(true);
+              void queue.setShufflePintar(false);
+            } else if (!queue.view.shufflePintar) {
+              void queue.setShufflePintar(true);
+            } else {
+              void queue.setShuffle(false);
+              void queue.setShufflePintar(false);
+            }
+          }}
+          onClearQueue={() => void queue.clear()}
+          onJumpQueue={(idx) => void playQueueIndex(idx)}
         />
       )}
-      {!adaPlayerBar(bp) && <BottomNav route={route} onNavigate={setRoute} />}
 
       {fullscreenOpen && (
         <Suspense fallback={null}>
