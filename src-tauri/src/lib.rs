@@ -1,19 +1,19 @@
+#[cfg(desktop)]
+pub mod auth_server;
 pub mod catalog;
 pub mod commands;
 pub mod db;
 pub mod error;
 pub mod import;
 pub mod lyrics;
+#[cfg(desktop)]
+pub mod media_keys;
 pub mod models;
 pub mod paths;
 pub mod playlist_cover;
 pub mod queue;
 pub mod resolver;
 pub mod state;
-#[cfg(desktop)]
-pub mod auth_server;
-#[cfg(desktop)]
-pub mod media_keys;
 #[cfg(desktop)]
 pub mod tray;
 
@@ -137,7 +137,7 @@ pub fn run() {
             commands::import_cocokkan,
             commands::import_batal,
             commands::import_simpan,
-  commands::import_tautan,
+            commands::import_tautan,
             commands::record_play,
             commands::listen_record,
             commands::listen_summary,
@@ -217,7 +217,13 @@ mod tests {
     fn versi_skema_terakhir_tercatat() {
         let db = Db::open_in_memory().expect("buka db in-memory");
         let v = db.schema_version().expect("versi");
-        assert_eq!(v.as_deref(), Some("0008"));
+
+        // Jangan hardcode nomor migrasi: menambah migrasi baru akan mematahkan
+        // tes ini padahal tidak ada yang rusak. Yang penting adalah versi
+        // tercatat SAMA dengan migrasi terakhir yang benar-benar terpasang.
+        let daftar = super::db::migrations::versions();
+        let terakhir = daftar.last().expect("daftar migrasi tidak boleh kosong");
+        assert_eq!(v.as_deref(), Some(*terakhir));
     }
 
     #[test]

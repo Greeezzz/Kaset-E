@@ -5,9 +5,9 @@ use tauri::State;
 
 use crate::db::lyrics;
 use crate::error::AppResult;
-use crate::lyrics::lrc::{ParsedLyrics, parse_lrc};
+use crate::lyrics::lrc::{parse_lrc, ParsedLyrics};
 use crate::lyrics::lrclib::{
-    KandidatLirik, MetadataLagu, cari_lrclib, fetch_lrclib, metadata_lagu,
+    cari_lrclib, fetch_lrclib, metadata_lagu, KandidatLirik, MetadataLagu,
 };
 use crate::state::AppState;
 

@@ -8,7 +8,7 @@
  */
 import { convertFileSrc } from "@tauri-apps/api/core";
 
-import { listen, runningInTauri } from "./tauri";
+import { listen, adaTauri } from "./tauri";
 
 type CoverLookup = { key: string; path: string | null; status: string };
 type CoverDownload = { key: string; path: string | null; status: string };
@@ -35,7 +35,7 @@ async function invokeCoverDownload(key: string): Promise<CoverDownload | null> {
 /** Ubah path file lokal jadi URL yang bisa dipakai <img>. */
 export function coverUrl(path: string | null | undefined): string | null {
   if (!path) return null;
-  if (!runningInTauri) return null;
+  if (!adaTauri()) return null;
   try {
     return convertFileSrc(path);
   } catch {

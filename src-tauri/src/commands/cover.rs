@@ -144,9 +144,7 @@ pub async fn cover_download(
     );
     headers.insert(
         reqwest::header::ACCEPT,
-        reqwest::header::HeaderValue::from_static(
-            "image/avif,image/webp,image/*,*/*;q=0.8",
-        ),
+        reqwest::header::HeaderValue::from_static("image/avif,image/webp,image/*,*/*;q=0.8"),
     );
 
     let client = reqwest::Client::builder()
@@ -286,7 +284,6 @@ fn evict(
     max_bytes: i64,
     max_files: i64,
 ) -> AppResult<CoverEvictResult> {
-
     // Kunci yang masih dirujuk: favorit, isi playlist, dan antrean aktif.
     // `video_id` di tabel-tabel itu dipetakan ke kunci `v:<id>`.
     let dilindungi: std::collections::HashSet<String> = db.with(|c| {
@@ -443,10 +440,8 @@ mod tests {
         // menghapus file — hasilnya gagal acak yang menyesatkan.
         static URUTAN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let unik = URUTAN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!(
-            "kaset_cover_test_{}_{unik}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("kaset_cover_test_{}_{unik}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("folder");
         for i in 0..n {
             let key = format!("v:uji{i}");
@@ -536,15 +531,23 @@ mod tests {
         let (db, dir) = siapkan(10, 1000);
         // Batas 3500 byte: harus menyisakan 3 file.
         let r = evict(&db, &dir, 3500, 3000).expect("evict");
-        assert!(r.dihapus >= 7, "harus menghapus minimal 7, dapat {}", r.dihapus);
+        assert!(
+            r.dihapus >= 7,
+            "harus menghapus minimal 7, dapat {}",
+            r.dihapus
+        );
         assert!(r.bytes_tersisa <= 3500, "harus di bawah batas byte");
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
     fn deteksi_jpeg_dan_png() {
-        assert!(is_gambar_valid(&[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46]));
-        assert!(is_gambar_valid(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]));
+        assert!(is_gambar_valid(&[
+            0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46
+        ]));
+        assert!(is_gambar_valid(&[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A
+        ]));
         assert!(!is_gambar_valid(&[0x00, 0x01]));
         assert!(!is_gambar_valid(b"bukan gambar"));
     }

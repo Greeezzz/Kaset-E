@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke, runningInTauri } from "../lib/tauri";
+import { invoke, adaTauri } from "../lib/tauri";
 
 /**
  * Apakah pemutar sedang disiapkan untuk pertama kali.
@@ -17,7 +17,7 @@ export function useMenyiapkanPemutar(): boolean {
   const [menyiapkan, setMenyiapkan] = useState(false);
 
   useEffect(() => {
-    if (!runningInTauri) return;
+    if (!adaTauri()) return;
     let batal = false;
     let timer: ReturnType<typeof setInterval> | null = null;
 

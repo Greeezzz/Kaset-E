@@ -176,7 +176,11 @@ pub fn romanize_line(text: &str, script: CjkScript) -> Option<String> {
         );
         return None;
     }
-    if rapi.is_empty() { None } else { Some(rapi) }
+    if rapi.is_empty() {
+        None
+    } else {
+        Some(rapi)
+    }
 }
 
 fn run_selama(chars: &[char], mulai: usize, cocok: impl Fn(char) -> bool) -> usize {

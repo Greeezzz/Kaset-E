@@ -34,10 +34,17 @@ export class AudioEngine {
    * tidak sedang error), jadi di sinilah penjagaannya bisa dipercaya.
    */
   private lastGoodMs = 0;
+  /** Sekali seumur elemen: WAV senyap sudah diputar untuk membuka autoplay. */
+  private sudahUnlock = false;
 
   constructor() {
     const el = new Audio();
     el.preload = "auto";
+    // `playsinline` mencegah WebView Android/iOS memaksa pemutaran layar penuh
+    // native, dan pada beberapa versi WebView ia juga syarat agar elemen audio
+    // tidak dianggap "perlu gesture baru" setelah src diganti.
+    el.setAttribute("playsinline", "");
+    el.setAttribute("webkit-playsinline", "");
     // JANGAN set crossOrigin di sini. Server googlevideo tidak mengirim header
     // CORS, jadi `crossOrigin="anonymous"` membuat Chromium menolak audionya
     // (ERR_FAILED). Tanpa atribut ini elemen audio memutar seperti biasa.
@@ -110,6 +117,45 @@ export class AudioEngine {
       this.seek(startAtMs);
     }
     await this.play();
+  }
+
+  /**
+   * Buka kunci autoplay elemen audio pada gesture pengguna PERTAMA.
+   *
+   * Kenapa perlu: Kebijakan autoplay Chromium mengizinkan `play()` tanpa gesture
+   * hanya bila elemen sudah pernah diputar di bawah aktivasi pengguna. Di Kaset,
+   * tap pengguna memicu `resolve_stream` di Rust yang makan 2,5-5 detik, dan
+   * `play()` baru dipanggil SETELAH itu — aktivasi gesture sudah kedaluwarsa,
+   * sehingga `play()` ditolak `NotAllowedError` dan lagu tidak pernah berbunyi
+   * (gejalanya: UI hidup tapi tidak ada suara, persis "tidak merespons").
+   *
+   * Solusinya memutar WAV senyap 0 byte secara SINKRON di dalam handler tap.
+   * Setelah itu elemen dianggap "sudah diaktifkan pengguna", jadi `play()` di
+   * kemudian hari diizinkan. Fungsi ini idempoten dan tidak berbunyi.
+   */
+  unlock(): void {
+    if (this.sudahUnlock) return;
+    this.sudahUnlock = true;
+    try {
+      // WAV 44-byte tanpa sampel: valid, nol detik, tidak terdengar.
+      const senyap =
+        "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAABErAAABAAgAZGF0YQAAAAA=";
+      const el = this.el;
+      const srcAsli = el.src;
+      el.src = senyap;
+      // Tidak di-await: justru harus dipanggil sinkron di dalam gesture.
+      void el
+        .play()
+        .then(() => {
+          el.pause();
+          if (srcAsli) el.src = srcAsli;
+        })
+        .catch(() => {
+          if (srcAsli) el.src = srcAsli;
+        });
+    } catch {
+      // Gagal unlock bukan error fatal: pemutaran tetap dicoba seperti biasa.
+    }
   }
 
   async play(): Promise<void> {

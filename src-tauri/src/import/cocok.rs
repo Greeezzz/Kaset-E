@@ -152,7 +152,11 @@ fn kemiripan(a: &str, b: &str) -> f32 {
     let tb: std::collections::HashSet<&str> = nb.split(' ').collect();
     let irisan = ta.intersection(&tb).count() as f32;
     let gabungan = ta.union(&tb).count() as f32;
-    let jaccard = if gabungan > 0.0 { irisan / gabungan } else { 0.0 };
+    let jaccard = if gabungan > 0.0 {
+        irisan / gabungan
+    } else {
+        0.0
+    };
 
     // Satu judul memuat judul lain ("creep" di dalam "creep acoustic"):
     // beri bonus supaya tidak dihukum oleh token tambahan.
@@ -317,7 +321,12 @@ pub fn pilih_terbaik(
 ) -> Option<(Kandidat, Penilaian)> {
     kandidat
         .iter()
-        .map(|k| (k.clone(), nilai(judul_impor, artis_impor, artis_lengkap, durasi_impor, k)))
+        .map(|k| {
+            (
+                k.clone(),
+                nilai(judul_impor, artis_impor, artis_lengkap, durasi_impor, k),
+            )
+        })
         .max_by(|a, b| {
             a.1.skor
                 .partial_cmp(&b.1.skor)
@@ -342,7 +351,10 @@ mod tests {
     fn normalisasi_membuang_kurung_dan_tanda_baca() {
         assert_eq!(normal("Do I Wanna Know?"), "do i wanna know");
         assert_eq!(normal("Creep (Acoustic Version)"), "creep");
-        assert_eq!(normal("Message In A Bottle (Taylor's Version) (From The Vault)"), "message in a bottle");
+        assert_eq!(
+            normal("Message In A Bottle (Taylor's Version) (From The Vault)"),
+            "message in a bottle"
+        );
     }
 
     #[test]
@@ -455,8 +467,18 @@ mod tests {
     /// Jaccard menghukum token tambahan itu (0,65) padahal judul intinya utuh.
     #[test]
     fn judul_kanji_dengan_terjemahan_romaji_cocok() {
-        let k = kandidat("ゴールデンタイムラバー - Golden Time Rubber", "SUKIMASWITCH", None);
-        let p = nilai("ゴールデンタイムラバー", "Sukima Switch", "Sukima Switch", None, &k);
+        let k = kandidat(
+            "ゴールデンタイムラバー - Golden Time Rubber",
+            "SUKIMASWITCH",
+            None,
+        );
+        let p = nilai(
+            "ゴールデンタイムラバー",
+            "Sukima Switch",
+            "Sukima Switch",
+            None,
+            &k,
+        );
         assert!(
             p.keputusan == Keputusan::Otomatis,
             "harus lolos otomatis, dapat {:?} skor {}",
@@ -498,7 +520,10 @@ mod tests {
             ("How It\'s Done (Sing-Along)", "sing-along"),
             ("Evaluasi (Reprise)", "reprise"),
             ("THIS IS FOR (Extended)", "extended"),
-            ("スターマーカー - From THE FIRST TAKE", "from the first take"),
+            (
+                "スターマーカー - From THE FIRST TAKE",
+                "from the first take",
+            ),
             ("うまぴょい伝説 (Off Vocal)", "off vocal"),
         ];
         for (judul, harus) in kasus {
@@ -546,9 +571,18 @@ mod tests {
     /// Lagu dengan feat tambahan tetap lolos otomatis — itu rekaman yang sama.
     #[test]
     fn feat_tambahan_di_katalog_tetap_otomatis() {
-        let k = kandidat("Mr. Loverman (feat. chloe moriondo)", "Ricky Montgomery", Some(216_000));
-        let p = nilai("Mr. Loverman", "Ricky Montgomery", "Ricky Montgomery", Some(216_000), &k);
+        let k = kandidat(
+            "Mr. Loverman (feat. chloe moriondo)",
+            "Ricky Montgomery",
+            Some(216_000),
+        );
+        let p = nilai(
+            "Mr. Loverman",
+            "Ricky Montgomery",
+            "Ricky Montgomery",
+            Some(216_000),
+            &k,
+        );
         assert_eq!(p.keputusan, Keputusan::Otomatis, "skor {}", p.skor);
     }
-
 }

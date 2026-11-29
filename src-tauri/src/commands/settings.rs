@@ -15,11 +15,7 @@ pub async fn setting_get(state: State<'_, AppState>, key: String) -> AppResult<O
 
 /// Tulis satu pengaturan. Nilai disimpan sebagai teks; UI yang menafsirkan.
 #[tauri::command]
-pub async fn setting_set(
-    state: State<'_, AppState>,
-    key: String,
-    value: String,
-) -> AppResult<()> {
+pub async fn setting_set(state: State<'_, AppState>, key: String, value: String) -> AppResult<()> {
     if key.trim().is_empty() {
         return Err(AppError::invalid("key pengaturan kosong"));
     }

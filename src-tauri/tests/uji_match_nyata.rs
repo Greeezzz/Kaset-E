@@ -3,7 +3,14 @@
 use kaset_lib::import::cocok::{pilih_terbaik, sebut_keputusan, Kandidat};
 
 /// (judul impor, artis impor, durasi impor, hasil teratas dari katalog nyata)
-fn data() -> Vec<(&'static str, &'static str, i64, &'static str, &'static str, i64)> {
+fn data() -> Vec<(
+    &'static str,
+    &'static str,
+    i64,
+    &'static str,
+    &'static str,
+    i64,
+)> {
     vec![
         ("Untitled", "Rex Orange County", 135_706, "Untitled", "Rex Orange County", 135_000),
         ("BIRDS OF A FEATHER", "Billie Eilish", 210_373, "BIRDS OF A FEATHER", "Billie Eilish", 210_000),
@@ -64,7 +71,14 @@ fn semua_sampel_nyata_diterima_otomatis() {
             kaset_lib::import::cocok::Keputusan::Review => review += 1,
             kaset_lib::import::cocok::Keputusan::TidakAda => gagal += 1,
         }
-        println!("  {:.2} {:<10} {} — {}  [{}]", p.skor, keputusan, j, a, p.alasan.join(", "));
+        println!(
+            "  {:.2} {:<10} {} — {}  [{}]",
+            p.skor,
+            keputusan,
+            j,
+            a,
+            p.alasan.join(", ")
+        );
     }
 
     println!("\notomatis: {otomatis} | review: {review} | tidak ada: {gagal}");

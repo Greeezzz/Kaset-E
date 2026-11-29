@@ -103,7 +103,10 @@ impl StreamResolver for InnerTubeResolver {
             .client
             .post(endpoint)
             .header("Content-Type", "application/json")
-            .header("User-Agent", "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip")
+            .header(
+                "User-Agent",
+                "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip",
+            )
             .json(&body)
             .send()
             .await
@@ -116,23 +119,27 @@ impl StreamResolver for InnerTubeResolver {
             ));
         }
 
-        let player_res: PlayerResponse = resp
-            .json()
-            .await
-            .map_err(|e| AppError::stream(format!("gagal parsing response InnerTube: {e}"), false))?;
+        let player_res: PlayerResponse = resp.json().await.map_err(|e| {
+            AppError::stream(format!("gagal parsing response InnerTube: {e}"), false)
+        })?;
 
         if let Some(status) = player_res.playability_status {
             if let Some(s) = status.status {
                 if s != "OK" {
-                    let reason = status.reason.unwrap_or_else(|| "Video tidak dapat diputar".to_string());
-                    return Err(AppError::stream(format!("InnerTube status {s}: {reason}"), true));
+                    let reason = status
+                        .reason
+                        .unwrap_or_else(|| "Video tidak dapat diputar".to_string());
+                    return Err(AppError::stream(
+                        format!("InnerTube status {s}: {reason}"),
+                        true,
+                    ));
                 }
             }
         }
 
-        let streaming_data = player_res
-            .streaming_data
-            .ok_or_else(|| AppError::stream("Streaming data tidak ditemukan pada response", true))?;
+        let streaming_data = player_res.streaming_data.ok_or_else(|| {
+            AppError::stream("Streaming data tidak ditemukan pada response", true)
+        })?;
 
         // Gabungkan seluruh format audio
         let mut all_formats = streaming_data.adaptive_formats;
@@ -157,8 +164,9 @@ impl StreamResolver for InnerTubeResolver {
             ));
         }
 
-        // Urutkan berdasarkan bitrate
-        audio_formats.sort_by(|a, b| b.bitrate.unwrap_or(0).cmp(&a.bitrate.unwrap_or(0)));
+        // Urutkan menurun menurut bitrate; `Reverse` menjaga urutan yang sama
+        // dengan `sort_by` lama tapi lolos clippy::sort_by_key.
+        audio_formats.sort_by_key(|f| std::cmp::Reverse(f.bitrate.unwrap_or(0)));
 
         let chosen = match quality {
             Quality::Low => audio_formats.last().unwrap(),

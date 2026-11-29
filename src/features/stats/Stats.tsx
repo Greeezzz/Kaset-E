@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { invoke, runningInTauri } from "../../lib/tauri";
+import { invoke, adaTauri } from "../../lib/tauri";
 import { T } from "../../lib/strings";
 import { PageHead } from "../../components/PageHead";
 
@@ -86,7 +86,7 @@ export function Stats() {
     let batal = false;
     setMemuat(true);
     setError(null);
-    if (!runningInTauri) {
+    if (!adaTauri()) {
       setMemuat(false);
       setData(null);
       return;
@@ -166,7 +166,7 @@ export function Stats() {
 
       {memuat && <p className="muted">{T.memuat}</p>}
 
-      {!memuat && !error && !runningInTauri && <p className="muted">{T.statsHanyaDesktop}</p>}
+      {!memuat && !error && !adaTauri() && <p className="muted">{T.statsHanyaDesktop}</p>}
 
       {!memuat && !error && data && data.totalMs === 0 && (
         <div

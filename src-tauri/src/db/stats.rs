@@ -161,10 +161,7 @@ GROUP BY video_id, sesi_id
 ";
 
 /// Ambil sesi dalam rentang, sudah digabung.
-fn ambil_sesi(
-    db: &crate::db::Db,
-    mulai: Option<i64>,
-) -> AppResult<Vec<Sesi>> {
+fn ambil_sesi(db: &crate::db::Db, mulai: Option<i64>) -> AppResult<Vec<Sesi>> {
     db.with(|c| {
         let mut stmt = c.prepare(SQL_SESI)?;
         let rows = stmt.query_map(rusqlite::params![mulai, JEDA_SESI_MS], |r| {
@@ -272,11 +269,15 @@ pub fn hitung(
     lagu.sort_by_key(|l| std::cmp::Reverse(l.total_ms));
     lagu.truncate(limit);
 
-    let mut per_artis: std::collections::HashMap<String, (i64, i64, std::collections::HashSet<&str>)> =
-        Default::default();
+    let mut per_artis: std::collections::HashMap<
+        String,
+        (i64, i64, std::collections::HashSet<&str>),
+    > = Default::default();
     for (vid, ms) in &per_lagu_ms {
         if let Some((_, artis)) = meta.get(*vid) {
-            let e = per_artis.entry(artis.clone()).or_insert((0, 0, Default::default()));
+            let e = per_artis
+                .entry(artis.clone())
+                .or_insert((0, 0, Default::default()));
             e.0 += ms;
             e.1 += per_lagu_putar.get(vid).copied().unwrap_or(0);
             e.2.insert(*vid);
@@ -335,7 +336,8 @@ fn ambil_meta(
     db.with(|c| {
         for bagian in ids.chunks(500) {
             let tanda = vec!["?"; bagian.len()].join(",");
-            let sql = format!("SELECT video_id, title, artist FROM tracks WHERE video_id IN ({tanda})");
+            let sql =
+                format!("SELECT video_id, title, artist FROM tracks WHERE video_id IN ({tanda})");
             let mut stmt = c.prepare(&sql)?;
             let rows = stmt.query_map(rusqlite::params_from_iter(bagian.iter()), |r| {
                 Ok((
@@ -424,7 +426,7 @@ mod tests {
         h.insert("2026-11-15".to_string());
         h.insert("2026-11-14".to_string());
         h.insert("2026-11-12".to_string()); // 13 bolong
-        // Sekarang: 2026-11-15 10:00 WIB.
+                                            // Sekarang: 2026-11-15 10:00 WIB.
         let sekarang = 1_794_711_600_000; // 2026-11-15 10:00 WIB
         assert_eq!(hitung_streak(&h, 420, sekarang), 2);
     }
@@ -442,7 +444,10 @@ mod tests {
     #[test]
     fn rentang_semua_tidak_membatasi() {
         assert!(Rentang::Semua.mulai(1_000_000).is_none());
-        assert_eq!(Rentang::Hari.mulai(100_000_000), Some(100_000_000 - 86_400_000));
+        assert_eq!(
+            Rentang::Hari.mulai(100_000_000),
+            Some(100_000_000 - 86_400_000)
+        );
     }
 
     #[test]

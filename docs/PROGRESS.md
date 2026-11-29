@@ -2,7 +2,7 @@
 
 Ringkasan status proyek. Sumber kebenaran tetap `MVP.md` (checklist); dokumen ini untuk melihat gambaran besar tanpa membaca semuanya.
 
-Terakhir diperbarui: commit `6872dfe`, branch `main`, repo `github.com/Greeezzz/Kaset-E`.
+Terakhir diperbarui: commit `17790a2` + perbaikan audit Android, branch `main`, repo `github.com/Greeezzz/Kaset-E`.
 
 ## Angka
 
@@ -12,7 +12,7 @@ Terakhir diperbarui: commit `6872dfe`, branch `main`, repo `github.com/Greeezzz/
 | Fase 1 — Desktop MVP | **35/35 (100%, selesai)** |
 | Fase 1.5 — Polish | **4/4 (selesai)** |
 | Fase 1.6 — Penyempurnaan Desktop | **4/4 tahap (selesai)** |
-| Fase 2 — Android | 0/6 |
+| Fase 2 — Android | **2/6 (build APK + layout responsif; audio belum terverifikasi di perangkat)** |
 | Fase 3 — Rilis | 0/4 |
 | Fase 4 — Stats + Smart Shuffle | **8/8 (selesai)** |
 | Fase 5 — Import Playlist | **5/5 (selesai)** |
@@ -20,9 +20,9 @@ Terakhir diperbarui: commit `6872dfe`, branch `main`, repo `github.com/Greeezzz/
 | Fase 7 (V3) — Mode Kaset & Lirik Engine | **11/11 (K1-K4, L1-L6, I1 selesai, L7 dilewati)** |
 | **Total** | **69/82 item (84%)** |
 
-Ukuran kode: **10.716 baris Rust + 10.092 baris TypeScript/TSX**. **232 unit test hijau**, `clippy --all-targets -- -D warnings` bersih, `tsc` + `eslint` + `prettier` bersih. 57 commit.
+Ukuran kode: **10.716 baris Rust + 10.092 baris TypeScript/TSX**. **268 unit test Rust + 63 unit test frontend hijau**, `clippy --all-targets -- -D warnings` bersih, `cargo fmt --check` bersih, `tsc` + `eslint` + `prettier` bersih.
 
-Ukuran terpasang: `kaset.exe` 9,8 MB. Database di `%APPDATA%\app.kaset.desktop\kaset.db`, 11 tabel + `schema_migrations` (skema versi `0007`). Cache cover terpisah di `%APPDATA%\app.kaset.desktop\covers`.
+Ukuran terpasang: `kaset.exe` 9,8 MB. APK Android debug aarch64: 272 MB (belum di-strip, wajar untuk debug). Database di `%APPDATA%\app.kaset.desktop\kaset.db` di desktop dan `app_data_dir()` Tauri di Android, 13 tabel + `schema_migrations` (skema versi `0010`). Cache cover terpisah di `<app_data>/covers`.
 
 ## Yang sudah benar-benar jalan (terverifikasi di aplikasi, bukan mock)
 
@@ -331,9 +331,73 @@ Dengan selesainya 3 item ini, Fase 1 Desktop MVP berstatus **35/35 (100% selesai
 
 ---
 
+## Audit Android (Desember 2026)
+
+Aplikasi Android terpasang dan UI tampil, tapi tidak ada fungsi yang merespons —
+gejalanya sama dengan mode mock Phase 0. Audit lima titik kritis Tauri v2
+dilakukan dengan **membongkar APK hasil CI** (run `46229978442`), bukan menebak.
+
+### Yang diperiksa dan hasilnya
+
+| Titik | Temuan |
+|---|---|
+| **Capabilities/ACL** | `capabilities/default.json` tidak membatasi `platforms`, jadi berlaku di Android. String `core:event:default` ditemukan ter-embed di `libkaset_lib.so` → ACL benar-benar termuat di build Android. |
+| **DB & path** | `lib.rs` memakai `app.path().app_data_dir()` → `paths::set_data_dir()`. Tidak ada `dirs::` / `current_dir()`. `std::env::var` hanya di `ytdlp.rs` yang sudah di-gate `cfg(not(android))`. Kalau init DB gagal, `setup()` mengembalikan `Err` dan UI **tidak akan tampil** — karena UI tampil, init sukses. |
+| **Manifest** | Di-parse langsung dari AXML biner APK: `INTERNET`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `WAKE_LOCK` semuanya ada; `usesCleartextTraffic=true`; MainActivity exported. **Bersih, tidak diubah.** |
+| **TLS/reqwest** | `reqwest 0.13.5` + `features = ["rustls", "stream"]`. Di 0.13 fitur `webpki-roots`/`rustls-tls` **sudah tidak ada**; `rustls` menarik `rustls-platform-verifier`, dan `rustls-platform-verifier-android` ada di `Cargo.lock` (trust store Android via JNI). **Bersih, tidak diubah.** |
+| **Overlay/touch** | `.dlg-overlay`, `.aksi-menu`, `.fs-layar` semuanya dirender bersyarat (`{pickTarget && ...}`, `{fullscreenOpen && ...}`), jadi tidak ada lapisan transparan permanen. `TacticalWalkmanSheet` `return null` saat tertutup. **Bersih.** |
+
+### Penyebab yang diperbaiki
+
+**1. Deteksi Tauri beku (penyebab utama dugaan).**
+`src/lib/tauri.ts` dulu menghitung `const hasTauri` **sekali** saat modul
+dievaluasi, lalu mengekspornya sebagai konstanta `runningInTauri` yang dipakai
+**37 tempat di 10 file**. Kalau pada detik itu `__TAURI_INTERNALS__` belum
+terpasang (urutan injeksi WebView Android bisa berbeda dari desktop), aplikasi
+terkunci di mock selamanya — tanpa retry, tanpa error, tanpa log. Ditambah
+top-level `await import(...)` yang membuat seluruh module graph menunggu chunk.
+
+Sekarang: `adaTauri()` dievaluasi **setiap panggilan**, `invoke` memuat chunk
+`@tauri-apps/api/core` secara lazy saat pertama dibutuhkan, dan **tidak ada
+top-level await** sama sekali. Dijaga 6 tes regresi di
+`src/lib/tauriBridge.test.ts` yang membuktikan nilainya bisa berubah dari false
+ke true tanpa memuat ulang modul.
+
+**2. Autoplay `<audio>` ditolak setelah resolve lambat.**
+Chromium hanya mengizinkan `play()` tanpa gesture bila elemen sudah pernah
+diputar di bawah aktivasi pengguna. Di Kaset, tap memicu `resolve_stream` di
+Rust yang makan 2,5-5 detik, dan `play()` baru dipanggil setelahnya — aktivasi
+sudah kedaluwarsa, `play()` ditolak `NotAllowedError`, lagu tidak berbunyi.
+Ditambah `audioEngine.unlock()`: memutar WAV senyap 44-byte **sinkron di dalam
+handler tap**, sehingga elemen dianggap sudah diaktifkan pengguna. Dipanggil di
+`togglePlay`, `handlePlay`, dan `playTrackList`.
+
+**3. Panel debug untuk diagnosis tanpa ADB.**
+`src/components/DebugPanel.tsx` — tombol melayang 40x40 di pojok, hanya mode
+dev (`import.meta.env.DEV`, dibuang bundler saat produksi). Menampilkan
+`runningInTauri`, keberadaan `__TAURI_INTERNALS__`, metadata, user agent, dan
+12 error terakhir dari `console.error` / `unhandledrejection` / `window.onerror`
+/ `invoke` gagal. Cukup di-screenshot untuk dilaporkan.
+
+### Belum selesai / belum terverifikasi
+
+- **Audio di perangkat nyata** belum diuji ulang setelah perbaikan unlock.
+- **Login Google di Android tidak berfungsi dan sengaja ditunda.** Penyebabnya
+  pasti: `supabase.ts` hardcode `redirectTo: "http://localhost:3000"`,
+  sedangkan server loopback penangkap callback (`auth_server.rs`) hanya
+  dikompilasi untuk desktop (`#[cfg(desktop)]` di `lib.rs`), dan command
+  `start_oauth_server` isinya juga `#[cfg(desktop)]` sehingga no-op di Android.
+  Diperlukan custom URL scheme atau deep link, bukan loopback.
+- `cargo check --target aarch64-linux-android` belum dijalankan lokal: NDK tidak
+  terpasang di mesin ini. Verifikasi Android bergantung pada CI.
+- Fase 2 item tersisa: plugin Kotlin ExoPlayer/Media3 + foreground service,
+  MediaSession native, audio focus, signing keystore.
+
+
 ## Redesain Industrial HUD ?" Fase 1 Fondasi (SELESAI)
 
-Sumber visual: edesignKaset/kaset_7_screen_industrial_hud_redesign.html (7 layar).
+Sumber visual: 
+edesignKaset/kaset_7_screen_industrial_hud_redesign.html (7 layar).
 Prototipe hanya referensi; token, font, dan primitif tetap memakai sistem repo.
 
 Yang dikerjakan:

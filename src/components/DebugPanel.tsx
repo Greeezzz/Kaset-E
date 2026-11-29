@@ -1,0 +1,236 @@
+import { useEffect, useRef, useState } from "react";
+import { adaTauri } from "../lib/tauri";
+
+/**
+ * Panel debug melayang — HANYA pada build pengembangan.
+ *
+ * Kenapa ada: di Android tidak ada DevTools dan USB debugging sering tidak
+ * tersedia, jadi kalau aplikasi diam di HP tidak ada cara mengetahui sebabnya.
+ * Panel ini menampilkan keadaan jembatan Tauri apa adanya (bukan kesimpulan),
+ * menangkap `console.error` dan kegagalan `invoke`, sehingga cukup di-screenshot
+ * untuk dilaporkan.
+ *
+ * ## Kenapa bukan hanya `import.meta.env.DEV`
+ *
+ * APK Android "debug" tetap dibangun lewat `npm run build` (build produksi
+ * Vite), jadi `DEV` di dalamnya `false` dan panel tidak akan pernah muncul —
+ * justru di perangkat yang paling membutuhkannya. Karena itu ada pintu kedua:
+ * env `VITE_DEBUG_PANEL=1` yang di-set workflow CI untuk build APK debug saja.
+ *
+ * Aman ditinggal di kode: kedua nilai di-inline oleh bundler. Pada APK release
+ * keduanya `false`, jadi seluruh komponen ini dibuang dan tidak ada jalur di
+ * mana ia muncul.
+ *
+ * Panel sengaja TIDAK menutupi layar (kotak kecil di pojok, bisa ditutup), dan
+ * saat tertutup hanya menyisakan tombol 40x40 — tidak ada lapisan transparan
+ * yang menghalangi sentuhan ke UI di bawahnya.
+ */
+function panelDebugDiaktifkan(): boolean {
+  // `VITE_DEBUG_PANEL` dibaca lewat cast karena `vite/client` (yang menyediakan
+  // tipe `ImportMetaEnv`) sudah terdaftar di `types` tsconfig sebagai ambient,
+  // sehingga tidak bisa di-augment lewat `declare module` di sini.
+  const env = import.meta.env as { DEV?: boolean; VITE_DEBUG_PANEL?: string };
+  return Boolean(env.DEV) || env.VITE_DEBUG_PANEL === "1";
+}
+
+interface CatatanError {
+  waktu: string;
+  sumber: "console.error" | "invoke" | "unhandledrejection" | "error";
+  isi: string;
+}
+
+const MAKS_CATATAN = 12;
+
+export function DebugPanel() {
+  const [buka, setBuka] = useState(false);
+  const [catatan, setCatatan] = useState<CatatanError[]>([]);
+  const [tauriAda, setTauriAda] = useState(false);
+  const [cekUlang, setCekUlang] = useState(0);
+  const infoRef = useRef<{ internals: boolean; versi: string | null }>({
+    internals: false,
+    versi: null,
+  });
+
+  // Baca ulang keadaan jembatan tiap kali panel dibuka / diminta cek ulang.
+  // Inilah inti gunanya: kalau `internals` false di HP, seluruh aplikasi pasti
+  // berjalan di mode mock — persis gejala "UI tampil tapi tidak merespons".
+  useEffect(() => {
+    const internals = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+    let versi: string | null = null;
+    try {
+      const i = (window as unknown as { __TAURI_INTERNALS__?: { metadata?: unknown } })
+        .__TAURI_INTERNALS__;
+      if (i && typeof i === "object" && "metadata" in i) {
+        versi = JSON.stringify((i as { metadata?: unknown }).metadata);
+      }
+    } catch {
+      // metadata bukan kontrak publik; gagal baca bukan masalah.
+    }
+    infoRef.current = { internals, versi };
+    setTauriAda(adaTauri());
+  }, [cekUlang, buka]);
+
+  // Tangkap error dari tiga sumber: console.error, promise yang tidak ditangani,
+  // dan error runtime. Semuanya disimpan di memori saja (tidak ada telemetri).
+  useEffect(() => {
+    const tambah = (sumber: CatatanError["sumber"], isi: string) => {
+      const waktu = new Date().toLocaleTimeString("id-ID", { hour12: false });
+      setCatatan((prev) =>
+        [{ waktu, sumber, isi: isi.slice(0, 400) }, ...prev].slice(0, MAKS_CATATAN),
+      );
+    };
+
+    const errAsli = console.error;
+    console.error = (...args: unknown[]) => {
+      tambah(
+        "console.error",
+        args.map((a) => (a instanceof Error ? a.message : String(a))).join(" "),
+      );
+      errAsli.apply(console, args as never);
+    };
+
+    const onRejection = (e: PromiseRejectionEvent) => {
+      const r = e.reason;
+      tambah("unhandledrejection", r instanceof Error ? r.message : String(r));
+    };
+    const onError = (e: ErrorEvent) => tambah("error", e.message || "error tanpa pesan");
+
+    const onInvokeError = (e: Event) => {
+      const d = (e as CustomEvent<{ cmd?: string; pesan?: string }>).detail;
+      tambah("invoke", `${d?.cmd ?? "?"} → ${d?.pesan ?? "gagal"}`);
+    };
+
+    window.addEventListener("unhandledrejection", onRejection);
+    window.addEventListener("error", onError);
+    window.addEventListener("kaset:invoke-error", onInvokeError);
+
+    return () => {
+      console.error = errAsli;
+      window.removeEventListener("unhandledrejection", onRejection);
+      window.removeEventListener("error", onError);
+      window.removeEventListener("kaset:invoke-error", onInvokeError);
+    };
+  }, []);
+
+  if (!panelDebugDiaktifkan()) return null;
+
+  const gayaTombol: React.CSSProperties = {
+    position: "fixed",
+    // Di atas BottomNav (z 50) dan sheet (z 100), tapi kecil dan di pojok.
+    zIndex: 9999,
+    right: 8,
+    bottom: 8,
+    width: 40,
+    height: 40,
+    display: "grid",
+    placeItems: "center",
+    fontFamily: "var(--font-mono)",
+    fontSize: 10,
+    fontWeight: 700,
+    letterSpacing: "0.06em",
+    border: "1px solid #ffcc00",
+    background: catatan.length > 0 ? "#b3261e" : "#111",
+    color: catatan.length > 0 ? "#fff" : "#ffcc00",
+    borderRadius: 0,
+    cursor: "pointer",
+  };
+
+  if (!buka) {
+    return (
+      <button
+        type="button"
+        style={gayaTombol}
+        onClick={() => setBuka(true)}
+        aria-label={`Buka panel debug${catatan.length > 0 ? `, ${catatan.length} error` : ""}`}
+      >
+        {catatan.length > 0 ? catatan.length : "DBG"}
+      </button>
+    );
+  }
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        zIndex: 9999,
+        right: 8,
+        bottom: 8,
+        width: "min(340px, calc(100vw - 16px))",
+        maxHeight: "60vh",
+        overflowY: "auto",
+        display: "grid",
+        gap: 6,
+        padding: 8,
+        fontFamily: "var(--font-mono)",
+        fontSize: 10,
+        lineHeight: 1.45,
+        background: "rgba(10,10,12,0.96)",
+        color: "#e6e6e6",
+        border: "1px solid #ffcc00",
+      }}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <strong style={{ color: "#ffcc00", letterSpacing: "0.1em" }}>DEBUG</strong>
+        <span style={{ display: "flex", gap: 4 }}>
+          <button
+            type="button"
+            onClick={() => setCekUlang((n) => n + 1)}
+            style={{
+              minHeight: 28,
+              padding: "0 6px",
+              border: "1px solid #444",
+              background: "#1a1a1a",
+              color: "#e6e6e6",
+              fontFamily: "inherit",
+              fontSize: 9,
+            }}
+          >
+            CEK ULANG
+          </button>
+          <button
+            type="button"
+            onClick={() => setBuka(false)}
+            style={{
+              minHeight: 28,
+              padding: "0 6px",
+              border: "1px solid #444",
+              background: "#1a1a1a",
+              color: "#e6e6e6",
+              fontFamily: "inherit",
+              fontSize: 9,
+            }}
+          >
+            TUTUP
+          </button>
+        </span>
+      </div>
+
+      <div style={{ borderTop: "1px solid #333", paddingTop: 4 }}>
+        <div>
+          runningInTauri:{" "}
+          <b style={{ color: tauriAda ? "#7ee787" : "#ff7b72" }}>{String(tauriAda)}</b>
+        </div>
+        <div>
+          __TAURI_INTERNALS__:{" "}
+          <b style={{ color: infoRef.current.internals ? "#7ee787" : "#ff7b72" }}>
+            {String(infoRef.current.internals)}
+          </b>
+        </div>
+        <div>metadata: {infoRef.current.versi ?? "—"}</div>
+        <div>platform: {navigator.userAgent.slice(0, 60)}</div>
+      </div>
+
+      <div style={{ borderTop: "1px solid #333", paddingTop: 4 }}>
+        {catatan.length === 0 ? (
+          <span style={{ color: "#8b949e" }}>Belum ada error tertangkap.</span>
+        ) : (
+          catatan.map((c, i) => (
+            <div key={i} style={{ marginBottom: 4, color: "#ffa198" }}>
+              <span style={{ color: "#8b949e" }}>{c.waktu}</span> [{c.sumber}] {c.isi}
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}

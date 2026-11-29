@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { invoke, runningInTauri } from "../lib/tauri";
+import { invoke, adaTauri } from "../lib/tauri";
 
 /**
  * Mode tampilan Now Playing: `standar` atau `kaset`.
@@ -30,7 +30,7 @@ export function useModeNowPlaying() {
    * STANDAR aktif.
    */
   const muatUlang = useCallback(() => {
-    if (!runningInTauri) return;
+    if (!adaTauri()) return;
     void invoke<string | null>("setting_get", { key: KUNCI })
       .then((v) => {
         if (v === "kaset" || v === "standar") setModeState(v);
@@ -48,7 +48,7 @@ export function useModeNowPlaying() {
     // UI diperbarui lebih dulu supaya tombol terasa langsung; penyimpanan
     // menyusul dan kegagalannya tidak mengembalikan pilihan pengguna di layar.
     setModeState(baru);
-    if (!runningInTauri) return;
+    if (!adaTauri()) return;
     void invoke("setting_set", { key: KUNCI, value: baru }).catch(() => {
       // Diam: preferensi tampilan yang gagal tersimpan tidak perlu toast.
     });

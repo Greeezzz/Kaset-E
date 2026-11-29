@@ -1177,10 +1177,7 @@ mod tests {
     fn prioritas_didahului_walau_shuffle() {
         let mut q = QueueManager::new(42);
         // Isi dari playlist (bukan prioritas).
-        q.replace(
-            (0..8).map(|i| track(&format!("pl{i}"))).collect(),
-            0,
-        );
+        q.replace((0..8).map(|i| track(&format!("pl{i}"))).collect(), 0);
         q.set_shuffle(true);
         // Pengguna menambahkan dua lagu sendiri, berurutan.
         q.add(track("pilihA"));

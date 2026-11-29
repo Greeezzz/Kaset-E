@@ -12,7 +12,7 @@ import { formatDuration } from "../../lib/format";
 import { T } from "../../lib/strings";
 import { IkonFullscreen } from "../../components/icons";
 import { TombolKasetLyric } from "../../components/TombolKasetLyric";
-import { invoke, runningInTauri } from "../../lib/tauri";
+import { invoke, adaTauri } from "../../lib/tauri";
 
 /**
  * LyricsView — L2/L3 `FEATURES-V3.md`.
@@ -96,7 +96,7 @@ export function LyricsView({
     const localLang = localStorage.getItem("kaset.lirik.target_lang");
     if (localLang === "en" || localLang === "id") {
       setTargetLang(localLang);
-    } else if (runningInTauri) {
+    } else if (adaTauri()) {
       void invoke<string | null>("setting_get", { key: "lirik.target_lang" }).then((val) => {
         if (val === "en" || val === "id") setTargetLang(val);
       });
@@ -166,7 +166,7 @@ export function LyricsView({
         let res = await invoke<LyricsResponse | null>("lyrics_get", {
           videoId: currentTrack.videoId,
         });
-        if (!res && runningInTauri) {
+        if (!res && adaTauri()) {
           // Lirik belum ada di DB lokal -> Coba ambil otomatis dari LRCLIB (hanya jika lirik.lrclib diaktifkan)
           res = await invoke<LyricsResponse | null>("lyrics_fetch_lrclib", {
             videoId: currentTrack.videoId,
@@ -411,7 +411,7 @@ export function LyricsView({
     if (!videoId) return;
     setErrorMsg(null);
 
-    if (runningInTauri) {
+    if (adaTauri()) {
       try {
         const { open } = await import("@tauri-apps/plugin-dialog");
         const selected = await open({

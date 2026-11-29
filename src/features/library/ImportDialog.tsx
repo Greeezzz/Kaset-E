@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
-import { invoke, listen, runningInTauri } from "../../lib/tauri";
+import { invoke, listen, adaTauri } from "../../lib/tauri";
 import { T } from "../../lib/strings";
 import { IkonTutup } from "../../components/icons";
 
@@ -275,7 +275,7 @@ export function ImportDialog({ onClose, onSelesai }: Props) {
 
                   {/* Jalur kedua: tautan playlist YouTube. Tidak butuh pencocokan,
                       jadi hasilnya langsung masuk playlist baru. */}
-                  {runningInTauri && (
+                  {adaTauri() && (
                     <>
                       <hr className="dlg-sep" style={{ marginTop: "var(--s-2)" }} />
                       <span className="dlg-label">{T.imporTautanJudul}</span>
@@ -431,7 +431,7 @@ export function ImportDialog({ onClose, onSelesai }: Props) {
                         </button>
                       </>
                     )}
-                    {runningInTauri && (ringkas.tidakAda > 0 || ringkas.perluReview > 0) && (
+                    {adaTauri() && (ringkas.tidakAda > 0 || ringkas.perluReview > 0) && (
                       <button
                         type="button"
                         onClick={() => void eksporTidakMasuk()}

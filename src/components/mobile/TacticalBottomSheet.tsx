@@ -45,11 +45,7 @@ export function TacticalBottomSheet({
         }
       }}
     >
-      <div
-        className="tactical-sheet"
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
-      >
+      <div className="tactical-sheet" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
         <div className="tactical-sheet-handle-wrap" onClick={onTutup}>
           <div className="tactical-sheet-handle" />
         </div>
@@ -83,9 +79,7 @@ export function TacticalBottomSheet({
           </div>
         )}
 
-        <div style={{ overflowY: "auto", padding: "var(--s-3) var(--s-4)" }}>
-          {children}
-        </div>
+        <div style={{ overflowY: "auto", padding: "var(--s-3) var(--s-4)" }}>{children}</div>
       </div>
     </div>
   );

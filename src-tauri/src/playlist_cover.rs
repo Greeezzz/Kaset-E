@@ -113,7 +113,8 @@ pub fn resolve(dir: &Path, name: &str) -> Option<PathBuf> {
 
 /// Tulis cover ke `dir/name` secara atomik (tulis `.part` lalu rename).
 pub fn write(dir: &Path, name: &str, data: &[u8]) -> AppResult<PathBuf> {
-    let target = resolve(dir, name).ok_or_else(|| AppError::invalid("nama file cover tidak aman"))?;
+    let target =
+        resolve(dir, name).ok_or_else(|| AppError::invalid("nama file cover tidak aman"))?;
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!("{name}.part"));
     std::fs::write(&tmp, data)?;
@@ -191,7 +192,10 @@ mod tests {
         let out = crop_square(&img, 50).to_rgb8();
         assert_eq!(out.dimensions(), (50, 50));
         let px = out.get_pixel(25, 25);
-        assert!(px[1] > 200 && px[0] < 50 && px[2] < 50, "tengah harus hijau: {px:?}");
+        assert!(
+            px[1] > 200 && px[0] < 50 && px[2] < 50,
+            "tengah harus hijau: {px:?}"
+        );
     }
 
     #[test]
@@ -207,7 +211,10 @@ mod tests {
         let out = process(&png).expect("proses");
         assert_eq!(detect_format(&out), Some(ImageFormat::Jpeg));
         let decoded = image::load_from_memory(&out).expect("decode hasil");
-        assert_eq!((decoded.width(), decoded.height()), (COVER_SIZE, COVER_SIZE));
+        assert_eq!(
+            (decoded.width(), decoded.height()),
+            (COVER_SIZE, COVER_SIZE)
+        );
     }
 
     #[test]

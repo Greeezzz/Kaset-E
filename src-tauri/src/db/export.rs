@@ -109,7 +109,12 @@ pub fn import_json(db: &Db, raw: &str) -> AppResult<ImportReport> {
             id
         } else {
             let created = playlist::create(db, &name)?;
-            if let Some(desc) = ep.description.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(desc) = ep
+                .description
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 let desc_cut: String = desc.chars().take(200).collect();
                 let _ = playlist::update_details(
                     db,
@@ -218,9 +223,15 @@ mod tests {
     #[test]
     fn import_menolak_json_rusak_dan_versi_tidak_dikenal() {
         let db = Db::open_in_memory().unwrap();
-        assert!(matches!(import_json(&db, "{rusak"), Err(AppError::Invalid(_))));
         assert!(matches!(
-            import_json(&db, r#"{"version":99,"exportedAt":0,"favorites":[],"playlists":[]}"#),
+            import_json(&db, "{rusak"),
+            Err(AppError::Invalid(_))
+        ));
+        assert!(matches!(
+            import_json(
+                &db,
+                r#"{"version":99,"exportedAt":0,"favorites":[],"playlists":[]}"#
+            ),
             Err(AppError::Invalid(_))
         ));
     }

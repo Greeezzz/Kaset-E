@@ -129,7 +129,9 @@ pub fn csv_tidak_masuk(baris: &[BarisCocok]) -> String {
                 k.judul.as_str(),
                 k.artis.as_str(),
                 format!("{:.2}", b.skor),
-                k.durasi_ms.map(|d| (d / 1000).to_string()).unwrap_or_default(),
+                k.durasi_ms
+                    .map(|d| (d / 1000).to_string())
+                    .unwrap_or_default(),
             ),
             None => ("", "", String::new(), String::new()),
         };
@@ -168,10 +170,7 @@ fn kutip_csv(v: &str) -> String {
 /// Tetap ditolak kalau kosong, dan folder induk dibuat bila perlu (dialog
 /// Windows mengizinkan mengetik folder yang belum ada).
 #[tauri::command]
-pub async fn import_ekspor_tidak_masuk(
-    baris: Vec<BarisCocok>,
-    path: String,
-) -> AppResult<usize> {
+pub async fn import_ekspor_tidak_masuk(baris: Vec<BarisCocok>, path: String) -> AppResult<usize> {
     if path.trim().is_empty() {
         return Err(AppError::invalid("path ekspor kosong"));
     }
@@ -505,7 +504,13 @@ pub async fn import_tautan(
 mod tests_csv {
     use super::*;
 
-    fn baris(judul: &str, artis: &str, keputusan: Keputusan, kandidat: Option<(&str, &str)>, skor: f32) -> BarisCocok {
+    fn baris(
+        judul: &str,
+        artis: &str,
+        keputusan: Keputusan,
+        kandidat: Option<(&str, &str)>,
+        skor: f32,
+    ) -> BarisCocok {
         BarisCocok {
             judul_impor: judul.into(),
             artis_impor: artis.into(),
@@ -527,9 +532,21 @@ mod tests_csv {
     #[test]
     fn hanya_baris_tidak_masuk_yang_diekspor() {
         let b = vec![
-            baris("Lagu A", "Artis A", Keputusan::Otomatis, Some(("A", "Artis A")), 1.0),
+            baris(
+                "Lagu A",
+                "Artis A",
+                Keputusan::Otomatis,
+                Some(("A", "Artis A")),
+                1.0,
+            ),
             baris("Lagu B", "Artis B", Keputusan::TidakAda, None, 0.0),
-            baris("Lagu C", "Artis C", Keputusan::Review, Some(("C2", "Artis C2")), 0.7),
+            baris(
+                "Lagu C",
+                "Artis C",
+                Keputusan::Review,
+                Some(("C2", "Artis C2")),
+                0.7,
+            ),
         ];
         let csv = csv_tidak_masuk(&b);
         assert!(!csv.contains("Lagu A"), "baris otomatis tidak boleh ikut");
@@ -549,10 +566,22 @@ mod tests_csv {
     /// Judul lagu sering mengandung koma dan tanda kutip: CSV harus tetap sah.
     #[test]
     fn koma_dan_kutip_di_judul_di_escape() {
-        let b = vec![baris("Hello, Goodbye", "The \"Fab\" Four", Keputusan::TidakAda, None, 0.0)];
+        let b = vec![baris(
+            "Hello, Goodbye",
+            "The \"Fab\" Four",
+            Keputusan::TidakAda,
+            None,
+            0.0,
+        )];
         let csv = csv_tidak_masuk(&b);
-        assert!(csv.contains("\"Hello, Goodbye\""), "koma harus di dalam kutip");
-        assert!(csv.contains("\"The \"\"Fab\"\" Four\""), "kutip harus digandakan");
+        assert!(
+            csv.contains("\"Hello, Goodbye\""),
+            "koma harus di dalam kutip"
+        );
+        assert!(
+            csv.contains("\"The \"\"Fab\"\" Four\""),
+            "kutip harus digandakan"
+        );
         // Jumlah kolom tetap 9 walau judul berisi koma.
         let data = csv.lines().nth(1).unwrap();
         let mut kolom = 0;
@@ -577,7 +606,13 @@ mod tests_csv {
 
     #[test]
     fn skor_diformat_dua_desimal() {
-        let b = vec![baris("X", "Y", Keputusan::Review, Some(("X2", "Y2")), 0.7512)];
+        let b = vec![baris(
+            "X",
+            "Y",
+            Keputusan::Review,
+            Some(("X2", "Y2")),
+            0.7512,
+        )];
         assert!(csv_tidak_masuk(&b).contains("0.75"));
     }
 }

@@ -258,7 +258,8 @@ pub async fn translate_lyrics_lines(
     for text in meaningful_texts {
         if current_char_len + text.len() > 3000 && !current_chunk.is_empty() {
             let chunk_combined = current_chunk.join("\n");
-            let (translated_full, src) = call_gtx_translate(&client, &chunk_combined, target_lang).await?;
+            let (translated_full, src) =
+                call_gtx_translate(&client, &chunk_combined, target_lang).await?;
             detected_source_lang = src;
 
             let split_lines: Vec<&str> = translated_full.lines().map(|s| s.trim()).collect();
@@ -284,7 +285,8 @@ pub async fn translate_lyrics_lines(
 
     if !current_chunk.is_empty() {
         let chunk_combined = current_chunk.join("\n");
-        let (translated_full, src) = call_gtx_translate(&client, &chunk_combined, target_lang).await?;
+        let (translated_full, src) =
+            call_gtx_translate(&client, &chunk_combined, target_lang).await?;
         detected_source_lang = src;
 
         let split_lines: Vec<&str> = translated_full.lines().map(|s| s.trim()).collect();

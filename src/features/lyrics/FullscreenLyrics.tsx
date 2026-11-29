@@ -14,7 +14,7 @@ import {
   IkonPlay,
   IkonPrev,
 } from "../../components/icons";
-import { invoke, runningInTauri } from "../../lib/tauri";
+import { invoke, adaTauri } from "../../lib/tauri";
 
 type UkuranFont = "kecil" | "sedang" | "besar";
 
@@ -75,7 +75,7 @@ export function FullscreenLyrics({
 
   // Baca setting ukuran font tersimpan
   useEffect(() => {
-    if (!runningInTauri) return;
+    if (!adaTauri()) return;
     invoke<string | null>("setting_get", { key: "lirik.ukuran_font" })
       .then((val) => {
         if (val === "kecil" || val === "sedang" || val === "besar") {
@@ -87,7 +87,7 @@ export function FullscreenLyrics({
 
   const gantiUkuran = (ukuran: UkuranFont) => {
     setUkuranFont(ukuran);
-    if (runningInTauri) {
+    if (adaTauri()) {
       void invoke("setting_set", { key: "lirik.ukuran_font", value: ukuran }).catch(() => {});
     }
   };
@@ -97,7 +97,7 @@ export function FullscreenLyrics({
     const localLang = localStorage.getItem("kaset.lirik.target_lang");
     if (localLang === "en" || localLang === "id") {
       setTargetLang(localLang);
-    } else if (runningInTauri) {
+    } else if (adaTauri()) {
       void invoke<string | null>("setting_get", { key: "lirik.target_lang" }).then((val) => {
         if (val === "en" || val === "id") setTargetLang(val);
       });

@@ -62,7 +62,7 @@ jobs:
               echo "Menggunakan NDK: $NDK_ROOT/$SELECTED_NDK"
             fi
           fi
-          
+
           # Jika belum ada NDK, install NDK versi 26.1.10909125
           if [ -z "$NDK_HOME" ]; then
             echo "Mengunduh dan memasang NDK via sdkmanager..."
@@ -120,15 +120,24 @@ jobs:
           TARGET_MODE: ${{ github.event.inputs.targets || 'aarch64' }}
         run: |
           FLAGS="--apk"
-          
+
+          # Panel debug hanya untuk build debug. Frontend dibangun oleh
+          # `beforeBuildCommand` (npm run build = produksi), jadi import.meta.env.DEV
+          # tetap false di APK debug; env ini pintu keduanya. Release tidak
+          # pernah men-set ini, sehingga DebugPanel dibuang bundler.
+          if [ "$BUILD_TYPE" = "debug" ]; then
+            export VITE_DEBUG_PANEL=1
+            echo "Panel debug DIAKTIFKAN untuk build debug"
+          fi
+
           if [ "$BUILD_TYPE" = "debug" ]; then
             FLAGS="$FLAGS --debug"
           fi
-          
+
           if [ "$TARGET_MODE" = "aarch64" ]; then
             FLAGS="$FLAGS --target aarch64"
           fi
-          
+
           echo "Menjalankan build: npx @tauri-apps/cli android build $FLAGS"
           npx @tauri-apps/cli android build $FLAGS
 
@@ -142,11 +151,11 @@ jobs:
         run: |
           BUILD_TOOLS_DIR=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
           echo "Build tools: $BUILD_TOOLS_DIR"
-          
+
           # Cari seluruh file APK hasil build
           APK_DIR="src-tauri/gen/android/app/build/outputs/apk"
           find "$APK_DIR" -type f -name "*.apk"
-          
+
           if [ "$BUILD_TYPE" = "release" ]; then
             echo "Memeriksa signing untuk APK release..."
             
@@ -186,24 +195,24 @@ jobs:
       - name: Prepare Final Output Artifact
         run: |
           mkdir -p output-apk
-          
+
           BUILD_TYPE="${{ github.event.inputs.build_type || (startsWith(github.ref, 'refs/tags/v') && 'release' || 'debug') }}"
           TARGET_MODE="${{ github.event.inputs.targets || 'aarch64' }}"
-          
+
           APK_DIR="src-tauri/gen/android/app/build/outputs/apk"
-          
+
           # Prioritaskan APK yang sudah di-sign jika release, atau APK debug
           if [ "$BUILD_TYPE" = "release" ]; then
             CHOSEN_APK=$(find "$APK_DIR" -type f -name "*-signed.apk" | head -n 1)
           else
             CHOSEN_APK=$(find "$APK_DIR" -type f -name "*.apk" ! -name "*-unsigned.apk" | head -n 1)
           fi
-          
+
           # Fallback ke apk apa pun jika filter di atas tidak ketemu
           if [ -z "$CHOSEN_APK" ]; then
             CHOSEN_APK=$(find "$APK_DIR" -type f -name "*.apk" | head -n 1)
           fi
-          
+
           if [ -f "$CHOSEN_APK" ]; then
             FINAL_NAME="Kaset-android-${TARGET_MODE}-${BUILD_TYPE}.apk"
             cp "$CHOSEN_APK" "output-apk/$FINAL_NAME"

@@ -17,7 +17,10 @@ fn baca_csv_461_lagu_pengguna() {
     let ada_durasi = lagu.iter().filter(|l| l.durasi_ms.is_some()).count();
     println!("punya durasi : {ada_durasi}/{}", lagu.len());
 
-    let artis_ganda = lagu.iter().filter(|l| l.artis_lengkap.contains(';')).count();
+    let artis_ganda = lagu
+        .iter()
+        .filter(|l| l.artis_lengkap.contains(';'))
+        .count();
     println!("artis ganda : {artis_ganda} (diambil artis pertama)");
 
     let non_ascii = lagu.iter().filter(|l| !l.judul.is_ascii()).count();
@@ -41,7 +44,8 @@ fn baca_csv_461_lagu_pengguna() {
 
     assert_eq!(lagu.len(), 461, "jumlah lagu harus sesuai isi berkas");
     assert!(
-        lagu.iter().all(|l| !l.judul.is_empty() && !l.artis.is_empty()),
+        lagu.iter()
+            .all(|l| !l.judul.is_empty() && !l.artis.is_empty()),
         "tidak boleh ada judul/artis kosong"
     );
     assert!(

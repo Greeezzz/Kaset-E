@@ -72,9 +72,8 @@ pub fn daftar(db: &Db, limit: i64) -> AppResult<Vec<SearchHistoryItem>> {
 /// Hapus satu entri berdasarkan teks aslinya (dinormalisasi dulu).
 pub fn hapus(db: &Db, query: &str) -> AppResult<bool> {
     let norm = normalisasi(query);
-    let n = db.with(|c| {
-        Ok(c.execute("DELETE FROM search_history WHERE query_norm = ?1", [&norm])?)
-    })?;
+    let n =
+        db.with(|c| Ok(c.execute("DELETE FROM search_history WHERE query_norm = ?1", [&norm])?))?;
     Ok(n > 0)
 }
 

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { PlayerState } from "../../types";
 import { T } from "../../lib/strings";
 import { formatDuration } from "../../lib/format";
-import { invoke, runningInTauri } from "../../lib/tauri";
+import { invoke, adaTauri } from "../../lib/tauri";
 import { useActiveLyric } from "../../hooks/useActiveLyric";
 import { useAnimasiKaset } from "../../hooks/useAnimasiKaset";
 import { useProgresKaset } from "../../hooks/useProgresKaset";
@@ -58,7 +58,7 @@ export function KasetMode({
   const progres = useProgresKaset(state.positionMs, state.durationMs, state.track?.videoId);
 
   useEffect(() => {
-    if (!runningInTauri) return;
+    if (!adaTauri()) return;
     let batal = false;
     void invoke<string | null>("setting_get", { key: KUNCI_LABEL })
       .then((v) => {
@@ -75,7 +75,7 @@ export function KasetMode({
 
   const ubahLabel = useCallback((baru: JenisLabel) => {
     setJenisLabel(baru);
-    if (!runningInTauri) return;
+    if (!adaTauri()) return;
     void invoke("setting_set", { key: KUNCI_LABEL, value: baru }).catch(() => {});
   }, []);
 

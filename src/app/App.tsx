@@ -33,6 +33,7 @@ import { MobileMiniPlayer } from "../components/mobile/MobileMiniPlayer";
 import { MobileBottomNav } from "../components/mobile/MobileBottomNav";
 import { TacticalWalkmanSheet } from "../components/mobile/TacticalWalkmanSheet";
 import { MediaSessionBridge } from "../lib/mediaSession";
+import { DebugPanel } from "../components/DebugPanel";
 
 const KasetMode = lazy(() =>
   import("../features/player/KasetMode").then((m) => ({ default: m.KasetMode })),
@@ -474,6 +475,8 @@ export function App() {
    *  supaya next/prev punya konteks — inilah yang membuat "putar dari
    *  pencarian" terasa seperti player sungguhan, bukan satu lagu lepas. */
   async function handlePlay(t: Track) {
+    // Sinkron di dalam gesture tap — lihat catatan di `togglePlay`.
+    audioEngine.unlock();
     // Cari posisi di antrean berdasarkan indeks, bukan judul: lagu yang sama
     // boleh muncul dua kali, dan `findIndex` akan selalu menemukan yang
     // pertama — itu membuat cursor melompat ke lagu yang salah.
@@ -564,6 +567,8 @@ export function App() {
     sourceId: number | "favorites" | null,
   ) {
     if (tracks.length === 0) return;
+    // Sinkron di dalam gesture tap — lihat catatan di `togglePlay`.
+    audioEngine.unlock();
     try {
       const v = await queue.replace(tracks, startIndex);
       setPlayingSourceId(sourceId);
@@ -641,6 +646,10 @@ export function App() {
   }
 
   function togglePlay() {
+    // Buka kunci autoplay SINKRON di dalam gesture tap. Tanpa ini, `play()`
+    // yang terjadi setelah resolve Rust (2,5-5 detik) ditolak NotAllowedError
+    // di WebView Android dan lagu tidak pernah berbunyi.
+    audioEngine.unlock();
     if (state.status === "playing") {
       audioEngine.pause();
       setPlaying(false);
@@ -981,7 +990,9 @@ export function App() {
             playing={state.status === "playing"}
             positionMs={state.positionMs}
             durationMs={state.durationMs}
-            isFavorite={state.track ? lib.favorites.some((f) => f.videoId === state.track?.videoId) : false}
+            isFavorite={
+              state.track ? lib.favorites.some((f) => f.videoId === state.track?.videoId) : false
+            }
             onToggleFavorite={() => {
               if (state.track) void lib.toggleFavorite(state.track);
             }}
@@ -994,6 +1005,12 @@ export function App() {
         </>
       )}
 
+      {/* Panel debug melayang — hanya mode pengembangan (`import.meta.env.DEV`).
+          Saat build produksi komponen ini dibuang bundler, jadi tidak pernah
+          muncul di APK release. Berguna untuk memotret keadaan jembatan Tauri
+          di HP tanpa USB/ADB. */}
+      <DebugPanel />
+
       {/* Tactical Walkman Sheet untuk Mobile/Portrait */}
       {walkmanMobileBuka && (
         <TacticalWalkmanSheet
@@ -1001,7 +1018,9 @@ export function App() {
           onTutup={() => setWalkmanMobileBuka(false)}
           state={state}
           queue={queue.view.items}
-          isFavorite={state.track ? lib.favorites.some((f) => f.videoId === state.track?.videoId) : false}
+          isFavorite={
+            state.track ? lib.favorites.some((f) => f.videoId === state.track?.videoId) : false
+          }
           onToggleFavorite={() => {
             if (state.track) void lib.toggleFavorite(state.track);
           }}
@@ -1012,20 +1031,10 @@ export function App() {
           repeatMode={queue.view.repeat}
           onCycleRepeat={() => {
             const nextMode =
-              queue.view.repeat === "off"
-                ? "all"
-                : queue.view.repeat === "all"
-                  ? "one"
-                  : "off";
+              queue.view.repeat === "off" ? "all" : queue.view.repeat === "all" ? "one" : "off";
             void queue.setRepeat(nextMode);
           }}
-          shuffleMode={
-            !queue.view.shuffle
-              ? "off"
-              : queue.view.shufflePintar
-                ? "smart"
-                : "random"
-          }
+          shuffleMode={!queue.view.shuffle ? "off" : queue.view.shufflePintar ? "smart" : "random"}
           onCycleShuffle={() => {
             if (!queue.view.shuffle) {
               void queue.setShuffle(true);

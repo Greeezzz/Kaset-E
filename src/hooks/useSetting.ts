@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke, runningInTauri } from "../lib/tauri";
+import { invoke, adaTauri } from "../lib/tauri";
 
 /** Event nama untuk memunculkan HUD toast notifikasi */
 export const TOAST_EVENT = "kaset:toast";
@@ -21,26 +21,21 @@ export interface UseSettingOptions<T> {
  * Hook generic untuk membaca dan mengubah setting dengan update optimistis,
  * rollback otomatis saat penyimpanan gagal, dan notifikasi HUD error.
  */
-export function useSetting<T>(
-  key: string,
-  initialValue: T,
-  options?: UseSettingOptions<T>,
-) {
+export function useSetting<T>(key: string, initialValue: T, options?: UseSettingOptions<T>) {
   const [value, setValueState] = useState<T>(initialValue);
 
   const optionsRef = useRef(options);
   optionsRef.current = options;
 
   useEffect(() => {
-    if (!runningInTauri) return;
+    if (!adaTauri()) return;
     let aktif = true;
 
     void invoke<string | null>("setting_get", { key })
       .then((raw) => {
         if (!aktif || raw === null || raw === undefined) return;
         try {
-          const deserialize =
-            optionsRef.current?.deserialize ?? ((r: string) => r as unknown as T);
+          const deserialize = optionsRef.current?.deserialize ?? ((r: string) => r as unknown as T);
           setValueState(deserialize(raw));
         } catch {
           // Abaikan bila format data di DB usang / tidak cocok
@@ -61,10 +56,9 @@ export function useSetting<T>(
         const computed = typeof nextVal === "function" ? (nextVal as (p: T) => T)(prev) : nextVal;
         if (computed === prev) return prev;
 
-        if (runningInTauri) {
+        if (adaTauri()) {
           const serialize = optionsRef.current?.serialize ?? ((v: T) => String(v));
-          const errorMessage =
-            optionsRef.current?.errorMessage ?? "Gagal menyimpan pengaturan.";
+          const errorMessage = optionsRef.current?.errorMessage ?? "Gagal menyimpan pengaturan.";
           const onNotifyError = optionsRef.current?.onNotifyError;
 
           const raw = serialize(computed);

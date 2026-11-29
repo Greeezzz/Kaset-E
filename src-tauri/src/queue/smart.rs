@@ -368,7 +368,10 @@ mod tests {
         let sekarang = 1_000_000_000;
         let sering = bobot(Some(&riwayat_dengar(0.8, 0)), sekarang);
         let asing = bobot(None, sekarang);
-        assert!(sering > asing, "didengar 80% ({sering}) harus > asing ({asing})");
+        assert!(
+            sering > asing,
+            "didengar 80% ({sering}) harus > asing ({asing})"
+        );
     }
 
     #[test]
@@ -424,7 +427,10 @@ mod tests {
             terakhir_ms: 0,
         };
         let w = bobot(Some(&lagu), sekarang);
-        assert!(w < 0.5, "semua sesi di-skip harus jauh di bawah netral, dapat {w:.2}");
+        assert!(
+            w < 0.5,
+            "semua sesi di-skip harus jauh di bawah netral, dapat {w:.2}"
+        );
     }
 
     #[test]
@@ -449,7 +455,10 @@ mod tests {
         let ids: Vec<String> = (0..12).map(|i| format!("v{i}")).collect();
         let artis: Vec<String> = (0..12).map(|i| format!("a{i}")).collect();
         let r = HashMap::new();
-        assert_eq!(susun(&masukan(&ids, &artis, &r, 42)), susun(&masukan(&ids, &artis, &r, 42)));
+        assert_eq!(
+            susun(&masukan(&ids, &artis, &r, 42)),
+            susun(&masukan(&ids, &artis, &r, 42))
+        );
     }
 
     #[test]
@@ -457,7 +466,10 @@ mod tests {
         let ids: Vec<String> = (0..20).map(|i| format!("v{i}")).collect();
         let artis: Vec<String> = (0..20).map(|i| format!("a{i}")).collect();
         let r = HashMap::new();
-        assert_ne!(susun(&masukan(&ids, &artis, &r, 1)), susun(&masukan(&ids, &artis, &r, 999)));
+        assert_ne!(
+            susun(&masukan(&ids, &artis, &r, 1)),
+            susun(&masukan(&ids, &artis, &r, 999))
+        );
     }
 
     #[test]

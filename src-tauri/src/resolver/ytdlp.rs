@@ -359,7 +359,9 @@ pub async fn cek_pembaruan_latar(db: &crate::db::Db) {
             let _ = tokio::fs::remove_dir_all(&kerja).await;
             match hasil {
                 Ok(p) => tracing::info!(biner = %p.display(), "yt-dlp diperbarui di background"),
-                Err(e) => tracing::warn!(error = %e, "pembaruan yt-dlp gagal; versi lama tetap dipakai"),
+                Err(e) => {
+                    tracing::warn!(error = %e, "pembaruan yt-dlp gagal; versi lama tetap dipakai")
+                }
             }
         }
         Err(e) => tracing::warn!(error = %e, "gagal mengunduh pembaruan yt-dlp"),
@@ -412,8 +414,7 @@ fn sekarang_ms() -> i64 {
 /// Dibaca UI supaya pengguna melihat "MENYIAPKAN PEMUTAR…" alih-alih tombol
 /// play yang diam. Tanpa ini, unduhan 22,8 MB + ekstraksi 3,5 detik terlihat
 /// seperti aplikasi rusak.
-static SEDANG_MENYIAPKAN: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static SEDANG_MENYIAPKAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// True selama unduhan/ekstraksi pertama berjalan.
 pub fn sedang_menyiapkan() -> bool {
@@ -548,7 +549,10 @@ async fn ekstrak_dan_pasang(
         if tujuan.join(biner::nama_biner()).is_file() {
             return Ok(tujuan.join(biner::nama_biner()));
         }
-        return Err(AppError::stream(format!("gagal memasang folder versi: {e}"), false));
+        return Err(AppError::stream(
+            format!("gagal memasang folder versi: {e}"),
+            false,
+        ));
     }
 
     // Rapikan versi lama: sisakan satu cadangan untuk rollback.
@@ -575,8 +579,8 @@ fn ekstrak_zip(bytes: &[u8], tujuan: &std::path::Path) -> AppResult<()> {
     use std::io::Read;
 
     let reader = std::io::Cursor::new(bytes);
-    let mut arsip =
-        zip::ZipArchive::new(reader).map_err(|e| AppError::stream(format!("zip rusak: {e}"), false))?;
+    let mut arsip = zip::ZipArchive::new(reader)
+        .map_err(|e| AppError::stream(format!("zip rusak: {e}"), false))?;
 
     for i in 0..arsip.len() {
         let mut entri = arsip
@@ -609,7 +613,10 @@ fn ekstrak_zip(bytes: &[u8], tujuan: &std::path::Path) -> AppResult<()> {
 #[cfg(windows)]
 async fn jalankan_versi(biner: &std::path::Path) -> AppResult<String> {
     let mut cmd = Command::new(biner);
-    cmd.arg("--version").stdin(Stdio::null()).stderr(Stdio::piped()).stdout(Stdio::piped());
+    cmd.arg("--version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped())
+        .stdout(Stdio::piped());
     tanpa_jendela(&mut cmd);
     let out = tokio::time::timeout(Duration::from_secs(60), cmd.output())
         .await
@@ -617,7 +624,10 @@ async fn jalankan_versi(biner: &std::path::Path) -> AppResult<String> {
         .map_err(|e| AppError::stream(format!("verifikasi yt-dlp gagal dijalankan: {e}"), false))?;
     if !out.status.success() {
         return Err(AppError::stream(
-            format!("yt-dlp hasil ekstrak tidak bisa jalan (kode {:?})", out.status.code()),
+            format!(
+                "yt-dlp hasil ekstrak tidak bisa jalan (kode {:?})",
+                out.status.code()
+            ),
             false,
         ));
     }
@@ -1187,7 +1197,11 @@ mod tests {
         let gabung = format!("{a}\n{b}\n");
         let p = peringatan_unik(&gabung);
         assert_eq!(p.len(), 1, "dua URL berbeda harus jadi satu pesan: {p:?}");
-        assert!(p[0].contains("<url>"), "URL harus diganti penanda: {}", p[0]);
+        assert!(
+            p[0].contains("<url>"),
+            "URL harus diganti penanda: {}",
+            p[0]
+        );
     }
 
     #[test]
@@ -1202,5 +1216,4 @@ mod tests {
         assert_eq!(p.len(), 1);
         assert_eq!(p[0], "pesan dengan spasi");
     }
-
 }

@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke, listen, runningInTauri } from "../../lib/tauri";
+import { invoke, listen, adaTauri } from "../../lib/tauri";
 import { currentTheme, setTheme, type Theme } from "../../lib/theme";
 import { gridAktif, setGridAktif } from "../../lib/grid";
-import { T, getAppLanguage, setAppLanguage, subscribeAppLanguage, type AppLang } from "../../lib/strings";
+import {
+  T,
+  getAppLanguage,
+  setAppLanguage,
+  subscribeAppLanguage,
+  type AppLang,
+} from "../../lib/strings";
 import { useSetting } from "../../hooks/useSetting";
 import { PageHead } from "../../components/PageHead";
 import {
@@ -161,7 +167,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
   }
 
   useEffect(() => {
-    if (!runningInTauri) {
+    if (!adaTauri()) {
       setCatalogLive(false);
       return;
     }
@@ -221,7 +227,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
   }, []);
 
   useEffect(() => {
-    if (!runningInTauri) return;
+    if (!adaTauri()) return;
 
     // Periksa status auth Supabase
     void supabase.auth.getSession().then(({ data: { session } }) => {
@@ -240,7 +246,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
 
     // Tangkap token dari server local callback OAuth (port 3000)
     let offOAuth: (() => void) | null = null;
-    if (runningInTauri) {
+    if (adaTauri()) {
       void listen("oauth://token", (payload: string) => {
         try {
           const parsed = JSON.parse(payload) as { hash?: string };
@@ -264,13 +270,13 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
     setAuthBusy(true);
     setAuthMsg(null);
     try {
-      if (runningInTauri) {
+      if (adaTauri()) {
         await invoke("start_oauth_server").catch(() => {});
       }
       const res = await signInWithGoogleOAuth();
       if (res.error) throw new Error(res.error);
       if (res.url) {
-        if (runningInTauri) {
+        if (adaTauri()) {
           await invoke("plugin:opener|open_url", { url: res.url });
         } else {
           window.open(res.url, "_blank");
@@ -356,7 +362,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
     try {
       const res = await performFullSync();
       const now = Date.now();
-      if (runningInTauri) {
+      if (adaTauri()) {
         await invoke("setting_set", { key: "last_sync_at", value: String(now) });
       }
       setSyncStatus((s) => ({
@@ -594,11 +600,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
             label={T.statsCatat}
             hint={T.statsCatatHint}
             kontrol={
-              <Saklar
-                aktif={statsAktif}
-                label={T.statsCatat}
-                onChange={(v) => setStatsAktif(v)}
-              />
+              <Saklar aktif={statsAktif} label={T.statsCatat} onChange={(v) => setStatsAktif(v)} />
             }
           />
 
@@ -627,10 +629,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
         {/* 04 / CADANGAN & DIAGNOSTIK — status sistem + ekspor/impor. */}
         <Kartu no="04" judul={T.pengaturanDiagnostik}>
           <div className="tele-grid">
-            <Sel
-              label={T.pengaturanShell}
-              nilai={runningInTauri ? T.shellDesktop : T.shellBrowser}
-            />
+            <Sel label={T.pengaturanShell} nilai={adaTauri() ? T.shellDesktop : T.shellBrowser} />
             <Sel
               label={T.pengaturanKatalog}
               nilai={statusText}
@@ -653,9 +652,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
             />
           </div>
 
-          <p className="set-hint">
-            {T.laguTersimpanHint}
-          </p>
+          <p className="set-hint">{T.laguTersimpanHint}</p>
           {catalogLive === false && <p className="set-hint">{T.katalogMockHint}</p>}
           {resolverLive === false && <p className="set-hint">{T.pemutaranHint}</p>}
           <p className="set-hint">{T.dataLokal}</p>
@@ -942,7 +939,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                 className="k-btn k-btn-accent"
                 onClick={() => {
                   const url = "https://t.me/grreeedd1";
-                  if (runningInTauri) {
+                  if (adaTauri()) {
                     void invoke("plugin:opener|open_url", { url }).catch(() => {
                       window.open(url, "_blank");
                     });

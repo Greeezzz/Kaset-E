@@ -61,9 +61,7 @@ pub async fn listen_record(
 
 /// Ringkasan statistik mendengar. Dipakai layar Stats (Fase 4b).
 #[tauri::command]
-pub async fn listen_summary(
-    state: State<'_, AppState>,
-) -> AppResult<crate::db::listen::Ringkasan> {
+pub async fn listen_summary(state: State<'_, AppState>) -> AppResult<crate::db::listen::Ringkasan> {
     crate::db::listen::ringkasan(&state.db)
 }
 
@@ -209,8 +207,8 @@ pub async fn playlist_cover_set(
     bytes: Vec<u8>,
 ) -> AppResult<crate::db::playlist::Playlist> {
     let pl = crate::db::playlist::get(&state.db, id)?;
-    let dir =
-        crate::paths::playlist_covers_dir().ok_or_else(|| AppError::invalid("folder data tidak ada"))?;
+    let dir = crate::paths::playlist_covers_dir()
+        .ok_or_else(|| AppError::invalid("folder data tidak ada"))?;
 
     let jpeg = crate::playlist_cover::process(&bytes)?;
     let name = crate::playlist_cover::file_name_for(id);
@@ -255,16 +253,13 @@ pub async fn playlist_cover_clear(
 /// UI tidak pernah menyusun path sendiri dari nama file: hanya Rust yang tahu
 /// folder data, dan hanya nama file yang aman yang boleh digabung.
 #[tauri::command]
-pub async fn playlist_cover_path(
-    state: State<'_, AppState>,
-    id: i64,
-) -> AppResult<Option<String>> {
+pub async fn playlist_cover_path(state: State<'_, AppState>, id: i64) -> AppResult<Option<String>> {
     let pl = crate::db::playlist::get(&state.db, id)?;
     let Some(name) = pl.cover_path else {
         return Ok(None);
     };
-    let dir =
-        crate::paths::playlist_covers_dir().ok_or_else(|| AppError::invalid("folder data tidak ada"))?;
+    let dir = crate::paths::playlist_covers_dir()
+        .ok_or_else(|| AppError::invalid("folder data tidak ada"))?;
     Ok(crate::playlist_cover::resolve(&dir, &name).map(|p| p.to_string_lossy().to_string()))
 }
 

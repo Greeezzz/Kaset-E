@@ -163,10 +163,7 @@ pub async fn search_history_list(
 
 /// Hapus satu entri riwayat. `true` = ada yang terhapus.
 #[tauri::command]
-pub async fn search_history_remove(
-    state: State<'_, AppState>,
-    query: String,
-) -> AppResult<bool> {
+pub async fn search_history_remove(state: State<'_, AppState>, query: String) -> AppResult<bool> {
     search_history::hapus(&state.db, &query)
 }
 

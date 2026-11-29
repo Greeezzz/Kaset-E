@@ -366,9 +366,14 @@ mod tests {
             a.catat(i * 250, i * 250); // 6 detik
         }
         // Skip ke lagu lain sebelum ambang simpan berikutnya.
-        let sisa = a.ganti_lagu("lagu-b", 7_000).expect("sisa harus dikembalikan");
+        let sisa = a
+            .ganti_lagu("lagu-b", 7_000)
+            .expect("sisa harus dikembalikan");
         assert_eq!(sisa.video_id, "lagu-a");
-        assert_eq!(sisa.delta_ms, 1_000, "sisa 1 detik setelah potongan 5 detik");
+        assert_eq!(
+            sisa.delta_ms, 1_000,
+            "sisa 1 detik setelah potongan 5 detik"
+        );
     }
 
     /// Delta di bawah ambang simpan tidak menghasilkan baris.

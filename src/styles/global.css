@@ -2587,7 +2587,10 @@ textarea::placeholder {
 .btn-bahaya {
   border-color: var(--danger) !important;
   color: var(--danger) !important;
-  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
 }
 
 .btn-bahaya:hover:not(:disabled) {

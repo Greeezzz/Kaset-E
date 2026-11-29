@@ -123,7 +123,11 @@ export function MobileMiniPlayer({
             onToggleFavorite();
           }}
           className="icon-btn"
-          style={{ width: 40, height: 40, color: isFavorite ? "var(--danger)" : "var(--ink-muted)" }}
+          style={{
+            width: 40,
+            height: 40,
+            color: isFavorite ? "var(--danger)" : "var(--ink-muted)",
+          }}
           aria-label={isFavorite ? "Hapus dari favorit" : "Favoritkan"}
         >
           <span style={{ fontSize: 16 }}>{isFavorite ? "♥" : "♡"}</span>

@@ -145,8 +145,11 @@ pub fn parse_json(isi: &str) -> AppResult<Vec<LaguImport>> {
             continue;
         }
         let album = ambil_str(v, &["album", "albumName"]);
-        let durasi_ms = ambil_i64(v, &["durationMs", "duration_ms", "duration", "durationMillis"])
-            .filter(|d| *d > 0);
+        let durasi_ms = ambil_i64(
+            v,
+            &["durationMs", "duration_ms", "duration", "durationMillis"],
+        )
+        .filter(|d| *d > 0);
 
         out.push(LaguImport {
             judul: judul.trim().to_string(),
@@ -269,7 +272,9 @@ impl Kolom {
             "artist name",
             "artis",
         ])
-        .ok_or_else(|| AppError::invalid("kolom artis tidak ditemukan (Artist Name(s) / artist)"))?;
+        .ok_or_else(|| {
+            AppError::invalid("kolom artis tidak ditemukan (Artist Name(s) / artist)")
+        })?;
 
         Ok(Self {
             judul,
@@ -351,7 +356,10 @@ Ada Judul,Ada Artis\n";
     fn kolom_hilang_memberi_pesan_jelas() {
         let csv = "Album,Popularity\nX,5\n";
         let e = parse_csv(csv).unwrap_err();
-        assert!(format!("{e}").contains("judul"), "pesan harus menyebut judul");
+        assert!(
+            format!("{e}").contains("judul"),
+            "pesan harus menyebut judul"
+        );
     }
 
     #[test]
@@ -364,7 +372,8 @@ Ada Judul,Ada Artis\n";
 
     #[test]
     fn json_array_objek() {
-        let j = r#"[{"title":"Creep","artist":"Radiohead","album":"Pablo Honey","duration":239000}]"#;
+        let j =
+            r#"[{"title":"Creep","artist":"Radiohead","album":"Pablo Honey","duration":239000}]"#;
         let l = parse_json(j).unwrap();
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].judul, "Creep");
@@ -373,7 +382,8 @@ Ada Judul,Ada Artis\n";
 
     #[test]
     fn json_dengan_kunci_tracks_dan_artis_array() {
-        let j = r#"{"tracks":[{"name":"Creep","artists":[{"name":"Radiohead"},{"name":"Guest"}]}]}"#;
+        let j =
+            r#"{"tracks":[{"name":"Creep","artists":[{"name":"Radiohead"},{"name":"Guest"}]}]}"#;
         let l = parse_json(j).unwrap();
         assert_eq!(l[0].judul, "Creep");
         assert_eq!(l[0].artis, "Radiohead");
@@ -391,7 +401,9 @@ Ada Judul,Ada Artis\n";
     fn deteksi_otomatis_memilih_parser_benar() {
         assert_eq!(parse_otomatis(CONTOH).unwrap().len(), 2);
         assert_eq!(
-            parse_otomatis(r#"[{"title":"A","artist":"B"}]"#).unwrap().len(),
+            parse_otomatis(r#"[{"title":"A","artist":"B"}]"#)
+                .unwrap()
+                .len(),
             1
         );
     }
@@ -406,8 +418,16 @@ Ada Judul,Ada Artis\n";
             durasi_ms: None,
             baris: 0,
         };
-        let l = dedupe(vec![mk("Creep", "Radiohead"), mk("creep", "radiohead"), mk("Creep", "Glee")]);
-        assert_eq!(l.len(), 2, "yang dobel persis dibuang, yang beda artis tetap");
+        let l = dedupe(vec![
+            mk("Creep", "Radiohead"),
+            mk("creep", "radiohead"),
+            mk("Creep", "Glee"),
+        ]);
+        assert_eq!(
+            l.len(),
+            2,
+            "yang dobel persis dibuang, yang beda artis tetap"
+        );
     }
 
     #[test]

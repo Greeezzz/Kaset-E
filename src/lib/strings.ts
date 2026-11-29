@@ -264,7 +264,8 @@ const ID_STRINGS = {
   // Saran & Masukan
   saranMasukanJudul: "Saran & Masukan",
   saranMasukanLabel: "Kirim masukan ke pengembang",
-  saranMasukanHint: "Punya ide, kritik, atau menemukan bug? Hubungi langsung via Telegram @grreeedd1.",
+  saranMasukanHint:
+    "Punya ide, kritik, atau menemukan bug? Hubungi langsung via Telegram @grreeedd1.",
   bukaTelegram: "HUBUNGI DI TELEGRAM",
 
   // Impor playlist dari berkas pihak ketiga (Fase 5)
@@ -404,7 +405,8 @@ const EN_STRINGS: typeof ID_STRINGS = {
   statsHapus: "CLEAR DATA",
   statsHapusYakin: "CONFIRM CLEAR?",
   statsHapusLabel: "Clear statistics data",
-  statsHapusHint: "Listening history will be permanently deleted from this device. Cannot be undone.",
+  statsHapusHint:
+    "Listening history will be permanently deleted from this device. Cannot be undone.",
   statsDihapus: (n: number) => `${n} events deleted.`,
   statsHapusGagal: "Failed to delete data.",
   statsCatatanData:
@@ -496,8 +498,7 @@ const EN_STRINGS: typeof ID_STRINGS = {
   modeKasetSegera: "Cassette mode coming soon.",
   pengaturanTampilan: "Appearance",
   pengaturanModeNowPlaying: "Now Playing Mode",
-  pengaturanModeHint:
-    "Cassette shows a hardware-inspired tape deck. Standard keeps the sleek HUD.",
+  pengaturanModeHint: "Cassette shows a hardware-inspired tape deck. Standard keeps the sleek HUD.",
   gridLatar: "Background 24px grid",
   gridLatarHint: "Subtle background coordinate lines. Turn off if it looks too busy.",
   modeTerang: "Light mode",
@@ -631,7 +632,8 @@ const EN_STRINGS: typeof ID_STRINGS = {
   // Saran & Masukan
   saranMasukanJudul: "Feedback & Suggestions",
   saranMasukanLabel: "Send feedback to developer",
-  saranMasukanHint: "Have ideas, feedback, or found a bug? Reach out directly via Telegram @grreeedd1.",
+  saranMasukanHint:
+    "Have ideas, feedback, or found a bug? Reach out directly via Telegram @grreeedd1.",
   bukaTelegram: "CONTACT ON TELEGRAM",
 
   // Impor playlist dari berkas pihak ketiga (Fase 5)

@@ -32,17 +32,77 @@ type EventMap = {
   "oauth://token": string;
 };
 
-const hasTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+/**
+ * Deteksi shell Tauri, dievaluasi ULANG setiap kali dipanggil.
+ *
+ * Kenapa bukan `const hasTauri = ...` di tingkat modul (yang lama):
+ *
+ * 1. **Nilainya beku selamanya.** Kalau pada saat modul dievaluasi
+ *    `__TAURI_INTERNALS__` belum terpasang, aplikasi terkunci di mode mock
+ *    (Phase 0) tanpa bisa pulih — tidak ada retry, tidak ada error, tidak ada
+ *    log. Itu persis gejala "UI tampil tapi tidak ada yang merespons".
+ * 2. **Top-level await** (`await import(...)`) di tingkat modul membuat seluruh
+ *    module graph menunggu. Kalau chunk itu gagal dimuat, semua yang mengimpor
+ *    file ini ikut menggantung. Sekarang tidak ada top-level await sama sekali.
+ *
+ * Pemeriksaan ini murah (satu property lookup), jadi aman dipanggil di render.
+ */
+export function adaTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
 
-let invokeImpl: (<T>(cmd: string, args?: Record<string, unknown>) => Promise<T>) | null = null;
+type InvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
-if (hasTauri) {
-  // import dinamis supaya dev murni browser tetap bisa jalan (vite dev tanpa tauri)
-  invokeImpl = (await import("@tauri-apps/api/core")).invoke;
+let invokeImpl: InvokeFn | null = null;
+let invokeLoading: Promise<InvokeFn | null> | null = null;
+
+/**
+ * Muat `invoke` asli dari `@tauri-apps/api/core` saat pertama dibutuhkan.
+ *
+ * Dinamis (bukan top-level) supaya `npm run dev` di browser murni tetap jalan,
+ * dan hasil `import()` di-cache supaya hanya satu chunk request seumur aplikasi.
+ * Kalau import gagal, `invokeLoading` direset agar percobaan berikutnya bisa
+ * mencoba lagi — bukan menyerah permanen.
+ */
+async function dapatkanInvoke(): Promise<InvokeFn | null> {
+  if (invokeImpl) return invokeImpl;
+  if (!invokeLoading) {
+    invokeLoading = import("@tauri-apps/api/core")
+      .then((m) => {
+        invokeImpl = m.invoke;
+        return invokeImpl;
+      })
+      .catch((e) => {
+        invokeLoading = null;
+        throw e;
+      });
+  }
+  return invokeLoading;
 }
 
 export async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  if (invokeImpl) return invokeImpl<T>(cmd, args);
+  if (adaTauri()) {
+    const fn = await dapatkanInvoke();
+    if (fn) {
+      try {
+        return await fn<T>(cmd, args);
+      } catch (e) {
+        // Banyak pemanggil menelan error dengan `.catch(() => {})` — wajar di
+        // produksi, tapi di HP tanpa DevTools itu berarti kegagalan tak terlihat.
+        // Broadcast ke window supaya DebugPanel (mode dev saja) bisa menampilkannya.
+        try {
+          window.dispatchEvent(
+            new CustomEvent("kaset:invoke-error", {
+              detail: { cmd, pesan: e instanceof Error ? e.message : String(e) },
+            }),
+          );
+        } catch {
+          // dispatchEvent tidak boleh jadi sumber error baru.
+        }
+        throw e;
+      }
+    }
+  }
   return mockInvoke<T>(cmd, args);
 }
 
@@ -50,16 +110,12 @@ export async function listen<K extends keyof EventMap>(
   event: K,
   handler: (payload: EventMap[K]) => void,
 ): Promise<UnlistenFn> {
-  if (hasTauri) {
+  if (adaTauri()) {
     const { listen } = await import("@tauri-apps/api/event");
     return listen<EventMap[K]>(event, (e) => handler(e.payload));
   }
   return mockListen(event, handler);
 }
-
-/** True saat berjalan di dalam Tauri. UI bisa memakai ini untuk menyembunyikan
- *  kontrol yang tidak masuk akal di preview browser. */
-export const runningInTauri = hasTauri;
 
 /**
  * Membuka KasetLyric di browser sistem, bukan di dalam webview.
@@ -70,7 +126,7 @@ export const runningInTauri = hasTauri;
  */
 export async function bukaKasetLyric(): Promise<void> {
   return bukaTautanKasetLyric({
-    diTauri: hasTauri,
+    diTauri: adaTauri(),
     bukaDiTauri: (url) => invoke<void>("plugin:opener|open_url", { url }),
     bukaDiBrowser: (url, target, fitur) => window.open(url, target, fitur),
   });

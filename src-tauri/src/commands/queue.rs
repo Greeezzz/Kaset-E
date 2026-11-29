@@ -159,10 +159,7 @@ pub async fn set_shuffle(state: State<'_, AppState>, enabled: bool) -> AppResult
 /// datanya bertambah terus selama aplikasi dipakai, dan memakai riwayat basi
 /// membuat smart shuffle bereaksi terhadap kebiasaan lama, bukan yang sekarang.
 #[tauri::command]
-pub async fn set_shuffle_pintar(
-    state: State<'_, AppState>,
-    enabled: bool,
-) -> AppResult<QueueView> {
+pub async fn set_shuffle_pintar(state: State<'_, AppState>, enabled: bool) -> AppResult<QueueView> {
     let riwayat = crate::db::listen::riwayat_untuk_shuffle(&state.db)?;
     Ok(state.with_queue(|q| {
         q.set_riwayat(riwayat);

@@ -381,10 +381,8 @@ mod tests {
 
     impl DirUji {
         fn baru(nama: &str) -> Self {
-            let p = std::env::temp_dir().join(format!(
-                "kaset-uji-biner-{nama}-{}",
-                std::process::id()
-            ));
+            let p =
+                std::env::temp_dir().join(format!("kaset-uji-biner-{nama}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&p);
             fs::create_dir_all(&p).unwrap();
             Self(p)
@@ -458,7 +456,10 @@ mod tests {
         // Folder versi ada tapi binernya tidak — sisa ekstraksi yang gagal.
         let f = folder_versi(d.path(), "2026.11.23").unwrap();
         fs::create_dir_all(&f).unwrap();
-        assert!(daftar_versi(d.path()).is_empty(), "folder rusak tidak boleh dianggap versi");
+        assert!(
+            daftar_versi(d.path()).is_empty(),
+            "folder rusak tidak boleh dianggap versi"
+        );
     }
 
     #[test]
@@ -478,7 +479,11 @@ mod tests {
         // Biner satu-file juga ada; onedir harus menang.
         fs::write(bin_dir(d.path()).join(nama_biner()), b"satufile").unwrap();
         let aktif = pilih_aktif(d.path()).unwrap();
-        assert!(aktif.to_string_lossy().contains("2026.11.23"), "dapat {}", aktif.display());
+        assert!(
+            aktif.to_string_lossy().contains("2026.11.23"),
+            "dapat {}",
+            aktif.display()
+        );
     }
 
     #[test]
@@ -584,13 +589,18 @@ e8665ed64d6b9172773e812f891fb707a0cb1ee8d9ef4fc1acb00cabee4c5256  yt-dlp\n\
         // Hash bukan 64 hex.
         assert!(hash_untuk("bukanhash  yt-dlp_win.zip", "yt-dlp_win.zip").is_none());
         // Baris tanpa nama berkas.
-        assert!(hash_untuk("824860984b96ca01de09f98f7bfd74ed7bbdce72a3340b51af8b9dc5ee037a5f", "x").is_none());
+        assert!(hash_untuk(
+            "824860984b96ca01de09f98f7bfd74ed7bbdce72a3340b51af8b9dc5ee037a5f",
+            "x"
+        )
+        .is_none());
     }
 
     #[test]
     fn tanda_bintang_mode_biner_ditangani() {
         // Beberapa alat menulis "hash *nama".
-        let s = "824860984b96ca01de09f98f7bfd74ed7bbdce72a3340b51af8b9dc5ee037a5f *yt-dlp_win.zip\n";
+        let s =
+            "824860984b96ca01de09f98f7bfd74ed7bbdce72a3340b51af8b9dc5ee037a5f *yt-dlp_win.zip\n";
         assert!(hash_untuk(s, "yt-dlp_win.zip").is_some());
     }
 
@@ -640,9 +650,15 @@ e8665ed64d6b9172773e812f891fb707a0cb1ee8d9ef4fc1acb00cabee4c5256  yt-dlp\n\
         // HTTP biasa: bisa diubah di jalan.
         assert!(!url_rilis_sah("http://github.com/yt-dlp/yt-dlp/x"));
         // Host mirip tapi bukan github.com.
-        assert!(!url_rilis_sah("https://github.com.evil.test/yt-dlp/yt-dlp/x"));
-        assert!(!url_rilis_sah("https://evil.test/github.com/yt-dlp/yt-dlp/x"));
-        assert!(!url_rilis_sah("https://raw.githubusercontent.com/yt-dlp/yt-dlp/x"));
+        assert!(!url_rilis_sah(
+            "https://github.com.evil.test/yt-dlp/yt-dlp/x"
+        ));
+        assert!(!url_rilis_sah(
+            "https://evil.test/github.com/yt-dlp/yt-dlp/x"
+        ));
+        assert!(!url_rilis_sah(
+            "https://raw.githubusercontent.com/yt-dlp/yt-dlp/x"
+        ));
         // Repo lain di github.com.
         assert!(!url_rilis_sah("https://github.com/penipu/yt-dlp/x"));
         assert!(!url_rilis_sah(""));
@@ -651,7 +667,9 @@ e8665ed64d6b9172773e812f891fb707a0cb1ee8d9ef4fc1acb00cabee4c5256  yt-dlp\n\
     #[test]
     fn url_dengan_userinfo_ditolak() {
         // Trik klasik: https://github.com@evil.test/...
-        assert!(!url_rilis_sah("https://github.com@evil.test/yt-dlp/yt-dlp/x"));
+        assert!(!url_rilis_sah(
+            "https://github.com@evil.test/yt-dlp/yt-dlp/x"
+        ));
     }
 
     // ---------------------------------------- pembersihan cadangan (A2.5)
@@ -663,7 +681,10 @@ e8665ed64d6b9172773e812f891fb707a0cb1ee8d9ef4fc1acb00cabee4c5256  yt-dlp\n\
         buat_versi(d.path(), "2026.11.23");
         // Baru saja dipasang: belum lewat 7 hari.
         let hapus = cadangan_kadaluarsa(d.path(), "2026.11.23", UMUR_CADANGAN_HARI, sekarang_ms());
-        assert!(hapus.is_empty(), "cadangan baru tidak boleh dihapus: {hapus:?}");
+        assert!(
+            hapus.is_empty(),
+            "cadangan baru tidak boleh dihapus: {hapus:?}"
+        );
     }
 
     #[test]
@@ -672,8 +693,12 @@ e8665ed64d6b9172773e812f891fb707a0cb1ee8d9ef4fc1acb00cabee4c5256  yt-dlp\n\
         buat_versi(d.path(), "2026.01.01");
         buat_versi(d.path(), "2026.11.23");
         // "Sekarang" = 30 hari setelah folder dibuat.
-        let hapus =
-            cadangan_kadaluarsa(d.path(), "2026.11.23", UMUR_CADANGAN_HARI, sekarang_ms() + 30 * 86_400_000);
+        let hapus = cadangan_kadaluarsa(
+            d.path(),
+            "2026.11.23",
+            UMUR_CADANGAN_HARI,
+            sekarang_ms() + 30 * 86_400_000,
+        );
         assert_eq!(hapus.len(), 1, "cadangan lama harus dihapus: {hapus:?}");
         assert!(hapus[0].to_string_lossy().contains("2026.01.01"));
     }
@@ -683,9 +708,16 @@ e8665ed64d6b9172773e812f891fb707a0cb1ee8d9ef4fc1acb00cabee4c5256  yt-dlp\n\
         let d = DirUji::baru("aktif-aman");
         buat_versi(d.path(), "2026.11.23");
         // Meski "sekarang" jauh di masa depan, versi aktif tetap disimpan.
-        let hapus =
-            cadangan_kadaluarsa(d.path(), "2026.11.23", UMUR_CADANGAN_HARI, sekarang_ms() + 3650 * 86_400_000);
-        assert!(hapus.is_empty(), "versi aktif tidak boleh dihapus: {hapus:?}");
+        let hapus = cadangan_kadaluarsa(
+            d.path(),
+            "2026.11.23",
+            UMUR_CADANGAN_HARI,
+            sekarang_ms() + 3650 * 86_400_000,
+        );
+        assert!(
+            hapus.is_empty(),
+            "versi aktif tidak boleh dihapus: {hapus:?}"
+        );
     }
 
     fn sekarang_ms() -> i64 {
@@ -711,7 +743,10 @@ e8665ed64d6b9172773e812f891fb707a0cb1ee8d9ef4fc1acb00cabee4c5256  yt-dlp\n\
         };
         let bytes = std::fs::read(path).unwrap();
         let resmi = "824860984b96ca01de09f98f7bfd74ed7bbdce72a3340b51af8b9dc5ee037a5f";
-        assert!(hash_cocok(&bytes, resmi), "zip resmi harus cocok dengan hash resminya");
+        assert!(
+            hash_cocok(&bytes, resmi),
+            "zip resmi harus cocok dengan hash resminya"
+        );
 
         // Ubah satu byte: harus DITOLAK. Ini yang membuktikan verifikasi tidak
         // asal lolos.
@@ -723,5 +758,4 @@ e8665ed64d6b9172773e812f891fb707a0cb1ee8d9ef4fc1acb00cabee4c5256  yt-dlp\n\
             "zip yang diubah satu byte harus ditolak"
         );
     }
-
 }

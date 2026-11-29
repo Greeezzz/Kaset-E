@@ -178,13 +178,11 @@ mod tests {
         assert!(parse("https://www.youtube.com/playlist?list=WL").is_err());
         assert!(parse("https://www.youtube.com/playlist?list=PLabc%20123456789").is_err());
         assert!(parse("https://www.youtube.com/playlist?list=PLabc 123456789").is_err());
-        assert!(
-            parse(&format!(
-                "https://www.youtube.com/playlist?list={}",
-                "P".repeat(101)
-            ))
-            .is_err()
-        );
+        assert!(parse(&format!(
+            "https://www.youtube.com/playlist?list={}",
+            "P".repeat(101)
+        ))
+        .is_err());
     }
 
     #[test]
