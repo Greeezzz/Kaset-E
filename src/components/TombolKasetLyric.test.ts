@@ -19,9 +19,9 @@ describe("TombolKasetLyric", () => {
     expect(html).toContain('type="button"');
   });
 
-  it("memakai gaya tombol Kaset, bukan gaya baru", () => {
+  it("memakai gaya tombol Kaset yang tenang, bukan aksen", () => {
+    // Aksen kuning disimpan untuk IMPOR FILE .LRC saja.
     expect(render()).toContain('class="k-btn k-btn-quiet lirik-tombol"');
-    expect(render({ variant: "utama" })).toContain('class="k-btn k-btn-accent lirik-tombol"');
   });
 
   it("tingginya ikut kelas .lirik-tombol, bukan gaya inline", () => {

@@ -3597,6 +3597,24 @@ body.no-grid .fs-grid-layar {
   letter-spacing: 0.02em;
 }
 
+/* Saat AKSARA dimatikan, baris latin naik jadi teks utama: ukuran dan warna
+ * mengikuti `.lirik-teks` supaya baris tidak terbaca seperti catatan kecil. */
+.lirik-kolom.is-latin-saja .lirik-romaji {
+  margin-top: 0;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0;
+  transition: font-size var(--t-base) var(--ease);
+}
+
+.lirik-baris.is-aktif .lirik-kolom.is-latin-saja .lirik-romaji {
+  font-size: 22px;
+  font-weight: 700;
+}
+
 .lirik-terjemahan {
   display: block;
   margin-top: 2px;
@@ -3622,35 +3640,32 @@ body.no-grid .fs-grid-layar {
   font-size: 12px;
 }
 
-.lirik-kosong-aksi {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--s-2);
-  flex-wrap: wrap;
+/* Tombol keadaan kosong lirik: satu aksi per baris, lebar sama supaya
+ * tumpukannya rata tengah — bukan tiga tombol berdempet dalam satu baris. */
+.lirik-kosong-lebar {
+  min-width: 240px;
 }
 
-/* Jalur unduh .lrc romaji: penjelasan + tombol, dipisah dari aksi utama
- * supaya tidak terbaca sebagai tiga tombol setara. */
+/* Jalur unduh .lrc latin: penjelasan di atas, tombol di bawah, di dalam kotak
+ * bergaris putus. Bukan aksi utama, jadi tombolnya memakai gaya quiet. */
 .lirik-unduh {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: var(--s-3);
-  flex-wrap: wrap;
-  max-width: 520px;
-  padding: var(--s-2) var(--s-3);
+  gap: var(--s-2);
+  max-width: 340px;
+  padding: var(--s-3);
   background: var(--bg);
   border: 1px dashed var(--line);
 }
 
 .lirik-unduh-teks {
   margin: 0;
-  max-width: 34ch;
+  max-width: 38ch;
   color: var(--ink-muted);
   font-size: 11px;
   line-height: 1.45;
-  text-align: left;
+  text-align: center;
 }
 
 .lirik-petunjuk {
@@ -4063,6 +4078,26 @@ body.no-grid .fs-grid-layar {
 
 .fs-baris.is-aktif .fs-romaji {
   opacity: 0.9;
+}
+
+/* Sama seperti di panel lirik: kalau AKSARA dimatikan, latin jadi teks utama. */
+.fs-kolom.is-latin-saja .fs-romaji {
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--fs-main, 28px);
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.35;
+  opacity: 1;
+  transition: font-size var(--t-base) var(--ease);
+}
+
+.fs-baris.is-aktif .fs-kolom.is-latin-saja .fs-romaji {
+  font-weight: 700;
+}
+
+.fs-layar.is-redup .fs-baris.is-aktif .fs-kolom.is-latin-saja .fs-romaji {
+  color: var(--accent);
 }
 
 .fs-terjemahan {

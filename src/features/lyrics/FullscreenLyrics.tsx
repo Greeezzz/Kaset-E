@@ -3,6 +3,7 @@ import type { CSSProperties } from "react";
 import type { LyricsResponse, Track, TranslationResult } from "../../types";
 import { audioEngine } from "../../lib/audio";
 import { T } from "../../lib/strings";
+import { teksBaris } from "../../lib/aksara";
 import { CoverArt } from "../../components/CoverArt";
 import { useCover } from "../../hooks/useCover";
 import { SeekBar } from "../player/SeekBar";
@@ -52,7 +53,8 @@ export function FullscreenLyrics({
 }) {
   const [ukuranFont, setUkuranFont] = useState<UkuranFont>("sedang");
   const [modeRedup, setModeRedup] = useState(false);
-  const [tampilRomanisasi, setTampilRomanisasi] = useState(true);
+  const [tampilAksara, setTampilAksara] = useState(true);
+  const [tampilLatin, setTampilLatin] = useState(true);
   const [tampilTerjemah, setTampilTerjemah] = useState(false);
   const [translating, setTranslating] = useState(false);
   const [translation, setTranslation] = useState<TranslationResult | null>(null);
@@ -309,15 +311,26 @@ export function FullscreenLyrics({
         </div>
 
         <div className="fs-kontrol">
-          {/* Toggle romanisasi */}
+          {/* Dua bentuk teks lirik: aksara asli dan latin (romanisasi).
+              AKSARA di kiri LATIN, searah dengan urutan barisnya. */}
           <button
             type="button"
-            onClick={() => setTampilRomanisasi((r) => !r)}
-            aria-pressed={tampilRomanisasi}
-            className={`k-btn fs-tombol${tampilRomanisasi ? " k-btn-accent" : ""}`}
-            title="Tampilkan Romaji"
+            onClick={() => setTampilAksara((a) => !a)}
+            aria-pressed={tampilAksara}
+            className={`k-btn fs-tombol${tampilAksara ? " k-btn-accent" : ""}`}
+            title={T.lirikAksaraTip}
           >
-            ROMAJI
+            {T.lirikAksara}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTampilLatin((r) => !r)}
+            aria-pressed={tampilLatin}
+            className={`k-btn fs-tombol${tampilLatin ? " k-btn-accent" : ""}`}
+            title={T.lirikLatinTip}
+          >
+            {T.lirikLatin}
           </button>
 
           {/* Toggle terjemahan */}
@@ -397,6 +410,7 @@ export function FullscreenLyrics({
           <div className="fs-daftar" style={{ "--fs-gap": `${fsGap}px` } as CSSProperties}>
             {lyricsData.parsed.lines.map((line, idx) => {
               const aktif = lyricsData.parsed.is_synced && idx === activeIndex;
+              const bentuk = teksBaris(line, { tampilAksara, tampilLatin });
 
               return (
                 <div
@@ -435,16 +449,9 @@ export function FullscreenLyrics({
                   }}
                   className={`fs-baris${aktif ? " is-aktif" : ""}`}
                 >
-                  <div className="fs-kolom">
-                    <span className="fs-teks">{line.text}</span>
-                    {tampilRomanisasi &&
-                      line.romanized &&
-                      /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\u0400-\u04ff]/.test(
-                        line.text,
-                      ) &&
-                      line.romanized.trim().toLowerCase() !== line.text.trim().toLowerCase() && (
-                        <span className="fs-romaji">{line.romanized}</span>
-                      )}
+                  <div className={`fs-kolom${bentuk.asli === null ? " is-latin-saja" : ""}`}>
+                    {bentuk.asli !== null && <span className="fs-teks">{bentuk.asli}</span>}
+                    {bentuk.latin && <span className="fs-romaji">{bentuk.latin}</span>}
 
                     {tampilTerjemah &&
                       translation?.lines[idx] &&

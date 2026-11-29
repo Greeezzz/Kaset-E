@@ -643,3 +643,43 @@ status 200. Build Tauri rilis dari commit 4b juga sudah jadi:
 
 Verifikasi: `tsc` bersih, `vitest` 44/44, `eslint` 0 error (1 warning lama),
 `prettier --check src` bersih, `vite build` sukses.
+
+---
+
+## Tombol bentuk teks lirik: AKSARA / LATIN
+
+Tombol `ROMAJI` diganti `LATIN`, dan di kirinya ditambah `AKSARA` untuk
+mematikan teks aksara asli (Jepang / China / Korea / Kirilik). Keduanya
+berpasangan: LATIN mengatur baris romanisasi, AKSARA mengatur teks aslinya.
+
+- Logika bentuk teks dipusatkan di `src/lib/aksara.ts` (`punyaAksara`,
+  `adaRomanisasi`, `teksBaris`) supaya panel lirik dan layar penuh tidak
+  punya salinan regex sendiri-sendiri.
+- `teksBaris` tidak pernah mengosongkan baris: teks asli hanya disembunyikan
+  bila baris latin benar-benar tampil. Baris tanpa romanisasi tetap
+  menampilkan aksara aslinya walau AKSARA dimatikan.
+- Saat AKSARA dimatikan, baris latin naik jadi teks utama (ukuran dan warna
+  mengikuti teks asli), bukan tetap terbaca sebagai catatan kecil di bawah.
+- Nama `AKSARA` dipilih, bukan `ASLI`, karena pasangan LATIN / AKSARA langsung
+  terbaca sebagai dua bentuk tulisan yang sama; `ASLI` bisa disalahpahami
+  sebagai lirik yang lebih akurat.
+
+Verifikasi: `tsc` bersih, `vitest` 55/55 (11 test baru untuk `aksara.ts`),
+`eslint` 0 error (2 warning lama), `prettier --check src` bersih,
+`vite build` sukses.
+
+## Keadaan kosong lirik: satu aksi per baris
+
+Tiga jalur mendapat lirik dulu berdesakan dalam satu baris (tombol kuning
+`IMPOR`, kotak unduh, lalu `CARI LIRIK`), sehingga tidak jelas mana yang harus
+ditekan lebih dulu. Sekarang tersusun dari yang paling ringan:
+
+1. `CARI LIRIK` — sendiri di baris atas, dilebarkan (240 px), panel LRCLIB
+   terbuka tepat di bawahnya.
+2. Kotak bergaris putus berisi kalimat penjelas + `UNDUH FILE .LRC LATIN`
+   (tombol gaya quiet, bukan kuning, supaya tidak ada dua ajakan utama).
+3. `IMPOR FILE .LRC` — aksen kuning, satu-satunya tombol utama di layar ini.
+
+Label ikut disamakan: `UNDUH LRC ROMAJI` menjadi `UNDUH FILE .LRC LATIN`,
+`IMPOR .LRC` menjadi `IMPOR FILE .LRC`, dan teks bantuan memakai kata "latin"
+alih-alih "romaji" agar cocok dengan tombol LATIN di toolbar.
