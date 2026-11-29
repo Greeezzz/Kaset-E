@@ -1,0 +1,230 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: "Tipe build (debug atau release)"
+        required: true
+        type: choice
+        default: "debug"
+        options:
+          - "debug"
+          - "release"
+      targets:
+        description: "Target arsitektur Android (aarch64 lebih cepat)"
+        required: true
+        type: choice
+        default: "aarch64"
+        options:
+          - "aarch64"
+          - "all"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build Android (${{ inputs.build_type || 'release' }} - ${{ inputs.targets || 'aarch64' }})
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Frontend Dependencies
+        run: npm ci
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android NDK
+        run: |
+          # Cari versi NDK yang sudah terpasang di runner Ubuntu
+          NDK_ROOT="$ANDROID_HOME/ndk"
+          if [ -d "$NDK_ROOT" ]; then
+            # Ambil NDK versi terbaru yang tersedia
+            SELECTED_NDK=$(ls -1 "$NDK_ROOT" | sort -V | tail -n 1)
+            if [ -n "$SELECTED_NDK" ]; then
+              echo "NDK_HOME=$NDK_ROOT/$SELECTED_NDK" >> $GITHUB_ENV
+              echo "Menggunakan NDK: $NDK_ROOT/$SELECTED_NDK"
+            fi
+          fi
+          
+          # Jika belum ada NDK, install NDK versi 26.1.10909125
+          if [ -z "$NDK_HOME" ]; then
+            echo "Mengunduh dan memasang NDK via sdkmanager..."
+            yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "ndk;26.1.10909125"
+            echo "NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125" >> $GITHUB_ENV
+          fi
+
+      - name: Setup Rust Toolchain & Android Targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: >-
+            aarch64-linux-android
+            ${{ (github.event.inputs.targets == 'all') && 'armv7-linux-androideabi x86_64-linux-android' || '' }}
+
+      - name: Cache Rust Dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Cache Gradle Dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Initialize Tauri Android (if not present)
+        run: |
+          if [ ! -d "src-tauri/gen/android" ]; then
+            echo "Direktori src-tauri/gen/android belum ada. Menjalankan tauri android init..."
+            npx @tauri-apps/cli android init --ci --skip-targets-install
+            
+            # Pastikan permission penting terpasang di AndroidManifest.xml
+            MANIFEST="src-tauri/gen/android/app/src/main/AndroidManifest.xml"
+            if [ -f "$MANIFEST" ]; then
+              echo "Memverifikasi permission di $MANIFEST..."
+              # Tambahkan permission jika belum ada
+              for PERM in "android.permission.INTERNET" "android.permission.FOREGROUND_SERVICE" "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" "android.permission.WAKE_LOCK"; do
+                if ! grep -q "$PERM" "$MANIFEST"; then
+                  sed -i "/<manifest/a \    <uses-permission android:name=\"$PERM\" />" "$MANIFEST"
+                  echo "Menambahkan $PERM"
+                fi
+              done
+            fi
+          else
+            echo "Direktori src-tauri/gen/android sudah ada. Mempertahankan konfigurasi native yang ada."
+          fi
+
+      - name: Build Android APK
+        env:
+          BUILD_TYPE: ${{ github.event.inputs.build_type || (startsWith(github.ref, 'refs/tags/v') && 'release' || 'debug') }}
+          TARGET_MODE: ${{ github.event.inputs.targets || 'aarch64' }}
+        run: |
+          FLAGS="--apk"
+          
+          if [ "$BUILD_TYPE" = "debug" ]; then
+            FLAGS="$FLAGS --debug"
+          fi
+          
+          if [ "$TARGET_MODE" = "aarch64" ]; then
+            FLAGS="$FLAGS --target aarch64"
+          fi
+          
+          echo "Menjalankan build: npx @tauri-apps/cli android build $FLAGS"
+          npx @tauri-apps/cli android build $FLAGS
+
+      - name: Sign & Align APK (if Release)
+        env:
+          BUILD_TYPE: ${{ github.event.inputs.build_type || (startsWith(github.ref, 'refs/tags/v') && 'release' || 'debug') }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          BUILD_TOOLS_DIR=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
+          echo "Build tools: $BUILD_TOOLS_DIR"
+          
+          # Cari seluruh file APK hasil build
+          APK_DIR="src-tauri/gen/android/app/build/outputs/apk"
+          find "$APK_DIR" -type f -name "*.apk"
+          
+          if [ "$BUILD_TYPE" = "release" ]; then
+            echo "Memeriksa signing untuk APK release..."
+            
+            # Siapkan keystore
+            if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
+              echo "Menggunakan release keystore dari GitHub Secrets."
+              echo "$KEYSTORE_BASE64" | base64 -d > release.jks
+              KEY_FILE="release.jks"
+              STORE_PASS="$KEYSTORE_PASSWORD"
+              ALIAS="$KEY_ALIAS"
+              ALIAS_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            else
+              echo "::warning ::GitHub Secrets untuk keystore rilis belum diatur. Membuat temporary debug keystore agar APK tetap bisa langsung di-install!"
+              keytool -genkeypair -v -keystore temp-debug.keystore -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
+              KEY_FILE="temp-debug.keystore"
+              STORE_PASS="android"
+              ALIAS="androiddebugkey"
+              ALIAS_PASS="android"
+            fi
+            
+            # Sign setiap unsigned apk
+            for UNSIGNED_APK in $(find "$APK_DIR" -type f -name "*unsigned.apk"); do
+              SIGNED_APK="${UNSIGNED_APK/-unsigned.apk/-signed.apk}"
+              ALIGNED_APK="${UNSIGNED_APK/-unsigned.apk/-aligned.apk}"
+              
+              echo "Zipalign: $UNSIGNED_APK -> $ALIGNED_APK"
+              "$BUILD_TOOLS_DIR/zipalign" -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK" || cp "$UNSIGNED_APK" "$ALIGNED_APK"
+              
+              echo "Signing: $ALIGNED_APK"
+              "$BUILD_TOOLS_DIR/apksigner" sign --ks "$KEY_FILE" --ks-pass "pass:$STORE_PASS" --ks-key-alias "$ALIAS" --key-pass "pass:$ALIAS_PASS" --out "$SIGNED_APK" "$ALIGNED_APK"
+              
+              echo "Verifikasi APK:"
+              "$BUILD_TOOLS_DIR/apksigner" verify "$SIGNED_APK"
+            done
+          fi
+
+      - name: Prepare Final Output Artifact
+        run: |
+          mkdir -p output-apk
+          
+          BUILD_TYPE="${{ github.event.inputs.build_type || (startsWith(github.ref, 'refs/tags/v') && 'release' || 'debug') }}"
+          TARGET_MODE="${{ github.event.inputs.targets || 'aarch64' }}"
+          
+          APK_DIR="src-tauri/gen/android/app/build/outputs/apk"
+          
+          # Prioritaskan APK yang sudah di-sign jika release, atau APK debug
+          if [ "$BUILD_TYPE" = "release" ]; then
+            CHOSEN_APK=$(find "$APK_DIR" -type f -name "*-signed.apk" | head -n 1)
+          else
+            CHOSEN_APK=$(find "$APK_DIR" -type f -name "*.apk" ! -name "*-unsigned.apk" | head -n 1)
+          fi
+          
+          # Fallback ke apk apa pun jika filter di atas tidak ketemu
+          if [ -z "$CHOSEN_APK" ]; then
+            CHOSEN_APK=$(find "$APK_DIR" -type f -name "*.apk" | head -n 1)
+          fi
+          
+          if [ -f "$CHOSEN_APK" ]; then
+            FINAL_NAME="Kaset-android-${TARGET_MODE}-${BUILD_TYPE}.apk"
+            cp "$CHOSEN_APK" "output-apk/$FINAL_NAME"
+            echo "APK siap: output-apk/$FINAL_NAME"
+            ls -lh output-apk/
+          else
+            echo "::error ::Tidak ada file APK yang berhasil ditemukan di $APK_DIR!"
+            exit 1
+          fi
+
+      - name: Upload APK to Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kaset-android-${{ github.event.inputs.targets || 'aarch64' }}-${{ github.event.inputs.build_type || 'apk' }}
+          path: output-apk/*.apk
+          retention-days: 14
+
+      - name: Release to GitHub (on tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: output-apk/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
