@@ -31,7 +31,8 @@ interface Props {
   playingPlaylistId?: number | null;
   onSelectPlaylist: (id: number) => void;
   onSelectFavorites: () => void;
-  onCreatePlaylist: (name: string) => Promise<void>;
+  /** Buat playlist kosong lalu langsung buka dialog Nama & Detail. */
+  onCreatePlaylist: () => Promise<void>;
   /** Buka dialog impor playlist dari berkas. */
   onImportPlaylist: () => void;
   /** Buka dialog Mix Playlist. */
@@ -77,27 +78,9 @@ export function Sidebar({
 }: Props) {
   const diLibrary = route === "library";
 
-  const [buatBuka, setBuatBuka] = useState(false);
-  const [namaBaru, setNamaBaru] = useState("");
-  const [sibukBuat, setSibukBuat] = useState(false);
-
   const [menuId, setMenuId] = useState<number | null>(null);
   const [renameId, setRenameId] = useState<number | null>(null);
   const [renameVal, setRenameVal] = useState("");
-
-  async function kirimBuat(e: React.FormEvent) {
-    e.preventDefault();
-    const bersih = namaBaru.trim();
-    if (!bersih || sibukBuat) return;
-    setSibukBuat(true);
-    try {
-      await onCreatePlaylist(bersih);
-      setNamaBaru("");
-      setBuatBuka(false);
-    } finally {
-      setSibukBuat(false);
-    }
-  }
 
   async function simpanRename(id: number) {
     const bersih = renameVal.trim();
@@ -200,16 +183,12 @@ export function Sidebar({
             type="button"
             className="sb-action-btn"
             onClick={() => {
-              // Di rel ikon, form inline selebar 72px tidak terbaca. Langsung
-              // buat playlist lalu buka dialog Nama & Detail yang punya ruang.
-              if (rel) {
-                void onCreatePlaylist("Playlist baru");
-                return;
-              }
-              setBuatBuka((b) => !b);
-              setNamaBaru("");
+              // Langsung buat playlist kosong lalu buka dialog Nama & Detail:
+              // nama diketik sekali saja, di dialog yang punya ruang dan
+              // pratinjau cover. Form nama di sidebar dulu membuang nama yang
+              // sudah diketik karena dialog tetap menanyakannya lagi.
+              void onCreatePlaylist();
             }}
-            aria-expanded={buatBuka}
             aria-label={T.baruPlaylist}
             title={rel ? T.baruPlaylist : undefined}
           >
@@ -238,82 +217,6 @@ export function Sidebar({
             </button>
           )}
         </div>
-
-        {buatBuka && !rel && (
-          <form
-            onSubmit={(e) => void kirimBuat(e)}
-            style={{
-              marginTop: "var(--s-2)",
-              display: "flex",
-              flexDirection: "column",
-              gap: "var(--s-1)",
-              padding: "var(--s-2)",
-              background: "var(--bg)",
-              border: "1px solid var(--line)",
-            }}
-          >
-            <input
-              autoFocus
-              type="text"
-              value={namaBaru}
-              maxLength={80}
-              onChange={(e) => setNamaBaru(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  setBuatBuka(false);
-                  setNamaBaru("");
-                }
-              }}
-              placeholder={T.namaPlaylistBaru}
-              aria-label={T.namaPlaylistBaru}
-              style={{
-                width: "100%",
-                minHeight: 36,
-                padding: "0 var(--s-2)",
-                background: "var(--panel)",
-                border: "1px solid var(--line-strong)",
-                color: "var(--ink)",
-                fontSize: 13,
-              }}
-            />
-            <div style={{ display: "flex", gap: "var(--s-1)" }}>
-              <button
-                type="submit"
-                disabled={sibukBuat || !namaBaru.trim()}
-                style={{
-                  flex: 1,
-                  minHeight: 34,
-                  background: namaBaru.trim() ? "var(--accent)" : "transparent",
-                  color: namaBaru.trim() ? "var(--accent-ink)" : "var(--ink-muted)",
-                  border: "1px solid var(--line)",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 11,
-                  letterSpacing: "0.08em",
-                }}
-              >
-                {T.simpan}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setBuatBuka(false);
-                  setNamaBaru("");
-                }}
-                style={{
-                  minHeight: 34,
-                  padding: "0 var(--s-2)",
-                  color: "var(--ink-muted)",
-                  border: "1px solid var(--line)",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 11,
-                  letterSpacing: "0.08em",
-                }}
-              >
-                {T.batal}
-              </button>
-            </div>
-          </form>
-        )}
       </div>
 
       {/* Daftar library — satu-satunya bagian sidebar yang bergulir. */}
