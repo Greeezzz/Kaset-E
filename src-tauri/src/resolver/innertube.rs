@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use serde::Deserialize;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::catalog::StreamResolver;
@@ -29,6 +30,7 @@ use crate::models::{Quality, ResolvedStream};
 /// Body saja tidak cukup: server membandingkan keduanya.
 pub struct InnerTubeResolver {
     client: reqwest::Client,
+    error_sink: Option<Arc<parking_lot::RwLock<Option<String>>>>,
 }
 
 const ENDPOINT: &str = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false";
@@ -49,22 +51,22 @@ struct ClientProfil {
 
 /// Urutan percobaan client InnerTube.
 ///
-/// 1) ANDROID_VR (1.65.10) - direct URL, stabil
-/// 2) ANDROID_VR (1.60.19) - versi alternatif
-/// 3) ANDROID_MUSIC (8.10.52) - audio focused
-/// 4) IOS (20.10.4) - direct audio
-/// 5) ANDROID (20.10.38) - mobile client standar
+/// 1) ANDROID_VR (1.71.26) - direct URL, stabil
+/// 2) ANDROID_VR_ALT (1.62.27) - versi alternatif
+/// 3) TV_EMBEDDED (2.0) - TV HTML5 embedded player
+/// 4) ANDROID_MUSIC (8.10.52) - audio focused
+/// 5) IOS (20.10.4) - direct audio
 fn profil_client() -> Vec<ClientProfil> {
     vec![
         ClientProfil {
             label: "ANDROID_VR",
             header_nama: "28",
-            client_version: "1.65.10",
-            user_agent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            client_version: "1.71.26",
+            user_agent: "com.google.android.apps.youtube.vr.oculus/1.71.26 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
             context_client_name: "ANDROID_VR",
             context: serde_json::json!({
                 "clientName": "ANDROID_VR",
-                "clientVersion": "1.65.10",
+                "clientVersion": "1.71.26",
                 "deviceMake": "Oculus",
                 "deviceModel": "Quest 3",
                 "osName": "Android",
@@ -77,12 +79,12 @@ fn profil_client() -> Vec<ClientProfil> {
         ClientProfil {
             label: "ANDROID_VR_ALT",
             header_nama: "28",
-            client_version: "1.60.19",
-            user_agent: "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            client_version: "1.62.27",
+            user_agent: "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
             context_client_name: "ANDROID_VR",
             context: serde_json::json!({
                 "clientName": "ANDROID_VR",
-                "clientVersion": "1.60.19",
+                "clientVersion": "1.62.27",
                 "deviceMake": "Oculus",
                 "deviceModel": "Quest 3",
                 "osName": "Android",
@@ -90,6 +92,22 @@ fn profil_client() -> Vec<ClientProfil> {
                 "androidSdkVersion": 32,
                 "hl": "en",
                 "gl": "US"
+            }),
+        },
+        ClientProfil {
+            label: "TV_EMBEDDED",
+            header_nama: "85",
+            client_version: "2.0",
+            user_agent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/5.0 Chrome/85.0.4183.93 TV Safari/537.36",
+            context_client_name: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            context: serde_json::json!({
+                "clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                "clientVersion": "2.0",
+                "hl": "en",
+                "gl": "US",
+                "thirdParty": {
+                    "embedUrl": "https://www.youtube.com/"
+                }
             }),
         },
         ClientProfil {
@@ -119,20 +137,6 @@ fn profil_client() -> Vec<ClientProfil> {
                 "deviceModel": "iPhone16,2",
                 "osName": "iPhone",
                 "osVersion": "18.3.2.22D82",
-                "hl": "en",
-                "gl": "US"
-            }),
-        },
-        ClientProfil {
-            label: "ANDROID",
-            header_nama: "3",
-            client_version: "20.10.38",
-            user_agent: "com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip",
-            context_client_name: "ANDROID",
-            context: serde_json::json!({
-                "clientName": "ANDROID",
-                "clientVersion": "20.10.38",
-                "androidSdkVersion": 35,
                 "hl": "en",
                 "gl": "US"
             }),
@@ -178,6 +182,12 @@ struct FormatItem {
 
 impl InnerTubeResolver {
     pub fn new() -> AppResult<Self> {
+        Self::with_sink(None)
+    }
+
+    pub fn with_sink(
+        error_sink: Option<Arc<parking_lot::RwLock<Option<String>>>>,
+    ) -> AppResult<Self> {
         let client = crate::http_client::build_streaming_client(
             Some(Duration::from_secs(15)),
             Some(Duration::from_secs(15)),
@@ -185,7 +195,7 @@ impl InnerTubeResolver {
         .map_err(|e| {
             AppError::stream(format!("gagal membuat HTTP client InnerTube: {e}"), false)
         })?;
-        Ok(Self { client })
+        Ok(Self { client, error_sink })
     }
 
     /// Lakukan probe 64 KB (`Range: bytes=0-65535`) ke URL stream googlevideo.
@@ -476,7 +486,18 @@ impl StreamResolver for InnerTubeResolver {
 
         for profil in profil_client() {
             match self.coba_client(&profil, video_id, quality).await {
-                Ok(stream) => return Ok(stream),
+                Ok(stream) => {
+                    if !alasan.is_empty() {
+                        let catatan = format!("fallback {}: {}", profil.label, alasan.join(" | "));
+                        tracing::info!(catatan = %catatan, "InnerTube resolve berhasil via fallback");
+                        if let Some(sink) = &self.error_sink {
+                            *sink.write() = Some(catatan);
+                        }
+                    } else if let Some(sink) = &self.error_sink {
+                        *sink.write() = None;
+                    }
+                    return Ok(stream);
+                }
                 Err(e) => {
                     // Level warn: satu client gagal itu normal (fallback
                     // berikutnya mungkin berhasil), tapi kalau semuanya gagal
@@ -490,10 +511,11 @@ impl StreamResolver for InnerTubeResolver {
         // `permanent: false` — kegagalan di sini bisa sembuh sendiri (client
         // diblokir sementara, jaringan, dsb). Circuit breaker tidak boleh
         // membuka permanen hanya karena satu resolve gagal.
-        Err(AppError::stream(
-            format!("semua client InnerTube gagal: {}", alasan.join(" | ")),
-            false,
-        ))
+        let semua_gagal = format!("semua client InnerTube gagal: {}", alasan.join(" | "));
+        if let Some(sink) = &self.error_sink {
+            *sink.write() = Some(semua_gagal.clone());
+        }
+        Err(AppError::stream(semua_gagal, false))
     }
 
     fn is_live(&self) -> bool {
@@ -511,9 +533,9 @@ mod tests {
         assert_eq!(p.len(), 5);
         assert_eq!(p[0].label, "ANDROID_VR");
         assert_eq!(p[1].label, "ANDROID_VR_ALT");
-        assert_eq!(p[2].label, "ANDROID_MUSIC");
-        assert_eq!(p[3].label, "IOS");
-        assert_eq!(p[4].label, "ANDROID");
+        assert_eq!(p[2].label, "TV_EMBEDDED");
+        assert_eq!(p[3].label, "ANDROID_MUSIC");
+        assert_eq!(p[4].label, "IOS");
     }
 
     #[test]
@@ -527,12 +549,14 @@ mod tests {
                 p.header_nama
             );
             assert!(!p.client_version.is_empty());
-            assert!(
-                p.user_agent.contains(p.client_version),
-                "UA {} harus memuat versi {}",
-                p.user_agent,
-                p.client_version
-            );
+            if p.label != "TV_EMBEDDED" {
+                assert!(
+                    p.user_agent.contains(p.client_version),
+                    "UA {} harus memuat versi {}",
+                    p.user_agent,
+                    p.client_version
+                );
+            }
             // Versi dan nama di body HARUS sama dengan yang di header.
             assert_eq!(
                 p.context.get("clientVersion").and_then(|v| v.as_str()),

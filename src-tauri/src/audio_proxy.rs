@@ -39,37 +39,90 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use parking_lot::RwLock;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 
-/// Jumlah maksimum stream yang diingat. Cukup untuk antrean + prefetch, dan
-/// mencegah registry tumbuh tanpa batas selama sesi panjang.
+/// Jumlah maksimum stream yang diingat di registry.
 const KAPASITAS: usize = 32;
+
+/// Jumlah maksimum buffer in-memory penuh yang aktif (~12-16 MB RAM).
+const MAKS_BUFFER_AKTIF: usize = 4;
 
 /// Batas ukuran header request yang dibaca. Request audio normal jauh di bawah
 /// ini; batasnya ada agar koneksi jahat tidak membuat kita mengalokasikan tanpa
 /// akhir.
 const MAKS_HEADER: usize = 8 * 1024;
 
+/// In-memory stream buffer untuk melayani elemen `<audio>` WebView secara lokal.
+/// Menyimpan data audio dari satu koneksi upstream kontinu sehingga seek atau
+/// request range kedua dari Chromium tidak memicu koneksi upstream baru ke YouTube.
+pub struct StreamBuffer {
+    /// Buffer byte audio yang sudah terunduh
+    pub data: RwLock<Vec<u8>>,
+    /// Panjang total stream (0 jika belum diketahui)
+    pub total_len: AtomicU64,
+    /// Content-Type MIME (mis. audio/mp4 atau audio/webm)
+    pub content_type: RwLock<String>,
+    /// Menandakan apakah seluruh file selesai diunduh
+    pub selesai: AtomicBool,
+    /// Error jika upstream gagal sebelum atau saat mengunduh
+    pub gagal: RwLock<Option<String>>,
+    /// Status HTTP error upstream (mis. 403, 502)
+    pub kode_gagal: AtomicU16,
+    /// Notifikasi untuk reader yang menunggu byte baru
+    pub notify: Arc<Notify>,
+    /// Menjamin hanya 1 task background downloader yang berjalan
+    pub downloader_aktif: AtomicBool,
+}
+
+impl StreamBuffer {
+    pub fn baru(mime: String) -> Self {
+        Self {
+            data: RwLock::new(Vec::with_capacity(512 * 1024)),
+            total_len: AtomicU64::new(0),
+            content_type: RwLock::new(mime),
+            selesai: AtomicBool::new(false),
+            gagal: RwLock::new(None),
+            kode_gagal: AtomicU16::new(0),
+            notify: Arc::new(Notify::new()),
+            downloader_aktif: AtomicBool::new(false),
+        }
+    }
+
+    /// Bersihkan buffer memori untuk entri lama yang di-evict
+    pub fn bersihkan(&self) {
+        let mut d = self.data.write();
+        d.clear();
+        d.shrink_to_fit();
+    }
+}
+
 /// Satu stream terdaftar.
 #[derive(Clone)]
 struct Entri {
     url: String,
     user_agent: String,
+    #[allow(dead_code)]
     mime: String,
     client: String,
     /// Mode upstream: jika true, stream ini sudah terbukti butuh query param &range=
-    prefer_query_range: Arc<std::sync::atomic::AtomicBool>,
+    #[allow(dead_code)]
+    prefer_query_range: Arc<AtomicBool>,
+    /// Buffer audio in-memory
+    buffer: Arc<StreamBuffer>,
 }
 
 /// Registry id → entri, plus urutan penyisipan untuk evict yang tertua.
 struct Registry {
-    peta: HashMap<String, Entri>,
+    peta: HashMap<String, Arc<Entri>>,
     urutan: VecDeque<String>,
+    urutan_buffer: VecDeque<String>,
 }
 
 impl Registry {
@@ -77,13 +130,27 @@ impl Registry {
         Self {
             peta: HashMap::new(),
             urutan: VecDeque::new(),
+            urutan_buffer: VecDeque::new(),
         }
     }
 
-    fn masukkan(&mut self, id: String, entri: Entri) {
+    fn masukkan(&mut self, id: String, entri: Arc<Entri>) {
         if self.peta.insert(id.clone(), entri).is_none() {
             self.urutan.push_back(id.clone());
         }
+        self.urutan_buffer.push_back(id);
+
+        // Batasi entri buffer aktif maksimal MAKS_BUFFER_AKTIF (hemat RAM)
+        while self.urutan_buffer.len() > MAKS_BUFFER_AKTIF {
+            if let Some(tua) = self.urutan_buffer.pop_front() {
+                if let Some(e) = self.peta.get(&tua) {
+                    e.buffer.bersihkan();
+                }
+            } else {
+                break;
+            }
+        }
+
         while self.peta.len() > KAPASITAS {
             if let Some(tua) = self.urutan.pop_front() {
                 self.peta.remove(&tua);
@@ -93,7 +160,7 @@ impl Registry {
         }
     }
 
-    fn ambil(&self, id: &str) -> Option<Entri> {
+    fn ambil(&self, id: &str) -> Option<Arc<Entri>> {
         self.peta.get(id).cloned()
     }
 }
@@ -221,10 +288,14 @@ fn deteksi_client(client_opt: Option<&str>, user_agent: &str, url: &str) -> Stri
             return c.trim().to_string();
         }
     }
-    if user_agent.contains("com.google.android.apps.youtube.vr.oculus/1.65") {
+    if user_agent.contains("com.google.android.apps.youtube.vr.oculus/1.71")
+        || user_agent.contains("com.google.android.apps.youtube.vr.oculus/1.65")
+    {
         "ANDROID_VR".to_string()
     } else if user_agent.contains("com.google.android.apps.youtube.vr.oculus") {
         "ANDROID_VR_ALT".to_string()
+    } else if user_agent.contains("SamsungBrowser") || user_agent.contains("SMART-TV") {
+        "TV_EMBEDDED".to_string()
     } else if user_agent.contains("com.google.android.apps.youtube.music") {
         "ANDROID_MUSIC".to_string()
     } else if user_agent.contains("com.google.ios.youtube") {
@@ -244,16 +315,15 @@ pub fn daftar(url: &str, user_agent: &str, mime: &str, client: Option<&str>) -> 
     let proxy = PROXY.get()?;
     let id = uuid::Uuid::new_v4().simple().to_string();
     let client_label = deteksi_client(client, user_agent, url);
-    proxy.registry.write().masukkan(
-        id.clone(),
-        Entri {
-            url: url.to_string(),
-            user_agent: user_agent.to_string(),
-            mime: mime.to_string(),
-            client: client_label,
-            prefer_query_range: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        },
-    );
+    let entri = Arc::new(Entri {
+        url: url.to_string(),
+        user_agent: user_agent.to_string(),
+        mime: mime.to_string(),
+        client: client_label,
+        prefer_query_range: Arc::new(AtomicBool::new(false)),
+        buffer: Arc::new(StreamBuffer::baru(mime.to_string())),
+    });
+    proxy.registry.write().masukkan(id.clone(), entri);
     Some(format!("http://127.0.0.1:{}/stream/{}", proxy.port, id))
 }
 
@@ -297,14 +367,11 @@ pub fn status_snapshot() -> Option<(String, String, u64)> {
     ))
 }
 
-/// Tangani satu koneksi HTTP.
+/// Tangani satu koneksi HTTP menggunakan StreamBuffer in-memory.
 async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()> {
     let mentah = match baca_header(&mut stream).await {
         Some(h) => h,
-        None => {
-            // Koneksi ditutup sebelum header lengkap: bukan error.
-            return Ok(());
-        }
+        None => return Ok(()),
     };
 
     let (metode, path) = match parse_request_line(&mentah) {
@@ -312,12 +379,8 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
         None => return balas_kosong(&mut stream, 400, "Bad Request").await,
     };
 
-    // Catat SEBELUM apa pun bisa gagal: ini bukti bahwa request benar-benar
-    // sampai ke proxy. Tanpa ini, `code: 4` tidak bisa dibedakan antara
-    // "diblokir WebView" dan "ditolak upstream".
     catat_request(&proxy.status, &metode, &path);
 
-    // Preflight CORS. WebView mengirim ini sebelum request ber-`Range`.
     if metode == "OPTIONS" {
         let resp = "HTTP/1.1 204 No Content\r\n\
              Access-Control-Allow-Origin: *\r\n\
@@ -336,282 +399,114 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
 
     let id = match ekstrak_id(&path) {
         Some(i) => i,
-        // Tanpa jalur ini, siapa pun yang bisa mencapai port ini bisa menyuruh
-        // kita mengambil URL apa pun. Itu open proxy — ditolak keras.
         None => return balas_kosong(&mut stream, 404, "Not Found").await,
     };
 
-    // Guard registry harus DILEPAS sebelum `.await` apa pun: guard parking_lot
-    // tidak `Send`, jadi menahannya melintasi await membuat future `layani`
-    // tidak bisa di-spawn ke worker thread.
     let entri = {
         let reg = proxy.registry.read();
         reg.ambil(id)
     };
     let entri = match entri {
         Some(e) => e,
-        // Sudah ter-evict (lagu lama) atau id tidak dikenal. Frontend akan
-        // resolve ulang, jadi 404 di sini dapat dipulihkan.
         None => return balas_kosong(&mut stream, 404, "Not Found").await,
     };
 
-    let range = cari_header(&mentah, "range");
-    let clen = ekstrak_clen(&entri.url);
+    // Pastikan downloader background berjalan (maks 1 per entri).
+    pastikan_mengunduh(proxy.clone(), entri.clone());
 
+    let buf = &entri.buffer;
+
+    // Tunggu sampai total_len diketahui (downloader mengisi dari header upstream).
+    // Timeout 15 detik: jika upstream tidak merespons sama sekali, bail out.
+    let total_len = {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            // Cek error terlebih dahulu: clone pesan lalu drop guard sebelum .await.
+            let error_snapshot: Option<(u16, String)> = {
+                let gagal = buf.gagal.read();
+                gagal.as_ref().map(|msg| {
+                    let kode = buf.kode_gagal.load(Ordering::Relaxed);
+                    let kode_resp = if kode > 0 { kode } else { 502 };
+                    (kode_resp, msg.clone())
+                })
+            };
+            if let Some((kode_resp, msg)) = error_snapshot {
+                let itag_val = ekstrak_itag(&entri.url)
+                    .map(|i| i.to_string())
+                    .unwrap_or_else(|| "?".into());
+                let diag = format!(
+                    "upstream {kode_resp} client={} itag={itag_val}: {msg}",
+                    entri.client
+                );
+                catat_upstream(&proxy.status, diag.clone());
+                catat_error(&proxy.error_sink, format!("proxy audio: {diag}"));
+                return balas_kosong(&mut stream, kode_resp, "Upstream Error").await;
+            }
+            let tl = buf.total_len.load(Ordering::Relaxed);
+            if tl > 0 {
+                break tl;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                catat_upstream(&proxy.status, "timeout menunggu total_len".into());
+                return balas_kosong(&mut stream, 504, "Gateway Timeout").await;
+            }
+            tokio::select! {
+                _ = buf.notify.notified() => {}
+                _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+            }
+        }
+    };
+
+    let range = cari_header(&mentah, "range");
     let (req_start, req_end_opt) = match range.as_deref().and_then(parse_range_header) {
         Some((s, e)) => (s, e),
         None => (0, None),
     };
 
-    let mut mode = if entri
-        .prefer_query_range
-        .load(std::sync::atomic::Ordering::Relaxed)
+    // Hitung rencana respons.
+    let (target_start, target_end, resp_status) = if let Some((s, e_opt)) =
+        range.as_deref().and_then(parse_range_header)
     {
-        UpstreamMode::QueryParam
+        if s >= total_len {
+            let r = format!(
+                "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total_len}\r\nContent-Length: 0\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(r.as_bytes()).await?;
+            return stream.flush().await;
+        }
+        let end = e_opt.map(|e| e.min(total_len - 1)).unwrap_or(total_len - 1);
+        (s, end, 206u16)
     } else {
-        UpstreamMode::HttpRange
+        (0u64, total_len - 1, 200u16)
     };
 
-    // Tentukan total_len dan rencana respons
-    let (target_start, target_end, total_len, content_len, resp_status, first_resp) = if let Some(
-        total,
-    ) = clen
-    {
-        match hitung_range_plan(range.as_deref(), total) {
-            RangePlan::NotSatisfiable { total_len } => {
-                let resp = format!(
-                        "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total_len}\r\nContent-Length: 0\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
-                    );
-                stream.write_all(resp.as_bytes()).await?;
-                return stream.flush().await;
-            }
-            RangePlan::Full {
-                target_start,
-                target_end,
-                total_len,
-                content_len,
-            } => {
-                let first_chunk_end = (target_start + CHUNK_SIZE - 1).min(target_end);
-                let resp = match ambil_chunk_upstream(
-                    &proxy.client,
-                    &entri.url,
-                    &entri.user_agent,
-                    &mut mode,
-                    target_start,
-                    first_chunk_end,
-                )
-                .await
-                {
-                    Ok(r) => {
-                        if mode == UpstreamMode::QueryParam {
-                            entri
-                                .prefer_query_range
-                                .store(true, std::sync::atomic::Ordering::Relaxed);
-                        }
-                        r
-                    }
-                    Err((code, pesan)) => {
-                        catat_kegagalan_awal(
-                            &proxy,
-                            &entri,
-                            code,
-                            &pesan,
-                            range.as_deref(),
-                            target_start,
-                            first_chunk_end,
-                        );
-                        return balas_kosong(&mut stream, code, "Upstream Error").await;
-                    }
-                };
-                (
-                    target_start,
-                    target_end,
-                    total_len,
-                    content_len,
-                    200u16,
-                    resp,
-                )
-            }
-            RangePlan::Partial {
-                target_start,
-                target_end,
-                total_len,
-                content_len,
-            } => {
-                let first_chunk_end = (target_start + CHUNK_SIZE - 1).min(target_end);
-                let resp = match ambil_chunk_upstream(
-                    &proxy.client,
-                    &entri.url,
-                    &entri.user_agent,
-                    &mut mode,
-                    target_start,
-                    first_chunk_end,
-                )
-                .await
-                {
-                    Ok(r) => {
-                        if mode == UpstreamMode::QueryParam {
-                            entri
-                                .prefer_query_range
-                                .store(true, std::sync::atomic::Ordering::Relaxed);
-                        }
-                        r
-                    }
-                    Err((code, pesan)) => {
-                        catat_kegagalan_awal(
-                            &proxy,
-                            &entri,
-                            code,
-                            &pesan,
-                            range.as_deref(),
-                            target_start,
-                            first_chunk_end,
-                        );
-                        return balas_kosong(&mut stream, code, "Upstream Error").await;
-                    }
-                };
-                (
-                    target_start,
-                    target_end,
-                    total_len,
-                    content_len,
-                    206u16,
-                    resp,
-                )
-            }
-        }
-    } else {
-        // clen tidak ada di URL: lakukan probe/ambil chunk pertama dulu untuk dapat total_len
-        let temp_start = req_start;
-        let temp_end = match req_end_opt {
-            Some(e) => (temp_start + CHUNK_SIZE - 1).min(e),
-            None => temp_start + CHUNK_SIZE - 1,
-        };
-        let resp = match ambil_chunk_upstream(
-            &proxy.client,
-            &entri.url,
-            &entri.user_agent,
-            &mut mode,
-            temp_start,
-            temp_end,
-        )
-        .await
-        {
-            Ok(r) => {
-                if mode == UpstreamMode::QueryParam {
-                    entri
-                        .prefer_query_range
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
-                }
-                r
-            }
-            Err((code, pesan)) => {
-                catat_kegagalan_awal(
-                    &proxy,
-                    &entri,
-                    code,
-                    &pesan,
-                    range.as_deref(),
-                    temp_start,
-                    temp_end,
-                );
-                return balas_kosong(&mut stream, code, "Upstream Error").await;
-            }
-        };
+    let _ = (req_start, req_end_opt); // dipakai lewat target_start/target_end
 
-        let discovered_total = resp
-            .headers()
-            .get(reqwest::header::CONTENT_RANGE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(parse_content_range_total)
-            .or_else(|| resp.content_length().map(|l| temp_start + l))
-            .unwrap_or(temp_end + 1);
-
-        match hitung_range_plan(range.as_deref(), discovered_total) {
-            RangePlan::NotSatisfiable { total_len } => {
-                let resp = format!(
-                        "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total_len}\r\nContent-Length: 0\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
-                    );
-                stream.write_all(resp.as_bytes()).await?;
-                return stream.flush().await;
-            }
-            RangePlan::Full {
-                target_start,
-                target_end,
-                total_len,
-                content_len,
-            } => (
-                target_start,
-                target_end,
-                total_len,
-                content_len,
-                200u16,
-                resp,
-            ),
-            RangePlan::Partial {
-                target_start,
-                target_end,
-                total_len,
-                content_len,
-            } => (
-                target_start,
-                target_end,
-                total_len,
-                content_len,
-                206u16,
-                resp,
-            ),
-        }
-    };
-
+    let content_len = target_end - target_start + 1;
+    let content_type = buf.content_type.read().clone();
     let resp_frasa = alasan_frasa(resp_status);
+
+    let itag_val = ekstrak_itag(&entri.url)
+        .map(|i| i.to_string())
+        .unwrap_or_else(|| "?".into());
+    let diag = format!(
+        "upstream {resp_status} client={} itag={itag_val} req_range={} ({content_type}, len={content_len})",
+        entri.client,
+        range.as_deref().unwrap_or("none"),
+    );
+    catat_upstream(&proxy.status, diag);
+
     let mut kepala = String::with_capacity(512);
-
-    let tipe = first_resp
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string)
-        .unwrap_or_else(|| entri.mime.clone());
-
     kepala.push_str(&format!("HTTP/1.1 {resp_status} {resp_frasa}\r\n"));
-    kepala.push_str(&format!("Content-Type: {tipe}\r\n"));
+    kepala.push_str(&format!("Content-Type: {content_type}\r\n"));
     kepala.push_str(&format!("Content-Length: {content_len}\r\n"));
-
     if resp_status == 206 {
         kepala.push_str(&format!(
             "Content-Range: bytes {target_start}-{target_end}/{total_len}\r\n"
         ));
     }
-
-    let itag_val = ekstrak_itag(&entri.url)
-        .map(|i| i.to_string())
-        .unwrap_or_else(|| "?".into());
-    let ua_preview = if entri.user_agent.len() > 20 {
-        &entri.user_agent[..20]
-    } else {
-        &entri.user_agent
-    };
-    let req_range_str = range.as_deref().unwrap_or("none");
-    let first_chunk_end = (target_start + CHUNK_SIZE - 1).min(target_end);
-    let sent_range_desc = match mode {
-        UpstreamMode::HttpRange => format!("bytes={target_start}-{first_chunk_end}"),
-        UpstreamMode::QueryParam => format!("&range={target_start}-{first_chunk_end}"),
-    };
-
-    let diag = format!(
-        "upstream {resp_status} client={} itag={} ua={} req_range={} sent_range={} ({tipe}, len={content_len})",
-        entri.client,
-        itag_val,
-        ua_preview,
-        req_range_str,
-        sent_range_desc
-    );
-    catat_upstream(&proxy.status, diag);
-
     kepala.push_str("Accept-Ranges: bytes\r\n");
     kepala.push_str("Access-Control-Allow-Origin: *\r\n");
-    // `Connection: close`: satu koneksi per request.
     kepala.push_str("Connection: close\r\n\r\n");
 
     stream.write_all(kepala.as_bytes()).await?;
@@ -621,108 +516,222 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
         return Ok(());
     }
 
+    // Stream dari buffer in-memory, tunggu byte baru jika belum tersedia.
     let mut cursor = target_start;
-
-    // 1. Alirkan chunk 1 yang sudah didapatkan
-    let mut current_resp = first_resp;
-    while let Some(chunk) = current_resp
-        .chunk()
-        .await
-        .map_err(|e| std::io::Error::other(format!("baca upstream chunk 1: {e}")))?
-    {
-        let needed = (target_end + 1).saturating_sub(cursor);
-        if needed == 0 {
+    loop {
+        if cursor > target_end {
             break;
         }
-        let to_write = (chunk.len() as u64).min(needed) as usize;
-        if stream.write_all(&chunk[..to_write]).await.is_err() {
-            tracing::debug!(id, cursor, "klien menutup koneksi saat chunk 1");
-            return Ok(());
-        }
-        cursor += to_write as u64;
-    }
 
-    // 2. Jahit chunk-chunk berikutnya secara transparan sampai target_end
-    while cursor <= target_end {
-        let chunk_end = (cursor + CHUNK_SIZE - 1).min(target_end);
-        let mut retry: u32 = 0;
-        let mut next_resp = None;
-
-        while retry < 3 {
-            match ambil_chunk_upstream(
-                &proxy.client,
-                &entri.url,
-                &entri.user_agent,
-                &mut mode,
-                cursor,
-                chunk_end,
-            )
-            .await
-            {
-                Ok(r) => {
-                    if mode == UpstreamMode::QueryParam {
-                        entri
-                            .prefer_query_range
-                            .store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    next_resp = Some(r);
-                    break;
-                }
-                Err((code, pesan)) => {
-                    retry += 1;
-                    tracing::warn!(
-                        retry,
-                        cursor,
-                        chunk_end,
-                        code,
-                        error = %pesan,
-                        "upstream gagal saat stitching chunk; mencoba lagi"
-                    );
-                    tokio::time::sleep(Duration::from_millis(150 * retry as u64)).await;
-                }
-            }
-        }
-
-        let Some(mut resp) = next_resp else {
-            let err_msg =
-                format!("upstream gagal di cursor={cursor}/{target_end} setelah 2x retry");
-            catat_upstream(&proxy.status, format!("GAGAL stitching: {err_msg}"));
-            catat_error(&proxy.error_sink, format!("proxy audio: {err_msg}"));
-            return Ok(());
-        };
-
-        let mut written_this_chunk: u64 = 0;
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e| std::io::Error::other(format!("baca upstream stitch: {e}")))?
+        // Cek error downloader.
         {
-            let needed = (target_end + 1).saturating_sub(cursor);
-            if needed == 0 {
+            let gagal = buf.gagal.read();
+            if gagal.is_some() {
+                tracing::warn!(
+                    cursor,
+                    target_end,
+                    "downloader gagal saat streaming ke klien"
+                );
                 break;
             }
-            let to_write = (chunk.len() as u64).min(needed) as usize;
-            if stream.write_all(&chunk[..to_write]).await.is_err() {
-                tracing::debug!(id, cursor, "klien menutup koneksi saat stitching");
-                return Ok(());
-            }
-            cursor += to_write as u64;
-            written_this_chunk += to_write as u64;
         }
 
-        if written_this_chunk == 0 {
-            tracing::warn!(
-                cursor,
-                target_end,
-                "upstream mengirim 0 byte sebelum target_end; menghentikan stream"
-            );
+        let tersedia = {
+            let data = buf.data.read();
+            data.len() as u64
+        };
+
+        if cursor < tersedia {
+            // Ada data untuk dibaca.
+            let chunk_end = (cursor + 65536).min(target_end + 1).min(tersedia);
+            let slice = {
+                let data = buf.data.read();
+                data[cursor as usize..chunk_end as usize].to_vec()
+            };
+            if stream.write_all(&slice).await.is_err() {
+                tracing::debug!(cursor, "klien menutup koneksi saat streaming buffer");
+                return Ok(());
+            }
+            cursor = chunk_end;
+        } else if buf.selesai.load(Ordering::Relaxed) {
+            // Buffer selesai tapi cursor sudah di ujung data.
             break;
+        } else {
+            // Tunggu byte baru dari downloader.
+            tokio::select! {
+                _ = buf.notify.notified() => {}
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            }
         }
     }
 
     let _ = stream.flush().await;
-    tracing::debug!(id, cursor, target_end, "proxy audio selesai stitching");
     Ok(())
+}
+
+/// Pastikan tepat 1 background downloader berjalan untuk entri ini.
+/// Jika sudah berjalan (flag `downloader_aktif`), tidak melakukan apa-apa.
+fn pastikan_mengunduh(proxy: Arc<Proxy>, entri: Arc<Entri>) {
+    if entri
+        .buffer
+        .downloader_aktif
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+        .is_err()
+    {
+        return; // Sudah ada downloader berjalan.
+    }
+    tokio::spawn(async move {
+        jalankan_downloader(proxy, entri).await;
+    });
+}
+
+/// Background downloader: satu koneksi upstream kontinu dari byte 0,
+/// mengisi `StreamBuffer`. Mendukung 2x retry jika koneksi putus di tengah.
+async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
+    let buf = &entri.buffer;
+    let mut offset: u64 = 0;
+    let mut percobaan: u32 = 0;
+
+    loop {
+        match buka_koneksi_upstream(&proxy.client, &entri.url, &entri.user_agent, offset).await {
+            Err((kode, pesan)) => {
+                tracing::warn!(kode, %pesan, "downloader gagal membuka koneksi upstream");
+                *buf.gagal.write() = Some(pesan);
+                buf.kode_gagal.store(kode, Ordering::Relaxed);
+                buf.notify.notify_waiters();
+                return;
+            }
+            Ok((total, mime, mut resp)) => {
+                // Set total_len dan content_type dari respons pertama.
+                if buf.total_len.load(Ordering::Relaxed) == 0 {
+                    buf.total_len.store(total, Ordering::Relaxed);
+                    *buf.content_type.write() = mime;
+                    buf.notify.notify_waiters();
+                }
+
+                // Baca stream chunk demi chunk dan append ke buffer.
+                loop {
+                    match resp.chunk().await {
+                        Ok(Some(chunk)) => {
+                            {
+                                let mut data = buf.data.write();
+                                data.extend_from_slice(&chunk);
+                            }
+                            offset += chunk.len() as u64;
+                            buf.notify.notify_waiters();
+                        }
+                        Ok(None) => {
+                            // Stream selesai.
+                            buf.selesai.store(true, Ordering::Relaxed);
+                            buf.notify.notify_waiters();
+                            tracing::debug!(
+                                offset,
+                                total,
+                                client = %entri.client,
+                                "downloader selesai"
+                            );
+                            return;
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                offset,
+                                total,
+                                percobaan,
+                                error = %e,
+                                "koneksi upstream terputus; mencoba lanjut"
+                            );
+                            break; // Coba lagi dari offset saat ini.
+                        }
+                    }
+                }
+
+                percobaan += 1;
+                if percobaan >= 3 {
+                    let msg =
+                        format!("upstream terputus setelah {percobaan}x retry di offset={offset}");
+                    *buf.gagal.write() = Some(msg);
+                    buf.notify.notify_waiters();
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(300 * percobaan as u64)).await;
+            }
+        }
+    }
+}
+
+/// Buka koneksi HTTP upstream dari `offset` ke atas (open-ended).
+/// Mengembalikan (total_len, content_type, response) atau (kode_error, pesan).
+async fn buka_koneksi_upstream(
+    client: &reqwest::Client,
+    url: &str,
+    user_agent: &str,
+    offset: u64,
+) -> Result<(u64, String, reqwest::Response), (u16, String)> {
+    // Coba header Range dulu; jika 403, fallback ke &range= query param.
+    let range_header = format!("bytes={offset}-");
+    let req = client
+        .get(url)
+        .header(reqwest::header::USER_AGENT, user_agent)
+        .header(reqwest::header::ACCEPT, "*/*")
+        .header(reqwest::header::RANGE, &range_header);
+
+    let resp = match req.send().await {
+        Ok(r) => r,
+        Err(e) => return Err((502, format!("koneksi upstream gagal: {e}"))),
+    };
+
+    let status = resp.status();
+    if status == reqwest::StatusCode::FORBIDDEN && offset == 0 {
+        // Coba fallback query param &range=0-
+        let url_fallback = pasang_param_range(url, 0, u64::MAX);
+        let req2 = client
+            .get(&url_fallback)
+            .header(reqwest::header::USER_AGENT, user_agent)
+            .header(reqwest::header::ACCEPT, "*/*");
+        let resp2 = match req2.send().await {
+            Ok(r) => r,
+            Err(e) => return Err((502, format!("koneksi upstream fallback gagal: {e}"))),
+        };
+        let st2 = resp2.status();
+        if !st2.is_success() {
+            let kode = st2.as_u16();
+            let body = resp2.text().await.unwrap_or_default();
+            return Err((kode, crate::resolver::innertube::ringkas_body(&body)));
+        }
+        return ekstrak_meta_dan_resp(resp2, offset).await;
+    }
+
+    if !status.is_success() {
+        let kode = status.as_u16();
+        let body = resp.text().await.unwrap_or_default();
+        return Err((kode, crate::resolver::innertube::ringkas_body(&body)));
+    }
+
+    ekstrak_meta_dan_resp(resp, offset).await
+}
+
+/// Ekstrak total_len dan content_type dari respons upstream.
+async fn ekstrak_meta_dan_resp(
+    resp: reqwest::Response,
+    offset: u64,
+) -> Result<(u64, String, reqwest::Response), (u16, String)> {
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("audio/mp4")
+        .to_string();
+
+    // Coba ambil total dari Content-Range, lalu Content-Length.
+    let total_len = resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_content_range_total)
+        .or_else(|| resp.content_length().map(|l| offset + l))
+        .unwrap_or(0);
+
+    Ok((total_len, content_type, resp))
 }
 
 /// Baca request sampai akhir header (`\r\n\r\n`).
@@ -774,191 +783,6 @@ fn ekstrak_id(path: &str) -> Option<&str> {
     Some(id)
 }
 
-/// Mode request upstream ke googlevideo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum UpstreamMode {
-    HttpRange,
-    QueryParam,
-}
-
-/// Rencana rentang byte respons ke WebView sesuai permintaan.
-#[derive(Debug, PartialEq, Eq)]
-pub enum RangePlan {
-    /// Respons 200 OK untuk request tanpa Range
-    Full {
-        target_start: u64,
-        target_end: u64,
-        total_len: u64,
-        content_len: u64,
-    },
-    /// Respons 206 Partial Content untuk request dengan Range valid
-    Partial {
-        target_start: u64,
-        target_end: u64,
-        total_len: u64,
-        content_len: u64,
-    },
-    /// Respons 416 Range Not Satisfiable jika Range diminta melebihi total_len
-    NotSatisfiable { total_len: u64 },
-}
-
-/// Hitung rencana respons byte ke WebView sesuai header Range dan panjang total.
-pub fn hitung_range_plan(range_header: Option<&str>, total_len: u64) -> RangePlan {
-    let Some(raw_range) = range_header else {
-        if total_len == 0 {
-            return RangePlan::Full {
-                target_start: 0,
-                target_end: 0,
-                total_len: 0,
-                content_len: 0,
-            };
-        }
-        return RangePlan::Full {
-            target_start: 0,
-            target_end: total_len - 1,
-            total_len,
-            content_len: total_len,
-        };
-    };
-
-    let Some((s, e_opt)) = parse_range_header(raw_range) else {
-        return RangePlan::Full {
-            target_start: 0,
-            target_end: if total_len > 0 { total_len - 1 } else { 0 },
-            total_len,
-            content_len: total_len,
-        };
-    };
-
-    if total_len > 0 && s >= total_len {
-        return RangePlan::NotSatisfiable { total_len };
-    }
-
-    let target_start = s;
-    let target_end = match e_opt {
-        Some(e) => {
-            if total_len > 0 {
-                e.min(total_len - 1)
-            } else {
-                e
-            }
-        }
-        None => {
-            if total_len > 0 {
-                total_len - 1
-            } else {
-                s
-            }
-        }
-    };
-
-    let content_len = if target_end >= target_start {
-        target_end - target_start + 1
-    } else {
-        0
-    };
-
-    RangePlan::Partial {
-        target_start,
-        target_end,
-        total_len,
-        content_len,
-    }
-}
-
-/// Ukuran chunk bounded untuk request upstream ke googlevideo (1 MB = 1_048_576 byte).
-const CHUNK_SIZE: u64 = 1_048_576;
-
-/// Ambil potongan stream dari upstream googlevideo.
-/// Mendukung transparansi HTTP Range -> fallback QueryParam (&range=) bila terkena 403.
-async fn ambil_chunk_upstream(
-    client: &reqwest::Client,
-    url: &str,
-    user_agent: &str,
-    mode: &mut UpstreamMode,
-    start: u64,
-    end: u64,
-) -> Result<reqwest::Response, (u16, String)> {
-    if *mode == UpstreamMode::HttpRange {
-        let sent_range = format!("bytes={start}-{end}");
-        let req = client
-            .get(url)
-            .header(reqwest::header::USER_AGENT, user_agent)
-            .header(reqwest::header::ACCEPT, "*/*")
-            .header(reqwest::header::RANGE, &sent_range);
-
-        match req.send().await {
-            Ok(resp) if resp.status() == reqwest::StatusCode::FORBIDDEN => {
-                tracing::warn!(
-                    range = sent_range,
-                    "upstream HTTP Range ditolak 403; beralih ke query parameter &range="
-                );
-                *mode = UpstreamMode::QueryParam;
-            }
-            Ok(resp) => {
-                let st = resp.status();
-                if st.is_success() {
-                    return Ok(resp);
-                }
-                let code = st.as_u16();
-                let body = resp.text().await.unwrap_or_default();
-                return Err((code, crate::resolver::innertube::ringkas_body(&body)));
-            }
-            Err(e) => {
-                return Err((502, format!("koneksi upstream gagal: {e}")));
-            }
-        }
-    }
-
-    // UpstreamMode::QueryParam
-    let url_fallback = pasang_param_range(url, start, end);
-    let req = client
-        .get(&url_fallback)
-        .header(reqwest::header::USER_AGENT, user_agent)
-        .header(reqwest::header::ACCEPT, "*/*");
-
-    match req.send().await {
-        Ok(resp) => {
-            let st = resp.status();
-            if st.is_success() {
-                Ok(resp)
-            } else {
-                let code = st.as_u16();
-                let body = resp.text().await.unwrap_or_default();
-                Err((code, crate::resolver::innertube::ringkas_body(&body)))
-            }
-        }
-        Err(e) => Err((502, format!("koneksi upstream fallback gagal: {e}"))),
-    }
-}
-
-fn catat_kegagalan_awal(
-    proxy: &Proxy,
-    entri: &Entri,
-    code: u16,
-    pesan: &str,
-    req_range: Option<&str>,
-    start: u64,
-    end: u64,
-) {
-    let itag_val = ekstrak_itag(&entri.url)
-        .map(|i| i.to_string())
-        .unwrap_or_else(|| "?".into());
-    let ua_preview = if entri.user_agent.len() > 20 {
-        &entri.user_agent[..20]
-    } else {
-        &entri.user_agent
-    };
-    let req_range_str = req_range.unwrap_or("none");
-    let sent_range_desc = format!("bytes={start}-{end}");
-    let diag = format!(
-        "upstream {code} client={} itag={} ua={} req_range={} sent_range={}: {pesan}",
-        entri.client, itag_val, ua_preview, req_range_str, sent_range_desc
-    );
-    catat_upstream(&proxy.status, diag.clone());
-    catat_error(&proxy.error_sink, format!("proxy audio: {diag}"));
-}
-
 /// Ekstrak total byte dari header `Content-Range: bytes X-Y/TOTAL`.
 fn parse_content_range_total(cr: &str) -> Option<u64> {
     let (_, total_part) = cr.rsplit_once('/')?;
@@ -1005,6 +829,7 @@ fn ekstrak_query_param(url: &str, target_key: &str) -> Option<String> {
 }
 
 /// Ambil parameter `clen` (content length total) dari URL jika ada.
+#[allow(dead_code)]
 fn ekstrak_clen(url: &str) -> Option<u64> {
     ekstrak_query_param(url, "clen").and_then(|v| v.parse::<u64>().ok())
 }
@@ -1016,6 +841,7 @@ fn ekstrak_itag(url: &str) -> Option<u32> {
 
 /// Pasang parameter query `&range=<start>-<end>` ke URL googlevideo
 /// untuk fallback jika header HTTP Range ditolak 403.
+/// Jika `end` adalah `u64::MAX`, parameter `range=` tidak menyertakan end byte (open-ended).
 fn pasang_param_range(url: &str, start: u64, end: u64) -> String {
     let (base, query_full) = match url.split_once('?') {
         Some((b, q)) => (b, q),
@@ -1029,7 +855,11 @@ fn pasang_param_range(url: &str, start: u64, end: u64) -> String {
         .split('&')
         .filter(|p| !p.is_empty() && !p.starts_with("range="))
         .collect();
-    let range_param = format!("range={start}-{end}");
+    let range_param = if end == u64::MAX {
+        format!("range={start}-")
+    } else {
+        format!("range={start}-{end}")
+    };
     parts.push(&range_param);
     let new_query = parts.join("&");
     match fragment {
@@ -1103,13 +933,14 @@ mod tests {
         for i in 0..(KAPASITAS + 5) {
             r.masukkan(
                 format!("id{i}"),
-                Entri {
+                Arc::new(Entri {
                     url: format!("https://x/{i}"),
                     user_agent: "ua".into(),
                     mime: "audio/webm".into(),
                     client: "TEST".into(),
-                    prefer_query_range: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                },
+                    prefer_query_range: Arc::new(AtomicBool::new(false)),
+                    buffer: Arc::new(StreamBuffer::baru("audio/webm".into())),
+                }),
             );
         }
         assert_eq!(r.peta.len(), KAPASITAS);
@@ -1123,12 +954,15 @@ mod tests {
     #[test]
     fn registry_tidak_menggandakan_urutan_untuk_id_sama() {
         let mut r = Registry::baru();
-        let e = || Entri {
-            url: "https://x".into(),
-            user_agent: "ua".into(),
-            mime: "audio/webm".into(),
-            client: "TEST".into(),
-            prefer_query_range: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        let e = || {
+            Arc::new(Entri {
+                url: "https://x".into(),
+                user_agent: "ua".into(),
+                mime: "audio/webm".into(),
+                client: "TEST".into(),
+                prefer_query_range: Arc::new(AtomicBool::new(false)),
+                buffer: Arc::new(StreamBuffer::baru("audio/webm".into())),
+            })
         };
         r.masukkan("a".into(), e());
         r.masukkan("a".into(), e());
@@ -1166,79 +1000,6 @@ mod tests {
         let url_no_query = "https://rr.googlevideo.com/videoplayback";
         assert_eq!(ekstrak_clen(url_no_query), None);
         assert_eq!(ekstrak_itag(url_no_query), None);
-    }
-
-    #[test]
-    fn hitung_range_plan_tanpa_range_menghasilkan_full_200() {
-        let plan = hitung_range_plan(None, 5_000_000);
-        assert_eq!(
-            plan,
-            RangePlan::Full {
-                target_start: 0,
-                target_end: 4_999_999,
-                total_len: 5_000_000,
-                content_len: 5_000_000,
-            }
-        );
-    }
-
-    #[test]
-    fn hitung_range_plan_bytes_nol_terbuka_menghasilkan_partial_206() {
-        let plan = hitung_range_plan(Some("bytes=0-"), 5_000_000);
-        assert_eq!(
-            plan,
-            RangePlan::Partial {
-                target_start: 0,
-                target_end: 4_999_999,
-                total_len: 5_000_000,
-                content_len: 5_000_000,
-            }
-        );
-    }
-
-    #[test]
-    fn hitung_range_plan_bytes_rentang_tertutup() {
-        let plan = hitung_range_plan(Some("bytes=100-199"), 5_000_000);
-        assert_eq!(
-            plan,
-            RangePlan::Partial {
-                target_start: 100,
-                target_end: 199,
-                total_len: 5_000_000,
-                content_len: 100,
-            }
-        );
-
-        // Rentang melebihi total_len di-clamp ke total_len - 1
-        let plan_clamp = hitung_range_plan(Some("bytes=4999900-6000000"), 5_000_000);
-        assert_eq!(
-            plan_clamp,
-            RangePlan::Partial {
-                target_start: 4_999_900,
-                target_end: 4_999_999,
-                total_len: 5_000_000,
-                content_len: 100,
-            }
-        );
-    }
-
-    #[test]
-    fn hitung_range_plan_not_satisfiable_416() {
-        let plan1 = hitung_range_plan(Some("bytes=5000000-"), 5_000_000);
-        assert_eq!(
-            plan1,
-            RangePlan::NotSatisfiable {
-                total_len: 5_000_000
-            }
-        );
-
-        let plan2 = hitung_range_plan(Some("bytes=6000000-7000000"), 5_000_000);
-        assert_eq!(
-            plan2,
-            RangePlan::NotSatisfiable {
-                total_len: 5_000_000
-            }
-        );
     }
 
     #[test]
@@ -1362,5 +1123,83 @@ mod tests {
         assert_eq!(s.jumlah_request, 0);
         assert!(s.request_terakhir.is_empty());
         assert!(s.upstream_terakhir.is_empty());
+    }
+
+    /// Verifikasi bahwa StreamBuffer mendukung multi-range read saat data
+    /// diisi secara bertahap: satu producer append 200 byte ke buffer,
+    /// dua reader meminta rentang [0-99] dan [100-199] secara terpisah,
+    /// keduanya harus mendapat data yang benar.
+    #[tokio::test]
+    async fn stream_buffer_multi_range_read() {
+        let buf = Arc::new(StreamBuffer::baru("audio/webm".into()));
+
+        // Producer: append 100 byte pertama lalu notify, lalu 100 byte berikutnya.
+        let buf_w = buf.clone();
+        tokio::spawn(async move {
+            {
+                let mut data = buf_w.data.write();
+                data.extend(0u8..100u8);
+            }
+            buf_w.total_len.store(200, Ordering::Relaxed);
+            buf_w.notify.notify_waiters();
+
+            tokio::time::sleep(Duration::from_millis(10)).await;
+
+            {
+                let mut data = buf_w.data.write();
+                data.extend(100u8..200u8);
+            }
+            buf_w.selesai.store(true, Ordering::Relaxed);
+            buf_w.notify.notify_waiters();
+        });
+
+        // Tunggu total_len tersedia.
+        loop {
+            if buf.total_len.load(Ordering::Relaxed) > 0 {
+                break;
+            }
+            buf.notify.notified().await;
+        }
+
+        // Reader 1: baca rentang [0, 99].
+        let mut hasil1 = Vec::new();
+        let mut cursor = 0u64;
+        loop {
+            let tersedia = buf.data.read().len() as u64;
+            if cursor < tersedia {
+                let end = tersedia.min(100);
+                let slice = buf.data.read()[cursor as usize..end as usize].to_vec();
+                hasil1.extend_from_slice(&slice);
+                cursor = end;
+            }
+            if cursor >= 100 {
+                break;
+            }
+            buf.notify.notified().await;
+        }
+
+        // Reader 2: baca rentang [100, 199].
+        let mut hasil2 = Vec::new();
+        let mut cursor = 100u64;
+        loop {
+            let tersedia = buf.data.read().len() as u64;
+            if cursor < tersedia {
+                let end = tersedia.min(200);
+                let slice = buf.data.read()[cursor as usize..end as usize].to_vec();
+                hasil2.extend_from_slice(&slice);
+                cursor = end;
+            }
+            if cursor >= 200 || buf.selesai.load(Ordering::Relaxed) {
+                break;
+            }
+            buf.notify.notified().await;
+        }
+
+        assert_eq!(hasil1, (0u8..100u8).collect::<Vec<_>>(), "range 0-99 salah");
+        assert_eq!(
+            hasil2,
+            (100u8..200u8).collect::<Vec<_>>(),
+            "range 100-199 salah"
+        );
     }
 }

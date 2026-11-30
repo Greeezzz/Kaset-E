@@ -160,7 +160,9 @@ impl AppState {
     pub async fn upgrade_resolver(&self) -> bool {
         #[cfg(target_os = "android")]
         {
-            match crate::resolver::InnerTubeResolver::new() {
+            match crate::resolver::InnerTubeResolver::with_sink(Some(
+                self.last_resolver_error.clone(),
+            )) {
                 Ok(inner) => {
                     let real: Arc<dyn StreamResolver> =
                         Arc::new(ResilientResolver::new(Box::new(inner)));
@@ -201,7 +203,9 @@ impl AppState {
             Err(e) => {
                 let ytdlp_err = e.to_string();
                 tracing::warn!(error = %ytdlp_err, "yt-dlp belum tersedia; mencoba fallback InnerTube murni Rust");
-                match crate::resolver::InnerTubeResolver::new() {
+                match crate::resolver::InnerTubeResolver::with_sink(Some(
+                    self.last_resolver_error.clone(),
+                )) {
                     Ok(inner) => {
                         let fallback: Arc<dyn StreamResolver> =
                             Arc::new(ResilientResolver::new(Box::new(inner)));
