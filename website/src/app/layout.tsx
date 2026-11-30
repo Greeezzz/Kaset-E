@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 import { SmoothScroll } from "@/components/layout/SmoothScroll";
 import { TacticalNav } from "@/components/layout/TacticalNav";
+import { MotionShell } from "@/components/motion/MotionShell";
 
 /* ---------------------------------------------------------------------------
    Font self-host (OFL). Tidak ada permintaan ke fonts.googleapis.com saat
@@ -129,13 +130,21 @@ export default function RootLayout({ children }: { readonly children: ReactNode 
       <body className="antialiased">
         <a
           href="#signal"
-          className="mono-label sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:bg-accent focus:px-3 focus:py-2 focus:text-accent-ink"
+          // z di atas BootShutter (z-[100]): tirai boot menutupi layar 580ms,
+          // dan pengguna keyboard yang menekan Tab saat itu tidak boleh fokus ke
+          // tautan yang tak terlihat.
+          className="mono-label sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[110] focus:bg-accent focus:px-3 focus:py-2 focus:text-accent-ink"
         >
           SKIP TO CONTENT
         </a>
         <SmoothScroll />
-        <TacticalNav />
-        {children}
+        {/* MotionShell adalah satu-satunya batas "use client" di layout: di
+            dalamnya ada MotionConfig + BootShutter + HudRail + Reticle. Layout
+            ini sendiri tetap Server Component. */}
+        <MotionShell>
+          <TacticalNav />
+          {children}
+        </MotionShell>
       </body>
     </html>
   );

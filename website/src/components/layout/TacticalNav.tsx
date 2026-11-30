@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/cn";
+import { useSfxEnabled } from "@/lib/tacticalSfx";
 import type { BandSurface } from "@/types/kaset";
 
 const NAV_ITEMS = [
@@ -42,6 +43,8 @@ function KasetMonogram() {
 export function TacticalNav() {
   const [surface, setSurface] = useState<BandSurface>("paper");
   const [active, setActive] = useState<string>("signal");
+  // SFX mekanik opsional (default OFF). Toggle-nya ada di grup aksi kanan.
+  const { enabled: sfxEnabled, toggle: toggleSfx } = useSfxEnabled();
 
   useEffect(() => {
     const bands = Array.from(document.querySelectorAll<HTMLElement>("[data-nav-band]"));
@@ -141,6 +144,24 @@ export function TacticalNav() {
         </nav>
 
         <div className="ml-auto flex items-center gap-2 lg:ml-4">
+          {/* Toggle SFX. Default OFF dan persisten di localStorage — suara tidak
+              boleh muncul tanpa persetujuan eksplisit (lihat tacticalSfx.ts).
+              `aria-pressed` membuat statusnya terbaca pembaca layar, dan label
+              teks OFF/ON tetap ditampilkan agar tidak bergantung warna saja. */}
+          <button
+            type="button"
+            onClick={toggleSfx}
+            aria-pressed={sfxEnabled}
+            aria-label={`Mechanical sound effects: ${sfxEnabled ? "on" : "off"}`}
+            className={cn(
+              "mono-label hidden min-h-11 items-center border px-2.5 transition-colors duration-[120ms] sm:inline-flex",
+              sfxEnabled
+                ? "border-accent bg-accent text-accent-ink"
+                : "border-line text-ink-muted hover:text-ink",
+            )}
+          >
+            SFX: {sfxEnabled ? "ON" : "OFF"}
+          </button>
           <a
             href="https://github.com/Greeezzz/Kaset-E"
             target="_blank"

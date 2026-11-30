@@ -270,7 +270,134 @@ body {
   }
 }
 
-/* Marquee? Tidak. Semua gerak dipicu scroll/klik, bukan loop dekoratif. */
+/* ==========================================================================
+   Continuous mechanical ambient motion (KINETIC-OVERHAUL-SPEC §0.2 / §5)
+   ==========================================================================
+   Kebijakan lama di sini melarang semua loop dekoratif ("Marquee? Tidak").
+   Itu justru yang membuat halaman terasa datar: reel kaset, cincin orbital,
+   dan badge yang diam tidak terbaca sebagai mesin.
+
+   Yang SEKARANG diizinkan dan diwajibkan: gerak mekanik kontinu ber-RPM tetap
+   (reel kaset, cincin teks orbital, indikator radar/telemetri, pita <textPath>
+   yang melayang). Yang tetap DILARANG: fisika pegas yang memantul, goyangan
+   jenaka, dan neon glow murahan.
+
+   Semua keyframes di bawah ini hanya menganimasikan properti yang dikomposit
+   GPU (`transform`, `opacity`, `background-position` untuk pola berulang) —
+   tidak ada `width`/`height`/`top`/`left`/`box-shadow`. Blok
+   `prefers-reduced-motion` di dasar berkas ini mematikannya secara global. */
+
+/* Loop mekanik RPM konstan: reel kaset, badge orbital. */
+@keyframes kaset-spin-cw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes kaset-spin-ccw {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes kaset-hazard-march {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 32px 0;
+  }
+}
+
+@keyframes kaset-scanline-sweep {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(420%);
+    opacity: 0;
+  }
+}
+
+@keyframes kaset-blink-once {
+  0% {
+    opacity: 1;
+  }
+  45% {
+    opacity: 0.15;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+/* Putaran lambat untuk cincin/badge HTML. 28s & 34s sengaja berbeda supaya dua
+   elemen bersebelahan tidak pernah terlihat sinkron secara mekanis. */
+.animate-spin-cw-slow {
+  animation: kaset-spin-cw 28s linear infinite;
+}
+
+.animate-spin-ccw-slow {
+  animation: kaset-spin-ccw 34s linear infinite;
+}
+
+/* Reel kaset (SVG). `transform-box: fill-box` WAJIB: tanpa itu titik pusat
+   rotasi mengikuti kotak viewport SVG, bukan hub-nya, sehingga reel mengorbit
+   alih-alih berputar. */
+.animate-reel {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: kaset-spin-cw 22s linear infinite;
+}
+
+/* Bar peringatan diagonal yang "berjalan" — dipakai CTA primer. */
+.hazard-strip-animated {
+  background-size: 32px 32px;
+  animation: kaset-hazard-march 14s linear infinite;
+}
+
+/* Sapuan garis scan sekali jalan untuk reveal HUD & hover kartu. */
+.scanline-sweep {
+  animation: kaset-scanline-sweep 2.4s linear infinite;
+}
+
+/* Kedip sekali (bukan berulang): dipakai pip status ACTIVE. */
+.blink-once {
+  animation: kaset-blink-once 1.1s steps(6, end) 1;
+}
+
+/* ==========================================================================
+   Tactile surface grain (KINETIC-OVERHAUL-SPEC §2.1)
+   ==========================================================================
+   Noise fractal inline SVG, tanpa aset gambar. Membuat #E8E8E2 terasa seperti
+   kertas gambar matte dan #0F1011 seperti aluminium anodized bead-blasted.
+   Opasitas sangat rendah (0.035) supaya tidak pernah terlihat seperti kotoran. */
+.tactical-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+  opacity: 0.035;
+  pointer-events: none;
+}
+
+/* Blend mode berbeda per permukaan: overlay menghidupkan grain di atas gelap,
+   multiply menahannya tetap gelap di atas kertas terang. */
+[data-band="night"] .tactical-grain {
+  mix-blend-mode: overlay;
+}
+
+[data-band="paper"] .tactical-grain {
+  mix-blend-mode: multiply;
+}
 
 /* ==========================================================================
    Reduced motion

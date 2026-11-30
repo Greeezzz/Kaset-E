@@ -42,6 +42,12 @@ export function BandWrapper({
           )}
         />
       ) : null}
+      {/* Grain ditempatkan PER BAND, bukan sekali di <body>: `mix-blend-mode`
+          pada `.tactical-grain` memilih antara `overlay` (Night) dan `multiply`
+          (Paper) dari `[data-band]` terdekat. Satu lapisan di body akan memakai
+          blend yang sama untuk seluruh halaman dan salah di salah satu band.
+          Lapisan ini di bawah konten (-z-10) dan tidak menangkap pointer. */}
+      <div aria-hidden="true" className="tactical-grain pointer-events-none absolute inset-0 -z-10" />
       {children}
     </section>
   );
