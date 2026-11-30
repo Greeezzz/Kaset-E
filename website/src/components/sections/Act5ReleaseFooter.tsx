@@ -4,6 +4,9 @@ import { CornerBrackets } from "@/components/ui/CornerBrackets";
 import { HazardStrip } from "@/components/ui/HazardStrip";
 import { PanelHeader } from "@/components/ui/PanelHeader";
 import { CopyCommandBox } from "@/components/interactive/CopyCommandBox";
+import { HudReveal } from "@/components/motion/HudReveal";
+import { ScrambleText } from "@/components/motion/ScrambleText";
+import { ScrollParallax } from "@/components/motion/ScrollParallax";
 import { cn } from "@/lib/cn";
 import type { GitHubReleaseSummary, ReleaseTarget } from "@/types/kaset";
 
@@ -34,78 +37,93 @@ const BADGE_CLASS: Record<ReleaseTarget["status"], string> = {
 function ReleaseCard({
   target,
   releasePageUrl,
+  index,
 }: {
   readonly target: ReleaseTarget;
   readonly releasePageUrl: string;
+  readonly index: number;
 }) {
   const isSource = target.id === "source";
   const href = target.status === "AVAILABLE" && target.downloadUrl ? target.downloadUrl : releasePageUrl;
   const external = href.startsWith("http");
 
   return (
-    <ChamferPanel
-      cut="md"
-      tone="panel"
+    <HudReveal
+      delay={index * 0.07}
+      scanline
       className={cn(
-        "min-w-0",
+        "h-full min-w-0",
         target.id === "android-apk" && "md:col-span-2 xl:col-span-1",
         isSource && "md:col-span-2 xl:col-span-3",
       )}
-      innerClassName="relative flex h-full min-w-0 flex-col p-4 sm:p-5"
     >
-      <CornerBrackets className="m-2" size={10} thickness={1.5} tone="currentColor" />
+      <ChamferPanel
+        cut="md"
+        tone="panel"
+        className="group h-full min-w-0 transition-[background-color,transform] duration-[160ms] ease-[var(--ease-tactical)] hover:-translate-y-0.5 hover:bg-line-strong"
+        innerClassName="relative flex h-full min-w-0 flex-col overflow-hidden p-4 sm:p-5"
+      >
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 w-[3px] origin-top scale-y-0 bg-accent transition-transform duration-[160ms] ease-[var(--ease-tactical)] group-hover:scale-y-100"
+        />
 
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <span className="mono-label text-ink-muted">{target.index}</span>
-          <h3 className="font-display text-[clamp(1.15rem,2vw,1.5rem)] font-semibold uppercase leading-tight text-ink">
-            {target.platform}
-          </h3>
+        <CornerBrackets className="m-2" size={10} thickness={1.5} tone="currentColor" />
+
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-baseline gap-2">
+            <span className="mono-label text-ink-muted">{target.index}</span>
+            <h3 className="font-display text-[clamp(1.15rem,2vw,1.5rem)] font-semibold uppercase leading-tight text-ink">
+              {target.platform}
+            </h3>
+          </div>
+          <span className={cn("mono-label shrink-0 px-2 py-1 text-[9px]", BADGE_CLASS[target.status])}>
+            {target.status === "SOURCE" ? "READY NOW" : target.status}
+          </span>
         </div>
-        <span className={cn("mono-label shrink-0 px-2 py-1 text-[9px]", BADGE_CLASS[target.status])}>
-          {target.status === "SOURCE" ? "READY NOW" : target.status}
-        </span>
-      </div>
 
-      <p className="mono-label mt-2 text-ink-muted">
-        {target.formatBadge} · {target.fileSizeLabel}
-      </p>
+        <p className="mono-label mt-2 text-ink-muted">
+          {target.formatBadge} · {target.fileSizeLabel}
+        </p>
 
-      <p className="mt-3 font-sans text-[13px] leading-[1.6] text-ink-muted">{target.notes}</p>
+        <p className="mt-3 font-sans text-[13px] leading-[1.6] text-ink-muted">{target.notes}</p>
 
-      {isSource ? (
-        <div className="mt-4">
-          <CopyCommandBox />
-        </div>
-      ) : null}
-
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
-        <a
-          href={href}
-          {...(external ? { target: "_blank", rel: "noreferrer noopener" } : {})}
-          className={cn(
-            "mono-label inline-flex min-h-11 items-center gap-2 px-3 transition-colors duration-[120ms]",
-            target.status === "UPCOMING"
-              ? "border border-line-strong text-ink hover:bg-panel-2"
-              : "bg-accent text-accent-ink hover:bg-[#ffe600]/90",
-          )}
-        >
-          {ctaLabel(target)}
-        </a>
         {isSource ? (
+          <div className="mt-4">
+            <CopyCommandBox />
+          </div>
+        ) : null}
+
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
           <a
-            href={LICENSE_URL}
-            target="_blank"
-            rel="noreferrer noopener"
-            className="mono-label inline-flex min-h-11 items-center px-1 text-ink-muted underline decoration-1 underline-offset-4 transition-colors hover:text-ink"
+            href={href}
+            data-reticle="lock"
+            {...(external ? { target: "_blank", rel: "noreferrer noopener" } : {})}
+            className={cn(
+              "mono-label inline-flex min-h-11 items-center gap-2 px-3 transition-colors duration-[120ms]",
+              target.status === "UPCOMING"
+                ? "border border-line-strong text-ink hover:bg-panel-2"
+                : "bg-accent text-accent-ink hover:bg-[#ffe600]/90",
+            )}
           >
-            MIT LICENSE ↗
+            <ScrambleText text={ctaLabel(target)} trigger="hover" durationMs={240} />
           </a>
-        ) : (
-          <span className="mono-label text-ink-muted">SIGNED BUILD REQUIRED</span>
-        )}
-      </div>
-    </ChamferPanel>
+          {isSource ? (
+            <a
+              href={LICENSE_URL}
+              target="_blank"
+              rel="noreferrer noopener"
+              data-reticle="lock"
+              className="mono-label inline-flex min-h-11 items-center px-1 text-ink-muted underline decoration-1 underline-offset-4 transition-colors hover:text-ink"
+            >
+              MIT LICENSE ↗
+            </a>
+          ) : (
+            <span className="mono-label text-ink-muted">SIGNED BUILD REQUIRED</span>
+          )}
+        </div>
+      </ChamferPanel>
+    </HudReveal>
   );
 }
 
@@ -131,23 +149,30 @@ export function Act5ReleaseFooter({
         <div className="relative mx-auto max-w-[1440px] px-4 py-16 sm:px-6 sm:py-20 lg:py-24">
           <PanelHeader index="05" title="DEPLOYMENT MATRIX" meta="OPEN SOURCE · MIT LICENSE" />
 
-          <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
+          <HudReveal className="mt-4 flex flex-wrap items-end justify-between gap-3">
             <h2 className="font-display max-w-[20ch] text-[clamp(2rem,4.4vw,3.6rem)] font-bold uppercase leading-[0.95] text-ink">
               Take the build. Or take the source.
             </h2>
             <p className="mono-label max-w-[32ch] text-ink-muted">
-              RELEASE CHANNEL · {tagLabel}
+              <ScrambleText
+                text={`RELEASE CHANNEL · ${tagLabel}`}
+                trigger="view"
+                durationMs={520}
+              />
             </p>
-          </div>
+          </HudReveal>
 
-          <HazardStrip className="mt-6 max-w-[520px]" />
+          <HudReveal delay={0.08} className="mt-6 max-w-[520px]">
+            <HazardStrip />
+          </HudReveal>
 
           <div className="mt-8 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {release.targets.map((target) => (
+            {release.targets.map((target, index) => (
               <ReleaseCard
                 key={target.id}
                 target={target}
                 releasePageUrl={release.releasePageUrl}
+                index={index}
               />
             ))}
           </div>
@@ -159,17 +184,19 @@ export function Act5ReleaseFooter({
 
         {/* Kaki editorial */}
         <footer className="relative border-t border-line-strong">
-          <div
-            aria-hidden="true"
+          <ScrollParallax
+            direction="slow-up"
             className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 select-none overflow-hidden"
           >
-            <span className="font-display block translate-y-[22%] text-center text-[20vw] font-bold uppercase leading-none text-line-strong/[0.04]">
-              Kaset
-            </span>
-          </div>
+            <div aria-hidden="true">
+              <span className="font-display block translate-y-[22%] text-center text-[20vw] font-bold uppercase leading-none text-line-strong/[0.045]">
+                Kaset
+              </span>
+            </div>
+          </ScrollParallax>
 
           <div className="relative mx-auto grid max-w-[1440px] gap-8 px-4 py-12 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:py-16">
-            <div>
+            <HudReveal>
               <p className="mono-label text-ink">KASET // PERSONAL AUDIO TERMINAL</p>
               <p className="mt-3 max-w-[44ch] font-sans text-[13.5px] leading-[1.65] text-ink-muted">
                 A local-first player for people who curate their own library. Rust core, Tauri
@@ -182,6 +209,7 @@ export function Act5ReleaseFooter({
                     href={LICENSE_URL}
                     target="_blank"
                     rel="noreferrer noopener"
+                    data-reticle="lock"
                     className="inline-flex min-h-11 items-center underline decoration-1 underline-offset-4 transition-colors hover:text-ink"
                   >
                     MIT LICENSE ↗
@@ -192,6 +220,7 @@ export function Act5ReleaseFooter({
                     href={REPO_URL}
                     target="_blank"
                     rel="noreferrer noopener"
+                    data-reticle="lock"
                     className="inline-flex min-h-11 items-center underline decoration-1 underline-offset-4 transition-colors hover:text-ink"
                   >
                     REPOSITORY ↗
@@ -203,6 +232,7 @@ export function Act5ReleaseFooter({
                     href={`${REPO_URL}/blob/main/docs/PRD.md`}
                     target="_blank"
                     rel="noreferrer noopener"
+                    data-reticle="lock"
                     className="underline decoration-1 underline-offset-4 transition-colors hover:text-ink"
                   >
                     PRD
@@ -212,6 +242,7 @@ export function Act5ReleaseFooter({
                     href={`${REPO_URL}/blob/main/docs/ARCHITECTURE.md`}
                     target="_blank"
                     rel="noreferrer noopener"
+                    data-reticle="lock"
                     className="underline decoration-1 underline-offset-4 transition-colors hover:text-ink"
                   >
                     ARCHITECTURE
@@ -221,15 +252,16 @@ export function Act5ReleaseFooter({
                     href={`${REPO_URL}/blob/main/docs/DESIGN-ENDFIELD.md`}
                     target="_blank"
                     rel="noreferrer noopener"
+                    data-reticle="lock"
                     className="underline decoration-1 underline-offset-4 transition-colors hover:text-ink"
                   >
                     DESIGN-ENDFIELD
                   </a>
                 </li>
               </ul>
-            </div>
+            </HudReveal>
 
-            <div className="border-line border p-4 sm:p-5">
+            <HudReveal delay={0.08} className="border-line border p-4 sm:p-5">
               <p className="mono-label text-ink-muted">LEGAL // SCOPE OF USE</p>
               <p className="mt-3 font-sans text-[12.5px] leading-[1.7] text-ink-muted">
                 Kaset is a personal, educational project. It is not affiliated with Google, YouTube,
@@ -243,7 +275,7 @@ export function Act5ReleaseFooter({
                 VISUAL STYLE INSPIRED BY INDUSTRIAL SCI-FI AESTHETICS · NO AFFILIATION WITH ANY
                 PARTY · SHIPPED UNDER THE MIT LICENSE
               </p>
-            </div>
+            </HudReveal>
           </div>
 
           <div className="relative mx-auto flex max-w-[1440px] flex-col items-start gap-y-2 border-t border-line px-4 py-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-6 sm:gap-y-1 sm:px-6">
