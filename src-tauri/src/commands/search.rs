@@ -173,11 +173,13 @@ pub async fn resolve_stream(
             &stream.url,
             stream.user_agent.as_deref().unwrap_or(""),
             &stream.mime,
+            stream.client.as_deref(),
         ) {
             stream.url = lokasi;
             // URL googlevideo + UA sudah disimpan proxy; frontend cukup menerima
-            // URL lokal. Bersihkan UA asli supaya tidak ikut terkirim ke WebView.
+            // URL lokal. Bersihkan UA asli dan client supaya tidak ikut terkirim ke WebView.
             stream.user_agent = None;
+            stream.client = None;
         }
         stream
     });

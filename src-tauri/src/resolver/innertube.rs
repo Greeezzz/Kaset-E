@@ -178,22 +178,26 @@ struct FormatItem {
 
 impl InnerTubeResolver {
     pub fn new() -> AppResult<Self> {
-        let client = crate::http_client::build_streaming_client(Some(Duration::from_secs(15)))
-            .map_err(|e| {
-                AppError::stream(format!("gagal membuat HTTP client InnerTube: {e}"), false)
-            })?;
+        let client = crate::http_client::build_streaming_client(
+            Some(Duration::from_secs(15)),
+            Some(Duration::from_secs(15)),
+        )
+        .map_err(|e| {
+            AppError::stream(format!("gagal membuat HTTP client InnerTube: {e}"), false)
+        })?;
         Ok(Self { client })
     }
 
-    /// Lakukan probe ringan 1-byte (`Range: bytes=0-0`) ke URL stream googlevideo.
+    /// Lakukan probe 64 KB (`Range: bytes=0-65535`) ke URL stream googlevideo.
     ///
     /// Hanya menerima status 200 atau 206 (Partial Content).
     /// Mengembalikan Ok(status_code) jika lolos, atau Err(pesan) jika gagal / status lain (misal 403).
+    /// Catatan: Jika 200, response body sengaja tidak dibaca seluruhnya agar tidak mengunduh seluruh file.
     async fn probe_stream_url(&self, url: &str, user_agent: &str) -> Result<u16, String> {
         let resp = self
             .client
             .get(url)
-            .header(reqwest::header::RANGE, "bytes=0-0")
+            .header(reqwest::header::RANGE, "bytes=0-65535")
             .header(reqwest::header::USER_AGENT, user_agent)
             .header(reqwest::header::ACCEPT, "*/*")
             .send()
@@ -203,6 +207,7 @@ impl InnerTubeResolver {
         let status = resp.status();
         let code = status.as_u16();
         if code == 200 || code == 206 {
+            // Drop response langsung tanpa membaca seluruh body
             Ok(code)
         } else {
             let body = resp.text().await.unwrap_or_default();
@@ -302,7 +307,7 @@ impl InnerTubeResolver {
                         client = profil.label,
                         itag,
                         probe = probe_code,
-                        "InnerTube resolve & probe 1-byte berhasil"
+                        "InnerTube resolve & probe 64KB berhasil"
                     );
 
                     let expires_at_ms = parse_expire_ms(url).unwrap_or_else(|| {
@@ -320,6 +325,7 @@ impl InnerTubeResolver {
                         bitrate_kbps,
                         expires_at_ms,
                         user_agent: Some(profil.user_agent.to_string()),
+                        client: Some(profil.label.to_string()),
                     });
                 }
                 Err(err) => {

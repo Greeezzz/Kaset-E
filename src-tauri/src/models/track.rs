@@ -72,6 +72,10 @@ pub struct ResolvedStream {
     /// desktop yang tidak memakainya.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_agent: Option<String>,
+    /// Label profil client pemenang (mis. ANDROID_VR, IOS) untuk keperluan
+    /// diagnostik dan diteruskan ke proxy audio.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
 }
 
 impl ResolvedStream {

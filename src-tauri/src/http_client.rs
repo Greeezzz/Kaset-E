@@ -45,11 +45,17 @@ pub fn new_ytmapi_client() -> reqwest::Result<reqwest::Client> {
 /// tetapi request proxy lewat IPv4 (atau sebaliknya), googlevideo langsung
 /// membalas `403 Forbidden`. Dengan memaksa bind `0.0.0.0` (IPv4 unspecified),
 /// semua koneksi handshake dipastikan keluar via interface IPv4 yang konsisten.
-pub fn build_streaming_client(timeout: Option<Duration>) -> reqwest::Result<reqwest::Client> {
+pub fn build_streaming_client(
+    timeout: Option<Duration>,
+    connect_timeout: Option<Duration>,
+) -> reqwest::Result<reqwest::Client> {
     let mut builder = new_client_builder().local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
 
     if let Some(t) = timeout {
         builder = builder.timeout(t);
+    }
+    if let Some(ct) = connect_timeout {
+        builder = builder.connect_timeout(ct);
     }
 
     match builder.build() {
@@ -59,6 +65,9 @@ pub fn build_streaming_client(timeout: Option<Duration>) -> reqwest::Result<reqw
             let mut fallback = new_client_builder();
             if let Some(t) = timeout {
                 fallback = fallback.timeout(t);
+            }
+            if let Some(ct) = connect_timeout {
+                fallback = fallback.connect_timeout(ct);
             }
             fallback.build()
         }

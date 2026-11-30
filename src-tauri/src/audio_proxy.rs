@@ -61,6 +61,7 @@ struct Entri {
     url: String,
     user_agent: String,
     mime: String,
+    client: String,
 }
 
 /// Registry id → entri, plus urutan penyisipan untuk evict yang tertua.
@@ -156,17 +157,18 @@ pub async fn mulai(
         return None;
     }
 
-    // Timeout upstream: cukup untuk handshake + header. Body dialirkan tanpa
-    // timeout total supaya lagu panjang tidak terputus di tengah.
+    // Timeout upstream: gunakan connect_timeout 15 detik TANPA total timeout
+    // body supaya lagu berdurasi panjang (>30 detik) tidak terputus di tengah jalan.
     // Memakai client streaming IPv4 yang konsisten dengan InnerTubeResolver
     // untuk mencegah mismatch dual-stack IPv4/IPv6 yang memicu 403 Forbidden.
-    let client = match crate::http_client::build_streaming_client(Some(Duration::from_secs(30))) {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::warn!(error = %e, "proxy audio gagal membuat HTTP client");
-            return None;
-        }
-    };
+    let client =
+        match crate::http_client::build_streaming_client(None, Some(Duration::from_secs(15))) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(error = %e, "proxy audio gagal membuat HTTP client");
+                return None;
+            }
+        };
 
     let proxy = Arc::new(Proxy {
         port,
@@ -210,17 +212,43 @@ pub async fn mulai(
     Some(port)
 }
 
+/// Deteksi label client YouTube untuk diagnostik DBG panel
+fn deteksi_client(client_opt: Option<&str>, user_agent: &str, url: &str) -> String {
+    if let Some(c) = client_opt {
+        if !c.trim().is_empty() {
+            return c.trim().to_string();
+        }
+    }
+    if user_agent.contains("com.google.android.apps.youtube.vr.oculus/1.65") {
+        "ANDROID_VR".to_string()
+    } else if user_agent.contains("com.google.android.apps.youtube.vr.oculus") {
+        "ANDROID_VR_ALT".to_string()
+    } else if user_agent.contains("com.google.android.apps.youtube.music") {
+        "ANDROID_MUSIC".to_string()
+    } else if user_agent.contains("com.google.ios.youtube") {
+        "IOS".to_string()
+    } else if user_agent.contains("com.google.android.youtube") {
+        "ANDROID".to_string()
+    } else if let Some(c) = ekstrak_query_param(url, "c") {
+        c
+    } else {
+        "UNKNOWN".to_string()
+    }
+}
+
 /// Daftarkan stream dan kembalikan URL lokalnya, atau `None` kalau proxy tidak
 /// berjalan.
-pub fn daftar(url: &str, user_agent: &str, mime: &str) -> Option<String> {
+pub fn daftar(url: &str, user_agent: &str, mime: &str, client: Option<&str>) -> Option<String> {
     let proxy = PROXY.get()?;
     let id = uuid::Uuid::new_v4().simple().to_string();
+    let client_label = deteksi_client(client, user_agent, url);
     proxy.registry.write().masukkan(
         id.clone(),
         Entri {
             url: url.to_string(),
             user_agent: user_agent.to_string(),
             mime: mime.to_string(),
+            client: client_label,
         },
     );
     Some(format!("http://127.0.0.1:{}/stream/{}", proxy.port, id))
@@ -325,100 +353,187 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
     };
 
     let range = cari_header(&mentah, "range");
+    let clen = ekstrak_clen(&entri.url);
 
-    let mut req = proxy
-        .client
-        .get(&entri.url)
-        // User-Agent HARUS sama persis dengan yang dipakai saat resolve:
-        // googlevideo mengikat URL ke (IP + UA). Ini inti seluruh proxy.
-        .header(reqwest::header::USER_AGENT, entri.user_agent.as_str())
-        .header(reqwest::header::ACCEPT, "*/*");
-    // Sengaja TIDAK meneruskan Host, Origin, atau Referer dari request lokal WebView.
-    // Googlevideo menolak request yang membawa Origin/Referer webview, dan reqwest
-    // mengelola Host secara otomatis ke domain googlevideo.
-    if let Some(ref r) = range {
-        req = req.header(reqwest::header::RANGE, r.as_str());
-    } else {
-        // Default Range: bytes=0- jika elemen audio melakukan GET tanpa header Range
-        req = req.header(reqwest::header::RANGE, "bytes=0-");
+    let (req_start, req_end) = match range.as_deref().and_then(parse_range_header) {
+        Some((s, e)) => (s, e),
+        None => (0, None),
+    };
+
+    // Validasi range not satisfiable jika start melebihi clen total
+    if let Some(total) = clen {
+        if total > 0 && req_start >= total {
+            let resp = format!(
+                "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total}\r\nContent-Length: 0\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(resp.as_bytes()).await?;
+            return stream.flush().await;
+        }
     }
 
-    let upstream = match req.send().await {
-        Ok(r) => r,
+    // Hitung rentang chunk upstream:
+    // Jika WebView tidak menyertakan end byte (bytes=<start>-) atau tidak ada header Range,
+    // ubah permintaan ke upstream menjadi bounded chunk 512 KB (start + 524_287).
+    // Batasi end agar tidak melebihi total - 1 jika clen diketahui.
+    let sent_start = req_start;
+    let sent_end = match req_end {
+        Some(e) => e,
+        None => {
+            let mut e = req_start + CHUNK_SIZE - 1;
+            if let Some(total) = clen {
+                if total > 0 && e >= total {
+                    e = total - 1;
+                }
+            }
+            e
+        }
+    };
+
+    let sent_range_http = format!("bytes={sent_start}-{sent_end}");
+    let mut sent_range_desc = sent_range_http.clone();
+    let req_range_str = range.as_deref().unwrap_or("none");
+    let itag = ekstrak_itag(&entri.url);
+    let itag_val = itag
+        .map(|it| it.to_string())
+        .unwrap_or_else(|| "?".to_string());
+    let ua_preview = if entri.user_agent.len() > 20 {
+        &entri.user_agent[..20]
+    } else {
+        &entri.user_agent
+    };
+
+    // Coba request pertama: gunakan bounded HTTP Range header
+    let upstream_res = proxy
+        .client
+        .get(&entri.url)
+        .header(reqwest::header::USER_AGENT, entri.user_agent.as_str())
+        .header(reqwest::header::ACCEPT, "*/*")
+        .header(reqwest::header::RANGE, &sent_range_http)
+        .send()
+        .await;
+
+    // Evaluasi respon upstream: jika 403 Forbidden, lakukan fallback query param &range=
+    let (upstream, is_fallback_query) = match upstream_res {
+        Ok(resp) if resp.status() == reqwest::StatusCode::FORBIDDEN => {
+            tracing::warn!(
+                client = entri.client,
+                itag = itag_val,
+                range = sent_range_http,
+                "upstream HTTP Range ditolak 403; mencoba fallback &range= query parameter"
+            );
+            let url_fallback = pasang_param_range(&entri.url, sent_start, sent_end);
+            sent_range_desc = format!("&range={sent_start}-{sent_end}");
+            let fallback_res = proxy
+                .client
+                .get(&url_fallback)
+                .header(reqwest::header::USER_AGENT, entri.user_agent.as_str())
+                .header(reqwest::header::ACCEPT, "*/*")
+                .send()
+                .await;
+
+            match fallback_res {
+                Ok(resp_fb) => (resp_fb, true),
+                Err(e) => {
+                    let diag = format!(
+                        "GAGAL fallback client={} itag={} ua={} req_range={} sent_range={}: {e}",
+                        entri.client, itag_val, ua_preview, req_range_str, sent_range_desc
+                    );
+                    catat_upstream(&proxy.status, diag.clone());
+                    catat_error(&proxy.error_sink, format!("proxy audio: {diag}"));
+                    return balas_kosong(&mut stream, 502, "Bad Gateway").await;
+                }
+            }
+        }
+        Ok(resp) => (resp, false),
         Err(e) => {
-            let pesan = format!("proxy audio: gagal menghubungi upstream: {e}");
-            catat_upstream(&proxy.status, format!("GAGAL: {e}"));
-            catat_error(&proxy.error_sink, pesan);
+            let diag = format!(
+                "GAGAL client={} itag={} ua={} req_range={} sent_range={}: {e}",
+                entri.client, itag_val, ua_preview, req_range_str, sent_range_desc
+            );
+            catat_upstream(&proxy.status, diag.clone());
+            catat_error(&proxy.error_sink, format!("proxy audio: {diag}"));
             return balas_kosong(&mut stream, 502, "Bad Gateway").await;
         }
     };
 
-    let itag = ekstrak_itag(&entri.url);
-    let itag_str = itag.map(|it| format!(" itag={it}")).unwrap_or_default();
-
     let status = upstream.status();
     if status.as_u16() >= 400 {
-        // Body penolakan memuat alasan sebenarnya (mis. "request range not
-        // satisfiable" atau tanda URL ditolak). Dipotong agar log tidak banjir.
         let body = upstream.text().await.unwrap_or_default();
         let ringkas = crate::resolver::innertube::ringkas_body(&body);
-        catat_upstream(
-            &proxy.status,
-            format!("upstream {status}{itag_str}: {ringkas}"),
+        let diag = format!(
+            "upstream {} client={} itag={} ua={} req_range={} sent_range={}: {ringkas}",
+            status.as_u16(),
+            entri.client,
+            itag_val,
+            ua_preview,
+            req_range_str,
+            sent_range_desc
         );
-        catat_error(
-            &proxy.error_sink,
-            format!("proxy audio: upstream {status}{itag_str} — {ringkas}"),
-        );
+        catat_upstream(&proxy.status, diag.clone());
+        catat_error(&proxy.error_sink, format!("proxy audio: {diag}"));
         return balas_kosong(&mut stream, status.as_u16(), "Upstream Error").await;
     }
 
-    // Susun header balasan. Panjang konten & rentang diteruskan apa adanya
-    // supaya seek di WebView bekerja: tanpa `Content-Range` yang benar, browser
-    // menolak respons 206 dan pemutaran tidak bisa melompat.
     let mut kepala = String::with_capacity(512);
-    kepala.push_str(&format!(
-        "HTTP/1.1 {} {}\r\n",
-        status.as_u16(),
-        alasan_frasa(status.as_u16())
-    ));
 
-    // Content-Type: pakai yang dari upstream kalau ada, fallback ke mime hasil
-    // resolve. Elemen <audio> butuh ini untuk memilih decoder.
     let tipe = upstream
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string)
         .unwrap_or_else(|| entri.mime.clone());
+
+    let upstream_len = upstream.content_length();
+
+    // Tentukan status dan Content-Range untuk WebView:
+    // Jika fallback &range= menghasilkan 200 OK, kita kembalikan sebagai 206 Partial Content
+    // dengan Content-Range yang sesuai agar elemen <audio> WebView memahaminya sebagai chunk.
+    let (resp_status, resp_frasa) = if is_fallback_query && status.as_u16() == 200 {
+        (206, "Partial Content")
+    } else {
+        (status.as_u16(), alasan_frasa(status.as_u16()))
+    };
+
+    kepala.push_str(&format!("HTTP/1.1 {resp_status} {resp_frasa}\r\n"));
     kepala.push_str(&format!("Content-Type: {tipe}\r\n"));
 
-    if let Some(len) = upstream.content_length() {
+    if let Some(len) = upstream_len {
         kepala.push_str(&format!("Content-Length: {len}\r\n"));
     }
+
     if let Some(cr) = upstream
         .headers()
         .get(reqwest::header::CONTENT_RANGE)
         .and_then(|v| v.to_str().ok())
     {
         kepala.push_str(&format!("Content-Range: {cr}\r\n"));
+    } else if is_fallback_query || resp_status == 206 {
+        let end_aktual = match upstream_len {
+            Some(l) if l > 0 => sent_start + l - 1,
+            _ => sent_end,
+        };
+        let total_str = match clen {
+            Some(t) => t.to_string(),
+            None => "*".to_string(),
+        };
+        kepala.push_str(&format!(
+            "Content-Range: bytes {sent_start}-{end_aktual}/{total_str}\r\n"
+        ));
     }
 
-    // Catat hasil upstream yang berhasil — inilah yang membuktikan proxy
-    // meneruskan data, sehingga `code: 4` (kalau masih muncul) berarti masalah
-    // codec/decode di WebView, bukan jaringan atau penolakan YouTube.
-    catat_upstream(
-        &proxy.status,
-        format!(
-            "upstream {}{itag_str} ({}, len={})",
-            status.as_u16(),
-            tipe,
-            upstream
-                .content_length()
-                .map(|n| n.to_string())
-                .unwrap_or_else(|| "?".into())
-        ),
+    let len_str = upstream_len
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| "?".into());
+
+    let diag = format!(
+        "upstream {resp_status} client={} itag={} ua={} req_range={} sent_range={} ({tipe}, len={len_str})",
+        entri.client,
+        itag_val,
+        ua_preview,
+        req_range_str,
+        sent_range_desc
     );
+    catat_upstream(&proxy.status, diag);
 
     kepala.push_str("Accept-Ranges: bytes\r\n");
     kepala.push_str("Access-Control-Allow-Origin: *\r\n");
@@ -504,16 +619,68 @@ fn ekstrak_id(path: &str) -> Option<&str> {
     Some(id)
 }
 
+/// Ukuran chunk bounded untuk request upstream (512 KB).
+const CHUNK_SIZE: u64 = 512 * 1024;
+
+/// Mengurai header Range HTTP, misal "bytes=0-", "bytes=524288-", "bytes=0-1024".
+/// Mengembalikan (start, Option<end>).
+fn parse_range_header(header: &str) -> Option<(u64, Option<u64>)> {
+    let s = header.trim();
+    let s = s.strip_prefix("bytes=")?;
+    let (start_str, end_str) = s.split_once('-')?;
+    let start: u64 = if start_str.is_empty() {
+        0
+    } else {
+        start_str.parse().ok()?
+    };
+    let end: Option<u64> = if end_str.is_empty() {
+        None
+    } else {
+        Some(end_str.parse().ok()?)
+    };
+    Some((start, end))
+}
+
+/// Ambil query parameter dari URL berdasarkan key.
+fn ekstrak_query_param(url: &str, target_key: &str) -> Option<String> {
+    let query = match url.split_once('?') {
+        Some((_, q)) => q,
+        None => url,
+    };
+    for part in query.split('&') {
+        if let Some((k, v)) = part.split_once('=') {
+            if k == target_key {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Ambil parameter `clen` (content length total) dari URL jika ada.
+fn ekstrak_clen(url: &str) -> Option<u64> {
+    ekstrak_query_param(url, "clen").and_then(|v| v.parse::<u64>().ok())
+}
+
 /// Ambil parameter `itag` dari URL jika ada untuk keperluan diagnostik.
 fn ekstrak_itag(url: &str) -> Option<u32> {
-    url.split('&').find_map(|p| {
-        let mut it = p.splitn(2, '=');
-        if it.next()? == "itag" {
-            it.next()?.parse().ok()
-        } else {
-            None
-        }
-    })
+    ekstrak_query_param(url, "itag").and_then(|v| v.parse::<u32>().ok())
+}
+
+/// Pasang parameter query `&range=<start>-<end>` ke URL googlevideo
+/// untuk fallback jika header HTTP Range ditolak 403.
+fn pasang_param_range(url: &str, start: u64, end: u64) -> String {
+    let (base, query) = match url.split_once('?') {
+        Some((b, q)) => (b, q),
+        None => (url, ""),
+    };
+    let mut parts: Vec<&str> = query
+        .split('&')
+        .filter(|p| !p.is_empty() && !p.starts_with("range="))
+        .collect();
+    let range_param = format!("range={start}-{end}");
+    parts.push(&range_param);
+    format!("{base}?{}", parts.join("&"))
 }
 
 /// Cari nilai header (case-insensitive) dari request mentah.
@@ -585,6 +752,7 @@ mod tests {
                     url: format!("https://x/{i}"),
                     user_agent: "ua".into(),
                     mime: "audio/webm".into(),
+                    client: "TEST".into(),
                 },
             );
         }
@@ -603,11 +771,63 @@ mod tests {
             url: "https://x".into(),
             user_agent: "ua".into(),
             mime: "audio/webm".into(),
+            client: "TEST".into(),
         };
         r.masukkan("a".into(), e());
         r.masukkan("a".into(), e());
         assert_eq!(r.peta.len(), 1);
         assert_eq!(r.urutan.len(), 1);
+    }
+
+    #[test]
+    fn parse_range_header_berbagai_kasus() {
+        assert_eq!(parse_range_header("bytes=0-"), Some((0, None)));
+        assert_eq!(parse_range_header("bytes=524288-"), Some((524288, None)));
+        assert_eq!(parse_range_header("bytes=0-1023"), Some((0, Some(1023))));
+        assert_eq!(parse_range_header("bytes=10-20"), Some((10, Some(20))));
+        assert_eq!(parse_range_header("invalid"), None);
+    }
+
+    #[test]
+    fn ekstrak_clen_dan_itag_dari_url() {
+        let url = "https://rr.googlevideo.com/videoplayback?expire=123&itag=140&clen=3542123&c=ANDROID_VR";
+        assert_eq!(ekstrak_clen(url), Some(3542123));
+        assert_eq!(ekstrak_itag(url), Some(140));
+        assert_eq!(
+            ekstrak_query_param(url, "c"),
+            Some("ANDROID_VR".to_string())
+        );
+    }
+
+    #[test]
+    fn pasang_param_range_menambahkan_dan_mengganti() {
+        let url = "https://rr.googlevideo.com/videoplayback?expire=123&itag=140";
+        let res = pasang_param_range(url, 0, 524287);
+        assert_eq!(
+            res,
+            "https://rr.googlevideo.com/videoplayback?expire=123&itag=140&range=0-524287"
+        );
+
+        let url_existing =
+            "https://rr.googlevideo.com/videoplayback?expire=123&range=10-20&itag=140";
+        let res2 = pasang_param_range(url_existing, 524288, 1048575);
+        assert_eq!(
+            res2,
+            "https://rr.googlevideo.com/videoplayback?expire=123&itag=140&range=524288-1048575"
+        );
+    }
+
+    #[test]
+    fn deteksi_client_dari_berbagai_sumber() {
+        assert_eq!(deteksi_client(Some("IOS"), "ua", "url"), "IOS");
+        assert_eq!(
+            deteksi_client(None, "com.google.android.apps.youtube.music/8.10.52", "url"),
+            "ANDROID_MUSIC"
+        );
+        assert_eq!(
+            deteksi_client(None, "ua", "https://rr.googlevideo.com/x?c=ANDROID_VR"),
+            "ANDROID_VR"
+        );
     }
 
     #[test]
@@ -643,7 +863,13 @@ mod tests {
             .expect("proxy harus bisa bind");
         assert!(port > 0);
 
-        let url = daftar("https://contoh/stream", "ua-test", "audio/webm").expect("terdaftar");
+        let url = daftar(
+            "https://contoh/stream",
+            "ua-test",
+            "audio/webm",
+            Some("TEST"),
+        )
+        .expect("terdaftar");
         assert!(url.starts_with(&format!("http://127.0.0.1:{port}/stream/")));
 
         // Panggilan kedua tidak boleh bind ulang.

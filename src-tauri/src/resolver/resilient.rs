@@ -269,6 +269,7 @@ mod tests {
                 bitrate_kbps: Some(128),
                 expires_at_ms: 0,
                 user_agent: None,
+                client: None,
             })
         }
     }

@@ -1009,6 +1009,7 @@ impl StreamResolver for YtDlpResolver {
             // yt-dlp desktop menghasilkan URL yang bisa diambil WebView apa
             // adanya, jadi tidak ada User-Agent yang perlu diteruskan.
             user_agent: None,
+            client: None,
         })
     }
 }
