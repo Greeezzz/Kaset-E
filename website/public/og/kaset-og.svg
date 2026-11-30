@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label="Kaset — personal audio terminal">
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0 H0 V24" fill="none" stroke="#111111" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+    <path id="astro" d="M 50 0 Q 46 46 100 44 Q 52 52 52 100 Q 48 52 0 54 Q 46 46 50 0 Z"/>
+  </defs>
+
+  <rect width="1200" height="630" fill="#E8E8E2"/>
+  <rect width="1200" height="630" fill="url(#grid)"/>
+
+  <!-- punch-out star -->
+  <g transform="translate(880 70) scale(3.1) rotate(-12 50 50)">
+    <use href="#astro" fill="#FFE600"/>
+  </g>
+
+  <!-- cassette schematic -->
+  <g fill="none" stroke="#111111" stroke-opacity="0.18" stroke-width="1" transform="translate(660 330)">
+    <rect x="0" y="0" width="470" height="240"/>
+    <rect x="16" y="16" width="438" height="158"/>
+    <circle cx="118" cy="95" r="56"/>
+    <circle cx="118" cy="95" r="36" stroke-dasharray="3 7"/>
+    <circle cx="118" cy="95" r="10"/>
+    <circle cx="336" cy="95" r="56"/>
+    <circle cx="336" cy="95" r="36" stroke-dasharray="3 7"/>
+    <circle cx="336" cy="95" r="10"/>
+    <path d="M56 240 L86 206 H386 L414 240"/>
+  </g>
+
+  <!-- hairline frame -->
+  <rect x="40" y="40" width="1120" height="550" fill="none" stroke="#111111" stroke-opacity="0.18"/>
+  <path d="M40 40 h44 M40 40 v44 M1160 590 h-44 M1160 590 v-44" fill="none" stroke="#111111" stroke-width="2"/>
+
+  <!-- label row -->
+  <text x="72" y="96" fill="#55554F" font-family="Consolas, monospace" font-size="15" letter-spacing="3.2">/05 · DEPLOYMENT MATRIX</text>
+  <text x="72" y="124" fill="#111111" font-family="Consolas, monospace" font-size="15" letter-spacing="3.2">TAURI 2 · RUST · SQLITE · MIT</text>
+
+  <!-- wordmark -->
+  <text x="66" y="382" fill="#111111" font-family="'Arial Narrow', Arial, sans-serif" font-size="176" font-weight="700" letter-spacing="-2">OWN THE</text>
+  <text x="66" y="536" fill="#111111" font-family="'Arial Narrow', Arial, sans-serif" font-size="176" font-weight="700" letter-spacing="-2">SIGNAL.</text>
+
+  <!-- footer strip -->
+  <rect x="0" y="600" width="1200" height="30" fill="#0F1011"/>
+  <g fill="#FFE600">
+    <polygon points="14,606 28,615 14,624 0,615"/>
+    <polygon points="42,606 56,615 42,624 28,615"/>
+    <polygon points="70,606 84,615 70,624 56,615"/>
+    <polygon points="98,606 112,615 98,624 84,615"/>
+    <polygon points="126,606 140,615 126,624 112,615"/>
+    <polygon points="154,606 168,615 154,624 140,615"/>
+    <polygon points="182,606 196,615 182,624 168,615"/>
+  </g>
+  <text x="1128" y="620" fill="#EEEEE8" font-family="Consolas, monospace" font-size="13" letter-spacing="3" text-anchor="end">KASET // PERSONAL AUDIO TERMINAL</text>
+</svg>
