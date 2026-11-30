@@ -5,7 +5,10 @@ import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 
 export default tseslint.config(
-  { ignores: ["dist", "src-tauri/target", "src-tauri/gen", "node_modules"] },
+  {
+    // `website/` punya toolchain Next sendiri (flat config + aturan Next).
+    ignores: ["dist", "src-tauri/target", "src-tauri/gen", "node_modules", "website/**"],
+  },
   {
     files: ["**/*.{ts,tsx}"],
     extends: [js.configs.recommended, ...tseslint.configs.recommended],

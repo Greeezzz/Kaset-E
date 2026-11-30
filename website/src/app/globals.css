@@ -1,0 +1,287 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   KASET // LANDING PAGE — Tactical Avant-Garde Editorial
+   Token warna, geometri, dan tipografi mengikuti 01-ART-DIRECTION.
+   Semantik permukaan dipasang oleh <BandWrapper data-band="paper|night">,
+   jadi satu atribut menentukan seluruh kontras teks/garis di dalam band.
+   ========================================================================== */
+
+:root {
+  /* === LIGHT BAND ("Terminal Paper") === */
+  --paper-bg: #e8e8e2;
+  --paper-panel: #f4f4ef;
+  --paper-panel-2: #dadad3;
+  --paper-ink: #111111;
+  --paper-ink-muted: #55554f;
+  --paper-line: rgba(17, 17, 17, 0.14);
+  --paper-line-strong: #111111;
+  --paper-grid: rgba(17, 17, 17, 0.05);
+
+  /* === DARK BAND ("Terminal Night") === */
+  --night-bg: #0f1011;
+  --night-panel: #171819;
+  --night-panel-2: #212325;
+  --night-ink: #eeeee8;
+  --night-ink-muted: #9a9a94;
+  --night-line: rgba(238, 238, 232, 0.14);
+  --night-line-strong: #eeeee8;
+  --night-grid: rgba(238, 238, 232, 0.05);
+
+  /* === SHARED INDUSTRIAL ACCENTS === */
+  --accent: #ffe600;
+  --accent-ink: #111111;
+  --danger-light: #e5372e;
+  --danger-dark: #ff5c52;
+  --ok-light: #2f8f4e;
+  --ok-dark: #4cc27a;
+
+  /* === GEOMETRY & MOTION === */
+  --cut-sm: 6px;
+  --cut-md: 12px;
+  --cut-lg: 20px;
+  --t-fast: 120ms;
+  --t-base: 180ms;
+  --ease-tactical: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Default surface = paper, ditimpa oleh BandWrapper. */
+  --bg: var(--paper-bg);
+  --panel: var(--paper-panel);
+  --panel-2: var(--paper-panel-2);
+  --ink: var(--paper-ink);
+  --ink-muted: var(--paper-ink-muted);
+  --line: var(--paper-line);
+  --line-strong: var(--paper-line-strong);
+  --grid: var(--paper-grid);
+  --danger: var(--danger-light);
+  --ok: var(--ok-light);
+}
+
+[data-band="paper"] {
+  --bg: var(--paper-bg);
+  --panel: var(--paper-panel);
+  --panel-2: var(--paper-panel-2);
+  --ink: var(--paper-ink);
+  --ink-muted: var(--paper-ink-muted);
+  --line: var(--paper-line);
+  --line-strong: var(--paper-line-strong);
+  --grid: var(--paper-grid);
+  --danger: var(--danger-light);
+  --ok: var(--ok-light);
+}
+
+[data-band="night"] {
+  --bg: var(--night-bg);
+  --panel: var(--night-panel);
+  --panel-2: var(--night-panel-2);
+  --ink: var(--night-ink);
+  --ink-muted: var(--night-ink-muted);
+  --line: var(--night-line);
+  --line-strong: var(--night-line-strong);
+  --grid: var(--night-grid);
+  --danger: var(--danger-dark);
+  --ok: var(--ok-dark);
+}
+
+/* Token utilitas Tailwind: `bg-bg`, `text-ink`, `border-line`, dst. */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel-2: var(--panel-2);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-danger: var(--danger);
+  --color-ok: var(--ok);
+
+  --font-display: var(--font-barlow-condensed), "Arial Narrow", sans-serif;
+  --font-sans: var(--font-plex-sans), system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
+
+  --ease-tactical: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* ==========================================================================
+   Base
+   ========================================================================== */
+
+html {
+  -webkit-text-size-adjust: 100%;
+  /* Lenis mengatur scroll; native smooth-scroll akan bertabrakan. */
+  scroll-behavior: auto;
+}
+
+body {
+  background: var(--night-bg);
+  color: var(--night-ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "kern", "liga";
+  -webkit-font-smoothing: antialiased;
+  /* Orbital SVG boleh keluar band; halaman tidak boleh ikut melebar. */
+  overflow-x: clip;
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* Fokus selalu terlihat: 2px, warna aksen, offset 2px. */
+:where(a, button, [role="button"], input, summary):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   Utilities
+   ========================================================================== */
+
+/* Grid teknik 24px, satu kelas untuk dua tema. */
+.bg-grid-paper {
+  background-image:
+    linear-gradient(to right, var(--paper-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--paper-grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.bg-grid-night {
+  background-image:
+    linear-gradient(to right, var(--night-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--night-grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Chamfer: clip-path tidak bisa memotong border, jadi semua container bergaris
+   memakai dua lapis (luar = garis, dalam = panel) — lihat `<ChamferPanel>`. */
+.chamfer-sm {
+  clip-path: polygon(
+    var(--cut-sm) 0,
+    100% 0,
+    100% calc(100% - var(--cut-sm)),
+    calc(100% - var(--cut-sm)) 100%,
+    0 100%,
+    0 var(--cut-sm)
+  );
+}
+
+.chamfer-md {
+  clip-path: polygon(
+    var(--cut-md) 0,
+    100% 0,
+    100% calc(100% - var(--cut-md)),
+    calc(100% - var(--cut-md)) 100%,
+    0 100%,
+    0 var(--cut-md)
+  );
+}
+
+.chamfer-lg {
+  clip-path: polygon(
+    var(--cut-lg) 0,
+    100% 0,
+    100% calc(100% - var(--cut-lg)),
+    calc(100% - var(--cut-lg)) 100%,
+    0 100%,
+    0 var(--cut-lg)
+  );
+}
+
+/* Bar peringatan diagonal 6px. */
+.hazard-strip {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--accent) 0 8px,
+    #0f1011 8px 16px
+  );
+}
+
+/* Garis tipis horizontal yang dipakai header panel. */
+.hairline {
+  height: 1px;
+  flex: 1 1 0%;
+  background: var(--line);
+}
+
+/* Teks mono taktis: uppercase, renggang, kecil. */
+.mono-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  line-height: 1.2;
+}
+
+/* Equalizer blok: empat kolom yang melangkah diskret (steps), bukan gelombang
+   halus. Hanya berjalan saat .is-playing; tanpa itu tingginya statis. */
+@keyframes eq-step {
+  0% {
+    height: 28%;
+  }
+  25% {
+    height: 88%;
+  }
+  50% {
+    height: 44%;
+  }
+  75% {
+    height: 100%;
+  }
+  100% {
+    height: 28%;
+  }
+}
+
+.eq-bar {
+  height: 40%;
+  animation: eq-step 520ms steps(4, end) infinite;
+}
+
+.eq-bar:nth-child(2) {
+  animation-delay: 90ms;
+}
+
+.eq-bar:nth-child(3) {
+  animation-delay: 180ms;
+}
+
+.eq-bar:nth-child(4) {
+  animation-delay: 270ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eq-bar {
+    animation: none;
+  }
+  .eq-bar:nth-child(1) {
+    height: 40%;
+  }
+  .eq-bar:nth-child(2) {
+    height: 72%;
+  }
+  .eq-bar:nth-child(3) {
+    height: 56%;
+  }
+  .eq-bar:nth-child(4) {
+    height: 88%;
+  }
+}
+
+/* Marquee? Tidak. Semua gerak dipicu scroll/klik, bukan loop dekoratif. */
+
+/* ==========================================================================
+   Reduced motion
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

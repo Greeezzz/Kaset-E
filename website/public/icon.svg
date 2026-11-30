@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Kaset">
+  <rect width="32" height="32" fill="#0F1011"/>
+  <path d="M4 2 H30 V26 L26 30 H2 V6 Z" fill="#FFE600"/>
+  <path d="M7 8 H25 V19 H7 Z" fill="#111111"/>
+  <path d="M12 11.4 L19 13.6 L12 15.8 Z" fill="#FFE600"/>
+  <rect x="7" y="23" width="18" height="2" fill="#111111"/>
+  <rect x="7" y="26.5" width="11" height="1.5" fill="#111111"/>
+</svg>

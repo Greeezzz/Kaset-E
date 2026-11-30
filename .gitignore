@@ -3,6 +3,14 @@ node_modules/
 dist/
 *.local
 
+# Landing page Next.js (website/)
+website/.next/
+website/out/
+website/.vercel/
+website/node_modules/
+website/next-env.d.ts
+website/*.tsbuildinfo
+
 # Rust / Tauri
 src-tauri/target/
 src-tauri/gen/
