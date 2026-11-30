@@ -1,3 +1,4 @@
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
 /// Membangun rustls::ClientConfig murni Rust dengan root CA webpki
@@ -35,4 +36,31 @@ pub fn new_ytmapi_client() -> reqwest::Result<reqwest::Client> {
     new_client_builder()
         .http2_max_header_list_size(HTTP2_MAX_HEADER_LIST_SIZE)
         .build()
+}
+
+/// Helper client khusus streaming dan InnerTube yang memaksa IPv4.
+///
+/// Googlevideo mengikat stream URL ke IP yang dipakai saat request `/player`.
+/// Pada perangkat Android dual-stack (IPv4/IPv6), jika `/player` lewat IPv6
+/// tetapi request proxy lewat IPv4 (atau sebaliknya), googlevideo langsung
+/// membalas `403 Forbidden`. Dengan memaksa bind `0.0.0.0` (IPv4 unspecified),
+/// semua koneksi handshake dipastikan keluar via interface IPv4 yang konsisten.
+pub fn build_streaming_client(timeout: Option<Duration>) -> reqwest::Result<reqwest::Client> {
+    let mut builder = new_client_builder().local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+
+    if let Some(t) = timeout {
+        builder = builder.timeout(t);
+    }
+
+    match builder.build() {
+        Ok(c) => Ok(c),
+        Err(e) => {
+            tracing::warn!(error = %e, "gagal build streaming client dengan local_address IPv4; mencoba fallback builder normal");
+            let mut fallback = new_client_builder();
+            if let Some(t) = timeout {
+                fallback = fallback.timeout(t);
+            }
+            fallback.build()
+        }
+    }
 }

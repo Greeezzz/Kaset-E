@@ -158,11 +158,9 @@ pub async fn mulai(
 
     // Timeout upstream: cukup untuk handshake + header. Body dialirkan tanpa
     // timeout total supaya lagu panjang tidak terputus di tengah.
-    let client = match crate::http_client::new_client_builder()
-        .timeout(Duration::from_secs(30))
-        .connect_timeout(Duration::from_secs(15))
-        .build()
-    {
+    // Memakai client streaming IPv4 yang konsisten dengan InnerTubeResolver
+    // untuk mencegah mismatch dual-stack IPv4/IPv6 yang memicu 403 Forbidden.
+    let client = match crate::http_client::build_streaming_client(Some(Duration::from_secs(30))) {
         Ok(c) => c,
         Err(e) => {
             tracing::warn!(error = %e, "proxy audio gagal membuat HTTP client");
@@ -335,10 +333,14 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
         // googlevideo mengikat URL ke (IP + UA). Ini inti seluruh proxy.
         .header(reqwest::header::USER_AGENT, entri.user_agent.as_str())
         .header(reqwest::header::ACCEPT, "*/*");
-    // Sengaja TIDAK mengirim Origin/Referer — googlevideo menolak request yang
-    // membawanya, dan reqwest tidak menambahkannya sendiri.
-    if let Some(r) = range {
+    // Sengaja TIDAK meneruskan Host, Origin, atau Referer dari request lokal WebView.
+    // Googlevideo menolak request yang membawa Origin/Referer webview, dan reqwest
+    // mengelola Host secara otomatis ke domain googlevideo.
+    if let Some(ref r) = range {
         req = req.header(reqwest::header::RANGE, r.as_str());
+    } else {
+        // Default Range: bytes=0- jika elemen audio melakukan GET tanpa header Range
+        req = req.header(reqwest::header::RANGE, "bytes=0-");
     }
 
     let upstream = match req.send().await {
@@ -351,16 +353,22 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
         }
     };
 
+    let itag = ekstrak_itag(&entri.url);
+    let itag_str = itag.map(|it| format!(" itag={it}")).unwrap_or_default();
+
     let status = upstream.status();
     if status.as_u16() >= 400 {
         // Body penolakan memuat alasan sebenarnya (mis. "request range not
         // satisfiable" atau tanda URL ditolak). Dipotong agar log tidak banjir.
         let body = upstream.text().await.unwrap_or_default();
         let ringkas = crate::resolver::innertube::ringkas_body(&body);
-        catat_upstream(&proxy.status, format!("upstream {status}: {ringkas}"));
+        catat_upstream(
+            &proxy.status,
+            format!("upstream {status}{itag_str}: {ringkas}"),
+        );
         catat_error(
             &proxy.error_sink,
-            format!("proxy audio: upstream {status} — {ringkas}"),
+            format!("proxy audio: upstream {status}{itag_str} — {ringkas}"),
         );
         return balas_kosong(&mut stream, status.as_u16(), "Upstream Error").await;
     }
@@ -402,7 +410,7 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
     catat_upstream(
         &proxy.status,
         format!(
-            "upstream {} ({}, len={})",
+            "upstream {}{itag_str} ({}, len={})",
             status.as_u16(),
             tipe,
             upstream
@@ -494,6 +502,18 @@ fn ekstrak_id(path: &str) -> Option<&str> {
         return None;
     }
     Some(id)
+}
+
+/// Ambil parameter `itag` dari URL jika ada untuk keperluan diagnostik.
+fn ekstrak_itag(url: &str) -> Option<u32> {
+    url.split('&').find_map(|p| {
+        let mut it = p.splitn(2, '=');
+        if it.next()? == "itag" {
+            it.next()?.parse().ok()
+        } else {
+            None
+        }
+    })
 }
 
 /// Cari nilai header (case-insensitive) dari request mentah.

@@ -42,21 +42,29 @@ struct ClientProfil {
     client_version: &'static str,
     user_agent: &'static str,
     /// Objek `context.client` yang dikirim di body.
+    #[cfg_attr(not(test), allow(dead_code))]
+    context_client_name: &'static str,
     context: serde_json::Value,
 }
 
-/// Urutan percobaan. `ANDROID_VR` lebih dulu: client ini mengembalikan `url`
-/// audio langsung tanpa decipher dan paling jarang kena 400.
+/// Urutan percobaan client InnerTube.
+///
+/// 1) ANDROID_VR (1.65.10) - direct URL, stabil
+/// 2) ANDROID_VR (1.60.19) - versi alternatif
+/// 3) ANDROID_MUSIC (8.10.52) - audio focused
+/// 4) IOS (20.10.4) - direct audio
+/// 5) ANDROID (20.10.38) - mobile client standar
 fn profil_client() -> Vec<ClientProfil> {
     vec![
         ClientProfil {
             label: "ANDROID_VR",
             header_nama: "28",
-            client_version: "1.61.48",
-            user_agent: "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            client_version: "1.65.10",
+            user_agent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            context_client_name: "ANDROID_VR",
             context: serde_json::json!({
                 "clientName": "ANDROID_VR",
-                "clientVersion": "1.61.48",
+                "clientVersion": "1.65.10",
                 "deviceMake": "Oculus",
                 "deviceModel": "Quest 3",
                 "osName": "Android",
@@ -67,10 +75,43 @@ fn profil_client() -> Vec<ClientProfil> {
             }),
         },
         ClientProfil {
+            label: "ANDROID_VR_ALT",
+            header_nama: "28",
+            client_version: "1.60.19",
+            user_agent: "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            context_client_name: "ANDROID_VR",
+            context: serde_json::json!({
+                "clientName": "ANDROID_VR",
+                "clientVersion": "1.60.19",
+                "deviceMake": "Oculus",
+                "deviceModel": "Quest 3",
+                "osName": "Android",
+                "osVersion": "12L",
+                "androidSdkVersion": 32,
+                "hl": "en",
+                "gl": "US"
+            }),
+        },
+        ClientProfil {
+            label: "ANDROID_MUSIC",
+            header_nama: "21",
+            client_version: "8.10.52",
+            user_agent: "com.google.android.apps.youtube.music/8.10.52 (Linux; U; Android 15) gzip",
+            context_client_name: "ANDROID_MUSIC",
+            context: serde_json::json!({
+                "clientName": "ANDROID_MUSIC",
+                "clientVersion": "8.10.52",
+                "androidSdkVersion": 35,
+                "hl": "en",
+                "gl": "US"
+            }),
+        },
+        ClientProfil {
             label: "IOS",
             header_nama: "5",
             client_version: "20.10.4",
             user_agent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            context_client_name: "IOS",
             context: serde_json::json!({
                 "clientName": "IOS",
                 "clientVersion": "20.10.4",
@@ -87,6 +128,7 @@ fn profil_client() -> Vec<ClientProfil> {
             header_nama: "3",
             client_version: "20.10.38",
             user_agent: "com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip",
+            context_client_name: "ANDROID",
             context: serde_json::json!({
                 "clientName": "ANDROID",
                 "clientVersion": "20.10.38",
@@ -136,13 +178,37 @@ struct FormatItem {
 
 impl InnerTubeResolver {
     pub fn new() -> AppResult<Self> {
-        let client = crate::http_client::new_client_builder()
-            .timeout(Duration::from_secs(15))
-            .build()
+        let client = crate::http_client::build_streaming_client(Some(Duration::from_secs(15)))
             .map_err(|e| {
                 AppError::stream(format!("gagal membuat HTTP client InnerTube: {e}"), false)
             })?;
         Ok(Self { client })
+    }
+
+    /// Lakukan probe ringan 1-byte (`Range: bytes=0-0`) ke URL stream googlevideo.
+    ///
+    /// Hanya menerima status 200 atau 206 (Partial Content).
+    /// Mengembalikan Ok(status_code) jika lolos, atau Err(pesan) jika gagal / status lain (misal 403).
+    async fn probe_stream_url(&self, url: &str, user_agent: &str) -> Result<u16, String> {
+        let resp = self
+            .client
+            .get(url)
+            .header(reqwest::header::RANGE, "bytes=0-0")
+            .header(reqwest::header::USER_AGENT, user_agent)
+            .header(reqwest::header::ACCEPT, "*/*")
+            .send()
+            .await
+            .map_err(|e| format!("probe request gagal: {e}"))?;
+
+        let status = resp.status();
+        let code = status.as_u16();
+        if code == 200 || code == 206 {
+            Ok(code)
+        } else {
+            let body = resp.text().await.unwrap_or_default();
+            let ringkas = ringkas_body(&body);
+            Err(format!("HTTP {code} — {ringkas}"))
+        }
     }
 
     /// Satu percobaan dengan satu profil client.
@@ -210,29 +276,70 @@ impl InnerTubeResolver {
             .streaming_data
             .ok_or_else(|| format!("{}: streamingData tidak ada pada response", profil.label))?;
 
-        let (stream_url, mime, bitrate_kbps) =
-            pilih_audio(streaming_data, quality).map_err(|e| format!("{}: {e}", profil.label))?;
+        let kandidat = kumpulkan_kandidat_audio(streaming_data, quality);
+        if kandidat.is_empty() {
+            return Err(format!(
+                "{}: tidak ada format audio langsung (URL)",
+                profil.label
+            ));
+        }
 
-        let expires_at_ms = parse_expire_ms(&stream_url).unwrap_or_else(|| {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis() as i64)
-                .unwrap_or(0);
-            now + 6 * 3600 * 1000
-        });
+        let mut probe_errors = Vec::new();
+        for item in kandidat {
+            let url = match item.url.as_deref() {
+                Some(u) => u,
+                None => continue,
+            };
+            let itag = item.itag.unwrap_or(0);
+            let mime = item
+                .mime_type
+                .clone()
+                .unwrap_or_else(|| "audio/mp4".to_string());
 
-        tracing::debug!(client = profil.label, "InnerTube resolve berhasil");
+            match self.probe_stream_url(url, profil.user_agent).await {
+                Ok(probe_code) => {
+                    tracing::info!(
+                        client = profil.label,
+                        itag,
+                        probe = probe_code,
+                        "InnerTube resolve & probe 1-byte berhasil"
+                    );
 
-        Ok(ResolvedStream {
-            url: stream_url,
-            mime,
-            bitrate_kbps,
-            expires_at_ms,
-            // User-Agent yang dipakai saat resolve berhasil. Proxy audio Android
-            // harus memakainya lagi saat streaming, karena googlevideo mengikat
-            // URL ke kombinasi (IP + User-Agent).
-            user_agent: Some(profil.user_agent.to_string()),
-        })
+                    let expires_at_ms = parse_expire_ms(url).unwrap_or_else(|| {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis() as i64)
+                            .unwrap_or(0);
+                        now + 6 * 3600 * 1000
+                    });
+
+                    let bitrate_kbps = item.bitrate.map(|b| (b / 1000) as u32);
+                    return Ok(ResolvedStream {
+                        url: url.to_string(),
+                        mime,
+                        bitrate_kbps,
+                        expires_at_ms,
+                        user_agent: Some(profil.user_agent.to_string()),
+                    });
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        client = profil.label,
+                        itag,
+                        error = %err,
+                        "probe format audio gagal, mencoba format berikutnya"
+                    );
+                    let info_params = ekstrak_parameter_kunci(url);
+                    probe_errors.push(format!("itag={itag}({err}{info_params})"));
+                }
+            }
+        }
+
+        Err(format!(
+            "{}: player=200 tapi semua format gagal probe [{}]",
+            profil.label,
+            probe_errors.join(", ")
+        ))
     }
 }
 
@@ -249,18 +356,42 @@ fn parse_expire_ms(url: &str) -> Option<i64> {
     })
 }
 
-/// Pilih format audio sesuai kualitas yang diminta.
+/// Ekstrak parameter penting seperti `c=` dan `ip=` dari URL googlevideo
+/// untuk memudahkan diagnostik saat terkena penolakan 403.
+fn ekstrak_parameter_kunci(url: &str) -> String {
+    let mut c_val = None;
+    let mut ip_val = None;
+    for part in url.split('&') {
+        let mut it = part.splitn(2, '=');
+        if let (Some(k), Some(v)) = (it.next(), it.next()) {
+            if k == "c" {
+                c_val = Some(v);
+            } else if k == "ip" {
+                ip_val = Some(v);
+            }
+        }
+    }
+    match (c_val, ip_val) {
+        (Some(c), Some(ip)) => format!(" c={c} ip={ip}"),
+        (Some(c), None) => format!(" c={c}"),
+        (None, Some(ip)) => format!(" ip={ip}"),
+        (None, None) => String::new(),
+    }
+}
+
+/// Kumpulkan dan urutkan kandidat format audio dari response streamingData.
 ///
-/// Dipisah dari `coba_client` supaya bisa dites tanpa jaringan, dan supaya satu
-/// implementasi dipakai ketiga client.
-fn pilih_audio(
-    streaming: StreamingData,
-    quality: Quality,
-) -> Result<(String, String, Option<u32>), String> {
+/// Format dipisahkan menjadi dua kelompok:
+/// 1. `audio/mp4` (prioritas utama di Android / WebView)
+/// 2. `audio/webm` atau format audio lainnya (fallback jika audio/mp4 gagal)
+///
+/// Dalam masing-masing kelompok, format diurutkan menurun menurut bitrate,
+/// dengan pilihan sesuai preferensi kualitas (`Low`, `Medium`, `High`).
+fn kumpulkan_kandidat_audio(streaming: StreamingData, quality: Quality) -> Vec<FormatItem> {
     let mut all_formats = streaming.adaptive_formats;
     all_formats.extend(streaming.formats);
 
-    let mut audio_formats: Vec<FormatItem> = all_formats
+    let audio_formats: Vec<FormatItem> = all_formats
         .into_iter()
         .filter(|f| {
             f.url.is_some()
@@ -271,66 +402,48 @@ fn pilih_audio(
         })
         .collect();
 
-    if audio_formats.is_empty() {
-        return Err("tidak ada format audio langsung (URL) pada response".to_string());
-    }
+    let mut mp4_formats = Vec::new();
+    let mut other_formats = Vec::new();
 
-    // Android: prioritaskan `audio/mp4` (AAC/M4A, mis. itag 140).
-    //
-    // Alasannya konkret dan terbukti di perangkat: WebView Android 15 menolak
-    // `audio/webm; codecs="opus"` dengan MediaError 4 walau byte-nya terkirim
-    // utuh lewat proxy — container/codec itu tidak didukung dekoder WebView di
-    // semua perangkat. `audio/mp4` + AAC didukung di mana-mana.
-    //
-    // Filter dilakukan SEBELUM pemilihan kualitas, bukan sesudah, supaya
-    // `Quality::Low` pun tetap mendapat mp4 kalau tersedia — bukan malah jatuh
-    // ke opus hanya karena bitrate-nya paling rendah.
-    #[cfg(target_os = "android")]
-    {
-        let ada_mp4 = audio_formats.iter().any(|f| {
-            f.mime_type
-                .as_deref()
-                .unwrap_or("")
-                .starts_with("audio/mp4")
-        });
-        if ada_mp4 {
-            audio_formats.retain(|f| {
-                f.mime_type
-                    .as_deref()
-                    .unwrap_or("")
-                    .starts_with("audio/mp4")
-            });
+    for f in audio_formats {
+        if f.mime_type
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("audio/mp4")
+        {
+            mp4_formats.push(f);
         } else {
-            tracing::warn!(
-                "tidak ada audio/mp4 pada response InnerTube; jatuh ke container lain \
-                 (kemungkinan tidak bisa didekode WebView Android)"
-            );
+            other_formats.push(f);
         }
     }
 
-    // Urut menurun menurut bitrate; `Reverse` menjaga urutan sama dengan
-    // `sort_by` lama tapi lolos clippy::sort_by_key.
-    audio_formats.sort_by_key(|f| std::cmp::Reverse(f.bitrate.unwrap_or(0)));
+    let mut hasil = Vec::new();
 
-    let chosen = match quality {
-        Quality::Low => audio_formats.last().unwrap(),
-        Quality::Medium => {
-            let mid = audio_formats.len() / 2;
-            &audio_formats[mid]
-        }
-        Quality::High => audio_formats.first().unwrap(),
-    };
+    // Urutkan dan masukkan mp4 lebih dulu
+    if !mp4_formats.is_empty() {
+        mp4_formats.sort_by_key(|f| std::cmp::Reverse(f.bitrate.unwrap_or(0)));
+        let chosen_idx = match quality {
+            Quality::Low => mp4_formats.len() - 1,
+            Quality::Medium => mp4_formats.len() / 2,
+            Quality::High => 0,
+        };
+        hasil.push(mp4_formats.remove(chosen_idx));
+        hasil.extend(mp4_formats);
+    }
 
-    let url = chosen
-        .url
-        .clone()
-        .ok_or_else(|| "format terpilih tanpa URL".to_string())?;
-    let mime = chosen
-        .mime_type
-        .clone()
-        .unwrap_or_else(|| "audio/webm; codecs=\"opus\"".to_string());
-    let bitrate = chosen.bitrate.map(|b| (b / 1000) as u32);
-    Ok((url, mime, bitrate))
+    // Masukkan format lain (mis. audio/webm) sebagai fallback
+    if !other_formats.is_empty() {
+        other_formats.sort_by_key(|f| std::cmp::Reverse(f.bitrate.unwrap_or(0)));
+        let chosen_idx = match quality {
+            Quality::Low => other_formats.len() - 1,
+            Quality::Medium => other_formats.len() / 2,
+            Quality::High => 0,
+        };
+        hasil.push(other_formats.remove(chosen_idx));
+        hasil.extend(other_formats);
+    }
+
+    hasil
 }
 
 /// Ringkas body error jadi satu baris pendek untuk pesan log.
@@ -387,12 +500,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn profil_client_berurutan_vr_ios_android() {
+    fn profil_client_berurutan_sesuai_prioritas() {
         let p = profil_client();
-        assert_eq!(p.len(), 3);
+        assert_eq!(p.len(), 5);
         assert_eq!(p[0].label, "ANDROID_VR");
-        assert_eq!(p[1].label, "IOS");
-        assert_eq!(p[2].label, "ANDROID");
+        assert_eq!(p[1].label, "ANDROID_VR_ALT");
+        assert_eq!(p[2].label, "ANDROID_MUSIC");
+        assert_eq!(p[3].label, "IOS");
+        assert_eq!(p[4].label, "ANDROID");
     }
 
     #[test]
@@ -421,7 +536,7 @@ mod tests {
             );
             assert_eq!(
                 p.context.get("clientName").and_then(|v| v.as_str()),
-                Some(p.label)
+                Some(p.context_client_name)
             );
         }
     }
@@ -441,47 +556,12 @@ mod tests {
     }
 
     #[test]
-    fn pilih_audio_menghormati_kualitas() {
+    fn kumpulkan_kandidat_audio_prioritaskan_mp4() {
         let streaming = StreamingData {
             adaptive_formats: vec![
                 FormatItem {
                     itag: Some(251),
-                    url: Some("https://x/tinggi".into()),
-                    mime_type: Some("audio/webm".into()),
-                    bitrate: Some(160_000),
-                    approx_duration_ms: None,
-                    audio_quality: None,
-                },
-                FormatItem {
-                    itag: Some(250),
-                    url: Some("https://x/rendah".into()),
-                    mime_type: Some("audio/webm".into()),
-                    bitrate: Some(48_000),
-                    approx_duration_ms: None,
-                    audio_quality: None,
-                },
-            ],
-            formats: vec![],
-        };
-
-        let (url, _, kbps) = pilih_audio(streaming, Quality::High).unwrap();
-        assert_eq!(url, "https://x/tinggi");
-        assert_eq!(kbps, Some(160));
-    }
-
-    /// Di Android, `audio/mp4` harus menang walau bitrate-nya lebih rendah.
-    ///
-    /// WebView Android 15 menolak `audio/webm; codecs="opus"` dengan MediaError 4
-    /// meski byte-nya terkirim utuh lewat proxy. Memilih opus karena bitrate
-    /// lebih tinggi justru menghasilkan lagu yang tidak bisa diputar sama sekali.
-    #[cfg(target_os = "android")]
-    #[test]
-    fn android_memprioritaskan_mp4_di_atas_opus() {
-        let streaming = StreamingData {
-            adaptive_formats: vec![
-                FormatItem {
-                    itag: Some(251),
-                    url: Some("https://x/opus-tinggi".into()),
+                    url: Some("https://x/opus".into()),
                     mime_type: Some("audio/webm; codecs=\"opus\"".into()),
                     bitrate: Some(160_000),
                     approx_duration_ms: None,
@@ -499,59 +579,35 @@ mod tests {
             formats: vec![],
         };
 
-        let (url, mime, _) = pilih_audio(streaming, Quality::High).unwrap();
-        assert_eq!(url, "https://x/aac", "mp4 harus menang");
-        assert!(mime.starts_with("audio/mp4"), "mime: {mime}");
-    }
-
-    /// Kalau tidak ada mp4 sama sekali, jangan gagal — pakai yang ada.
-    #[cfg(target_os = "android")]
-    #[test]
-    fn android_tetap_jalan_tanpa_mp4() {
-        let streaming = StreamingData {
-            adaptive_formats: vec![FormatItem {
-                itag: Some(251),
-                url: Some("https://x/opus".into()),
-                mime_type: Some("audio/webm".into()),
-                bitrate: Some(160_000),
-                approx_duration_ms: None,
-                audio_quality: None,
-            }],
-            formats: vec![],
-        };
-        let (url, _, _) = pilih_audio(streaming, Quality::High).unwrap();
-        assert_eq!(url, "https://x/opus");
+        let list = kumpulkan_kandidat_audio(streaming, Quality::High);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].itag, Some(140));
+        assert_eq!(list[1].itag, Some(251));
     }
 
     #[test]
-    fn pilih_audio_menolak_format_tanpa_url() {
+    fn kumpulkan_kandidat_audio_menolak_tanpa_url_atau_video() {
         let streaming = StreamingData {
-            adaptive_formats: vec![FormatItem {
-                itag: Some(1),
-                url: None,
-                mime_type: Some("audio/webm".into()),
-                bitrate: Some(1),
-                approx_duration_ms: None,
-                audio_quality: None,
-            }],
+            adaptive_formats: vec![
+                FormatItem {
+                    itag: Some(1),
+                    url: None,
+                    mime_type: Some("audio/webm".into()),
+                    bitrate: Some(1),
+                    approx_duration_ms: None,
+                    audio_quality: None,
+                },
+                FormatItem {
+                    itag: Some(137),
+                    url: Some("https://x/video".into()),
+                    mime_type: Some("video/mp4".into()),
+                    bitrate: Some(2_000_000),
+                    approx_duration_ms: None,
+                    audio_quality: None,
+                },
+            ],
             formats: vec![],
         };
-        assert!(pilih_audio(streaming, Quality::High).is_err());
-    }
-
-    #[test]
-    fn pilih_audio_menolak_format_video() {
-        let streaming = StreamingData {
-            adaptive_formats: vec![FormatItem {
-                itag: Some(137),
-                url: Some("https://x/video".into()),
-                mime_type: Some("video/mp4".into()),
-                bitrate: Some(2_000_000),
-                approx_duration_ms: None,
-                audio_quality: None,
-            }],
-            formats: vec![],
-        };
-        assert!(pilih_audio(streaming, Quality::High).is_err());
+        assert!(kumpulkan_kandidat_audio(streaming, Quality::High).is_empty());
     }
 }
