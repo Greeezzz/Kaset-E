@@ -87,7 +87,10 @@ export const metadata: Metadata = {
     locale: "en_US",
     images: [
       {
-        url: "/og/kaset-og.svg",
+        // PNG hasil render `public/og/kaset-og.svg`: sebagian platform hanya
+        // menerima raster untuk kartu pratinjau.
+        url: "/og/kaset-og.png",
+        type: "image/png",
         width: 1200,
         height: 630,
         alt: "Kaset — personal audio terminal. Terminal paper, deep night, and a single yellow accent.",
@@ -98,7 +101,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: TITLE,
     description: DESCRIPTION,
-    images: ["/og/kaset-og.svg"],
+    images: ["/og/kaset-og.png"],
   },
   icons: {
     icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
