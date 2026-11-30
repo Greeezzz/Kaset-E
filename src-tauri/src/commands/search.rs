@@ -82,6 +82,21 @@ pub async fn resolver_status(state: State<'_, AppState>) -> AppResult<bool> {
 }
 
 /// Status error terakhir resolver (jika ada).
+/// Status proxy audio terakhir, untuk panel DBG.
+///
+/// Mengembalikan (request terakhir, hasil upstream terakhir, jumlah request).
+/// Di desktop ketiganya kosong/0 karena proxy hanya dipakai di Android — itu
+/// memang jawaban yang benar, bukan error.
+#[tauri::command]
+pub async fn proxy_status(state: State<'_, AppState>) -> AppResult<(String, String, u64)> {
+    let s = state.status_proxy.read();
+    Ok((
+        s.request_terakhir.clone(),
+        s.upstream_terakhir.clone(),
+        s.jumlah_request,
+    ))
+}
+
 #[tauri::command]
 pub async fn resolver_last_error(state: State<'_, AppState>) -> AppResult<Option<String>> {
     Ok(state.last_resolver_error.read().clone())

@@ -95,6 +95,15 @@ export class AudioEngine {
         }),
       );
 
+      // Kabari panel DBG agar ia menyegarkan status proxy SEKARANG, bukan saat
+      // panel berikutnya dibuka. Tanpa ini, pengguna di HP harus menekan CEK
+      // ULANG manual tepat setelah error, yang mudah terlewat.
+      try {
+        window.dispatchEvent(new CustomEvent("kaset:audio-error", { detail: { code } }));
+      } catch {
+        // dispatchEvent tidak boleh jadi sumber error baru.
+      }
+
       // Kode ikut dikirim karena hanya 2 (jaringan) dan 4 (sumber tidak bisa
       // dipakai) yang bisa sembuh dengan URL baru. Tanpa kode, pemanggil harus
       // menebak dari teks — dan teks itu bisa berubah kapan saja.

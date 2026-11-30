@@ -51,6 +51,10 @@ export function DebugPanel() {
   const [resolverLive, setResolverLive] = useState<boolean | null>(null);
   const [catalogErr, setCatalogErr] = useState<string | null>(null);
   const [resolverErr, setResolverErr] = useState<string | null>(null);
+  // Diagnostik proxy audio: membedakan "WebView memblokir" dari "YouTube menolak".
+  const [proxyReq, setProxyReq] = useState<string>("belum dihubungi");
+  const [proxyUp, setProxyUp] = useState<string>("—");
+  const [proxyN, setProxyN] = useState<number>(0);
   const infoRef = useRef<{ internals: boolean; versi: string | null }>({
     internals: false,
     versi: null,
@@ -87,6 +91,13 @@ export function DebugPanel() {
     void invoke<string | null>("resolver_last_error")
       .then(setResolverErr)
       .catch(() => {});
+    void invoke<[string, string, number]>("proxy_status")
+      .then(([req, up, n]) => {
+        setProxyReq(req || "belum dihubungi");
+        setProxyUp(up || "—");
+        setProxyN(n ?? 0);
+      })
+      .catch(() => {});
   }, [cekUlang, buka]);
 
   // Tangkap error dari tiga sumber: console.error, promise yang tidak ditangani,
@@ -116,17 +127,28 @@ export function DebugPanel() {
     const onInvokeError = (e: Event) => {
       const d = (e as CustomEvent<{ cmd?: string; pesan?: string }>).detail;
       tambah("invoke", `${d?.cmd ?? "?"} → ${d?.pesan ?? "gagal"}`);
+      // Segarkan status proxy juga: kegagalan invoke sering berpasangan dengan
+      // kegagalan audio, dan pengguna butuh keduanya terlihat tanpa menekan
+      // CEK ULANG.
+      setCekUlang((n) => n + 1);
     };
+
+    // Error <audio> menyiarkan event ini (lihat `audio.ts`). Tanpa pemicu di
+    // sini, status proxy hanya ter-refresh saat panel dibuka — padahal
+    // kegagalan pemutaran terjadi SETELAH panel terbuka.
+    const onAudioError = () => setCekUlang((n) => n + 1);
 
     window.addEventListener("unhandledrejection", onRejection);
     window.addEventListener("error", onError);
     window.addEventListener("kaset:invoke-error", onInvokeError);
+    window.addEventListener("kaset:audio-error", onAudioError);
 
     return () => {
       console.error = errAsli;
       window.removeEventListener("unhandledrejection", onRejection);
       window.removeEventListener("error", onError);
       window.removeEventListener("kaset:invoke-error", onInvokeError);
+      window.removeEventListener("kaset:audio-error", onAudioError);
     };
   }, []);
 
@@ -176,6 +198,13 @@ export function DebugPanel() {
         width: "min(340px, calc(100vw - 16px))",
         maxHeight: "60vh",
         overflowY: "auto",
+        overflowX: "hidden",
+        // Di HP, teks panjang (URL, alasan upstream, JSON error) meluber keluar
+        // tepi kanan dan tombol header terdorong keluar layar. Tiga aturan ini
+        // memaksa semuanya membungkus di dalam kotak.
+        whiteSpace: "pre-wrap",
+        wordBreak: "break-all",
+        overflowWrap: "anywhere",
         display: "grid",
         gap: 6,
         padding: 8,
@@ -187,9 +216,18 @@ export function DebugPanel() {
         border: "1px solid #ffcc00",
       }}
     >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 4,
+          flexWrap: "wrap",
+          minWidth: 0,
+        }}
+      >
         <strong style={{ color: "#ffcc00", letterSpacing: "0.1em" }}>DEBUG</strong>
-        <span style={{ display: "flex", gap: 4 }}>
+        <span style={{ display: "flex", gap: 4, flexShrink: 0 }}>
           <button
             type="button"
             onClick={() => setCekUlang((n) => n + 1)}
@@ -252,6 +290,29 @@ export function DebugPanel() {
             <div style={{ color: "#ffa198", wordBreak: "break-all" }}>err: {resolverErr}</div>
           )}
         </div>
+
+        {/* PROXY: bukti apakah request benar-benar sampai ke proxy lokal.
+            "belum dihubungi" = WebView tidak pernah mengirim request → masalah
+            ada di CSP/mixed-content, bukan di jaringan atau YouTube. */}
+        <div>
+          PROXY:{" "}
+          <b
+            style={{
+              color:
+                proxyN > 0 ? (proxyUp.startsWith("upstream 2") ? "#7ee787" : "#ffa198") : "#ffcc00",
+            }}
+          >
+            {proxyReq}
+          </b>
+          <div style={{ color: "#8b949e" }}>{proxyUp}</div>
+        </div>
+
+        {/* ERR: alasan penolakan upstream terakhir (403/400 dari YouTube, atau
+            kegagalan proxy). Inilah yang dulu kosong sehingga tidak ada petunjuk. */}
+        <div>
+          ERR: <span style={{ color: "#ffa198" }}>{resolverErr ?? "—"}</span>
+        </div>
+
         <div>metadata: {infoRef.current.versi ?? "—"}</div>
         <div>platform: {navigator.userAgent.slice(0, 60)}</div>
       </div>

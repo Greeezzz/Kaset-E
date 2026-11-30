@@ -422,10 +422,51 @@ alih-alih diam.
 evict registry, id dobel, `ekstrak_id` menolak traversal, bind+daftar URL lokal,
 404 untuk path tak dikenal).
 
+### 5. Perbaikan lanjutan playback Android (temuan dari tes di HP)
+
+Setelah proxy jalan, `<audio>` masih gagal dengan `code: 4`. Tiga penyebab
+ditemukan dan diperbaiki:
+
+**a. CSP memblokir `data:` di `media-src`.** `unlock()` memutar WAV senyap lewat
+data URI untuk membuka autoplay; `media-src` tidak memuat `data:`, sehingga
+request itu ditolak WebView dan pesan error-nya berakhiran "check" (pesan CSP,
+bukan pesan media). `tauri.conf.json` juga belum punya `http://127.0.0.1:*`,
+jadi proxy tidak akan pernah bisa dipakai — hanya `tauri.android.conf.json` yang
+sudah. Kedua file sekarang memakai CSP yang sama: `media-src` memuat `data:`,
+`blob:`, `http://127.0.0.1:*`, `http://localhost:*`, `https:`; `connect-src`
+memuat origin lokal yang sama.
+
+**b. Codec: WebView Android menolak `audio/webm; codecs="opus"`.** Byte sudah
+terkirim utuh (proxy 200), tapi dekoder WebView tidak mendukung container itu di
+Android 15. `pilih_audio` sekarang, khusus Android, menyaring hanya `audio/mp4`
+(AAC/itag 140) bila tersedia — filter dilakukan SEBELUM pemilihan kualitas supaya
+`Quality::Low` pun tidak jatuh ke opus. Kalau response tidak punya mp4 sama
+sekali, resolver tetap jalan dengan container yang ada dan mencatat peringatan.
+
+**c. Tidak ada cara membedakan "diblokir WebView" dari "ditolak YouTube".**
+Ditambah `StatusProxy` (`audio_proxy.rs`): mencatat request terakhir yang MASUK
+(`#1 GET /stream/…`), hasil upstream terakhir (`upstream 200 (audio/mp4, len=…)`
+atau `upstream 403: …`), dan jumlah request. Diekspos lewat command
+`proxy_status` dan ditampilkan di panel DBG sebagai baris `PROXY:`.
+
+Kalau `PROXY:` menampilkan "belum dihubungi" padahal lagu sudah ditekan, berarti
+WebView tidak pernah sampai ke proxy — pemblokirannya di CSP/mixed-content.
+Kalau menampilkan `upstream 403`, berarti YouTube yang menolak.
+
+Panel DBG juga diperbaiki: baris `PROXY:` dan `ERR:` di bawah `RESOLVER:`, nilai
+disaring ulang otomatis setiap ada error `<audio>` (event `kaset:audio-error`,
+bukan hanya saat panel dibuka), dan CSS panel memakai
+`white-space: pre-wrap` + `word-break: break-all` + `overflow-wrap: anywhere`
+supaya log panjang dan tombol header tidak terpotong di tepi kanan HP.
+
+**Manifest Android diverifikasi bersih**: `android:usesCleartextTraffic="true"`
+sudah terpasang di APK hasil CI (diparse langsung dari AXML biner), jadi cleartext
+ke `127.0.0.1` diizinkan. Tidak ada perubahan manifest.
+
 ### Belum selesai / belum terverifikasi
 
-- **Audio di perangkat nyata** belum diuji ulang setelah perbaikan unlock maupun
-  proxy. Yang bisa dipastikan dari mesin ini: lolos `cargo check`, clippy, dan
+- **Audio di perangkat nyata** belum diuji ulang setelah perbaikan unlock, proxy,
+  CSP, dan prioritas mp4. Yang bisa dipastikan dari mesin ini: lolos `cargo check`, clippy, dan
   tes unit. Keberhasilan pemutaran sungguhan baru terbukti setelah APK baru
   dipasang di HP.
 - **Login Google di Android tidak berfungsi dan sengaja ditunda.** Penyebabnya

@@ -26,6 +26,9 @@ pub struct AppState {
     /// terpisah) tanpa perlu memindahkan/meminjam `AppState`. Akses lama tetap
     /// sama: `Arc` otomatis di-deref ke `RwLock`.
     pub last_resolver_error: Arc<RwLock<Option<String>>>,
+    /// Status proxy audio (Android). Di desktop tidak pernah diisi — dibiarkan
+    /// ada supaya command pembacanya tidak perlu `cfg` dan tipenya seragam.
+    pub status_proxy: Arc<RwLock<crate::audio_proxy::StatusProxy>>,
     /// Antrean pemutaran. Di belakang Mutex karena setiap mutasi harus
     /// serialisasi — dua mutation bersamaan bisa membuat cursor dan order
     /// tidak sinkron.
@@ -68,6 +71,7 @@ impl AppState {
             resolver: RwLock::new(resolver),
             last_catalog_error: RwLock::new(None),
             last_resolver_error: Arc::new(RwLock::new(None)),
+            status_proxy: Arc::new(RwLock::new(crate::audio_proxy::StatusProxy::default())),
             queue: Mutex::new(queue),
             data_dir,
         })
@@ -103,6 +107,11 @@ impl AppState {
     /// peminjam tidak terikat pada lifetime `&self`.
     pub fn resolver_error_sink(&self) -> Arc<parking_lot::RwLock<Option<String>>> {
         Arc::clone(&self.last_resolver_error)
+    }
+
+    /// Pegangan status proxy audio untuk dibagi ke task proxy.
+    pub fn status_proxy_sink(&self) -> Arc<parking_lot::RwLock<crate::audio_proxy::StatusProxy>> {
+        Arc::clone(&self.status_proxy)
     }
 
     /// Resolver yang sedang aktif.

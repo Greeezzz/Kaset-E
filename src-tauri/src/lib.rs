@@ -66,7 +66,8 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move {
                     let state = h.state::<state::AppState>();
                     let sink = state.resolver_error_sink();
-                    let port = crate::audio_proxy::mulai(sink).await;
+                    let status = state.status_proxy_sink();
+                    let port = crate::audio_proxy::mulai(sink, status).await;
                     tracing::info!(?port, "proxy audio Android siap");
                 });
             }
@@ -135,6 +136,7 @@ pub fn run() {
             commands::catalog_last_error,
             commands::resolver_status,
             commands::resolver_last_error,
+            commands::proxy_status,
             commands::resolver_preparing,
             commands::tracks_count,
             commands::resolve_stream,

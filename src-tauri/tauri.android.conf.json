@@ -3,7 +3,7 @@
   "identifier": "app.kaset.mobile",
   "app": {
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob: https://*.ytimg.com https://yt3.googleusercontent.com; media-src 'self' blob: http://127.0.0.1:* http://localhost:* https://*.googlevideo.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* http://localhost:* https://*.googlevideo.com https://*.supabase.co wss://*.supabase.co"
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob: https://*.ytimg.com https://yt3.googleusercontent.com; media-src 'self' blob: data: http://127.0.0.1:* http://localhost:* https://*.googlevideo.com https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* http://localhost:* https://*.googlevideo.com https://*.supabase.co wss://*.supabase.co https:"
     }
   }
 }

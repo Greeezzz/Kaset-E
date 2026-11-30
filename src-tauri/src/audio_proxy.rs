@@ -95,8 +95,28 @@ impl Registry {
     }
 }
 
+/// Riwayat diagnostik singkat yang bisa dibaca panel DBG.
+///
+/// Kenapa perlu: `code: 4` dari `<audio>` tidak bisa membedakan dua penyebab
+/// yang penanganannya bertolak belakang — request tidak pernah sampai proxy
+/// (berarti WebView/CSP yang memblokir) versus proxy meneruskan dan upstream
+/// menolak (berarti YouTube/UA/URL). Tanpa ini kita hanya bisa menebak.
+#[derive(Default)]
+pub struct StatusProxy {
+    /// Request terakhir yang MASUK ke proxy, apa pun hasilnya.
+    /// "belum dihubungi" artinya WebView tidak pernah mengirim request sama
+    /// sekali — petunjuk kuat bahwa pemblokiran terjadi di sisi WebView.
+    pub request_terakhir: String,
+    /// Hasil upstream terakhir (status + tipe + panjang), atau alasan gagal.
+    pub upstream_terakhir: String,
+    /// Jumlah request sejak aplikasi start.
+    pub jumlah_request: u64,
+}
+
 struct Proxy {
     port: u16,
+    /// Status diagnostik, dibagikan dengan `AppState` supaya bisa dibaca command.
+    pub status: Arc<RwLock<StatusProxy>>,
     registry: RwLock<Registry>,
     /// Client HTTP upstream. Dibuat sekali: connection pool-nya dipakai ulang
     /// antar request, termasuk request `Range` berikutnya dari satu lagu.
@@ -113,7 +133,10 @@ static PROXY: OnceLock<Arc<Proxy>> = OnceLock::new();
 /// Mengembalikan port yang didapat, atau `None` kalau sudah berjalan / gagal
 /// bind. Gagal bind bukan error fatal: pemutaran kembali ke URL langsung
 /// (perilaku lama), jadi aplikasi tidak boleh mati karena ini.
-pub async fn mulai(error_sink: Arc<RwLock<Option<String>>>) -> Option<u16> {
+pub async fn mulai(
+    error_sink: Arc<RwLock<Option<String>>>,
+    status: Arc<RwLock<StatusProxy>>,
+) -> Option<u16> {
     if PROXY.get().is_some() {
         return None;
     }
@@ -149,6 +172,7 @@ pub async fn mulai(error_sink: Arc<RwLock<Option<String>>>) -> Option<u16> {
 
     let proxy = Arc::new(Proxy {
         port,
+        status,
         registry: RwLock::new(Registry::baru()),
         client,
         error_sink,
@@ -214,6 +238,36 @@ fn catat_error(sink: &Arc<RwLock<Option<String>>>, pesan: String) {
     *sink.write() = Some(pesan);
 }
 
+/// Catat bahwa sebuah request MASUK ke proxy.
+///
+/// Dipanggil paling awal di `layani`, sebelum apa pun bisa gagal. Kalau panel
+/// DBG menampilkan "belum dihubungi" padahal lagu sudah ditekan, berarti
+/// WebView tidak pernah sampai ke sini — pemblokirannya di CSP/mixed-content,
+/// bukan di proxy.
+fn catat_request(status: &Arc<RwLock<StatusProxy>>, metode: &str, path: &str) {
+    let mut s = status.write();
+    s.jumlah_request += 1;
+    // Path dipotong: id UUID panjang tidak menambah informasi.
+    let p = if path.len() > 32 { &path[..32] } else { path };
+    s.request_terakhir = format!("#{} {metode} {p}", s.jumlah_request);
+}
+
+/// Catat hasil upstream (atau alasan gagal) untuk request terakhir.
+fn catat_upstream(status: &Arc<RwLock<StatusProxy>>, isi: String) {
+    status.write().upstream_terakhir = isi;
+}
+
+/// Snapshot status untuk command Tauri.
+pub fn status_snapshot() -> Option<(String, String, u64)> {
+    let p = PROXY.get()?;
+    let s = p.status.read();
+    Some((
+        s.request_terakhir.clone(),
+        s.upstream_terakhir.clone(),
+        s.jumlah_request,
+    ))
+}
+
 /// Tangani satu koneksi HTTP.
 async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()> {
     let mentah = match baca_header(&mut stream).await {
@@ -228,6 +282,11 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
         Some(v) => v,
         None => return balas_kosong(&mut stream, 400, "Bad Request").await,
     };
+
+    // Catat SEBELUM apa pun bisa gagal: ini bukti bahwa request benar-benar
+    // sampai ke proxy. Tanpa ini, `code: 4` tidak bisa dibedakan antara
+    // "diblokir WebView" dan "ditolak upstream".
+    catat_request(&proxy.status, &metode, &path);
 
     // Preflight CORS. WebView mengirim ini sebelum request ber-`Range`.
     if metode == "OPTIONS" {
@@ -285,10 +344,9 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
     let upstream = match req.send().await {
         Ok(r) => r,
         Err(e) => {
-            catat_error(
-                &proxy.error_sink,
-                format!("proxy audio: gagal menghubungi upstream: {e}"),
-            );
+            let pesan = format!("proxy audio: gagal menghubungi upstream: {e}");
+            catat_upstream(&proxy.status, format!("GAGAL: {e}"));
+            catat_error(&proxy.error_sink, pesan);
             return balas_kosong(&mut stream, 502, "Bad Gateway").await;
         }
     };
@@ -298,12 +356,11 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
         // Body penolakan memuat alasan sebenarnya (mis. "request range not
         // satisfiable" atau tanda URL ditolak). Dipotong agar log tidak banjir.
         let body = upstream.text().await.unwrap_or_default();
+        let ringkas = crate::resolver::innertube::ringkas_body(&body);
+        catat_upstream(&proxy.status, format!("upstream {status}: {ringkas}"));
         catat_error(
             &proxy.error_sink,
-            format!(
-                "proxy audio: upstream {status} — {}",
-                crate::resolver::innertube::ringkas_body(&body)
-            ),
+            format!("proxy audio: upstream {status} — {ringkas}"),
         );
         return balas_kosong(&mut stream, status.as_u16(), "Upstream Error").await;
     }
@@ -338,6 +395,22 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
     {
         kepala.push_str(&format!("Content-Range: {cr}\r\n"));
     }
+
+    // Catat hasil upstream yang berhasil — inilah yang membuktikan proxy
+    // meneruskan data, sehingga `code: 4` (kalau masih muncul) berarti masalah
+    // codec/decode di WebView, bukan jaringan atau penolakan YouTube.
+    catat_upstream(
+        &proxy.status,
+        format!(
+            "upstream {} ({}, len={})",
+            status.as_u16(),
+            tipe,
+            upstream
+                .content_length()
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "?".into())
+        ),
+    );
 
     kepala.push_str("Accept-Ranges: bytes\r\n");
     kepala.push_str("Access-Control-Allow-Origin: *\r\n");
@@ -544,14 +617,22 @@ mod tests {
     #[tokio::test]
     async fn proxy_bind_daftar_dan_jawab_404() {
         let sink = Arc::new(RwLock::new(None));
-        let port = mulai(sink).await.expect("proxy harus bisa bind");
+        let status = Arc::new(RwLock::new(StatusProxy::default()));
+        let port = mulai(sink, status.clone())
+            .await
+            .expect("proxy harus bisa bind");
         assert!(port > 0);
 
         let url = daftar("https://contoh/stream", "ua-test", "audio/webm").expect("terdaftar");
         assert!(url.starts_with(&format!("http://127.0.0.1:{port}/stream/")));
 
         // Panggilan kedua tidak boleh bind ulang.
-        assert!(mulai(Arc::new(RwLock::new(None))).await.is_none());
+        assert!(mulai(
+            Arc::new(RwLock::new(None)),
+            Arc::new(RwLock::new(StatusProxy::default()))
+        )
+        .await
+        .is_none());
 
         // Request ke path tak dikenal harus dijawab 404 (penjaga open proxy),
         // diuji lewat koneksi TCP nyata ke listener yang sedang hidup.
@@ -564,5 +645,23 @@ mod tests {
         let n = stream.read(&mut buf).await.unwrap();
         let resp = String::from_utf8_lossy(&buf[..n]);
         assert!(resp.starts_with("HTTP/1.1 404"), "dapat: {resp}");
+
+        // Diagnostik harus mencatat request itu: inilah bukti yang membedakan
+        // "WebView memblokir" dari "YouTube menolak".
+        let s = status.read();
+        assert_eq!(s.jumlah_request, 1, "request harus tercatat");
+        assert!(
+            s.request_terakhir.contains("GET /bukan-stream"),
+            "request terakhir: {}",
+            s.request_terakhir
+        );
+    }
+
+    #[test]
+    fn status_proxy_default_kosong() {
+        let s = StatusProxy::default();
+        assert_eq!(s.jumlah_request, 0);
+        assert!(s.request_terakhir.is_empty());
+        assert!(s.upstream_terakhir.is_empty());
     }
 }

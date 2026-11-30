@@ -275,6 +275,39 @@ fn pilih_audio(
         return Err("tidak ada format audio langsung (URL) pada response".to_string());
     }
 
+    // Android: prioritaskan `audio/mp4` (AAC/M4A, mis. itag 140).
+    //
+    // Alasannya konkret dan terbukti di perangkat: WebView Android 15 menolak
+    // `audio/webm; codecs="opus"` dengan MediaError 4 walau byte-nya terkirim
+    // utuh lewat proxy — container/codec itu tidak didukung dekoder WebView di
+    // semua perangkat. `audio/mp4` + AAC didukung di mana-mana.
+    //
+    // Filter dilakukan SEBELUM pemilihan kualitas, bukan sesudah, supaya
+    // `Quality::Low` pun tetap mendapat mp4 kalau tersedia — bukan malah jatuh
+    // ke opus hanya karena bitrate-nya paling rendah.
+    #[cfg(target_os = "android")]
+    {
+        let ada_mp4 = audio_formats.iter().any(|f| {
+            f.mime_type
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("audio/mp4")
+        });
+        if ada_mp4 {
+            audio_formats.retain(|f| {
+                f.mime_type
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("audio/mp4")
+            });
+        } else {
+            tracing::warn!(
+                "tidak ada audio/mp4 pada response InnerTube; jatuh ke container lain \
+                 (kemungkinan tidak bisa didekode WebView Android)"
+            );
+        }
+    }
+
     // Urut menurun menurut bitrate; `Reverse` menjaga urutan sama dengan
     // `sort_by` lama tapi lolos clippy::sort_by_key.
     audio_formats.sort_by_key(|f| std::cmp::Reverse(f.bitrate.unwrap_or(0)));
@@ -434,6 +467,60 @@ mod tests {
         let (url, _, kbps) = pilih_audio(streaming, Quality::High).unwrap();
         assert_eq!(url, "https://x/tinggi");
         assert_eq!(kbps, Some(160));
+    }
+
+    /// Di Android, `audio/mp4` harus menang walau bitrate-nya lebih rendah.
+    ///
+    /// WebView Android 15 menolak `audio/webm; codecs="opus"` dengan MediaError 4
+    /// meski byte-nya terkirim utuh lewat proxy. Memilih opus karena bitrate
+    /// lebih tinggi justru menghasilkan lagu yang tidak bisa diputar sama sekali.
+    #[cfg(target_os = "android")]
+    #[test]
+    fn android_memprioritaskan_mp4_di_atas_opus() {
+        let streaming = StreamingData {
+            adaptive_formats: vec![
+                FormatItem {
+                    itag: Some(251),
+                    url: Some("https://x/opus-tinggi".into()),
+                    mime_type: Some("audio/webm; codecs=\"opus\"".into()),
+                    bitrate: Some(160_000),
+                    approx_duration_ms: None,
+                    audio_quality: None,
+                },
+                FormatItem {
+                    itag: Some(140),
+                    url: Some("https://x/aac".into()),
+                    mime_type: Some("audio/mp4; codecs=\"mp4a.40.2\"".into()),
+                    bitrate: Some(128_000),
+                    approx_duration_ms: None,
+                    audio_quality: None,
+                },
+            ],
+            formats: vec![],
+        };
+
+        let (url, mime, _) = pilih_audio(streaming, Quality::High).unwrap();
+        assert_eq!(url, "https://x/aac", "mp4 harus menang");
+        assert!(mime.starts_with("audio/mp4"), "mime: {mime}");
+    }
+
+    /// Kalau tidak ada mp4 sama sekali, jangan gagal — pakai yang ada.
+    #[cfg(target_os = "android")]
+    #[test]
+    fn android_tetap_jalan_tanpa_mp4() {
+        let streaming = StreamingData {
+            adaptive_formats: vec![FormatItem {
+                itag: Some(251),
+                url: Some("https://x/opus".into()),
+                mime_type: Some("audio/webm".into()),
+                bitrate: Some(160_000),
+                approx_duration_ms: None,
+                audio_quality: None,
+            }],
+            formats: vec![],
+        };
+        let (url, _, _) = pilih_audio(streaming, Quality::High).unwrap();
+        assert_eq!(url, "https://x/opus");
     }
 
     #[test]
