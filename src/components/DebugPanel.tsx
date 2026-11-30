@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { adaTauri, invoke } from "../lib/tauri";
+import { formatError } from "../lib/formatError";
 
 /**
  * Panel debug melayang — HANYA pada build pengembangan.
@@ -74,10 +75,18 @@ export function DebugPanel() {
     setTauriAda(adaTauri());
 
     // Periksa status backend dan error terakhir
-    void invoke<boolean>("catalog_status").then(setCatalogLive).catch(() => {});
-    void invoke<boolean>("resolver_status").then(setResolverLive).catch(() => {});
-    void invoke<string | null>("catalog_last_error").then(setCatalogErr).catch(() => {});
-    void invoke<string | null>("resolver_last_error").then(setResolverErr).catch(() => {});
+    void invoke<boolean>("catalog_status")
+      .then(setCatalogLive)
+      .catch(() => {});
+    void invoke<boolean>("resolver_status")
+      .then(setResolverLive)
+      .catch(() => {});
+    void invoke<string | null>("catalog_last_error")
+      .then(setCatalogErr)
+      .catch(() => {});
+    void invoke<string | null>("resolver_last_error")
+      .then(setResolverErr)
+      .catch(() => {});
   }, [cekUlang, buka]);
 
   // Tangkap error dari tiga sumber: console.error, promise yang tidak ditangani,
@@ -92,16 +101,15 @@ export function DebugPanel() {
 
     const errAsli = console.error;
     console.error = (...args: unknown[]) => {
-      tambah(
-        "console.error",
-        args.map((a) => (a instanceof Error ? a.message : String(a))).join(" "),
-      );
+      // `formatError`, bukan `String(a)`: error Tauri datang sebagai objek
+      // `{message, permanent}`, dan `String()` atasnya menghasilkan
+      // "[object Object]" — informasi penyebabnya hilang total.
+      tambah("console.error", args.map(formatError).join(" "));
       errAsli.apply(console, args as never);
     };
 
     const onRejection = (e: PromiseRejectionEvent) => {
-      const r = e.reason;
-      tambah("unhandledrejection", r instanceof Error ? r.message : String(r));
+      tambah("unhandledrejection", formatError(e.reason));
     };
     const onError = (e: ErrorEvent) => tambah("error", e.message || "error tanpa pesan");
 
@@ -231,14 +239,18 @@ export function DebugPanel() {
           <b style={{ color: catalogLive ? "#7ee787" : "#ffcc00" }}>
             {catalogLive === null ? "..." : catalogLive ? "Live" : "Mock"}
           </b>
-          {catalogErr && <div style={{ color: "#ffa198", wordBreak: "break-all" }}>err: {catalogErr}</div>}
+          {catalogErr && (
+            <div style={{ color: "#ffa198", wordBreak: "break-all" }}>err: {catalogErr}</div>
+          )}
         </div>
         <div>
           RESOLVER:{" "}
           <b style={{ color: resolverLive ? "#7ee787" : "#ffcc00" }}>
             {resolverLive === null ? "..." : resolverLive ? "Live" : "Unavailable/Mock"}
           </b>
-          {resolverErr && <div style={{ color: "#ffa198", wordBreak: "break-all" }}>err: {resolverErr}</div>}
+          {resolverErr && (
+            <div style={{ color: "#ffa198", wordBreak: "break-all" }}>err: {resolverErr}</div>
+          )}
         </div>
         <div>metadata: {infoRef.current.versi ?? "—"}</div>
         <div>platform: {navigator.userAgent.slice(0, 60)}</div>

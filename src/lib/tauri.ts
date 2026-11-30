@@ -16,6 +16,7 @@ import type {
   Track,
 } from "../types";
 import { bukaTautanKasetLyric } from "./kasetlyric";
+import { formatError } from "./formatError";
 
 type UnlistenFn = () => void;
 
@@ -93,7 +94,7 @@ export async function invoke<T>(cmd: string, args?: Record<string, unknown>): Pr
         try {
           window.dispatchEvent(
             new CustomEvent("kaset:invoke-error", {
-              detail: { cmd, pesan: e instanceof Error ? e.message : String(e) },
+              detail: { cmd, pesan: formatError(e) },
             }),
           );
         } catch {
