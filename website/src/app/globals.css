@@ -400,6 +400,68 @@ body {
 }
 
 /* ==========================================================================
+   Wave 2 — Mechanical Ambient Loops (GPU-composited, auto-paused on reduced motion)
+   ========================================================================== */
+
+@keyframes kaset-reel-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes kaset-tape-flow {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -48;
+  }
+}
+
+@keyframes kaset-orbit-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(-28px, 0, 0);
+  }
+}
+
+@keyframes kaset-star-breathe {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+  50% {
+    transform: scale(1.028) rotate(2.5deg);
+  }
+}
+
+.kaset-reel-cw {
+  animation: kaset-reel-spin 22s linear infinite;
+}
+
+.kaset-reel-ccw {
+  animation: kaset-reel-spin 28s linear infinite reverse;
+}
+
+.kaset-tape-flow {
+  animation: kaset-tape-flow 2.8s linear infinite;
+}
+
+.kaset-orbit-drift {
+  animation: kaset-orbit-drift 18s ease-in-out infinite;
+}
+
+.kaset-star-breathe {
+  animation: kaset-star-breathe 11s ease-in-out infinite;
+}
+
+/* ==========================================================================
    Reduced motion
    ========================================================================== */
 
