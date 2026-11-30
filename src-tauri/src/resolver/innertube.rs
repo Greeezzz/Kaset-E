@@ -228,6 +228,10 @@ impl InnerTubeResolver {
             mime,
             bitrate_kbps,
             expires_at_ms,
+            // User-Agent yang dipakai saat resolve berhasil. Proxy audio Android
+            // harus memakainya lagi saat streaming, karena googlevideo mengikat
+            // URL ke kombinasi (IP + User-Agent).
+            user_agent: Some(profil.user_agent.to_string()),
         })
     }
 }
@@ -301,7 +305,9 @@ fn pilih_audio(
 /// Body penolakan YouTube bisa panjang dan multi-baris; tanpa dipangkas, pesan
 /// error membanjiri log dan DebugPanel. 300 karakter cukup untuk memuat alasan
 /// seperti "The following content is not available on this app".
-fn ringkas_body(teks: &str) -> String {
+///
+/// `pub(crate)`: juga dipakai `audio_proxy` untuk merangkum penolakan upstream.
+pub(crate) fn ringkas_body(teks: &str) -> String {
     let satu_baris = teks.split_whitespace().collect::<Vec<_>>().join(" ");
     if satu_baris.chars().count() > 300 {
         let potong: String = satu_baris.chars().take(300).collect();

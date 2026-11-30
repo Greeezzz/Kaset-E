@@ -1,3 +1,6 @@
+// Proxy audio lokal: dikompilasi di semua platform (supaya `cargo check` desktop
+// ikut memeriksa tipenya), tapi HANYA dipakai di Android — lihat `audio_proxy.rs`.
+pub mod audio_proxy;
 #[cfg(desktop)]
 pub mod auth_server;
 pub mod catalog;
@@ -51,6 +54,22 @@ pub fn run() {
             tracing::info!(dir = %state.data_dir.display(), "Kaset mulai");
             let handle = app.handle().clone();
             app.manage(state);
+
+            // Android: jalankan proxy audio lokal di 127.0.0.1:<port acak>.
+            // WebView tidak bisa mengirim User-Agent googlevideo yang benar saat
+            // mengambil URL langsung, jadi Rust yang mengalirkan byte-nya. Lihat
+            // `audio_proxy.rs`. Gagal bind tidak fatal: pemutaran kembali ke URL
+            // langsung (perilaku lama), jadi spawn ini dibungkus catch diam.
+            #[cfg(target_os = "android")]
+            {
+                let h = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    let state = h.state::<state::AppState>();
+                    let sink = state.resolver_error_sink();
+                    let port = crate::audio_proxy::mulai(sink).await;
+                    tracing::info!(?port, "proxy audio Android siap");
+                });
+            }
 
             #[cfg(desktop)]
             if let Err(e) = tray::setup(&handle) {

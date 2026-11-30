@@ -50,7 +50,7 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # `jpeg`+`png`+`webp` untuk decode; `jpeg` saja yang dipakai saat encode.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
-tokio = { version = "1", features = ["sync", "time", "macros", "rt-multi-thread", "process", "io-util"] }
+tokio = { version = "1", features = ["sync", "time", "macros", "rt-multi-thread", "process", "io-util", "net"] }
 async-trait = "0.1"
 thiserror = "2"
 anyhow = "1"

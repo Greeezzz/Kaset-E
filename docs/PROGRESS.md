@@ -379,9 +379,55 @@ dev (`import.meta.env.DEV`, dibuang bundler saat produksi). Menampilkan
 12 error terakhir dari `console.error` / `unhandledrejection` / `window.onerror`
 / `invoke` gagal. Cukup di-screenshot untuk dilaporkan.
 
+### 4. Playback Android: proxy audio lokal (`audio_proxy.rs`)
+
+Setelah katalog & resolver hidup, tap Play masih gagal dengan pesan "URL audio
+tidak bisa diputar (mungkin kedaluwarsa)" (MediaError kode 4) — padahal URL-nya
+masih segar. Penyebabnya: WebView Android mengambil URL googlevideo dengan
+User-Agent-nya sendiri, sedangkan googlevideo mengikat URL ke kombinasi
+(IP + User-Agent) yang dipakai saat resolve. Request ditolak server, bukan
+kadaluwarsa.
+
+Solusi: server TCP kecil di `127.0.0.1:<port acak>` yang mengalirkan byte dari
+googlevideo ke WebView. Rust yang request upstream dengan UA yang sama persis
+seperti saat resolve (dibawa lewat field baru `ResolvedStream.user_agent`).
+
+- Hanya `/stream/<id>` untuk id terdaftar yang dilayani; path lain 404. Tidak ada
+  jalur meneruskan URL dari pemanggil, jadi bukan open proxy. Id divalidasi
+  (hex/alnum/-, tanpa `.`, `/`, `?`, `#`).
+- Registry dibatasi 32 entri terbaru (evict yang tertua), cukup untuk antrean +
+  prefetch tanpa tumbuh tak terbatas.
+- Mendukung `OPTIONS` (preflight CORS dengan `Access-Control-Allow-Headers:
+  Range`), `HEAD`, dan `GET` dengan penerusan `Range` → status 206 +
+  `Content-Range` diteruskan apa adanya supaya seek tetap jalan.
+- Body dialirkan chunk demi chunk (`Connection: close`), tidak dibuffer ke RAM.
+- Kegagalan upstream (HTTP ≥ 400 / error jaringan) dicatat ke
+  `last_resolver_error` lewat sink `Arc` yang dibagi dengan `AppState`, jadi
+  terlihat di panel DBG.
+- Digate `#[cfg(target_os = "android")]` di `resolve_stream` dan `lib.rs` setup;
+  modulnya sendiri dikompilasi di semua platform supaya `cargo check` desktop
+  ikut memeriksa tipenya. Gagal bind tidak fatal: URL asli tetap dikembalikan.
+- CSP `tauri.android.conf.json` ditambah `http://127.0.0.1:*` dan
+  `http://localhost:*` di `media-src` + `connect-src` — tanpa ini WebView
+  memblokir elemen `<audio>` yang menunjuk proxy.
+- Fitur `net` diaktifkan pada tokio (satu-satunya perubahan dependensi; tidak ada
+  crate baru).
+
+Handler `error` di `audio.ts` sekarang menulis `console.error` terstruktur
+(code, message, src terpotong 120 char — URL mengandung token sesi, mime,
+networkState, readyState) sehingga kegagalan pemutaran tertangkap panel DBG
+alih-alih diam.
+
+8 tes unit baru di `audio_proxy.rs` (parse request line, header case-insensitive,
+evict registry, id dobel, `ekstrak_id` menolak traversal, bind+daftar URL lokal,
+404 untuk path tak dikenal).
+
 ### Belum selesai / belum terverifikasi
 
-- **Audio di perangkat nyata** belum diuji ulang setelah perbaikan unlock.
+- **Audio di perangkat nyata** belum diuji ulang setelah perbaikan unlock maupun
+  proxy. Yang bisa dipastikan dari mesin ini: lolos `cargo check`, clippy, dan
+  tes unit. Keberhasilan pemutaran sungguhan baru terbukti setelah APK baru
+  dipasang di HP.
 - **Login Google di Android tidak berfungsi dan sengaja ditunda.** Penyebabnya
   pasti: `supabase.ts` hardcode `redirectTo: "http://localhost:3000"`,
   sedangkan server loopback penangkap callback (`auth_server.rs`) hanya

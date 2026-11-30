@@ -434,7 +434,7 @@ export function App() {
       // memakan beberapa detik — memutarnya ulang untuk lagu yang sama persis
       // adalah pemborosan yang terasa oleh user.
       const stream = await streamCache.get(t.videoId);
-      await audioEngine.load(stream.url, startAtMs);
+      await audioEngine.load(stream.url, startAtMs, stream.mime);
       loadedVideoIdRef.current = t.videoId;
     } catch (err) {
       console.error("putar gagal:", err);
@@ -457,7 +457,7 @@ export function App() {
     try {
       streamCache.invalidate(t.videoId);
       const stream = await streamCache.get(t.videoId, true);
-      await audioEngine.load(stream.url, resumeAtMs);
+      await audioEngine.load(stream.url, resumeAtMs, stream.mime);
       loadedVideoIdRef.current = t.videoId;
       setPlaying(true);
     } catch (err) {

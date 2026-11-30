@@ -62,6 +62,16 @@ pub struct ResolvedStream {
     pub bitrate_kbps: Option<u32>,
     /// Unix epoch ms. Lewat dari ini: resolve ulang.
     pub expires_at_ms: i64,
+    /// User-Agent yang dipakai saat URL ini berhasil di-resolve. `None` untuk
+    /// resolver yang tidak membutuhkannya (mock, yt-dlp desktop).
+    ///
+    /// Di Android, proxy audio harus memakai UA yang sama persis saat
+    /// streaming: googlevideo mengikat URL ke kombinasi (IP + User-Agent), jadi
+    /// request dari WebView dengan UA berbeda ditolak walau URL masih segar.
+    /// Field ini `skip_serializing_if` None supaya tidak menambah noise di JSON
+    /// desktop yang tidak memakainya.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_agent: Option<String>,
 }
 
 impl ResolvedStream {

@@ -97,6 +97,7 @@ impl StreamResolver for MockCatalog {
             }),
             // Mock: berlaku 1 jam.
             expires_at_ms: now_ms() + 3_600_000,
+            user_agent: None,
         })
     }
 }

@@ -1,0 +1,568 @@
+//! Proxy HTTP audio lokal untuk Android.
+//!
+//! ## Masalah yang dipecahkan
+//!
+//! Di Android, `<audio>` WebView meminta URL googlevideo **sendiri**, tanpa
+//! `User-Agent` yang dipakai saat resolve. Server googlevideo mengikat URL ke
+//! kombinasi (IP + User-Agent), jadi request dari WebView ditolak — gejalanya
+//! `MediaError` kode 4 (`MEDIA_ERR_SRC_NOT_SUPPORTED`) yang di UI tampil sebagai
+//! "URL audio tidak bisa diputar (mungkin kedaluwarsa)". Padahal URL-nya masih
+//! segar; yang salah adalah siapa yang memintanya.
+//!
+//! Desktop tidak kena masalah ini karena yt-dlp menghasilkan URL yang bisa
+//! diambil WebView apa adanya.
+//!
+//! ## Solusi
+//!
+//! Server TCP di `127.0.0.1:<port acak>` yang meneruskan byte dari googlevideo
+//! ke WebView. Rust yang melakukan request upstream — dengan `User-Agent` yang
+//! sama persis seperti saat resolve — sehingga URL diterima, lalu byte-nya
+//! dialirkan ke elemen `<audio>` yang hanya melihat origin lokal.
+//!
+//! ## Batas keamanan
+//!
+//! Ini BUKAN proxy umum. Tiga penjaga:
+//!  1. Bind hanya ke `127.0.0.1`, tidak pernah `0.0.0.0` — tidak terjangkau
+//!     dari jaringan.
+//!  2. Hanya melayani `/stream/<id>` untuk id yang terdaftar di registry.
+//!     Request apa pun yang lain dijawab 404. Tidak ada jalur yang meneruskan
+//!     URL dari pemanggil, jadi tidak bisa dipakai sebagai open proxy.
+//!  3. Registry dibatasi [`KAPASITAS`] entri terbaru; sisanya di-evict.
+//!
+//! ## Kenapa modul ini dikompilasi di semua platform
+//!
+//! Pemakaiannya di-gate `#[cfg(target_os = "android")]`, tapi kodenya tidak.
+//! Kalau seluruh modul ikut di-gate, `cargo check` di desktop tidak akan pernah
+//! mengompilasinya dan error baru ketahuan di CI Android. Mengompilasi di semua
+//! platform memberi cakupan tipe secara lokal tanpa mengubah perilaku desktop:
+//! URL yang dipakai desktop tetap URL langsung, registry tidak pernah diisi.
+
+use std::collections::{HashMap, VecDeque};
+use std::net::SocketAddr;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use parking_lot::RwLock;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+/// Jumlah maksimum stream yang diingat. Cukup untuk antrean + prefetch, dan
+/// mencegah registry tumbuh tanpa batas selama sesi panjang.
+const KAPASITAS: usize = 32;
+
+/// Batas ukuran header request yang dibaca. Request audio normal jauh di bawah
+/// ini; batasnya ada agar koneksi jahat tidak membuat kita mengalokasikan tanpa
+/// akhir.
+const MAKS_HEADER: usize = 8 * 1024;
+
+/// Satu stream terdaftar.
+#[derive(Clone)]
+struct Entri {
+    url: String,
+    user_agent: String,
+    mime: String,
+}
+
+/// Registry id → entri, plus urutan penyisipan untuk evict yang tertua.
+struct Registry {
+    peta: HashMap<String, Entri>,
+    urutan: VecDeque<String>,
+}
+
+impl Registry {
+    fn baru() -> Self {
+        Self {
+            peta: HashMap::new(),
+            urutan: VecDeque::new(),
+        }
+    }
+
+    fn masukkan(&mut self, id: String, entri: Entri) {
+        if self.peta.insert(id.clone(), entri).is_none() {
+            self.urutan.push_back(id.clone());
+        }
+        while self.peta.len() > KAPASITAS {
+            if let Some(tua) = self.urutan.pop_front() {
+                self.peta.remove(&tua);
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn ambil(&self, id: &str) -> Option<Entri> {
+        self.peta.get(id).cloned()
+    }
+}
+
+struct Proxy {
+    port: u16,
+    registry: RwLock<Registry>,
+    /// Client HTTP upstream. Dibuat sekali: connection pool-nya dipakai ulang
+    /// antar request, termasuk request `Range` berikutnya dari satu lagu.
+    client: reqwest::Client,
+    /// Tempat menuliskan kegagalan upstream supaya terlihat di panel DBG.
+    /// Dibagi dengan `AppState.last_resolver_error`.
+    error_sink: Arc<RwLock<Option<String>>>,
+}
+
+static PROXY: OnceLock<Arc<Proxy>> = OnceLock::new();
+
+/// Jalankan proxy. Aman dipanggil lebih dari sekali; hanya pemanggilan pertama yang efektif.
+///
+/// Mengembalikan port yang didapat, atau `None` kalau sudah berjalan / gagal
+/// bind. Gagal bind bukan error fatal: pemutaran kembali ke URL langsung
+/// (perilaku lama), jadi aplikasi tidak boleh mati karena ini.
+pub async fn mulai(error_sink: Arc<RwLock<Option<String>>>) -> Option<u16> {
+    if PROXY.get().is_some() {
+        return None;
+    }
+
+    // Port 0 = kernel memilih port bebas. Bind eksplisit ke loopback.
+    let addr: SocketAddr = "127.0.0.1:0".parse().expect("alamat loopback valid");
+    let listener = match TcpListener::bind(addr).await {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::warn!(error = %e, "proxy audio gagal bind; pemutaran pakai URL langsung");
+            return None;
+        }
+    };
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    if port == 0 {
+        tracing::warn!("proxy audio tidak mendapat port");
+        return None;
+    }
+
+    // Timeout upstream: cukup untuk handshake + header. Body dialirkan tanpa
+    // timeout total supaya lagu panjang tidak terputus di tengah.
+    let client = match crate::http_client::new_client_builder()
+        .timeout(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(15))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(error = %e, "proxy audio gagal membuat HTTP client");
+            return None;
+        }
+    };
+
+    let proxy = Arc::new(Proxy {
+        port,
+        registry: RwLock::new(Registry::baru()),
+        client,
+        error_sink,
+    });
+
+    if PROXY.set(proxy.clone()).is_err() {
+        // Sudah diisi oleh pemanggilan lain yang berlomba.
+        return None;
+    }
+
+    tracing::info!(port, "proxy audio lokal aktif");
+
+    // Terima koneksi. Tiap koneksi jadi task sendiri: WebView membuka beberapa
+    // koneksi sekaligus (satu per range request) dan tidak boleh saling tunggu.
+    tokio::spawn(async move {
+        loop {
+            match listener.accept().await {
+                Ok((stream, _peer)) => {
+                    let p = proxy.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = layani(p, stream).await {
+                            // Klien menutup koneksi di tengah (seek/skip) itu
+                            // normal, jadi cukup level debug.
+                            tracing::debug!(error = %e, "koneksi proxy audio berakhir");
+                        }
+                    });
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "proxy audio gagal accept");
+                    // Jeda sebentar agar tidak membanjiri log kalau error menetap.
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            }
+        }
+    });
+
+    Some(port)
+}
+
+/// Daftarkan stream dan kembalikan URL lokalnya, atau `None` kalau proxy tidak
+/// berjalan.
+pub fn daftar(url: &str, user_agent: &str, mime: &str) -> Option<String> {
+    let proxy = PROXY.get()?;
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    proxy.registry.write().masukkan(
+        id.clone(),
+        Entri {
+            url: url.to_string(),
+            user_agent: user_agent.to_string(),
+            mime: mime.to_string(),
+        },
+    );
+    Some(format!("http://127.0.0.1:{}/stream/{}", proxy.port, id))
+}
+
+/// Port proxy, untuk log/diagnostik.
+pub fn port() -> Option<u16> {
+    PROXY.get().map(|p| p.port)
+}
+
+fn catat_error(sink: &Arc<RwLock<Option<String>>>, pesan: String) {
+    tracing::warn!(error = %pesan, "proxy audio gagal");
+    *sink.write() = Some(pesan);
+}
+
+/// Tangani satu koneksi HTTP.
+async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()> {
+    let mentah = match baca_header(&mut stream).await {
+        Some(h) => h,
+        None => {
+            // Koneksi ditutup sebelum header lengkap: bukan error.
+            return Ok(());
+        }
+    };
+
+    let (metode, path) = match parse_request_line(&mentah) {
+        Some(v) => v,
+        None => return balas_kosong(&mut stream, 400, "Bad Request").await,
+    };
+
+    // Preflight CORS. WebView mengirim ini sebelum request ber-`Range`.
+    if metode == "OPTIONS" {
+        let resp = "HTTP/1.1 204 No Content\r\n\
+             Access-Control-Allow-Origin: *\r\n\
+             Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n\
+             Access-Control-Allow-Headers: Range\r\n\
+             Access-Control-Max-Age: 86400\r\n\
+             Content-Length: 0\r\n\
+             Connection: close\r\n\r\n";
+        stream.write_all(resp.as_bytes()).await?;
+        return stream.flush().await;
+    }
+
+    if metode != "GET" && metode != "HEAD" {
+        return balas_kosong(&mut stream, 405, "Method Not Allowed").await;
+    }
+
+    let id = match ekstrak_id(&path) {
+        Some(i) => i,
+        // Tanpa jalur ini, siapa pun yang bisa mencapai port ini bisa menyuruh
+        // kita mengambil URL apa pun. Itu open proxy — ditolak keras.
+        None => return balas_kosong(&mut stream, 404, "Not Found").await,
+    };
+
+    // Guard registry harus DILEPAS sebelum `.await` apa pun: guard parking_lot
+    // tidak `Send`, jadi menahannya melintasi await membuat future `layani`
+    // tidak bisa di-spawn ke worker thread.
+    let entri = {
+        let reg = proxy.registry.read();
+        reg.ambil(id)
+    };
+    let entri = match entri {
+        Some(e) => e,
+        // Sudah ter-evict (lagu lama) atau id tidak dikenal. Frontend akan
+        // resolve ulang, jadi 404 di sini dapat dipulihkan.
+        None => return balas_kosong(&mut stream, 404, "Not Found").await,
+    };
+
+    let range = cari_header(&mentah, "range");
+
+    let mut req = proxy
+        .client
+        .get(&entri.url)
+        // User-Agent HARUS sama persis dengan yang dipakai saat resolve:
+        // googlevideo mengikat URL ke (IP + UA). Ini inti seluruh proxy.
+        .header(reqwest::header::USER_AGENT, entri.user_agent.as_str())
+        .header(reqwest::header::ACCEPT, "*/*");
+    // Sengaja TIDAK mengirim Origin/Referer — googlevideo menolak request yang
+    // membawanya, dan reqwest tidak menambahkannya sendiri.
+    if let Some(r) = range {
+        req = req.header(reqwest::header::RANGE, r.as_str());
+    }
+
+    let upstream = match req.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            catat_error(
+                &proxy.error_sink,
+                format!("proxy audio: gagal menghubungi upstream: {e}"),
+            );
+            return balas_kosong(&mut stream, 502, "Bad Gateway").await;
+        }
+    };
+
+    let status = upstream.status();
+    if status.as_u16() >= 400 {
+        // Body penolakan memuat alasan sebenarnya (mis. "request range not
+        // satisfiable" atau tanda URL ditolak). Dipotong agar log tidak banjir.
+        let body = upstream.text().await.unwrap_or_default();
+        catat_error(
+            &proxy.error_sink,
+            format!(
+                "proxy audio: upstream {status} — {}",
+                crate::resolver::innertube::ringkas_body(&body)
+            ),
+        );
+        return balas_kosong(&mut stream, status.as_u16(), "Upstream Error").await;
+    }
+
+    // Susun header balasan. Panjang konten & rentang diteruskan apa adanya
+    // supaya seek di WebView bekerja: tanpa `Content-Range` yang benar, browser
+    // menolak respons 206 dan pemutaran tidak bisa melompat.
+    let mut kepala = String::with_capacity(512);
+    kepala.push_str(&format!(
+        "HTTP/1.1 {} {}\r\n",
+        status.as_u16(),
+        alasan_frasa(status.as_u16())
+    ));
+
+    // Content-Type: pakai yang dari upstream kalau ada, fallback ke mime hasil
+    // resolve. Elemen <audio> butuh ini untuk memilih decoder.
+    let tipe = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+        .unwrap_or_else(|| entri.mime.clone());
+    kepala.push_str(&format!("Content-Type: {tipe}\r\n"));
+
+    if let Some(len) = upstream.content_length() {
+        kepala.push_str(&format!("Content-Length: {len}\r\n"));
+    }
+    if let Some(cr) = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+    {
+        kepala.push_str(&format!("Content-Range: {cr}\r\n"));
+    }
+
+    kepala.push_str("Accept-Ranges: bytes\r\n");
+    kepala.push_str("Access-Control-Allow-Origin: *\r\n");
+    // `Connection: close`: satu koneksi per request. Ini membolehkan body tanpa
+    // Content-Length (akhir body = koneksi ditutup), dan menghindari kita harus
+    // mengimplementasikan chunked encoding sendiri.
+    kepala.push_str("Connection: close\r\n\r\n");
+
+    stream.write_all(kepala.as_bytes()).await?;
+    stream.flush().await?;
+
+    if metode == "HEAD" {
+        return Ok(());
+    }
+
+    // Alirkan chunk demi chunk — jangan buffer penuh. Lagu 4 menit ~4 MB;
+    // menahannya di RAM untuk setiap koneksi paralel akan memboroskan memori HP.
+    let mut upstream = upstream;
+    let mut total: u64 = 0;
+    while let Some(chunk) = upstream
+        .chunk()
+        .await
+        .map_err(|e| std::io::Error::other(format!("baca upstream: {e}")))?
+    {
+        total += chunk.len() as u64;
+        // Error tulis = klien sudah pergi (seek/skip/tutup). Berhenti diam-diam.
+        if stream.write_all(&chunk).await.is_err() {
+            tracing::debug!(id, total, "klien proxy menutup koneksi lebih dulu");
+            return Ok(());
+        }
+    }
+    stream.flush().await?;
+    tracing::debug!(id, total, "proxy audio selesai mengalirkan");
+    Ok(())
+}
+
+/// Baca request sampai akhir header (`\r\n\r\n`).
+async fn baca_header(stream: &mut TcpStream) -> Option<String> {
+    let mut buf: Vec<u8> = Vec::with_capacity(1024);
+    let mut tmp = [0u8; 1024];
+    loop {
+        let n = stream.read(&mut tmp).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+            return String::from_utf8_lossy(&buf).into_owned().into();
+        }
+        if buf.len() > MAKS_HEADER {
+            return None;
+        }
+    }
+}
+
+/// Ambil metode dan path dari baris pertama request.
+fn parse_request_line(mentah: &str) -> Option<(String, String)> {
+    let baris = mentah.lines().next()?;
+    let mut bagian = baris.split_whitespace();
+    let metode = bagian.next()?.to_uppercase();
+    let path = bagian.next()?.to_string();
+    Some((metode, path))
+}
+
+/// Ekstrak id stream dari path `/stream/<id>`, atau `None` kalau path tidak sah.
+///
+/// Penjaga open proxy: id hanya dipakai sebagai kunci registry (bukan path
+/// filesystem), tapi tetap divalidasi supaya tidak ada celah traversal maupun
+/// id kosong yang bisa dipetakan ke entri tak terduga. Hanya segmen hex UUID
+/// sederhana yang diterima.
+fn ekstrak_id(path: &str) -> Option<&str> {
+    let id = path.strip_prefix("/stream/")?;
+    if id.is_empty() || id.len() > 64 {
+        return None;
+    }
+    // Tolak pemisah path, traversal, dan karakter kontrol.
+    if id.contains(['/', '\\', '?', '#', '.']) {
+        return None;
+    }
+    if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return None;
+    }
+    Some(id)
+}
+
+/// Cari nilai header (case-insensitive) dari request mentah.
+fn cari_header(mentah: &str, nama: &str) -> Option<String> {
+    let target = nama.to_ascii_lowercase();
+    mentah.lines().skip(1).find_map(|baris| {
+        let (k, v) = baris.split_once(':')?;
+        if k.trim().to_ascii_lowercase() == target {
+            Some(v.trim().to_string())
+        } else {
+            None
+        }
+    })
+}
+
+async fn balas_kosong(stream: &mut TcpStream, kode: u16, frasa: &str) -> std::io::Result<()> {
+    let resp = format!(
+        "HTTP/1.1 {kode} {frasa}\r\nContent-Length: 0\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(resp.as_bytes()).await?;
+    stream.flush().await
+}
+
+fn alasan_frasa(kode: u16) -> &'static str {
+    match kode {
+        200 => "OK",
+        206 => "Partial Content",
+        400 => "Bad Request",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        416 => "Range Not Satisfiable",
+        502 => "Bad Gateway",
+        _ => "OK",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_request_line_ambil_metode_dan_path() {
+        let (m, p) = parse_request_line("GET /stream/abc HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        assert_eq!(m, "GET");
+        assert_eq!(p, "/stream/abc");
+    }
+
+    #[test]
+    fn parse_request_line_menormalkan_metode() {
+        let (m, _) = parse_request_line("head /stream/x HTTP/1.1\r\n\r\n").unwrap();
+        assert_eq!(m, "HEAD");
+    }
+
+    #[test]
+    fn cari_header_tidak_peka_huruf_besar() {
+        let req = "GET /stream/x HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: bytes=0-1023\r\n\r\n";
+        assert_eq!(cari_header(req, "range").as_deref(), Some("bytes=0-1023"));
+        assert_eq!(cari_header(req, "RANGE").as_deref(), Some("bytes=0-1023"));
+        assert_eq!(cari_header(req, "if-range"), None);
+    }
+
+    #[test]
+    fn registry_mengevict_yang_tertua_setelah_kapasitas() {
+        let mut r = Registry::baru();
+        for i in 0..(KAPASITAS + 5) {
+            r.masukkan(
+                format!("id{i}"),
+                Entri {
+                    url: format!("https://x/{i}"),
+                    user_agent: "ua".into(),
+                    mime: "audio/webm".into(),
+                },
+            );
+        }
+        assert_eq!(r.peta.len(), KAPASITAS);
+        // Lima pertama sudah ter-evict, sisanya masih ada.
+        assert!(r.ambil("id0").is_none());
+        assert!(r.ambil("id4").is_none());
+        assert!(r.ambil("id5").is_some());
+        assert!(r.ambil(&format!("id{}", KAPASITAS + 4)).is_some());
+    }
+
+    #[test]
+    fn registry_tidak_menggandakan_urutan_untuk_id_sama() {
+        let mut r = Registry::baru();
+        let e = || Entri {
+            url: "https://x".into(),
+            user_agent: "ua".into(),
+            mime: "audio/webm".into(),
+        };
+        r.masukkan("a".into(), e());
+        r.masukkan("a".into(), e());
+        assert_eq!(r.peta.len(), 1);
+        assert_eq!(r.urutan.len(), 1);
+    }
+
+    #[test]
+    fn ekstrak_id_menerima_uuid_dan_menolak_path_berbahaya() {
+        // Sah: hex UUID simple yang dihasilkan `daftar`.
+        assert_eq!(
+            ekstrak_id("/stream/9f1c2ab3d4e5f60718293a4b5c6d7e8f"),
+            Some("9f1c2ab3d4e5f60718293a4b5c6d7e8f")
+        );
+        // Tolak: prefix salah, id kosong, traversal, query, karakter aneh.
+        assert_eq!(ekstrak_id("/"), None);
+        assert_eq!(ekstrak_id("/proxy"), None);
+        assert_eq!(ekstrak_id("/stream/"), None);
+        assert_eq!(ekstrak_id("/stream/../../etc"), None);
+        assert_eq!(ekstrak_id("/stream/abc?x=1"), None);
+        assert_eq!(ekstrak_id("/stream/a.b"), None);
+        assert_eq!(ekstrak_id("/stream/a/b"), None);
+        assert_eq!(ekstrak_id("/stream/%20"), None);
+    }
+
+    // SATU test async, bukan dua: `PROXY` adalah OnceLock global dan accept
+    // loop-nya hidup di runtime tempat `mulai` pertama dipanggil. Kalau dipisah
+    // jadi dua `#[tokio::test]`, runtime pertama drop saat testnya selesai —
+    // accept loop ikut mati, tapi OnceLock tetap memegang port, sehingga test
+    // kedua connect ke listener yang sudah mati (ConnectionRefused). Digabung
+    // supaya bind, daftar, dan request TCP nyata berbagi satu runtime hidup.
+    #[tokio::test]
+    async fn proxy_bind_daftar_dan_jawab_404() {
+        let sink = Arc::new(RwLock::new(None));
+        let port = mulai(sink).await.expect("proxy harus bisa bind");
+        assert!(port > 0);
+
+        let url = daftar("https://contoh/stream", "ua-test", "audio/webm").expect("terdaftar");
+        assert!(url.starts_with(&format!("http://127.0.0.1:{port}/stream/")));
+
+        // Panggilan kedua tidak boleh bind ulang.
+        assert!(mulai(Arc::new(RwLock::new(None))).await.is_none());
+
+        // Request ke path tak dikenal harus dijawab 404 (penjaga open proxy),
+        // diuji lewat koneksi TCP nyata ke listener yang sedang hidup.
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        stream
+            .write_all(b"GET /bukan-stream HTTP/1.1\r\nHost: x\r\n\r\n")
+            .await
+            .unwrap();
+        let mut buf = [0u8; 64];
+        let n = stream.read(&mut buf).await.unwrap();
+        let resp = String::from_utf8_lossy(&buf[..n]);
+        assert!(resp.starts_with("HTTP/1.1 404"), "dapat: {resp}");
+    }
+}

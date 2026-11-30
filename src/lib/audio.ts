@@ -36,6 +36,8 @@ export class AudioEngine {
   private lastGoodMs = 0;
   /** Sekali seumur elemen: WAV senyap sudah diputar untuk membuka autoplay. */
   private sudahUnlock = false;
+  /** Mime sumber terakhir, untuk log error (WebView tidak memberikannya). */
+  private mimeTerakhir: string | null = null;
 
   constructor() {
     const el = new Audio();
@@ -75,6 +77,24 @@ export class AudioEngine {
             : code === 4
               ? "URL audio tidak bisa diputar (mungkin kedaluwarsa)"
               : "gagal memutar audio";
+
+      // Catat detail penuh ke console.error. Di desktop ini muncul di DevTools;
+      // di Android ditangkap panel DBG (DebugPanel meng-hook console.error),
+      // sehingga kegagalan pemutaran tidak lagi "diam" — dulu hanya kode yang
+      // dikirim ke onError dan WebView tidak memberi pesan apa pun.
+      // `src` dipotong: URL googlevideo mengandung token sesi, jangan dicetak penuh.
+      console.error(
+        "[audio] gagal putar",
+        JSON.stringify({
+          code: code ?? null,
+          message: el.error?.message || null,
+          src: (el.currentSrc || el.src || "").slice(0, 120),
+          mime: this.mimeTerakhir,
+          networkState: el.networkState,
+          readyState: el.readyState,
+        }),
+      );
+
       // Kode ikut dikirim karena hanya 2 (jaringan) dan 4 (sumber tidak bisa
       // dipakai) yang bisa sembuh dengan URL baru. Tanpa kode, pemanggil harus
       // menebak dari teks — dan teks itu bisa berubah kapan saja.
@@ -95,7 +115,8 @@ export class AudioEngine {
    *
    *  `startAtMs` dipakai saat memulihkan URL yang ditolak: user tidak boleh
    *  dikembalikan ke detik 0 hanya karena URL-nya diganti. */
-  async load(url: string, startAtMs = 0): Promise<void> {
+  async load(url: string, startAtMs = 0, mime: string | null = null): Promise<void> {
+    this.mimeTerakhir = mime;
     this.el.src = url;
     this.el.load();
     // Posisi awal yang diminta dianggap titik sehat — kalau tidak, seek ke

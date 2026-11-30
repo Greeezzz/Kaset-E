@@ -22,7 +22,10 @@ pub struct AppState {
     /// Catatan error terakhir saat upgrade katalog/resolver di background,
     /// untuk diekspos ke panel DBG.
     pub last_catalog_error: RwLock<Option<String>>,
-    pub last_resolver_error: RwLock<Option<String>>,
+    /// `Arc` supaya bisa dibagi dengan proxy audio Android (yang berjalan di task
+    /// terpisah) tanpa perlu memindahkan/meminjam `AppState`. Akses lama tetap
+    /// sama: `Arc` otomatis di-deref ke `RwLock`.
+    pub last_resolver_error: Arc<RwLock<Option<String>>>,
     /// Antrean pemutaran. Di belakang Mutex karena setiap mutasi harus
     /// serialisasi — dua mutation bersamaan bisa membuat cursor dan order
     /// tidak sinkron.
@@ -64,7 +67,7 @@ impl AppState {
             catalog: RwLock::new(mock),
             resolver: RwLock::new(resolver),
             last_catalog_error: RwLock::new(None),
-            last_resolver_error: RwLock::new(None),
+            last_resolver_error: Arc::new(RwLock::new(None)),
             queue: Mutex::new(queue),
             data_dir,
         })
@@ -92,6 +95,14 @@ impl AppState {
     /// Baca antrean tanpa menyimpan (untuk query).
     pub fn queue_snapshot(&self) -> QueueManager {
         self.queue.lock().clone()
+    }
+
+    /// Pegangan `last_resolver_error` yang bisa dibagi dengan modul yang berjalan
+    /// di task terpisah — dipakai proxy audio Android untuk mencatat kegagalan
+    /// upstream agar terlihat di panel DBG. Mengembalikan `Arc` clone, jadi
+    /// peminjam tidak terikat pada lifetime `&self`.
+    pub fn resolver_error_sink(&self) -> Arc<parking_lot::RwLock<Option<String>>> {
+        Arc::clone(&self.last_resolver_error)
     }
 
     /// Resolver yang sedang aktif.

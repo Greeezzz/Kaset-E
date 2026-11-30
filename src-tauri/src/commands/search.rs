@@ -145,6 +145,28 @@ pub async fn resolve_stream(
         "resolve_stream selesai"
     );
 
+    // Android: daftar URL googlevideo ke proxy audio lokal, lalu kembalikan URL
+    // lokal `http://127.0.0.1:<port>/stream/<id>` ke WebView. WebView tidak bisa
+    // mengirim User-Agent googlevideo yang benar saat mengambil URL langsung
+    // (gejala: MediaError 4 / "URL kedaluwarsa" walau URL masih segar), jadi
+    // Rust yang mengalirkan byte-nya. `user_agent` hasil resolve diteruskan agar
+    // proxy memakai UA yang sama persis. Kalau proxy tidak jalan (gagal bind),
+    // URL asli tetap dikembalikan — pemutaran jatuh ke perilaku lama.
+    #[cfg(target_os = "android")]
+    let res = res.map(|mut stream| {
+        if let Some(lokasi) = crate::audio_proxy::daftar(
+            &stream.url,
+            stream.user_agent.as_deref().unwrap_or(""),
+            &stream.mime,
+        ) {
+            stream.url = lokasi;
+            // URL googlevideo + UA sudah disimpan proxy; frontend cukup menerima
+            // URL lokal. Bersihkan UA asli supaya tidak ikut terkirim ke WebView.
+            stream.user_agent = None;
+        }
+        stream
+    });
+
     res
 }
 

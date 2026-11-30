@@ -27,6 +27,11 @@ export interface ResolvedStream {
   mime: string;
   bitrateKbps: number | null;
   expiresAtMs: number;
+  /**
+   * Hanya ada di build Android sebelum proxy mengganti URL; dihapus Rust sebelum
+   * dikirim ke frontend. Di sini opsional supaya tipe jujur terhadap keduanya.
+   */
+  userAgent?: string;
 }
 
 /** Margin sebelum kedaluwarsa. Resolve memakan beberapa detik; kalau dipakai
