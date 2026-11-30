@@ -76,8 +76,10 @@ export function OperatorsBlock({
               </div>
 
               {/* Footer kartu */}
-              <div className="mt-auto flex items-center justify-between gap-3 border-t border-line pt-3">
-                <span className="mono-label text-ink-muted">GITHUB.COM/{op.username.toUpperCase()}</span>
+              <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+                <span className="mono-label min-w-0 truncate text-ink-muted">
+                  GITHUB.COM/{op.username.toUpperCase()}
+                </span>
                 <a
                   href={op.profileUrl}
                   target="_blank"

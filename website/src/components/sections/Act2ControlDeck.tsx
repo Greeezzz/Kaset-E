@@ -156,7 +156,7 @@ export function Act2ControlDeck() {
           <HudReveal delay={0.08} className="mt-14">
             <div className="flex items-center gap-4">
               <span className="hairline" aria-hidden="true" />
-              <h3 className="font-display whitespace-nowrap text-[clamp(1.25rem,4vw,3.25rem)] font-bold uppercase tracking-[0.06em] text-ink">
+              <h3 className="font-display text-center text-[clamp(1.25rem,4vw,3.25rem)] font-bold uppercase tracking-[0.06em] text-ink sm:whitespace-nowrap">
                 Terminal audio architecture
               </h3>
               <span className="hairline" aria-hidden="true" />

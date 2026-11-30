@@ -104,7 +104,7 @@ export function Act1Hero() {
 
         <ScrollParallax
           direction="slow-down"
-          className="pointer-events-none absolute bottom-[22%] left-[12%] -z-10 hidden sm:block"
+          className="pointer-events-none absolute bottom-[18%] right-[8%] -z-10 sm:bottom-[22%] sm:left-[12%] sm:right-auto"
         >
           <AstroidStar
             variant="solid-ink"
