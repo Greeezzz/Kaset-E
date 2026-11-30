@@ -7,7 +7,9 @@ import { CopyCommandBox } from "@/components/interactive/CopyCommandBox";
 import { HudReveal } from "@/components/motion/HudReveal";
 import { ScrambleText } from "@/components/motion/ScrambleText";
 import { ScrollParallax } from "@/components/motion/ScrollParallax";
+import { OperatorsBlock } from "@/components/sections/OperatorsBlock";
 import { cn } from "@/lib/cn";
+import type { OperatorProfile } from "@/lib/githubOperators";
 import type { GitHubReleaseSummary, ReleaseTarget } from "@/types/kaset";
 
 const REPO_URL = "https://github.com/Greeezzz/Kaset-E";
@@ -28,7 +30,6 @@ function ctaLabel(target: ReleaseTarget): string {
 }
 
 const BADGE_CLASS: Record<ReleaseTarget["status"], string> = {
-  // Teks di atas kuning selalu #111111; status pasif memakai garis + tinta redup.
   AVAILABLE: "bg-accent text-accent-ink",
   SOURCE: "bg-accent text-accent-ink",
   UPCOMING: "border border-line-strong text-ink-muted",
@@ -44,7 +45,8 @@ function ReleaseCard({
   readonly index: number;
 }) {
   const isSource = target.id === "source";
-  const href = target.status === "AVAILABLE" && target.downloadUrl ? target.downloadUrl : releasePageUrl;
+  const href =
+    target.status === "AVAILABLE" && target.downloadUrl ? target.downloadUrl : releasePageUrl;
   const external = href.startsWith("http");
 
   return (
@@ -77,7 +79,9 @@ function ReleaseCard({
               {target.platform}
             </h3>
           </div>
-          <span className={cn("mono-label shrink-0 px-2 py-1 text-[9px]", BADGE_CLASS[target.status])}>
+          <span
+            className={cn("mono-label shrink-0 px-2 py-1 text-[9px]", BADGE_CLASS[target.status])}
+          >
             {target.status === "SOURCE" ? "READY NOW" : target.status}
           </span>
         </div>
@@ -128,16 +132,14 @@ function ReleaseCard({
 }
 
 /**
- * ACT V — matriks rilis dan kaki editorial.
- *
- * Empat target artefak ditampilkan apa adanya: `.exe`/`.msi`/`.apk` tetap
- * UPCOMING selama GitHub Releases belum memuat berkasnya, dan kartu sumber
- * memuat perintah build yang benar-benar bisa dijalankan sekarang.
+ * ACT V — matriks rilis, core operators, dan kaki editorial.
  */
 export function Act5ReleaseFooter({
   release,
+  operators,
 }: {
   readonly release: GitHubReleaseSummary;
+  readonly operators: readonly OperatorProfile[];
 }) {
   const tagLabel = release.hasPublishedRelease
     ? `${release.tagName} · PUBLISHED`
@@ -181,6 +183,9 @@ export function Act5ReleaseFooter({
             BINARY STATUS SYNCED FROM GITHUB RELEASES · CACHED FOR 30 MINUTES
           </p>
         </div>
+
+        {/* Core Operators (Chelo & Arima Nara) */}
+        <OperatorsBlock operators={operators} />
 
         {/* Kaki editorial */}
         <footer className="relative border-t border-line-strong">
