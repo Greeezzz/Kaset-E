@@ -49,7 +49,9 @@ pub const MAKS_BERKAS_BYTES: usize = 16 * 1024 * 1024;
 /// alias umum (`title`, `name`, `artist`, `artists`, ...).
 pub fn parse_csv(isi: &str) -> AppResult<Vec<LaguImport>> {
     if isi.len() > MAKS_BERKAS_BYTES {
-        return Err(AppError::invalid("ukuran berkas impor terlalu besar (maks 16 MB)"));
+        return Err(AppError::invalid(
+            "ukuran berkas impor terlalu besar (maks 16 MB)",
+        ));
     }
     // BOM UTF-8 sering ikut di berkas ekspor Windows/Excel. Tanpa dibuang,
     // nama kolom pertama jadi "\u{feff}Track Name" dan tidak pernah cocok.
@@ -126,7 +128,9 @@ pub fn parse_csv(isi: &str) -> AppResult<Vec<LaguImport>> {
 /// berbeda. Yang penting tiap objek punya judul dan artis.
 pub fn parse_json(isi: &str) -> AppResult<Vec<LaguImport>> {
     if isi.len() > MAKS_BERKAS_BYTES {
-        return Err(AppError::invalid("ukuran berkas impor terlalu besar (maks 16 MB)"));
+        return Err(AppError::invalid(
+            "ukuran berkas impor terlalu besar (maks 16 MB)",
+        ));
     }
     let root: serde_json::Value = serde_json::from_str(isi)
         .map_err(|e| AppError::invalid(format!("JSON tidak valid: {e}")))?;

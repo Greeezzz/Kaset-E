@@ -74,7 +74,9 @@ pub fn export_json(db: &Db) -> AppResult<String> {
 /// Impor JSON cadangan ke database secara non-destruktif.
 pub fn import_json(db: &Db, raw: &str) -> AppResult<ImportReport> {
     if raw.len() > MAX_BACKUP_JSON_BYTES {
-        return Err(AppError::invalid("berkas cadangan terlalu besar (maks 16 MB)"));
+        return Err(AppError::invalid(
+            "berkas cadangan terlalu besar (maks 16 MB)",
+        ));
     }
 
     let backup: LibraryBackup = serde_json::from_str(raw)
@@ -94,7 +96,9 @@ pub fn import_json(db: &Db, raw: &str) -> AppResult<ImportReport> {
             .iter()
             .any(|p| p.tracks.len() > MAX_IMPORT_TRACKS_PER_PLAYLIST)
     {
-        return Err(AppError::invalid("jumlah item cadangan melebihi batas aman"));
+        return Err(AppError::invalid(
+            "jumlah item cadangan melebihi batas aman",
+        ));
     }
 
     let mut report = ImportReport {
@@ -258,6 +262,9 @@ mod tests {
     fn import_menolak_json_terlalu_besar() {
         let db = Db::open_in_memory().unwrap();
         let besar = " ".repeat(MAX_BACKUP_JSON_BYTES + 1);
-        assert!(matches!(import_json(&db, &besar), Err(AppError::Invalid(_))));
+        assert!(matches!(
+            import_json(&db, &besar),
+            Err(AppError::Invalid(_))
+        ));
     }
 }
