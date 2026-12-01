@@ -119,9 +119,7 @@ fn url_encode(input: &str) -> String {
 /// Validasi kode bahasa target agar tidak bisa menyuntikkan query parameter ke URL.
 fn validasi_target_lang(lang: &str) -> AppResult<()> {
     if !(2..=16).contains(&lang.len())
-        || !lang
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        || !lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     {
         return Err(AppError::invalid("kode bahasa target tidak valid"));
     }
