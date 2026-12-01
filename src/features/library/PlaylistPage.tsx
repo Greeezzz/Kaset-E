@@ -10,15 +10,16 @@ import { streamCache } from "../../lib/streamCache";
 import { PlaylistTable } from "./PlaylistTable";
 import { formatTotalDuration } from "../../lib/format";
 import { buatIndeks, pecahKueri, saring } from "../../lib/cari";
-import { T } from "../../lib/strings";
+import { T, getAppLanguage } from "../../lib/strings";
 
 type SortKey = "asli" | "judul" | "artis" | "durasi";
 
-const SORT_OPS: { key: SortKey; label: string }[] = [
-  { key: "asli", label: T.urutAsli },
-  { key: "judul", label: T.urutJudul },
-  { key: "artis", label: T.urutArtis },
-  { key: "durasi", label: T.urutDurasi },
+// Label berupa fungsi supaya daftar urutan ikut berganti bahasa tanpa reload.
+const SORT_OPS: { key: SortKey; label: () => string }[] = [
+  { key: "asli", label: () => T.urutAsli },
+  { key: "judul", label: () => T.urutJudul },
+  { key: "artis", label: () => T.urutArtis },
+  { key: "durasi", label: () => T.urutDurasi },
 ];
 
 interface Props {
@@ -174,7 +175,7 @@ export function PlaylistPage({
     [kataCari, indeksCari, sortedTracks],
   );
 
-  const totalDurasi = useMemo(() => formatTotalDuration(tracks), [tracks]);
+  const totalDurasi = useMemo(() => formatTotalDuration(tracks, getAppLanguage()), [tracks]);
   const judul = playlist ? playlist.name : T.laguDisukai;
   const labelJenis = playlist ? T.playlist : T.koleksiDipin;
   const kosong = tracks.length === 0;
@@ -405,7 +406,7 @@ export function PlaylistPage({
           >
             {SORT_OPS.map((op) => (
               <option key={op.key} value={op.key}>
-                {op.label}
+                {op.label()}
               </option>
             ))}
           </select>

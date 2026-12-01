@@ -161,8 +161,8 @@ export function RightPanel({
                     padding: 0,
                     flexShrink: 0,
                   }}
-                  title={isFavorite ? "Hapus dari favorit" : "Tambah ke favorit"}
-                  aria-label={isFavorite ? "Hapus dari favorit" : "Tambah ke favorit"}
+                  title={isFavorite ? T.hapusDariFavorit : T.favoritkan}
+                  aria-label={isFavorite ? T.hapusDariFavorit : T.favoritkan}
                 >
                   <IkonHati size={16} isi={isFavorite} />
                 </button>

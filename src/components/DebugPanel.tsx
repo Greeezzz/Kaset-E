@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { adaTauri, invoke } from "../lib/tauri";
 import { formatError } from "../lib/formatError";
+import { T } from "../lib/strings";
 
 /**
  * Panel debug melayang — HANYA pada build pengembangan.
@@ -52,7 +53,7 @@ export function DebugPanel() {
   const [catalogErr, setCatalogErr] = useState<string | null>(null);
   const [resolverErr, setResolverErr] = useState<string | null>(null);
   // Diagnostik proxy audio: membedakan "WebView memblokir" dari "YouTube menolak".
-  const [proxyReq, setProxyReq] = useState<string>("belum dihubungi");
+  const [proxyReq, setProxyReq] = useState<string>(T.debugBelumDihubungi);
   const [proxyUp, setProxyUp] = useState<string>("—");
   const [proxyN, setProxyN] = useState<number>(0);
   const infoRef = useRef<{ internals: boolean; versi: string | null }>({
@@ -93,7 +94,7 @@ export function DebugPanel() {
       .catch(() => {});
     void invoke<[string, string, number]>("proxy_status")
       .then(([req, up, n]) => {
-        setProxyReq(req || "belum dihubungi");
+        setProxyReq(req || T.debugBelumDihubungi);
         setProxyUp(up || "—");
         setProxyN(n ?? 0);
       })
@@ -126,7 +127,7 @@ export function DebugPanel() {
 
     const onInvokeError = (e: Event) => {
       const d = (e as CustomEvent<{ cmd?: string; pesan?: string }>).detail;
-      tambah("invoke", `${d?.cmd ?? "?"} → ${d?.pesan ?? "gagal"}`);
+      tambah("invoke", `${d?.cmd ?? "?"} → ${d?.pesan ?? T.debugGagal}`);
       // Segarkan status proxy juga: kegagalan invoke sering berpasangan dengan
       // kegagalan audio, dan pengguna butuh keduanya terlihat tanpa menekan
       // CEK ULANG.
@@ -181,7 +182,7 @@ export function DebugPanel() {
         type="button"
         style={gayaTombol}
         onClick={() => setBuka(true)}
-        aria-label={`Buka panel debug${catatan.length > 0 ? `, ${catatan.length} error` : ""}`}
+        aria-label={T.debugBukaPanel(catatan.length)}
       >
         {catatan.length > 0 ? catatan.length : "DBG"}
       </button>
@@ -241,7 +242,7 @@ export function DebugPanel() {
               fontSize: 9,
             }}
           >
-            CEK ULANG
+            {T.debugCekUlang}
           </button>
           <button
             type="button"
@@ -256,7 +257,7 @@ export function DebugPanel() {
               fontSize: 9,
             }}
           >
-            TUTUP
+            {T.tutup}
           </button>
         </span>
       </div>
@@ -319,7 +320,7 @@ export function DebugPanel() {
 
       <div style={{ borderTop: "1px solid #333", paddingTop: 4 }}>
         {catatan.length === 0 ? (
-          <span style={{ color: "#8b949e" }}>Belum ada error tertangkap.</span>
+          <span style={{ color: "#8b949e" }}>{T.debugBelumError}</span>
         ) : (
           catatan.map((c, i) => (
             <div key={i} style={{ marginBottom: 4, color: "#ffa198" }}>

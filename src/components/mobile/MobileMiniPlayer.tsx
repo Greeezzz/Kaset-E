@@ -3,6 +3,7 @@ import type { Track } from "../../types";
 import { CoverArt } from "../CoverArt";
 import { IkonPlay, IkonPause } from "../icons";
 import { triggerHaptic } from "../../lib/mobileSensors";
+import { T } from "../../lib/strings";
 
 interface MobileMiniPlayerProps {
   track: Track | null;
@@ -128,7 +129,7 @@ export function MobileMiniPlayer({
             height: 40,
             color: isFavorite ? "var(--danger)" : "var(--ink-muted)",
           }}
-          aria-label={isFavorite ? "Hapus dari favorit" : "Favoritkan"}
+          aria-label={isFavorite ? T.hapusDariFavorit : T.favoritkan}
         >
           <span style={{ fontSize: 16 }}>{isFavorite ? "♥" : "♡"}</span>
         </button>
@@ -149,7 +150,7 @@ export function MobileMiniPlayer({
           color: "var(--accent-ink)",
           border: "1px solid var(--accent-ink)",
         }}
-        aria-label={playing ? "Jeda" : "Putar"}
+        aria-label={playing ? T.jeda : T.putar}
       >
         {playing ? <IkonPause size={18} /> : <IkonPlay size={18} />}
       </button>

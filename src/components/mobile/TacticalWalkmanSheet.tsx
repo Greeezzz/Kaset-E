@@ -116,7 +116,7 @@ export function TacticalWalkmanSheet({
               onTutup();
             }}
             className="icon-btn"
-            aria-label="Tutup pemutar"
+            aria-label={T.tutupPemutar}
           >
             <span style={{ fontSize: 16 }}>⌄</span>
           </button>
@@ -150,7 +150,7 @@ export function TacticalWalkmanSheet({
               setQueueSheetOpen(true);
             }}
             className="icon-btn"
-            aria-label="Buka Antrean"
+            aria-label={T.bukaAntrean}
           >
             <span style={{ fontSize: 16 }}>≡</span>
           </button>
@@ -240,7 +240,7 @@ export function TacticalWalkmanSheet({
                       color: isFavorite ? "var(--danger)" : "var(--ink-muted)",
                       fontSize: 20,
                     }}
-                    aria-label="Favoritkan"
+                    aria-label={T.favoritkan}
                   >
                     {isFavorite ? "♥" : "♡"}
                   </button>
@@ -356,7 +356,7 @@ export function TacticalWalkmanSheet({
                 fontSize: 12,
                 fontWeight: 700,
               }}
-              aria-label="Acak"
+              aria-label={T.acak}
             >
               {shuffleMode === "smart" ? "SMART" : shuffleMode === "random" ? "SHUF" : "SEQ"}
             </button>
@@ -368,7 +368,7 @@ export function TacticalWalkmanSheet({
                 triggerHaptic(12);
                 onPrevious();
               }}
-              aria-label="Lagu sebelumnya"
+              aria-label={T.laguSebelumnya}
               style={{ width: 44, height: 44 }}
             >
               <svg
@@ -402,7 +402,7 @@ export function TacticalWalkmanSheet({
                 cursor: "pointer",
                 boxShadow: "2px 2px 0 var(--line-strong)",
               }}
-              aria-label={isPlaying ? "Jeda" : "Putar"}
+              aria-label={isPlaying ? T.jeda : T.putar}
             >
               {isPlaying ? <IkonPause size={24} /> : <IkonPlay size={24} />}
             </button>
@@ -414,7 +414,7 @@ export function TacticalWalkmanSheet({
                 triggerHaptic(12);
                 onNext();
               }}
-              aria-label="Lagu berikutnya"
+              aria-label={T.laguBerikutnya}
               style={{ width: 44, height: 44 }}
             >
               <svg
@@ -442,7 +442,7 @@ export function TacticalWalkmanSheet({
                 fontSize: 12,
                 fontWeight: 700,
               }}
-              aria-label="Repeat"
+              aria-label={T.repeat}
             >
               {repeatMode === "one" ? "REP 1" : repeatMode === "all" ? "REP ALL" : "REP OFF"}
             </button>
@@ -454,7 +454,7 @@ export function TacticalWalkmanSheet({
       <TacticalBottomSheet
         buka={queueSheetOpen}
         onTutup={() => setQueueSheetOpen(false)}
-        judul="ANTREAN PEMUTARAN"
+        judul={T.antrean}
         subjudul={`${queue.length} ITEM`}
       >
         <div style={{ display: "flex", flexDirection: "column", gap: "var(--s-2)" }}>

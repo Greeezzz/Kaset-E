@@ -75,7 +75,7 @@ export function ImportDialog({ onClose, onSelesai }: Props) {
   const [eksporPesan, setEksporPesan] = useState<string | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [namaPlaylist, setNamaPlaylist] = useState("Hasil impor");
+  const [namaPlaylist, setNamaPlaylist] = useState(T.imporNamaDefault);
   const [hasil, setHasil] = useState<HasilSimpan | null>(null);
   const [filter, setFilter] = useState<"semua" | "review" | "tidakada">("semua");
   const [tautan, setTautan] = useState("");

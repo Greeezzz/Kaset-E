@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import type { Track } from "../../types";
 import { useCover } from "../../hooks/useCover";
 import { formatDuration } from "../../lib/format";
+import { T } from "../../lib/strings";
 import { labelKaset, pangkas, polaStrip } from "./kasetLabel";
 
 /**
@@ -58,7 +59,7 @@ export function KasetSvg({
   const radiusKiri = 22 - 15 * p;
   const radiusKanan = 7 + 15 * p;
 
-  const judul = pangkas(track?.title ?? "Tidak ada lagu", 26);
+  const judul = pangkas(track?.title ?? T.belumAdaLagu, 26);
   const artis = pangkas(track?.artist ?? "—", 30);
   const durasi = track?.durationMs ? formatDuration(track.durationMs) : "--:--";
 
@@ -168,7 +169,7 @@ export function KasetSvg({
                 textOverflow: "ellipsis",
                 lineHeight: "36px",
               }}
-              title={track?.title ?? "Tidak ada lagu"}
+              title={track?.title ?? T.belumAdaLagu}
             >
               {judul}
             </div>

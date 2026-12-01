@@ -13,6 +13,105 @@ use tokio::sync::Mutex;
 
 static RUNNING_SERVER: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::const_new(None);
 
+/// Bahasa halaman callback (`"en"` atau `"id"`). Disetel frontend saat login;
+/// default English supaya halaman tetap masuk akal walau belum pernah disetel.
+static CALLBACK_LANG: Mutex<&'static str> = Mutex::const_new("en");
+
+/// Simpan bahasa aplikasi untuk halaman callback. Nilai tak dikenal → English.
+pub async fn set_callback_lang(lang: &str) {
+    let nilai = if lang == "id" { "id" } else { "en" };
+    *CALLBACK_LANG.lock().await = nilai;
+}
+
+/// Teks halaman callback per bahasa. Ditaruh di satu tempat supaya template
+/// HTML tidak perlu tahu bahasa mana yang sedang dipakai.
+struct TeksCallback {
+    judul: &'static str,
+    h1: &'static str,
+    deskripsi: &'static str,
+    menyambung: &'static str,
+    terhubung: &'static str,
+    gagal: &'static str,
+    footer: &'static str,
+}
+
+fn teks_callback(lang: &str) -> TeksCallback {
+    if lang == "id" {
+        TeksCallback {
+            judul: "Kaset — Login Berhasil",
+            h1: "// LOGIN BERHASIL",
+            deskripsi: "Autentikasi Google berhasil diterima oleh aplikasi <b>Kaset</b>.",
+            menyambung: "Menyambungkan ke aplikasi Kaset...",
+            terhubung: "✓ Terhubung! Silakan kembali ke Kaset.",
+            gagal: "Gagal mengirim ke Kaset. Coba kembali ke aplikasi.",
+            footer: "Kamu bisa menutup tab ini dan kembali ke aplikasi Kaset.",
+        }
+    } else {
+        TeksCallback {
+            judul: "Kaset — Signed In",
+            h1: "// SIGNED IN",
+            deskripsi: "Google authentication was received by the <b>Kaset</b> app.",
+            menyambung: "Connecting to Kaset...",
+            terhubung: "✓ Connected! Please return to Kaset.",
+            gagal: "Could not reach Kaset. Try returning to the app.",
+            footer: "You can close this tab and go back to the Kaset app.",
+        }
+    }
+}
+
+/// Template halaman callback. Placeholder diisi oleh `teks_callback`.
+const TEMPLATE_CALLBACK: &str = r#"<!DOCTYPE html>
+<html lang="__LANG__">
+<head>
+    <meta charset="utf-8">
+    <title>__JUDUL__</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace; background: #0c0d0e; color: #e5e5e5; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; text-align: center; }
+        .card { background: #141517; border: 1px solid #ffcc00; padding: 40px; border-radius: 4px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); max-width: 440px; }
+        h1 { font-size: 18px; color: #ffcc00; margin-bottom: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
+        p { font-size: 13px; color: #888; margin: 0; line-height: 1.6; }
+        #status { margin-top: 15px; font-size: 12px; color: #ffcc00; font-family: monospace; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h1>__H1__</h1>
+        <p>__DESKRIPSI__</p>
+        <div id="status">__MENYAMBUNG__</div>
+        <p style="margin-top: 15px; color: #666; font-size: 12px;">__FOOTER__</p>
+    </div>
+    <script>
+        const hash = window.location.hash.substring(1);
+        if (hash) {
+            fetch('/callback', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ hash })
+            }).then(() => {
+                document.getElementById('status').innerText = '__TERHUBUNG__';
+                setTimeout(() => { window.close(); }, 1200);
+            }).catch(() => {
+                document.getElementById('status').innerText = '__GAGAL__';
+            });
+        }
+    </script>
+</body>
+</html>"#;
+
+/// Halaman callback yang sudah terisi. Dipisah supaya bisa diuji tanpa socket.
+fn halaman_callback(lang: &str) -> String {
+    let teks = teks_callback(lang);
+    TEMPLATE_CALLBACK
+        .replace("__LANG__", if lang == "id" { "id" } else { "en" })
+        .replace("__JUDUL__", teks.judul)
+        .replace("__H1__", teks.h1)
+        .replace("__DESKRIPSI__", teks.deskripsi)
+        .replace("__MENYAMBUNG__", teks.menyambung)
+        .replace("__TERHUBUNG__", teks.terhubung)
+        .replace("__GAGAL__", teks.gagal)
+        .replace("__FOOTER__", teks.footer)
+}
+
 /// Membaca satu HTTP request secara utuh hingga batas header dan seluruh Content-Length terbaca.
 async fn read_http_request(stream: &mut TcpStream) -> Result<String, std::io::Error> {
     let mut data = Vec::with_capacity(4096);
@@ -126,44 +225,10 @@ pub async fn start_oauth_listener(app: AppHandle) -> Result<(), String> {
                         continue;
                     }
 
-                    // Halaman landing pertama untuk menangkap `#access_token` di URL fragment
-                    let html = r#"<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="utf-8">
-    <title>Kaset — Login Berhasil</title>
-    <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace; background: #0c0d0e; color: #e5e5e5; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; text-align: center; }
-        .card { background: #141517; border: 1px solid #ffcc00; padding: 40px; border-radius: 4px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); max-width: 440px; }
-        h1 { font-size: 18px; color: #ffcc00; margin-bottom: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
-        p { font-size: 13px; color: #888; margin: 0; line-height: 1.6; }
-        #status { margin-top: 15px; font-size: 12px; color: #ffcc00; font-family: monospace; }
-    </style>
-</head>
-<body>
-    <div class="card">
-        <h1>// LOGIN BERHASIL</h1>
-        <p>Autentikasi Google berhasil diterima oleh aplikasi <b>Kaset</b>.</p>
-        <div id="status">Menyambungkan ke aplikasi Kaset...</div>
-        <p style="margin-top: 15px; color: #666; font-size: 12px;">Kamu bisa menutup tab ini dan kembali ke aplikasi Kaset.</p>
-    </div>
-    <script>
-        const hash = window.location.hash.substring(1);
-        if (hash) {
-            fetch('/callback', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ hash })
-            }).then(() => {
-                document.getElementById('status').innerText = '✓ Terhubung! Silakan kembali ke Kaset.';
-                setTimeout(() => { window.close(); }, 1200);
-            }).catch(() => {
-                document.getElementById('status').innerText = 'Gagal mengirim ke Kaset. Coba kembali ke aplikasi.';
-            });
-        }
-    </script>
-</body>
-</html>"#;
+                    // Halaman landing pertama untuk menangkap `#access_token` di URL fragment.
+                    // Bahasanya mengikuti bahasa aplikasi; default English bila belum disetel.
+                    let lang = *CALLBACK_LANG.lock().await;
+                    let html = halaman_callback(lang);
 
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -180,4 +245,35 @@ pub async fn start_oauth_listener(app: AppHandle) -> Result<(), String> {
     });
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::halaman_callback;
+
+    #[test]
+    fn halaman_default_english() {
+        let html = halaman_callback("en");
+        assert!(html.contains("lang=\"en\""));
+        assert!(html.contains("// SIGNED IN"));
+        assert!(html.contains("Connecting to Kaset"));
+        assert!(!html.contains("__"));
+        assert!(!html.contains("Menyambungkan"));
+    }
+
+    #[test]
+    fn halaman_bahasa_indonesia() {
+        let html = halaman_callback("id");
+        assert!(html.contains("lang=\"id\""));
+        assert!(html.contains("// LOGIN BERHASIL"));
+        assert!(html.contains("Menyambungkan ke aplikasi Kaset"));
+        assert!(!html.contains("__"));
+    }
+
+    #[test]
+    fn bahasa_tak_dikenal_jadi_english() {
+        let html = halaman_callback("fr");
+        assert!(html.contains("lang=\"en\""));
+        assert!(html.contains("// SIGNED IN"));
+    }
 }

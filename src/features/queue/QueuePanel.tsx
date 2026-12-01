@@ -22,11 +22,9 @@ interface Props {
   onCycleRepeat: () => void;
 }
 
-const REPEAT_LABEL: Record<QueueView["repeat"], string> = {
-  off: T.repeatOff,
-  one: T.repeatOne,
-  all: T.repeatAll,
-};
+// Label dibaca saat render agar ikut bahasa aktif tanpa reload.
+const labelRepeat = (mode: QueueView["repeat"]): string =>
+  mode === "one" ? T.repeatOne : mode === "all" ? T.repeatAll : T.repeatOff;
 
 /**
  * Isi tab ANTREAN di panel kanan (DESIGN-LAYOUT bagian 4.2).
@@ -120,7 +118,7 @@ export function QueuePanel({
           aria-pressed={repeat !== "off"}
           className="q-tool-btn"
         >
-          {REPEAT_LABEL[repeat]}
+          {labelRepeat(repeat)}
         </button>
         <button
           type="button"

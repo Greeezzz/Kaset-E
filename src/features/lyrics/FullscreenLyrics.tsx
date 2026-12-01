@@ -121,13 +121,13 @@ export function FullscreenLyrics({
         setTranslation(res);
         if (res.same_language) {
           setToastMsg(
-            lang === "id" ? "Lirik sudah berbahasa Indonesia" : "Lyrics already in English",
+            T.lirikSudahBahasa(lang === "id" ? T.lirikBahasaIndonesia : T.lirikBahasaInggris),
           );
           setTimeout(() => setToastMsg(null), 3500);
         }
       } catch (e) {
         console.error("Gagal terjemahkan lirik:", e);
-        setToastMsg("GAGAL MENERJEMAHKAN — KONEKSI TERBATAS / COBA LAGI NANTI");
+        setToastMsg(T.lirikTerjemahGagal);
         setTimeout(() => setToastMsg(null), 4000);
       } finally {
         setTranslating(false);
@@ -340,13 +340,15 @@ export function FullscreenLyrics({
             aria-pressed={tampilTerjemah}
             className={`k-btn fs-tombol${tampilTerjemah ? " k-btn-accent" : ""}`}
             style={{ opacity: translating ? 0.7 : 1 }}
-            title={`Terjemahkan lirik ke bahasa ${targetLang === "id" ? "Indonesia" : "Inggris"}`}
+            title={T.lirikTerjemahTip(
+              targetLang === "id" ? T.lirikBahasaIndonesia : T.lirikBahasaInggris,
+            )}
           >
-            {translating ? "TRANSLATING..." : "TERJEMAH"}
+            {translating ? T.lirikMenerjemahkan : T.lirikTerjemah}
           </button>
 
           {/* Ukuran huruf: satu bingkai, tiga sel. */}
-          <div className="fs-ukuran" role="group" aria-label="Ukuran huruf lirik">
+          <div className="fs-ukuran" role="group" aria-label={T.fsUkuranAria}>
             {(["kecil", "sedang", "besar"] as const).map((uk) => (
               <button
                 key={uk}
@@ -355,10 +357,10 @@ export function FullscreenLyrics({
                 aria-pressed={ukuranFont === uk}
                 aria-label={
                   uk === "kecil"
-                    ? "Ukuran kecil"
+                    ? T.fsUkuranKecil
                     : uk === "sedang"
-                      ? "Ukuran sedang"
-                      : "Ukuran besar"
+                      ? T.fsUkuranSedang
+                      : T.fsUkuranBesar
                 }
                 className="fs-ukuran-btn"
               >
@@ -373,7 +375,7 @@ export function FullscreenLyrics({
             onClick={() => setModeRedup((m) => !m)}
             aria-pressed={modeRedup}
             className={`k-btn fs-tombol${modeRedup ? " k-btn-accent" : ""}`}
-            title="Mode Redup"
+            title={T.fsModeRedupTip}
           >
             {T.modeRedup}
           </button>
@@ -383,8 +385,8 @@ export function FullscreenLyrics({
             type="button"
             onClick={onClose}
             className="k-btn fs-tombol"
-            title="Keluar Layar Penuh (Esc)"
-            aria-label="Keluar layar penuh"
+            title={T.fsKeluarTip}
+            aria-label={T.fsKeluarAria}
           >
             <IkonFullscreenExit size={16} />
             <span style={{ marginLeft: 4 }}>ESC</span>
