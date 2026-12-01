@@ -13,6 +13,15 @@ use tokio::sync::Mutex;
 
 static RUNNING_SERVER: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::const_new(None);
 
+/// Batas ukuran body HTTP untuk callback OAuth lokal (mencegah OOM DoS).
+const MAX_BODY_BYTES: usize = 64 * 1024;
+
+#[derive(serde::Deserialize)]
+struct CallbackPayload {
+    hash: String,
+    nonce: String,
+}
+
 /// Bahasa halaman callback (`"en"` atau `"id"`). Disetel frontend saat login;
 /// default English supaya halaman tetap masuk akal walau belum pernah disetel.
 static CALLBACK_LANG: Mutex<&'static str> = Mutex::const_new("en");
@@ -86,8 +95,9 @@ const TEMPLATE_CALLBACK: &str = r#"<!DOCTYPE html>
             fetch('/callback', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ hash })
-            }).then(() => {
+                body: JSON.stringify({ hash, nonce: '__NONCE__' })
+            }).then((res) => {
+                if (!res.ok) throw new Error('callback rejected');
                 document.getElementById('status').innerText = '__TERHUBUNG__';
                 setTimeout(() => { window.close(); }, 1200);
             }).catch(() => {
@@ -99,7 +109,7 @@ const TEMPLATE_CALLBACK: &str = r#"<!DOCTYPE html>
 </html>"#;
 
 /// Halaman callback yang sudah terisi. Dipisah supaya bisa diuji tanpa socket.
-fn halaman_callback(lang: &str) -> String {
+fn halaman_callback(lang: &str, nonce: &str) -> String {
     let teks = teks_callback(lang);
     TEMPLATE_CALLBACK
         .replace("__LANG__", if lang == "id" { "id" } else { "en" })
@@ -110,6 +120,7 @@ fn halaman_callback(lang: &str) -> String {
         .replace("__TERHUBUNG__", teks.terhubung)
         .replace("__GAGAL__", teks.gagal)
         .replace("__FOOTER__", teks.footer)
+        .replace("__NONCE__", nonce)
 }
 
 /// Membaca satu HTTP request secara utuh hingga batas header dan seluruh Content-Length terbaca.
@@ -146,23 +157,74 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<String, std::io::Er
     for line in header_str.lines() {
         if let Some((k, v)) = line.split_once(':') {
             if k.trim().eq_ignore_ascii_case("content-length") {
-                if let Ok(len) = v.trim().parse::<usize>() {
-                    content_length = len;
+                let len = v.trim().parse::<usize>().map_err(|_| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "Content-Length tidak valid",
+                    )
+                })?;
+                if len > MAX_BODY_BYTES {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "HTTP request body terlalu besar",
+                    ));
                 }
+                content_length = len;
             }
         }
     }
 
-    // 2. Baca sisa body sesuai Content-Length
+    // 2. Baca sisa body sesuai Content-Length (sudah dibatasi MAX_BODY_BYTES)
     let current_body_len = data.len() - end_pos;
     if current_body_len < content_length {
         let remaining = content_length - current_body_len;
         let mut body_buf = vec![0u8; remaining];
         stream.read_exact(&mut body_buf).await?;
         data.extend_from_slice(&body_buf);
+    } else if current_body_len > content_length {
+        data.truncate(end_pos + content_length);
     }
 
     Ok(String::from_utf8_lossy(&data).to_string())
+}
+
+fn find_header<'a>(header_block: &'a str, name: &str) -> Option<&'a str> {
+    header_block.lines().skip(1).find_map(|line| {
+        let (k, v) = line.split_once(':')?;
+        if k.trim().eq_ignore_ascii_case(name) {
+            Some(v.trim())
+        } else {
+            None
+        }
+    })
+}
+
+/// Validasi request POST /callback agar situs eksternal tidak bisa menyuntikkan token OAuth.
+fn validate_callback_post(req: &str, expected_nonce: &str) -> Result<String, &'static str> {
+    let header_end = req.find("\r\n\r\n").ok_or("request tidak lengkap")?;
+    let headers = &req[..header_end];
+    let body = req[header_end + 4..].trim();
+
+    if let Some(origin) = find_header(headers, "origin") {
+        let origin_low = origin.to_ascii_lowercase();
+        if origin_low != "http://127.0.0.1:3000" && origin_low != "http://localhost:3000" {
+            return Err("origin tidak diizinkan");
+        }
+    }
+
+    if let Some(fetch_site) = find_header(headers, "sec-fetch-site") {
+        if !fetch_site.eq_ignore_ascii_case("same-origin") {
+            return Err("cross-site request ditolak");
+        }
+    }
+
+    let payload: CallbackPayload =
+        serde_json::from_str(body).map_err(|_| "payload JSON tidak valid")?;
+    if payload.nonce != expected_nonce || payload.hash.trim().is_empty() {
+        return Err("nonce atau token tidak valid");
+    }
+
+    Ok(serde_json::json!({ "hash": payload.hash }).to_string())
 }
 
 /// Mulai loopback listener di port 3000 (jika belum berjalan).
@@ -182,6 +244,7 @@ pub async fn start_oauth_listener(app: AppHandle) -> Result<(), String> {
     *lock = Some(shutdown_tx);
 
     let app_clone = Arc::new(app);
+    let session_nonce = Arc::new(uuid::Uuid::new_v4().simple().to_string());
 
     tokio::spawn(async move {
         tracing::info!("OAuth local server mendengarkan di http://127.0.0.1:3000");
@@ -203,32 +266,42 @@ pub async fn start_oauth_listener(app: AppHandle) -> Result<(), String> {
                         read_http_request(&mut stream),
                     ).await {
                         Ok(Ok(r)) => r,
-                        _ => continue,
+                        Ok(Err(_)) => {
+                            let resp = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                            let _ = stream.write_all(resp.as_bytes()).await;
+                            continue;
+                        }
+                        Err(_) => continue,
                     };
 
                     // Jika ini adalah request POST yang membawa hash fragment via JavaScript
-                    if req.starts_with("POST /callback") {
-                        if let Some(body_start) = req.find("\r\n\r\n") {
-                            let body = &req[body_start + 4..];
-                            let _ = app_clone.emit("oauth://token", body.trim().to_string());
+                    if req.starts_with("POST /callback ") || req.starts_with("POST /callback?") {
+                        match validate_callback_post(&req, &session_nonce) {
+                            Ok(clean_payload) => {
+                                let _ = app_clone.emit("oauth://token", clean_payload);
 
-                            // Bawa jendela Kaset ke depan
-                            if let Some(w) = app_clone.get_webview_window("main") {
-                                let _ = w.unminimize();
-                                let _ = w.show();
-                                let _ = w.set_focus();
+                                // Bawa jendela Kaset ke depan
+                                if let Some(w) = app_clone.get_webview_window("main") {
+                                    let _ = w.unminimize();
+                                    let _ = w.show();
+                                    let _ = w.set_focus();
+                                }
+
+                                let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+                                let _ = stream.write_all(resp.as_bytes()).await;
+                            }
+                            Err(_) => {
+                                let resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 9\r\nConnection: close\r\n\r\nForbidden";
+                                let _ = stream.write_all(resp.as_bytes()).await;
                             }
                         }
-
-                        let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\nOK";
-                        let _ = stream.write_all(resp.as_bytes()).await;
                         continue;
                     }
 
                     // Halaman landing pertama untuk menangkap `#access_token` di URL fragment.
                     // Bahasanya mengikuti bahasa aplikasi; default English bila belum disetel.
                     let lang = *CALLBACK_LANG.lock().await;
-                    let html = halaman_callback(lang);
+                    let html = halaman_callback(lang, &session_nonce);
 
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -249,21 +322,24 @@ pub async fn start_oauth_listener(app: AppHandle) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::halaman_callback;
+    use super::{halaman_callback, read_http_request, validate_callback_post, MAX_BODY_BYTES};
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::{TcpListener, TcpStream};
 
     #[test]
     fn halaman_default_english() {
-        let html = halaman_callback("en");
+        let html = halaman_callback("en", "testnonce");
         assert!(html.contains("lang=\"en\""));
         assert!(html.contains("// SIGNED IN"));
         assert!(html.contains("Connecting to Kaset"));
+        assert!(html.contains("testnonce"));
         assert!(!html.contains("__"));
         assert!(!html.contains("Menyambungkan"));
     }
 
     #[test]
     fn halaman_bahasa_indonesia() {
-        let html = halaman_callback("id");
+        let html = halaman_callback("id", "testnonce");
         assert!(html.contains("lang=\"id\""));
         assert!(html.contains("// LOGIN BERHASIL"));
         assert!(html.contains("Menyambungkan ke aplikasi Kaset"));
@@ -272,8 +348,52 @@ mod tests {
 
     #[test]
     fn bahasa_tak_dikenal_jadi_english() {
-        let html = halaman_callback("fr");
+        let html = halaman_callback("fr", "testnonce");
         assert!(html.contains("lang=\"en\""));
         assert!(html.contains("// SIGNED IN"));
+    }
+
+    #[test]
+    fn callback_menolak_cross_origin_dan_nonce_salah() {
+        let body = r#"{"hash":"access_token=abc","nonce":"rahasia123"}"#;
+        let ok_req = format!(
+            "POST /callback HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nOrigin: http://127.0.0.1:3000\r\nSec-Fetch-Site: same-origin\r\n\r\n{body}"
+        );
+        assert!(validate_callback_post(&ok_req, "rahasia123").is_ok());
+
+        let evil_origin = format!(
+            "POST /callback HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nOrigin: https://evil.example\r\n\r\n{body}"
+        );
+        assert!(validate_callback_post(&evil_origin, "rahasia123").is_err());
+
+        let cross_site = format!(
+            "POST /callback HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nSec-Fetch-Site: cross-site\r\n\r\n{body}"
+        );
+        assert!(validate_callback_post(&cross_site, "rahasia123").is_err());
+
+        let wrong_nonce = format!(
+            "POST /callback HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nOrigin: http://localhost:3000\r\n\r\n{body}"
+        );
+        assert!(validate_callback_post(&wrong_nonce, "berbeda").is_err());
+    }
+
+    #[tokio::test]
+    async fn read_http_request_menolak_content_length_raksasa() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let client = tokio::spawn(async move {
+            let mut s = TcpStream::connect(addr).await.unwrap();
+            let req = format!(
+                "POST /callback HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n",
+                MAX_BODY_BYTES + 1
+            );
+            s.write_all(req.as_bytes()).await.unwrap();
+        });
+
+        let (mut server_stream, _) = listener.accept().await.unwrap();
+        let res = read_http_request(&mut server_stream).await;
+        assert!(res.is_err());
+        client.await.unwrap();
     }
 }
