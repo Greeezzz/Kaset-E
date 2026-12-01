@@ -174,14 +174,32 @@ pub async fn lyrics_import_file(
     video_id: String,
     path: String,
 ) -> AppResult<LyricsResponse> {
-    let metadata = std::fs::metadata(&path)?;
+    let p = std::path::Path::new(&path);
+    if path.trim().is_empty()
+        || p.components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(crate::error::AppError::invalid(
+            "Path berkas lirik tidak valid",
+        ));
+    }
+
+    let metadata = std::fs::metadata(p)?;
+    if !metadata.is_file() {
+        return Err(crate::error::AppError::invalid("Path bukan berkas reguler"));
+    }
     if metadata.len() > 1_048_576 {
         return Err(crate::error::AppError::invalid(
             "Ukuran berkas lirik melebihi batas 1 MB",
         ));
     }
 
-    let bytes = std::fs::read(&path)?;
+    let bytes = std::fs::read(p)?;
+    if bytes.len() > 1_048_576 {
+        return Err(crate::error::AppError::invalid(
+            "Ukuran berkas lirik melebihi batas 1 MB",
+        ));
+    }
     // Coba konversi UTF-8; jika bukan UTF-8 murni, gunakan lossy decode
     let text = match String::from_utf8(bytes.clone()) {
         Ok(s) => s,
