@@ -4,6 +4,7 @@ import type { Track } from "../../types";
 import { IkonTutup, IkonPlay } from "../../components/icons";
 import { PlaylistArt } from "../../components/PlaylistArt";
 import { mixPlaylists, type MixMode } from "../../lib/mixPlaylist";
+import { T } from "../../lib/strings";
 
 interface Props {
   playlists: Playlist[];
@@ -72,16 +73,11 @@ export function MixPlaylistDialog({
     <div onClick={onClose} className="dlg-overlay is-atas">
       <div className="dlg-shadow is-kecil" onClick={(e) => e.stopPropagation()}>
         <div className="chamfer-wrap chamfer-wrap--strong">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Racik playlist"
-            className="chamfer-inner dlg"
-          >
+          <div role="dialog" aria-modal="true" aria-label={T.mixAria} className="chamfer-inner dlg">
             <header className="dlg-head">
-              <span className="dlg-title">RACIK PLAYLIST</span>
+              <span className="dlg-title">{T.mixJudul}</span>
               <span className="dlg-line" aria-hidden="true" />
-              <button type="button" onClick={onClose} aria-label="Tutup" className="icon-btn">
+              <button type="button" onClick={onClose} aria-label={T.tutup} className="icon-btn">
                 <IkonTutup size={16} />
               </button>
             </header>
@@ -89,7 +85,7 @@ export function MixPlaylistDialog({
             {/* Konten pemilihan playlist */}
             <div className="dlg-body">
               <p className="dlg-hint" style={{ marginBottom: "var(--s-3)" }}>
-                Pilih minimal 2 playlist untuk dicampur ke dalam antrean pemutaran.
+                {T.mixHint}
               </p>
 
               <div className="mix-list">
@@ -104,8 +100,8 @@ export function MixPlaylistDialog({
                     ♥
                   </span>
                   <span className="mix-main">
-                    <span className="mix-name">Lagu Disukai (Favorit)</span>
-                    <span className="mix-meta">{favorites.length} lagu</span>
+                    <span className="mix-name">{T.mixFavorit}</span>
+                    <span className="mix-meta">{T.mixJumlahLagu(favorites.length)}</span>
                   </span>
                 </label>
 
@@ -122,7 +118,7 @@ export function MixPlaylistDialog({
                       <PlaylistArt playlist={p} size={38} />
                       <span className="mix-main">
                         <span className="mix-name">{p.name}</span>
-                        <span className="mix-meta">{p.trackCount} lagu</span>
+                        <span className="mix-meta">{T.mixJumlahLagu(p.trackCount)}</span>
                       </span>
                     </label>
                   );
@@ -133,7 +129,7 @@ export function MixPlaylistDialog({
             {/* Pilihan mode campuran & opsi simpan */}
             <div className="mix-foot">
               <div>
-                <span className="dlg-label">POLA PENCAMPURAN</span>
+                <span className="dlg-label">{T.mixPolaLabel}</span>
                 <div className="mix-modes">
                   <button
                     type="button"
@@ -141,7 +137,7 @@ export function MixPlaylistDialog({
                     aria-pressed={mixMode === "interleaved"}
                     className="mix-mode"
                   >
-                    Bergantian
+                    {T.mixBergantian}
                   </button>
                   <button
                     type="button"
@@ -149,7 +145,7 @@ export function MixPlaylistDialog({
                     aria-pressed={mixMode === "shuffle"}
                     className="mix-mode"
                   >
-                    Acak Total
+                    {T.mixAcakTotal}
                   </button>
                   <button
                     type="button"
@@ -157,16 +153,13 @@ export function MixPlaylistDialog({
                     aria-pressed={mixMode === "sequential"}
                     className="mix-mode"
                   >
-                    Bersambung
+                    {T.mixBersambung}
                   </button>
                 </div>
                 <p className="dlg-hint" style={{ marginTop: 6, fontSize: 11 }}>
-                  {mixMode === "interleaved" &&
-                    "Lagu diputar bergantian 1:1 dari tiap playlist (A1, B1, A2, B2...)"}
-                  {mixMode === "shuffle" &&
-                    "Semua lagu dari playlist terpilih digabung dan diacak merata."}
-                  {mixMode === "sequential" &&
-                    "Playlist pertama dimainkan hingga selesai, lalu lanjut ke playlist berikutnya."}
+                  {mixMode === "interleaved" && T.mixKetBergantian}
+                  {mixMode === "shuffle" && T.mixKetAcak}
+                  {mixMode === "sequential" && T.mixKetBersambung}
                 </p>
               </div>
 
@@ -179,13 +172,13 @@ export function MixPlaylistDialog({
                       checked={saveAsNew}
                       onChange={(e) => setSaveAsNew(e.target.checked)}
                     />
-                    Simpan hasil racikan ini sebagai playlist baru
+                    {T.mixSimpanBaru}
                   </label>
 
                   {saveAsNew && (
                     <input
                       type="text"
-                      placeholder="Nama playlist racikan (mis: Chill & Nostalgia Mix)"
+                      placeholder={T.mixNamaPlaceholder}
                       value={newPlaylistName}
                       onChange={(e) => setNewPlaylistName(e.target.value)}
                       className="dlg-input"
@@ -206,7 +199,7 @@ export function MixPlaylistDialog({
                   style={{ flex: 1, gap: 8 }}
                 >
                   <IkonPlay size={14} />
-                  {loading ? "MEMPROSES…" : `PUTAR CAMPURAN (${selectedIds.size})`}
+                  {loading ? T.mixMemproses : T.mixPutar(selectedIds.size)}
                 </button>
                 <button
                   type="button"
@@ -215,7 +208,7 @@ export function MixPlaylistDialog({
                   className="k-btn"
                   style={{ flex: "0 0 auto" }}
                 >
-                  BATAL
+                  {T.batal}
                 </button>
               </div>
             </div>

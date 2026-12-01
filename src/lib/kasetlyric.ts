@@ -6,6 +6,8 @@
  * URL hidup di satu tempat ini. Kalau alamatnya pindah, cukup ubah satu baris
  * di sini — tidak ada salinan lain di komponen.
  */
+import { T } from "./strings";
+
 export const URL_KASETLYRIC = "https://arimakaori.github.io/kasetlyric/";
 
 /** Host dan jalur yang boleh dibuka. Penjaga, bukan sumber tautan. */
@@ -43,7 +45,7 @@ export interface PembukaTautan {
 /** Membuka KasetLyric di browser sistem, atau melempar error yang bisa ditampilkan UI. */
 export async function bukaTautanKasetLyric(pembuka: PembukaTautan): Promise<void> {
   if (!urlKasetLyricValid()) {
-    throw new Error("URL KasetLyric tidak valid.");
+    throw new Error(T.kasetlyricUrlTidakValid);
   }
 
   if (pembuka.diTauri) {

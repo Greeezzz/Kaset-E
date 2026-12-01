@@ -11,6 +11,7 @@ import {
 } from "../../lib/strings";
 import { useSetting } from "../../hooks/useSetting";
 import { PageHead } from "../../components/PageHead";
+import { formatDateTime } from "../../lib/format";
 import {
   supabase,
   performFullSync,
@@ -101,24 +102,24 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
           refresh_token: refreshToken,
         });
         if (error) {
-          setAuthMsg({ text: `Gagal login: ${error.message}`, error: true });
+          setAuthMsg({ text: T.authGagalLogin(error.message), error: true });
         } else if (data?.session?.user) {
           setSyncStatus((s) => ({
             ...s,
             isLoggedIn: true,
             userEmail: data.session!.user.email ?? null,
           }));
-          setAuthMsg({ text: "Berhasil login dengan Google!" });
+          setAuthMsg({ text: T.authBerhasilGoogle });
           setShowManualToken(false);
           setManualTokenInput("");
           void handleSync();
         }
       } else {
-        setAuthMsg({ text: "Token tidak ditemukan dalam URL yang ditempel.", error: true });
+        setAuthMsg({ text: T.authTokenTidakAda, error: true });
       }
     } catch (e) {
       console.error("Gagal parse token:", e);
-      setAuthMsg({ text: "Gagal memproses token autentikasi.", error: true });
+      setAuthMsg({ text: T.authGagalToken, error: true });
     } finally {
       setAuthBusy(false);
     }
@@ -271,7 +272,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
     setAuthMsg(null);
     try {
       if (adaTauri()) {
-        await invoke("start_oauth_server").catch(() => {});
+        await invoke("start_oauth_server", { lang: getAppLanguage() }).catch(() => {});
       }
       const res = await signInWithGoogleOAuth();
       if (res.error) throw new Error(res.error);
@@ -281,12 +282,10 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
         } else {
           window.open(res.url, "_blank");
         }
-        setAuthMsg({
-          text: "Browser dibuka. Jika browser menolak konek ke localhost, kamu bisa menyalin URL lengkap browser dan menempelkannya di bawah.",
-        });
+        setAuthMsg({ text: T.authBrowserDibuka });
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Gagal membuka login Google";
+      const msg = err instanceof Error ? err.message : T.authGagalBuka;
       setAuthMsg({ text: msg, error: true });
     } finally {
       setAuthBusy(false);
@@ -310,7 +309,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
           isLoggedIn: true,
           userEmail: data.user?.email ?? null,
         }));
-        setAuthMsg({ text: "Berhasil masuk!" });
+        setAuthMsg({ text: T.authBerhasilMasuk });
         void handleSync();
       } else {
         const { data, error } = await supabase.auth.signUp({
@@ -319,9 +318,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
         });
         if (error) throw error;
         setAuthMsg({
-          text: data.session
-            ? "Akun berhasil dibuat dan otomatis masuk!"
-            : "Akun berhasil didaftarkan! Periksa email untuk konfirmasi.",
+          text: data.session ? T.authAkunDibuat : T.authAkunDidaftarkan,
         });
         if (data.session) {
           setSyncStatus((s) => ({
@@ -332,7 +329,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
         }
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Autentikasi gagal";
+      const msg = err instanceof Error ? err.message : T.authGagal;
       setAuthMsg({ text: msg, error: true });
     } finally {
       setAuthBusy(false);
@@ -348,9 +345,9 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
         isLoggedIn: false,
         userEmail: null,
       }));
-      setAuthMsg({ text: "Berhasil keluar dari akun." });
+      setAuthMsg({ text: T.authBerhasilKeluar });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Gagal logout";
+      const msg = err instanceof Error ? err.message : T.authGagalLogout;
       setAuthMsg({ text: msg, error: true });
     } finally {
       setAuthBusy(false);
@@ -370,14 +367,12 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
         isSyncing: false,
         lastSyncAt: now,
       }));
-      setAuthMsg({
-        text: `Sinkronisasi selesai! (${res.playlistsSynced} playlist, ${res.favoritesSynced} favorit disinkronkan)`,
-      });
+      setAuthMsg({ text: T.syncSelesai(res.playlistsSynced, res.favoritesSynced) });
       if (onLibraryChanged) onLibraryChanged();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Gagal sinkronisasi";
+      const msg = err instanceof Error ? err.message : T.syncGagalUmum;
       setSyncStatus((s) => ({ ...s, isSyncing: false, error: msg }));
-      setAuthMsg({ text: `Sinkronisasi gagal: ${msg}`, error: true });
+      setAuthMsg({ text: T.syncGagal(msg), error: true });
     }
   }
 
@@ -555,14 +550,14 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
           />
 
           <Baris
-            label="Bahasa terjemahan"
-            hint="Bahasa tujuan saat tombol TERJEMAH di lirik diaktifkan."
+            label={T.lirikBahasaTerjemahan}
+            hint={T.lirikBahasaTerjemahanHint}
             tumpuk
             kontrol={
               <div
                 className="seg-tabs"
                 role="radiogroup"
-                aria-label="Bahasa terjemahan"
+                aria-label={T.lirikBahasaTerjemahan}
                 onKeyDown={(e) => {
                   if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
                     e.preventDefault();
@@ -731,11 +726,11 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                 }}
               >
                 <div>
-                  <div className="tele-label">MASUK SEBAGAI</div>
+                  <div className="tele-label">{T.akunMasukSebagai}</div>
                   <div style={{ fontSize: 14, fontWeight: 600 }}>{syncStatus.userEmail}</div>
                   {syncStatus.lastSyncAt && (
                     <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>
-                      Terakhir sinkron: {new Date(syncStatus.lastSyncAt).toLocaleString("id-ID")}
+                      {T.akunTerakhirSinkron(formatDateTime(syncStatus.lastSyncAt, appLang))}
                     </div>
                   )}
                 </div>
@@ -746,7 +741,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                     disabled={syncStatus.isSyncing}
                     className="k-btn k-btn-accent"
                   >
-                    {syncStatus.isSyncing ? "MENYINKRONKAN…" : "SINKRONKAN SEKARANG"}
+                    {syncStatus.isSyncing ? T.akunMenyinkronkan : T.akunSinkronSekarang}
                   </button>
                   <button
                     type="button"
@@ -755,7 +750,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                     className="k-btn"
                     style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
                   >
-                    KELUAR
+                    {T.akunKeluar}
                   </button>
                 </div>
               </div>
@@ -763,8 +758,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
           ) : (
             <div>
               <p className="set-hint" style={{ marginTop: 0 }}>
-                Masuk dengan akun Google agar playlist dan lagu favoritmu otomatis tersinkronisasi
-                antara Desktop dan Android.
+                {T.akunLoginHint}
               </p>
 
               <button
@@ -792,7 +786,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                     d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
                   />
                 </svg>
-                MASUK DENGAN GOOGLE
+                {T.akunMasukGoogle}
               </button>
 
               <button
@@ -801,24 +795,19 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                 className="link-quiet"
                 style={{ marginTop: "var(--s-2)", textTransform: "none", letterSpacing: 0 }}
               >
-                {showManualToken
-                  ? "Sembunyikan opsi tempel URL"
-                  : "Browser menolak sambungan? Tempel URL callback di sini"}
+                {showManualToken ? T.akunManualShow : T.akunManualHide}
               </button>
 
               {showManualToken && (
                 <div style={{ marginTop: "var(--s-2)" }}>
-                  <p className="set-hint">
-                    Salin seluruh URL dari address bar browser setelah login Google (yang berawalan{" "}
-                    <code>http://localhost:3000/#access_token=...</code>) lalu tempel di bawah.
-                  </p>
+                  <p className="set-hint">{T.akunManualHint}</p>
                   <div style={{ display: "flex", gap: "var(--s-2)", marginTop: 6 }}>
                     <input
                       type="text"
-                      placeholder="Tempel URL callback di sini…"
+                      placeholder={T.akunManualPlaceholder}
                       value={manualTokenInput}
                       onChange={(e) => setManualTokenInput(e.target.value)}
-                      aria-label="URL callback autentikasi"
+                      aria-label={T.akunManualAria}
                       className="k-input"
                       style={{ flex: 1, minWidth: 0 }}
                     />
@@ -828,7 +817,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                       disabled={!manualTokenInput.trim() || authBusy}
                       className="k-btn k-btn-accent"
                     >
-                      MASUK
+                      {T.akunMasuk}
                     </button>
                   </div>
                 </div>
@@ -844,7 +833,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
               >
                 <span className="sys-head-line" aria-hidden="true" />
                 <span className="tele-label" style={{ flex: "0 0 auto" }}>
-                  ATAU DENGAN EMAIL
+                  {T.akunAtauEmail}
                 </span>
                 <span className="sys-head-line" aria-hidden="true" />
               </div>
@@ -862,8 +851,8 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                     enterKeyHint="next"
                     autoCapitalize="none"
                     spellCheck={false}
-                    placeholder="Email"
-                    aria-label="Email"
+                    placeholder={T.akunEmail}
+                    aria-label={T.akunEmail}
                     value={authEmail}
                     onChange={(e) => setAuthEmail(e.target.value)}
                     required
@@ -875,8 +864,8 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                     name="password"
                     autoComplete={authMode === "login" ? "current-password" : "new-password"}
                     enterKeyHint="done"
-                    placeholder="Kata sandi (min. 6 karakter)"
-                    aria-label="Kata sandi"
+                    placeholder={T.akunSandi}
+                    aria-label={T.akunSandiAria}
                     value={authPassword}
                     onChange={(e) => setAuthPassword(e.target.value)}
                     required
@@ -894,7 +883,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                   }}
                 >
                   <button type="submit" disabled={authBusy} className="k-btn k-btn-accent">
-                    {authBusy ? "MEMPROSES…" : authMode === "login" ? "MASUK" : "DAFTAR AKUN BARU"}
+                    {authBusy ? T.akunMemproses : authMode === "login" ? T.akunMasuk : T.akunDaftar}
                   </button>
                   <button
                     type="button"
@@ -905,9 +894,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                     className="link-quiet"
                     style={{ textTransform: "none", letterSpacing: 0 }}
                   >
-                    {authMode === "login"
-                      ? "Belum punya akun? Buat akun"
-                      : "Sudah punya akun? Masuk"}
+                    {authMode === "login" ? T.akunBelumPunya : T.akunSudahPunya}
                   </button>
                 </div>
               </form>

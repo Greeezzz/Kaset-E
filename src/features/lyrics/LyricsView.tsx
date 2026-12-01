@@ -120,13 +120,13 @@ export function LyricsView({
         setTranslation(res);
         if (res.same_language) {
           setToastMsg(
-            lang === "id" ? "Lirik sudah berbahasa Indonesia" : "Lyrics already in English",
+            T.lirikSudahBahasa(lang === "id" ? T.lirikBahasaIndonesia : T.lirikBahasaInggris),
           );
           setTimeout(() => setToastMsg(null), 3500);
         }
       } catch (e) {
         console.error("Gagal terjemahkan lirik:", e);
-        setToastMsg("GAGAL MENERJEMAHKAN — KONEKSI TERBATAS / COBA LAGI NANTI");
+        setToastMsg(T.lirikTerjemahGagal);
         setTimeout(() => setToastMsg(null), 4000);
       } finally {
         setTranslating(false);
@@ -503,7 +503,7 @@ export function LyricsView({
                 setManualError(null);
               }}
               className="k-btn k-btn-quiet lrclib-tombol is-ikon"
-              aria-label="Tutup pencarian lirik"
+              aria-label={T.lirikTutupCari}
             >
               ✕
             </button>
@@ -582,7 +582,7 @@ export function LyricsView({
           {/* Kepala panel: judul, lencana sinkron, lalu alat. */}
           <div className="lirik-head">
             <div className="lirik-head-kiri">
-              <span className="lirik-judul">02 / LYRICS</span>
+              <span className="lirik-judul">{T.lirikPanelJudul}</span>
               <span className={`lirik-badge${data.parsed.is_synced ? " is-sync" : ""}`}>
                 {data.parsed.is_synced ? "SYNCED" : "TEXT"}
               </span>
@@ -624,9 +624,11 @@ export function LyricsView({
                 aria-pressed={showTranslate}
                 className={`k-btn lirik-tombol${showTranslate ? " is-aktif" : ""}`}
                 style={{ opacity: translating ? 0.7 : 1 }}
-                title={`Terjemahkan lirik ke bahasa ${targetLang === "id" ? "Indonesia" : "Inggris"}`}
+                title={T.lirikTerjemahTip(
+                  targetLang === "id" ? T.lirikBahasaIndonesia : T.lirikBahasaInggris,
+                )}
               >
-                {translating ? "TRANSLATING..." : "TERJEMAH"}
+                {translating ? T.lirikMenerjemahkan : T.lirikTerjemah}
               </button>
 
               <button
@@ -635,7 +637,7 @@ export function LyricsView({
                 aria-expanded={syncToolsOpen}
                 className={`k-btn lirik-tombol${syncToolsOpen ? " is-aktif" : ""}`}
               >
-                SYNC TOOLS
+                {T.lirikSyncTools}
               </button>
 
               {onOpenFullscreen && (
@@ -657,7 +659,7 @@ export function LyricsView({
                   onClick={() => setMenuOpen((m) => !m)}
                   className="k-btn lirik-tombol is-ikon"
                   style={{ fontSize: 14 }}
-                  aria-label="Menu opsi lirik lainnya"
+                  aria-label={T.lirikMenuAria}
                   aria-haspopup="menu"
                   aria-expanded={menuOpen}
                 >
@@ -673,7 +675,7 @@ export function LyricsView({
                       }}
                       className="lirik-menu-item"
                     >
-                      <span>RESET OFFSET</span>
+                      <span>{T.lirikResetOffset}</span>
                       <span className="muted">0ms</span>
                     </button>
                     <div className="lirik-menu-sep" />
@@ -685,7 +687,7 @@ export function LyricsView({
                       }}
                       className="lirik-menu-item is-bahaya"
                     >
-                      <span>HAPUS LIRIK</span>
+                      <span>{T.hapusLirik}</span>
                       <span>✕</span>
                     </button>
                   </div>
@@ -703,7 +705,7 @@ export function LyricsView({
                   type="button"
                   onClick={() => void ubahOffset(-1000)}
                   className="k-btn lirik-tombol"
-                  title="Geser 1 detik (untuk MV dengan intro panjang)"
+                  title={T.lirikGeserDetik}
                 >
                   -1s
                 </button>
@@ -717,7 +719,7 @@ export function LyricsView({
                 <span
                   onClick={() => void ubahOffset(0)}
                   className="lirik-offset"
-                  title="Klik untuk reset offset ke 0ms"
+                  title={T.lirikResetOffsetTip}
                 >
                   {offsetMs >= 0 ? `+${offsetMs}ms` : `${offsetMs}ms`}
                 </span>
@@ -732,7 +734,7 @@ export function LyricsView({
                   type="button"
                   onClick={() => void ubahOffset(1000)}
                   className="k-btn lirik-tombol"
-                  title="Geser 1 detik (untuk MV dengan intro panjang)"
+                  title={T.lirikGeserDetik}
                 >
                   +1s
                 </button>
@@ -752,7 +754,7 @@ export function LyricsView({
                   onClick={() => void bukaCariManual()}
                   aria-expanded={manualOpen}
                   className={`k-btn lirik-tombol${manualOpen ? " is-aktif" : ""}`}
-                  title="Cari lirik manual di LRCLIB"
+                  title={T.lirikCariManualTip}
                 >
                   {T.lrclibCari}
                 </button>

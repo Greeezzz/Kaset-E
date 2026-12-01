@@ -14,11 +14,13 @@ import { AksiMenu } from "../../components/AksiMenu";
 import type { Playlist } from "../../hooks/useLibrary";
 import type { Track } from "../../types";
 
-const NAV: { id: Route; label: string; ikon: React.ReactNode }[] = [
+// Label disimpan sebagai fungsi, bukan string: `T` dibaca saat render supaya
+// menu ikut berganti begitu bahasa aplikasi diubah.
+const NAV: { id: Route; label: () => string; ikon: React.ReactNode }[] = [
   // Satu bahasa untuk semua label UI (DESIGN-LAYOUT bagian 7).
-  { id: "search", label: T.navCari, ikon: <IkonCari size={18} /> },
-  { id: "stats", label: T.navStats, ikon: <IkonStatistik size={18} /> },
-  { id: "settings", label: T.navPengaturan, ikon: <IkonPengaturan size={18} /> },
+  { id: "search", label: () => T.navCari, ikon: <IkonCari size={18} /> },
+  { id: "stats", label: () => T.navStats, ikon: <IkonStatistik size={18} /> },
+  { id: "settings", label: () => T.navPengaturan, ikon: <IkonPengaturan size={18} /> },
 ];
 
 interface Props {
@@ -136,6 +138,7 @@ export function Sidebar({
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
           {NAV.map((it, i) => {
             const aktif = route === it.id;
+            const label = it.label();
             return (
               <button
                 key={it.id}
@@ -143,8 +146,8 @@ export function Sidebar({
                 className={`sb-nav-btn${rel ? " is-rel" : ""}`}
                 aria-current={aktif ? "page" : undefined}
                 onClick={() => onNavigate(it.id)}
-                aria-label={it.label}
-                title={rel ? it.label : undefined}
+                aria-label={label}
+                title={rel ? label : undefined}
               >
                 {rel ? (
                   it.ikon
@@ -154,7 +157,7 @@ export function Sidebar({
                       <span aria-hidden="true" style={{ opacity: 0.6 }}>
                         {String(i + 1).padStart(2, "0")}
                       </span>
-                      {it.label}
+                      {label}
                     </span>
                     <span aria-hidden="true" style={{ opacity: 0.55, display: "inline-flex" }}>
                       {it.ikon}

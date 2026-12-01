@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke, adaTauri } from "../../lib/tauri";
-import { T } from "../../lib/strings";
+import { T, getAppLanguage } from "../../lib/strings";
+import { formatShortDuration } from "../../lib/format";
 import { PageHead } from "../../components/PageHead";
 
 /**
@@ -41,32 +42,19 @@ interface Statistik {
   perHari: { tanggal: string; totalMs: number }[];
 }
 
-/**
- * Durasi dalam bentuk yang enak dibaca.
- *
- * Kalau di bawah satu jam, tampilkan menit — "0,3 jam" tidak membantu siapa pun.
- */
-function durasi(ms: number): string {
-  if (ms <= 0) return "0 mnt";
-  const menit = Math.round(ms / 60_000);
-  if (menit < 60) return `${menit} mnt`;
-  const jam = Math.floor(menit / 60);
-  const sisa = menit % 60;
-  return sisa === 0 ? `${jam} jam` : `${jam} jam ${sisa} mnt`;
-}
-
 /** "2026-11-27" -> "27/11" untuk label hari di matriks aktivitas. */
 function labelHari(tanggal: string): string {
   const bagian = tanggal.split("-");
   return bagian.length === 3 ? `${bagian[2]}/${bagian[1]}` : tanggal;
 }
 
-const RENTANG: { id: Rentang; label: string }[] = [
-  { id: "hari", label: "24 JAM" },
-  { id: "minggu", label: "MINGGU" },
-  { id: "bulan", label: "BULAN" },
-  { id: "tahun", label: "TAHUN" },
-  { id: "semua", label: "SEMUA" },
+/** Rentang waktu; label diambil dari kamus saat render agar ikut bahasa. */
+const RENTANG: { id: Rentang; label: () => string }[] = [
+  { id: "hari", label: () => T.statsRentangHari },
+  { id: "minggu", label: () => T.statsRentangMinggu },
+  { id: "bulan", label: () => T.statsRentangBulan },
+  { id: "tahun", label: () => T.statsRentangTahun },
+  { id: "semua", label: () => T.statsRentangSemua },
 ];
 
 /** Jumlah hari yang ditampilkan matriks aktivitas. */
@@ -77,6 +65,10 @@ export function Stats() {
   const [data, setData] = useState<Statistik | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [memuat, setMemuat] = useState(true);
+
+  // Pemformatan durasi & label satuan mengikuti bahasa aplikasi.
+  const lang = getAppLanguage();
+  const durasi = (ms: number) => formatShortDuration(ms, lang);
 
   // `getTimezoneOffset()` mengembalikan menit ke BARAT UTC (WIB = -420), jadi
   // tandanya dibalik agar sesuai yang diharapkan backend.
@@ -153,7 +145,7 @@ export function Stats() {
             aria-pressed={rentang === r.id}
             className="seg-tab"
           >
-            {r.label}
+            {r.label()}
           </button>
         ))}
       </div>
@@ -198,17 +190,20 @@ export function Stats() {
             <Kotak label={T.statsArtisUnik} nilai={String(data.totalArtisUnik)} />
             <Kotak
               label={T.statsStreak}
-              nilai={data.streakHari > 0 ? `${data.streakHari} hari` : "—"}
+              nilai={data.streakHari > 0 ? T.statsStreakHari(data.streakHari) : "—"}
             />
           </div>
 
           {/* Matriks aktivitas 14 hari kalender: satu kotak per hari. */}
           {matriks.length > 0 && (
-            <Bagian judul={T.statsAktivitasHarian} meta={`${matriks.length} HARI`}>
+            <Bagian judul={T.statsAktivitasHarian} meta={T.statsJumlahHari(matriks.length)}>
               <div
                 className="streak-grid"
                 role="img"
-                aria-label={`${T.statsAktivitasHarian}: ${matriks.filter((h) => h.totalMs > 0).length} dari ${matriks.length} hari terakhir ada aktivitas`}
+                aria-label={`${T.statsAktivitasHarian}: ${T.statsMatriksAria(
+                  matriks.filter((h) => h.totalMs > 0).length,
+                  matriks.length,
+                )}`}
               >
                 {matriks.map((h, i) => (
                   <span
@@ -230,7 +225,7 @@ export function Stats() {
                 }}
               >
                 <span>{labelHari(matriks[0].tanggal)}</span>
-                <span>HARI INI</span>
+                <span>{T.statsHariIni}</span>
               </div>
             </Bagian>
           )}
@@ -261,7 +256,7 @@ export function Stats() {
           </Bagian>
 
           {/* Lagu teratas */}
-          <Bagian judul={T.statsLaguTeratas} meta={`${data.laguTeratas.length} BARIS`}>
+          <Bagian judul={T.statsLaguTeratas} meta={T.statsJumlahBaris(data.laguTeratas.length)}>
             <Daftar
               baris={data.laguTeratas.map((l) => ({
                 kunci: l.videoId,
@@ -276,12 +271,12 @@ export function Stats() {
           </Bagian>
 
           {/* Artis teratas */}
-          <Bagian judul={T.statsArtisTeratas} meta={`${data.artisTeratas.length} BARIS`}>
+          <Bagian judul={T.statsArtisTeratas} meta={T.statsJumlahBaris(data.artisTeratas.length)}>
             <Daftar
               baris={data.artisTeratas.map((a) => ({
                 kunci: a.artis,
                 utama: a.artis,
-                kedua: `${a.jumlahLagu} lagu`,
+                kedua: T.statsJumlahLagu(a.jumlahLagu),
                 nilai: a.totalMs,
                 kanan: durasi(a.totalMs),
                 tambahan: a.putaran > 0 ? `${a.putaran}x` : "",

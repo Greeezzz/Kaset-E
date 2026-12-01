@@ -108,7 +108,7 @@ export function PlayerBar({
         <div className="pb-identity">
           <div className="pb-title">{state.track?.title ?? T.belumAdaLagu}</div>
           <div className="pb-artist">
-            {failed ? "Gagal memutar audio" : (state.track?.artist ?? "\u2014")}
+            {failed ? T.audioGagalPutar : (state.track?.artist ?? "\u2014")}
           </div>
         </div>
       </div>
@@ -174,10 +174,10 @@ export function PlayerBar({
         {/* 1. Mode Kaset */}
         {onToggleKaset && (
           <TombolAksiIkon
-            label="Mode Kaset"
+            label={T.labelModeKaset}
             aktif={kasetActive}
             onClick={onToggleKaset}
-            title="Tampilkan Mode Kaset"
+            title={T.tipModeKaset}
           >
             <IkonKaset size={18} />
           </TombolAksiIkon>
@@ -186,10 +186,10 @@ export function PlayerBar({
         {/* 2. Lirik (Mic) */}
         {onToggleLyrics && (
           <TombolAksiIkon
-            label="Lirik Lagu"
+            label={T.labelLirikLagu}
             aktif={lyricsActive}
             onClick={onToggleLyrics}
-            title="Tampilkan Lirik"
+            title={T.tipLirik}
           >
             <IkonLirikMic size={18} />
           </TombolAksiIkon>
@@ -198,10 +198,10 @@ export function PlayerBar({
         {/* 3. Panel Kanan (Queue/Layers) */}
         {onToggleQueue && (
           <TombolAksiIkon
-            label="Panel Antrean & Sedang Diputar"
+            label={T.labelPanelKanan}
             aktif={queueOpen}
             onClick={onToggleQueue}
-            title="Buka / Tutup Panel Kanan (Ctrl+Q)"
+            title={T.tipPanelKanan}
           >
             <IkonQueueLayers size={18} />
           </TombolAksiIkon>

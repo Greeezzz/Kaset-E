@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { invoke } from "./tauri";
+import { T } from "./strings";
 import type { Track } from "../types";
 
 export const SUPABASE_URL = "https://itqcjpunnnqsnudgbpli.supabase.co";
@@ -82,7 +83,7 @@ export async function performFullSync(): Promise<{
     data: { session },
   } = await supabase.auth.getSession();
   if (!session?.user) {
-    throw new Error("Pengguna belum masuk");
+    throw new Error(T.errPenggunaBelumMasuk);
   }
 
   const userId = session.user.id;

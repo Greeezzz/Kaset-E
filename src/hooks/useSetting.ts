@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, adaTauri } from "../lib/tauri";
+import { T } from "../lib/strings";
 
 /** Event nama untuk memunculkan HUD toast notifikasi */
 export const TOAST_EVENT = "kaset:toast";
@@ -58,7 +59,7 @@ export function useSetting<T>(key: string, initialValue: T, options?: UseSetting
 
         if (adaTauri()) {
           const serialize = optionsRef.current?.serialize ?? ((v: T) => String(v));
-          const errorMessage = optionsRef.current?.errorMessage ?? "Gagal menyimpan pengaturan.";
+          const errorMessage = optionsRef.current?.errorMessage ?? T.errGagalSimpanPengaturan;
           const onNotifyError = optionsRef.current?.onNotifyError;
 
           const raw = serialize(computed);

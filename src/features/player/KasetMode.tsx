@@ -103,7 +103,7 @@ export function KasetMode({
               onClick={() => setIsDocked((d) => !d)}
               className="k-btn k-btn-quiet kaset-tombol-kecil"
               aria-pressed={isDocked}
-              title="Ubah posisi kaset miring atau masuk slot"
+              title={T.kasetUbahPosisi}
             >
               {isDocked ? "SLOT" : "TILT"}
             </button>
@@ -124,7 +124,7 @@ export function KasetMode({
                   cursor: "pointer",
                 }}
                 onClick={onToggle}
-                title="Klik kaset untuk memutar atau menjeda"
+                title={T.kasetKlikPutar}
               >
                 {jenisLabel === "cover" ? (
                   <KasetSvgBercover

@@ -21,6 +21,8 @@ export interface AudioEngineEvents {
   onPaused: () => void;
 }
 
+import { T } from "./strings";
+
 export class AudioEngine {
   private el: HTMLAudioElement;
   private events: Partial<AudioEngineEvents> = {};
@@ -71,12 +73,12 @@ export class AudioEngine {
       const code = el.error?.code;
       const detail =
         code === 3
-          ? "format audio tidak didukung"
+          ? T.audioFormatTidakDidukung
           : code === 2
-            ? "jaringan gagal saat memuat audio"
+            ? T.audioJaringanGagal
             : code === 4
-              ? "URL audio tidak bisa diputar (mungkin kedaluwarsa)"
-              : "gagal memutar audio";
+              ? T.audioUrlKedaluwarsa
+              : T.audioGagalPutarUmum;
 
       // Catat detail penuh ke console.error. Di desktop ini muncul di DevTools;
       // di Android ditangkap panel DBG (DebugPanel meng-hook console.error),
@@ -200,7 +202,7 @@ export class AudioEngine {
       //    kegagalan sumber akan terlihat seperti kegagalan autoplay (kode
       //    null) dan pemulihan URL tidak akan pernah terjadi.
       const code = this.el.error?.code ?? null;
-      this.events.onError?.(e instanceof Error ? e.message : "tidak bisa memutar", code);
+      this.events.onError?.(e instanceof Error ? e.message : T.audioTidakBisaPutar, code);
     }
   }
 

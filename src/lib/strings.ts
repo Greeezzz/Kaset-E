@@ -4,7 +4,7 @@
 
 export type AppLang = "en" | "id";
 
-const ID_STRINGS = {
+export const ID_STRINGS = {
   // Navigasi
   navCari: "CARI",
   navLibrary: "LIBRARY",
@@ -370,9 +370,164 @@ const ID_STRINGS = {
     "Simpan favorit dan playlist sebagai berkas JSON untuk cadangan atau dipindah ke perangkat lain. Impor menggabungkan data tanpa menghapus yang sudah ada.",
   disclaimer:
     "Kaset adalah proyek pribadi/edukasi dan tidak berafiliasi dengan Google atau YouTube.",
+
+  // Pengaturan lirik (kartu 02)
+  lirikBahasaTerjemahan: "Bahasa terjemahan",
+  lirikBahasaTerjemahanHint: "Bahasa tujuan saat tombol TERJEMAH di lirik diaktifkan.",
+
+  // Toolbar lirik & menu "…"
+  lirikPanelJudul: "02 / LYRICS",
+  lirikTerjemah: "TERJEMAH",
+  lirikMenerjemahkan: "MENERJEMAHKAN…",
+  lirikTerjemahTip: (bahasa: string) => `Terjemahkan lirik ke bahasa ${bahasa}`,
+  lirikBahasaIndonesia: "Indonesia",
+  lirikBahasaInggris: "Inggris",
+  lirikSudahBahasa: (bahasa: string) => `Lirik sudah berbahasa ${bahasa}`,
+  lirikTerjemahGagal: "GAGAL MENERJEMAHKAN — KONEKSI TERBATAS / COBA LAGI NANTI",
+  lirikSyncTools: "ALAT SINKRON",
+  lirikMenuAria: "Menu opsi lirik lainnya",
+  lirikResetOffset: "RESET OFFSET",
+  lirikGeserDetik: "Geser 1 detik (untuk MV dengan intro panjang)",
+  lirikResetOffsetTip: "Klik untuk reset offset ke 0ms",
+  lirikCariManualTip: "Cari lirik manual di LRCLIB",
+  lirikTutupCari: "Tutup pencarian lirik",
+
+  // Lirik layar penuh
+  fsUkuranAria: "Ukuran huruf lirik",
+  fsUkuranKecil: "Ukuran kecil",
+  fsUkuranSedang: "Ukuran sedang",
+  fsUkuranBesar: "Ukuran besar",
+  fsModeRedupTip: "Mode redup",
+  fsKeluarTip: "Keluar layar penuh (Esc)",
+  fsKeluarAria: "Keluar layar penuh",
+
+  // Mix playlist
+  mixAria: "Racik playlist",
+  mixJudul: "RACIK PLAYLIST",
+  mixHint: "Pilih minimal 2 playlist untuk dicampur ke dalam antrean pemutaran.",
+  mixFavorit: "Lagu Disukai (Favorit)",
+  mixJumlahLagu: (n: number) => `${n} lagu`,
+  mixPolaLabel: "POLA PENCAMPURAN",
+  mixBergantian: "Bergantian",
+  mixAcakTotal: "Acak Total",
+  mixBersambung: "Bersambung",
+  mixKetBergantian: "Lagu diputar bergantian 1:1 dari tiap playlist (A1, B1, A2, B2...)",
+  mixKetAcak: "Semua lagu dari playlist terpilih digabung dan diacak merata.",
+  mixKetBersambung:
+    "Playlist pertama dimainkan hingga selesai, lalu lanjut ke playlist berikutnya.",
+  mixSimpanBaru: "Simpan hasil racikan ini sebagai playlist baru",
+  mixNamaPlaceholder: "Nama playlist racikan (mis: Chill & Nostalgia Mix)",
+  mixMemproses: "MEMPROSES…",
+  mixPutar: (n: number) => `PUTAR CAMPURAN (${n})`,
+
+  // Stats: rentang, satuan, dan label
+  statsRentangHari: "24 JAM",
+  statsRentangMinggu: "MINGGU",
+  statsRentangBulan: "BULAN",
+  statsRentangTahun: "TAHUN",
+  statsRentangSemua: "SEMUA",
+  statsJumlahHari: (n: number) => `${n} HARI`,
+  statsHariIni: "HARI INI",
+  statsJumlahBaris: (n: number) => `${n} BARIS`,
+  statsStreakHari: (n: number) => `${n} hari`,
+  statsJumlahLagu: (n: number) => `${n} lagu`,
+  statsMatriksAria: (aktif: number, total: number) =>
+    `${aktif} dari ${total} hari terakhir ada aktivitas`,
+
+  // Akun & sinkron (kartu 05)
+  akunMasukSebagai: "MASUK SEBAGAI",
+  akunTerakhirSinkron: (tgl: string) => `Terakhir sinkron: ${tgl}`,
+  akunSinkronSekarang: "SINKRONKAN SEKARANG",
+  akunMenyinkronkan: "MENYINKRONKAN…",
+  akunKeluar: "KELUAR",
+  akunLoginHint:
+    "Masuk dengan akun Google agar playlist dan lagu favoritmu otomatis tersinkronisasi antara Desktop dan Android.",
+  akunMasukGoogle: "MASUK DENGAN GOOGLE",
+  akunManualShow: "Sembunyikan opsi tempel URL",
+  akunManualHide: "Browser menolak sambungan? Tempel URL callback di sini",
+  akunManualHint:
+    "Salin seluruh URL dari address bar browser setelah login Google (yang berawalan http://localhost:3000/#access_token=...) lalu tempel di bawah.",
+  akunManualPlaceholder: "Tempel URL callback di sini…",
+  akunManualAria: "URL callback autentikasi",
+  akunMasuk: "MASUK",
+  akunAtauEmail: "ATAU DENGAN EMAIL",
+  akunEmail: "Email",
+  akunSandi: "Kata sandi (min. 6 karakter)",
+  akunSandiAria: "Kata sandi",
+  akunMemproses: "MEMPROSES…",
+  akunDaftar: "DAFTAR AKUN BARU",
+  akunBelumPunya: "Belum punya akun? Buat akun",
+  akunSudahPunya: "Sudah punya akun? Masuk",
+
+  // Pesan autentikasi & sinkronisasi
+  authGagalLogin: (pesan: string) => `Gagal login: ${pesan}`,
+  authBerhasilGoogle: "Berhasil login dengan Google!",
+  authTokenTidakAda: "Token tidak ditemukan dalam URL yang ditempel.",
+  authGagalToken: "Gagal memproses token autentikasi.",
+  authBrowserDibuka:
+    "Browser dibuka. Jika browser menolak konek ke localhost, kamu bisa menyalin URL lengkap browser dan menempelkannya di bawah.",
+  authGagalBuka: "Gagal membuka login Google",
+  authBerhasilMasuk: "Berhasil masuk!",
+  authAkunDibuat: "Akun berhasil dibuat dan otomatis masuk!",
+  authAkunDidaftarkan: "Akun berhasil didaftarkan! Periksa email untuk konfirmasi.",
+  authGagal: "Autentikasi gagal",
+  authBerhasilKeluar: "Berhasil keluar dari akun.",
+  authGagalLogout: "Gagal logout",
+  syncSelesai: (pl: number, fav: number) =>
+    `Sinkronisasi selesai! (${pl} playlist, ${fav} favorit disinkronkan)`,
+  syncGagalUmum: "Gagal sinkronisasi",
+  syncGagal: (pesan: string) => `Sinkronisasi gagal: ${pesan}`,
+
+  // Pemutar, panel kanan, dan mode kaset
+  audioGagalPutar: "Gagal memutar audio",
+  posisiDari: (posisi: string, total: string) => `${posisi} dari ${total}`,
+  labelModeKaset: "Mode Kaset",
+  tipModeKaset: "Tampilkan Mode Kaset",
+  labelLirikLagu: "Lirik Lagu",
+  tipLirik: "Tampilkan Lirik",
+  labelPanelKanan: "Panel Antrean & Sedang Diputar",
+  tipPanelKanan: "Buka / Tutup Panel Kanan (Ctrl+Q)",
+  kasetUbahPosisi: "Ubah posisi kaset miring atau masuk slot",
+  kasetKlikPutar: "Klik kaset untuk memutar atau menjeda",
+  tutupPemutar: "Tutup pemutar",
+  bukaAntrean: "Buka Antrean",
+
+  // Keadaan memuat
+  memuatDeckKaset: "MEMUAT DECK KASET...",
+  memuatLirik: "MEMUAT LIRIK...",
+
+  // Pesan galat & toast umum
+  errGagalPutarLagu: "Gagal memutar lagu",
+  errStreamTidakPulih: "Stream tidak bisa dipulihkan",
+  errGagalPutarDaftar: "Gagal memutar daftar lagu",
+  errGagalBuatPlaylist: "Gagal membuat playlist",
+  errGagalGantiNamaPlaylist: "Gagal mengganti nama playlist",
+  errGagalHapusPlaylist: "Gagal menghapus playlist",
+  toastMemutarMix: (n: number) => `Memutar mix (${n} lagu)`,
+  toastDitambahkanKePlaylist: "Ditambahkan ke playlist",
+  errGagalSimpanPengaturan: "Gagal menyimpan pengaturan.",
+  errPenggunaBelumMasuk: "Pengguna belum masuk",
+
+  // Rincian galat pemutar audio
+  audioFormatTidakDidukung: "format audio tidak didukung",
+  audioJaringanGagal: "jaringan gagal saat memuat audio",
+  audioUrlKedaluwarsa: "URL audio tidak bisa diputar (mungkin kedaluwarsa)",
+  audioGagalPutarUmum: "gagal memutar audio",
+  audioTidakBisaPutar: "tidak bisa memutar",
+
+  // KasetLyric & impor
+  kasetlyricUrlTidakValid: "URL KasetLyric tidak valid.",
+  imporNamaDefault: "Hasil impor",
+
+  // Panel debug
+  debugCekUlang: "CEK ULANG",
+  debugBukaPanel: (n: number) => (n > 0 ? `Buka panel debug, ${n} error` : "Buka panel debug"),
+  debugBelumError: "Belum ada error tertangkap.",
+  debugBelumDihubungi: "belum dihubungi",
+  debugGagal: "gagal",
 };
 
-const EN_STRINGS: typeof ID_STRINGS = {
+export const EN_STRINGS: typeof ID_STRINGS = {
   // Navigasi
   navCari: "SEARCH",
   navLibrary: "LIBRARY",
@@ -738,6 +893,160 @@ const EN_STRINGS: typeof ID_STRINGS = {
     "Save favorites and playlists as JSON file for backup or transferring to other devices. Import merges without deleting existing data.",
   disclaimer:
     "Kaset is a personal/educational project and is not affiliated with Google or YouTube.",
+
+  // Lyrics settings (card 02)
+  lirikBahasaTerjemahan: "Translation language",
+  lirikBahasaTerjemahanHint: "Target language when the TRANSLATE button is active in lyrics.",
+
+  // Lyrics toolbar & "…" menu
+  lirikPanelJudul: "02 / LYRICS",
+  lirikTerjemah: "TRANSLATE",
+  lirikMenerjemahkan: "TRANSLATING…",
+  lirikTerjemahTip: (bahasa: string) => `Translate lyrics to ${bahasa}`,
+  lirikBahasaIndonesia: "Indonesian",
+  lirikBahasaInggris: "English",
+  lirikSudahBahasa: (bahasa: string) => `Lyrics are already in ${bahasa}`,
+  lirikTerjemahGagal: "TRANSLATION FAILED — LIMITED CONNECTION / TRY AGAIN LATER",
+  lirikSyncTools: "SYNC TOOLS",
+  lirikMenuAria: "More lyrics options",
+  lirikResetOffset: "RESET OFFSET",
+  lirikGeserDetik: "Shift by 1 second (for MVs with long intros)",
+  lirikResetOffsetTip: "Click to reset offset to 0ms",
+  lirikCariManualTip: "Search lyrics manually on LRCLIB",
+  lirikTutupCari: "Close lyrics search",
+
+  // Fullscreen lyrics
+  fsUkuranAria: "Lyrics text size",
+  fsUkuranKecil: "Small size",
+  fsUkuranSedang: "Medium size",
+  fsUkuranBesar: "Large size",
+  fsModeRedupTip: "Dim mode",
+  fsKeluarTip: "Exit fullscreen (Esc)",
+  fsKeluarAria: "Exit fullscreen",
+
+  // Mix playlist
+  mixAria: "Mix playlist",
+  mixJudul: "MIX PLAYLIST",
+  mixHint: "Select at least 2 playlists to mix into the play queue.",
+  mixFavorit: "Favorite Songs",
+  mixJumlahLagu: (n: number) => `${n} ${n === 1 ? "track" : "tracks"}`,
+  mixPolaLabel: "MIX PATTERN",
+  mixBergantian: "Interleaved",
+  mixAcakTotal: "Full shuffle",
+  mixBersambung: "Sequential",
+  mixKetBergantian: "Tracks alternate 1:1 between playlists (A1, B1, A2, B2...)",
+  mixKetAcak: "All tracks from the selected playlists are merged and shuffled evenly.",
+  mixKetBersambung: "The first playlist plays through, then the next one follows.",
+  mixSimpanBaru: "Save this mix as a new playlist",
+  mixNamaPlaceholder: "Mix playlist name (e.g. Chill & Nostalgia Mix)",
+  mixMemproses: "WORKING…",
+  mixPutar: (n: number) => `PLAY MIX (${n})`,
+
+  // Stats: ranges, units, labels
+  statsRentangHari: "24H",
+  statsRentangMinggu: "WEEK",
+  statsRentangBulan: "MONTH",
+  statsRentangTahun: "YEAR",
+  statsRentangSemua: "ALL",
+  statsJumlahHari: (n: number) => `${n} DAYS`,
+  statsHariIni: "TODAY",
+  statsJumlahBaris: (n: number) => `${n} ROWS`,
+  statsStreakHari: (n: number) => `${n} ${n === 1 ? "day" : "days"}`,
+  statsJumlahLagu: (n: number) => `${n} ${n === 1 ? "track" : "tracks"}`,
+  statsMatriksAria: (aktif: number, total: number) =>
+    `${aktif} of the last ${total} days had activity`,
+
+  // Account & sync (card 05)
+  akunMasukSebagai: "SIGNED IN AS",
+  akunTerakhirSinkron: (tgl: string) => `Last sync: ${tgl}`,
+  akunSinkronSekarang: "SYNC NOW",
+  akunMenyinkronkan: "SYNCING…",
+  akunKeluar: "SIGN OUT",
+  akunLoginHint:
+    "Sign in with a Google account so your playlists and favorite songs sync automatically between Desktop and Android.",
+  akunMasukGoogle: "SIGN IN WITH GOOGLE",
+  akunManualShow: "Hide the paste-URL option",
+  akunManualHide: "Browser refuses to connect? Paste the callback URL here",
+  akunManualHint:
+    "Copy the full URL from the browser address bar after signing in with Google (it starts with http://localhost:3000/#access_token=...) then paste it below.",
+  akunManualPlaceholder: "Paste the callback URL here…",
+  akunManualAria: "Authentication callback URL",
+  akunMasuk: "SIGN IN",
+  akunAtauEmail: "OR WITH EMAIL",
+  akunEmail: "Email",
+  akunSandi: "Password (min. 6 characters)",
+  akunSandiAria: "Password",
+  akunMemproses: "PROCESSING…",
+  akunDaftar: "CREATE ACCOUNT",
+  akunBelumPunya: "No account yet? Create one",
+  akunSudahPunya: "Already have an account? Sign in",
+
+  // Auth & sync messages
+  authGagalLogin: (pesan: string) => `Sign-in failed: ${pesan}`,
+  authBerhasilGoogle: "Signed in with Google!",
+  authTokenTidakAda: "No token found in the pasted URL.",
+  authGagalToken: "Failed to process the authentication token.",
+  authBrowserDibuka:
+    "Browser opened. If the browser refuses to connect to localhost, you can copy the full browser URL and paste it below.",
+  authGagalBuka: "Failed to open Google sign-in",
+  authBerhasilMasuk: "Signed in!",
+  authAkunDibuat: "Account created and signed in automatically!",
+  authAkunDidaftarkan: "Account registered! Check your email to confirm.",
+  authGagal: "Authentication failed",
+  authBerhasilKeluar: "Signed out of your account.",
+  authGagalLogout: "Failed to sign out",
+  syncSelesai: (pl: number, fav: number) =>
+    `Sync complete! (${pl} ${pl === 1 ? "playlist" : "playlists"}, ${fav} ${fav === 1 ? "favorite" : "favorites"} synced)`,
+  syncGagalUmum: "Sync failed",
+  syncGagal: (pesan: string) => `Sync failed: ${pesan}`,
+
+  // Player, right panel, and cassette mode
+  audioGagalPutar: "Audio playback failed",
+  posisiDari: (posisi: string, total: string) => `${posisi} of ${total}`,
+  labelModeKaset: "Cassette Mode",
+  tipModeKaset: "Show Cassette Mode",
+  labelLirikLagu: "Lyrics",
+  tipLirik: "Show Lyrics",
+  labelPanelKanan: "Queue & Now Playing panel",
+  tipPanelKanan: "Open / Close right panel (Ctrl+Q)",
+  kasetUbahPosisi: "Tilt the cassette or slide it into the deck",
+  kasetKlikPutar: "Click the cassette to play or pause",
+  tutupPemutar: "Close player",
+  bukaAntrean: "Open Queue",
+
+  // Loading states
+  memuatDeckKaset: "LOADING CASSETTE DECK...",
+  memuatLirik: "LOADING LYRICS...",
+
+  // General errors & toasts
+  errGagalPutarLagu: "Could not play the track",
+  errStreamTidakPulih: "The stream could not be recovered",
+  errGagalPutarDaftar: "Could not play the track list",
+  errGagalBuatPlaylist: "Could not create the playlist",
+  errGagalGantiNamaPlaylist: "Could not rename the playlist",
+  errGagalHapusPlaylist: "Could not delete the playlist",
+  toastMemutarMix: (n: number) => `Playing mix (${n} ${n === 1 ? "track" : "tracks"})`,
+  toastDitambahkanKePlaylist: "Added to playlist",
+  errGagalSimpanPengaturan: "Could not save the setting.",
+  errPenggunaBelumMasuk: "Not signed in",
+
+  // Audio player error details
+  audioFormatTidakDidukung: "audio format not supported",
+  audioJaringanGagal: "network failed while loading audio",
+  audioUrlKedaluwarsa: "audio URL cannot be played (it may have expired)",
+  audioGagalPutarUmum: "audio playback failed",
+  audioTidakBisaPutar: "cannot play",
+
+  // KasetLyric & import
+  kasetlyricUrlTidakValid: "Invalid KasetLyric URL.",
+  imporNamaDefault: "Import result",
+
+  // Debug panel
+  debugCekUlang: "REFRESH",
+  debugBukaPanel: (n: number) => (n > 0 ? `Open debug panel, ${n} errors` : "Open debug panel"),
+  debugBelumError: "No errors captured yet.",
+  debugBelumDihubungi: "not contacted",
+  debugGagal: "failed",
 };
 
 const STORAGE_LANG_KEY = "kaset.app_lang";

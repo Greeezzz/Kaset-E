@@ -5,7 +5,7 @@ import type { LyricsResponse, PlayerState, Track } from "../types";
 import { Sidebar } from "./layout/Sidebar";
 import { PlayerBar } from "../features/player/PlayerBar";
 import { useMenyiapkanPemutar } from "../hooks/useMenyiapkanPemutar";
-import { T } from "../lib/strings";
+import { T, subscribeAppLanguage } from "../lib/strings";
 
 import { RightPanel } from "../features/queue/RightPanel";
 import { Search } from "../features/search/Search";
@@ -87,6 +87,13 @@ export function App() {
   const [playingSourceId, setPlayingSourceId] = useState<number | "favorites" | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
+
+  // `T` dibaca saat render, jadi mengganti bahasa harus memaksa App (akar
+  // pohon komponen) render ulang. Tanpa ini, layar yang sudah tampil — mis.
+  // PlayerBar dan sidebar — tetap memakai bahasa lama sampai ada state lain
+  // yang berubah.
+  const [, setVersiBahasa] = useState(0);
+  useEffect(() => subscribeAppLanguage(() => setVersiBahasa((v) => v + 1)), []);
 
   const { state, setTrack, setTrackWithPosition, setPlaying, setStatus } = usePlayerStore();
   const queue = useQueue();
@@ -440,7 +447,7 @@ export function App() {
       console.error("putar gagal:", err);
       loadedVideoIdRef.current = null;
       setStatus("error");
-      notifyError(errMessage(err, "Gagal memutar lagu"));
+      notifyError(errMessage(err, T.errGagalPutarLagu));
     }
   }
 
@@ -465,7 +472,7 @@ export function App() {
       console.error("pemulihan stream gagal:", err);
       loadedVideoIdRef.current = null;
       setStatus("error");
-      notifyError(errMessage(err, "Stream tidak bisa dipulihkan"));
+      notifyError(errMessage(err, T.errStreamTidakPulih));
     } finally {
       recoveringRef.current = null;
     }
@@ -574,7 +581,7 @@ export function App() {
       setPlayingSourceId(sourceId);
       if (v?.current) await startAudio(v.current);
     } catch (err) {
-      notifyError(errMessage(err, "Gagal memutar daftar lagu"));
+      notifyError(errMessage(err, T.errGagalPutarDaftar));
     }
   }
 
@@ -606,7 +613,7 @@ export function App() {
    */
   async function handleCreatePlaylist() {
     try {
-      const p = await lib.createPlaylist("Playlist baru");
+      const p = await lib.createPlaylist(T.baruPlaylist);
       setSelectedPlaylistId(p.id);
       setLibTab("Playlist");
       setRoute("library");
@@ -614,7 +621,7 @@ export function App() {
       setDetailBaru(true);
       setDetailId(p.id);
     } catch (err) {
-      notifyError(errMessage(err, "Gagal membuat playlist"));
+      notifyError(errMessage(err, T.errGagalBuatPlaylist));
     }
   }
 
@@ -622,7 +629,7 @@ export function App() {
     try {
       await lib.renamePlaylist(id, name);
     } catch (err) {
-      notifyError(errMessage(err, "Gagal mengganti nama playlist"));
+      notifyError(errMessage(err, T.errGagalGantiNamaPlaylist));
     }
   }
 
@@ -635,7 +642,7 @@ export function App() {
       }
       if (playingSourceId === id) setPlayingSourceId(null);
     } catch (err) {
-      notifyError(errMessage(err, "Gagal menghapus playlist"));
+      notifyError(errMessage(err, T.errGagalHapusPlaylist));
     }
   }
 
@@ -778,7 +785,7 @@ export function App() {
                 <div
                   style={{ padding: 24, color: "var(--ink-muted)", fontFamily: "var(--font-mono)" }}
                 >
-                  MEMUAT DECK KASET...
+                  {T.memuatDeckKaset}
                 </div>
               }
             >
@@ -796,7 +803,7 @@ export function App() {
                 <div
                   style={{ padding: 24, color: "var(--ink-muted)", fontFamily: "var(--font-mono)" }}
                 >
-                  MEMUAT LIRIK...
+                  {T.memuatLirik}
                 </div>
               }
             >
@@ -1117,7 +1124,7 @@ export function App() {
           onPlayMix={(tracks) => {
             if (tracks.length > 0) {
               void playTrackList(tracks, 0, null);
-              setToast(`Memutar mix (${tracks.length} lagu)`);
+              setToast(T.toastMemutarMix(tracks.length));
               setTimeout(() => setToast(null), 3000);
             }
           }}
@@ -1139,7 +1146,7 @@ export function App() {
           onPick={async (id) => {
             await lib.addToPlaylist(id, pickTarget);
             setPickTarget(null);
-            setToast("Ditambahkan ke playlist");
+            setToast(T.toastDitambahkanKePlaylist);
             setTimeout(() => setToast(null), 2500);
           }}
           onCreate={async (name) => {
