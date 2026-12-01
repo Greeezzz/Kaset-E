@@ -14,6 +14,10 @@ use crate::error::{AppError, AppResult};
 use crate::models::Track;
 
 const FORMAT_VERSION: u32 = 1;
+const MAX_BACKUP_JSON_BYTES: usize = 16 * 1024 * 1024;
+const MAX_IMPORT_FAVORITES: usize = 10_000;
+const MAX_IMPORT_PLAYLISTS: usize = 500;
+const MAX_IMPORT_TRACKS_PER_PLAYLIST: usize = 10_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +73,10 @@ pub fn export_json(db: &Db) -> AppResult<String> {
 
 /// Impor JSON cadangan ke database secara non-destruktif.
 pub fn import_json(db: &Db, raw: &str) -> AppResult<ImportReport> {
+    if raw.len() > MAX_BACKUP_JSON_BYTES {
+        return Err(AppError::invalid("berkas cadangan terlalu besar (maks 16 MB)"));
+    }
+
     let backup: LibraryBackup = serde_json::from_str(raw)
         .map_err(|_| AppError::invalid("berkas JSON tidak valid atau rusak"))?;
 
@@ -77,6 +85,16 @@ pub fn import_json(db: &Db, raw: &str) -> AppResult<ImportReport> {
             "versi cadangan {} tidak didukung",
             backup.version
         )));
+    }
+
+    if backup.favorites.len() > MAX_IMPORT_FAVORITES
+        || backup.playlists.len() > MAX_IMPORT_PLAYLISTS
+        || backup
+            .playlists
+            .iter()
+            .any(|p| p.tracks.len() > MAX_IMPORT_TRACKS_PER_PLAYLIST)
+    {
+        return Err(AppError::invalid("jumlah item cadangan melebihi batas aman"));
     }
 
     let mut report = ImportReport {
@@ -234,5 +252,12 @@ mod tests {
             ),
             Err(AppError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn import_menolak_json_terlalu_besar() {
+        let db = Db::open_in_memory().unwrap();
+        let besar = " ".repeat(MAX_BACKUP_JSON_BYTES + 1);
+        assert!(matches!(import_json(&db, &besar), Err(AppError::Invalid(_))));
     }
 }
