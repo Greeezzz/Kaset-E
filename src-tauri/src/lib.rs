@@ -23,6 +23,20 @@ pub mod tray;
 
 use tauri::Manager;
 
+/// Validasi deep link OAuth Android: hanya izinkan `kaset://auth/callback`
+/// dengan parameter token/code/error yang sah.
+#[cfg(any(mobile, test))]
+fn is_valid_oauth_deep_link(raw: &str) -> bool {
+    let Some(rest) = raw.strip_prefix("kaset://auth/callback") else {
+        return false;
+    };
+    let rest = rest.strip_prefix('/').unwrap_or(rest);
+    if !rest.starts_with('?') && !rest.starts_with('#') {
+        return false;
+    }
+    rest.contains("access_token=") || rest.contains("code=") || rest.contains("error=")
+}
+
 /// Titik masuk yang dipanggil `main.rs`. Dipisah dari main supaya bisa diuji
 /// dan supaya Android dapat memakai entri yang sama (ARCHITECTURE.md §9).
 
@@ -50,7 +64,10 @@ fn take_pending_oauth_url(app: tauri::AppHandle) -> Option<String> {
         }
         use tauri_plugin_deep_link::DeepLinkExt;
         if let Ok(Some(urls)) = app.deep_link().get_current() {
-            if let Some(found) = urls.into_iter().find(|u| u.scheme() == "kaset") {
+            if let Some(found) = urls
+                .into_iter()
+                .find(|u| is_valid_oauth_deep_link(u.as_str()))
+            {
                 let raw = found.as_str().to_string();
                 let mut last = LAST_OAUTH_URL.lock();
                 if last.as_deref() != Some(raw.as_str()) {
@@ -118,7 +135,7 @@ pub fn run() {
                     let h_open = handle.clone();
                     app.deep_link().on_open_url(move |event| {
                         for url in event.urls() {
-                            if url.scheme() == "kaset" {
+                            if is_valid_oauth_deep_link(url.as_str()) {
                                 let raw = url.as_str().to_string();
                                 tracing::info!("deep link auth diterima");
                                 simpan_pending_oauth_url(raw.clone());
@@ -129,7 +146,10 @@ pub fn run() {
                     });
 
                     if let Ok(Some(urls)) = app.deep_link().get_current() {
-                        if let Some(url) = urls.into_iter().find(|u| u.scheme() == "kaset") {
+                        if let Some(url) = urls
+                            .into_iter()
+                            .find(|u| is_valid_oauth_deep_link(u.as_str()))
+                        {
                             let raw = url.as_str().to_string();
                             simpan_pending_oauth_url(raw.clone());
                             let h_cold = handle.clone();
@@ -362,5 +382,25 @@ mod tests {
             res.is_err(),
             "FK seharusnya menolak video_id yang tidak ada"
         );
+    }
+
+    #[test]
+    fn validasi_deep_link_oauth_hanya_izinkan_callback_sah() {
+        assert!(super::is_valid_oauth_deep_link(
+            "kaset://auth/callback#access_token=abc&refresh_token=def"
+        ));
+        assert!(super::is_valid_oauth_deep_link(
+            "kaset://auth/callback?code=xyz123"
+        ));
+        assert!(!super::is_valid_oauth_deep_link(
+            "kaset://other/path#access_token=abc"
+        ));
+        assert!(!super::is_valid_oauth_deep_link(
+            "kaset://auth/callback.evil.com#access_token=abc"
+        ));
+        assert!(!super::is_valid_oauth_deep_link("kaset://auth/callback"));
+        assert!(!super::is_valid_oauth_deep_link(
+            "https://evil.example/#access_token=abc"
+        ));
     }
 }

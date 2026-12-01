@@ -22,12 +22,12 @@ if manifest_path.exists():
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="kaset" />
+                <data android:scheme="kaset" android:host="auth" android:pathPrefix="/callback" />
             </intent-filter>
         </activity>"""
         assert "</activity>" in s, "</activity> tidak ditemukan"
         s = s.replace("</activity>", snippet, 1)
-        print("Menambahkan intent-filter deep link kaset://")
+        print("Menambahkan intent-filter deep link kaset://auth/callback")
 
     manifest_path.write_text(s, encoding="utf-8")
 
@@ -81,9 +81,17 @@ class MainActivity : TauriActivity() {{
     deliverOAuthUrl(wv, url, 150L)
   }}
 
+  private fun isValidOAuthDeepLink(raw: String): Boolean {{
+    if (!raw.startsWith("kaset://auth/callback")) return false
+    var rest = raw.removePrefix("kaset://auth/callback")
+    if (rest.startsWith("/")) rest = rest.removePrefix("/")
+    if (!rest.startsWith("?") && !rest.startsWith("#")) return false
+    return rest.contains("access_token=") || rest.contains("code=") || rest.contains("error=")
+  }}
+
   private fun captureOAuthIntent(intent: Intent?) {{
     val raw = intent?.dataString ?: return
-    if (raw.startsWith("kaset://")) {{
+    if (isValidOAuthDeepLink(raw)) {{
       pendingOAuthUrl = raw
     }}
   }}
