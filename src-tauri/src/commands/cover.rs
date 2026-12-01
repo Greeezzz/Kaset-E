@@ -584,14 +584,20 @@ mod tests {
             c.execute(
                 "INSERT INTO covers (key, kind, path, bytes, status, attempts, fetched_at)
                  VALUES ('v:jahat', 'track', ?1, 1000, 'ok', 1, 1)",
-                rusqlite::params![format!("../{}", luar.file_name().unwrap().to_string_lossy())],
+                rusqlite::params![format!(
+                    "../{}",
+                    luar.file_name().unwrap().to_string_lossy()
+                )],
             )?;
             Ok(())
         })
         .expect("insert");
 
         let _ = evict(&db, &dir, i64::MAX, 2).expect("evict");
-        assert!(luar.exists(), "file di luar covers_dir tidak boleh terhapus");
+        assert!(
+            luar.exists(),
+            "file di luar covers_dir tidak boleh terhapus"
+        );
         std::fs::remove_file(&luar).ok();
         std::fs::remove_dir_all(&dir).ok();
     }
