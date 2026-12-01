@@ -37,12 +37,19 @@ fn validasi_playlist_url(url: &str) -> AppResult<()> {
     if !url.starts_with("https://www.youtube.com/playlist?list=") {
         return Err(AppError::invalid("URL playlist tidak valid"));
     }
-    let id = url.strip_prefix("https://www.youtube.com/playlist?list=").unwrap();
+    let id = url
+        .strip_prefix("https://www.youtube.com/playlist?list=")
+        .unwrap();
     if !(10..=100).contains(&id.len()) {
         return Err(AppError::invalid("ID playlist panjang tidak wajar"));
     }
-    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return Err(AppError::invalid("ID playlist mengandung karakter tidak valid"));
+    if !id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(AppError::invalid(
+            "ID playlist mengandung karakter tidak valid",
+        ));
     }
     if id.starts_with("RD") {
         return Err(AppError::invalid("Playlist mix otomatis tidak diizinkan"));
@@ -375,10 +382,17 @@ mod tests {
 
     #[test]
     fn validasi_playlist_url_ketat() {
-        assert!(validasi_playlist_url("https://www.youtube.com/playlist?list=PLabc123456789").is_ok());
+        assert!(
+            validasi_playlist_url("https://www.youtube.com/playlist?list=PLabc123456789").is_ok()
+        );
         assert!(validasi_playlist_url("https://evil.com/playlist?list=PLabc123456789").is_err());
-        assert!(validasi_playlist_url("https://www.youtube.com/playlist?list=RDabc123456789").is_err());
-        assert!(validasi_playlist_url("https://www.youtube.com/playlist?list=PLabc123456789&x=1").is_err());
+        assert!(
+            validasi_playlist_url("https://www.youtube.com/playlist?list=RDabc123456789").is_err()
+        );
+        assert!(
+            validasi_playlist_url("https://www.youtube.com/playlist?list=PLabc123456789&x=1")
+                .is_err()
+        );
         assert!(validasi_playlist_url("--exec=calc.exe").is_err());
     }
 }

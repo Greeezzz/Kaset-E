@@ -62,7 +62,9 @@ fn validasi_video_id(video_id: &str) -> AppResult<()> {
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
-        return Err(AppError::invalid("video_id hanya boleh alphanumeric, '-', '_'"));
+        return Err(AppError::invalid(
+            "video_id hanya boleh alphanumeric, '-', '_'",
+        ));
     }
     Ok(())
 }
