@@ -58,7 +58,7 @@ export function HomePage({
   return (
     <div
       style={{
-        padding: "var(--s-4)",
+        padding: "var(--s-6) var(--s-5) 140px",
         display: "flex",
         flexDirection: "column",
         gap: "var(--s-5)",

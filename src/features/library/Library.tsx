@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { RefObject } from "react";
 import { EmptyState } from "../../components/EmptyState";
+import { PageHead } from "../../components/PageHead";
 import { PlaylistArt } from "../../components/PlaylistArt";
 import { IkonHati, IkonRiwayat } from "../../components/icons";
 import { triggerHaptic } from "../../lib/mobileSensors";
@@ -346,44 +347,36 @@ function MobileKoleksiHub({
   onGoSearch: () => void;
 }) {
   return (
-    <div
+    <section
       style={{
-        padding: "var(--s-4)",
-        paddingBottom: 140,
+        padding: "var(--s-6) var(--s-5) 140px",
         display: "flex",
         flexDirection: "column",
         gap: "var(--s-4)",
+        minWidth: 0,
       }}
     >
-      {/* Aksi Cepat Koleksi */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <span className="mono" style={{ fontSize: 11, letterSpacing: "0.1em", color: "var(--accent)" }}>
-          KOLEKSI TERSIMPAN
-        </span>
-        {onOpenMix && (
-          <button
-            type="button"
-            onClick={() => {
-              triggerHaptic(10);
-              onOpenMix();
-            }}
-            className="k-btn k-btn-accent k-btn-xs"
-          >
-            ⚡ MIX PLAYLIST
-          </button>
-        )}
-      </div>
+      <PageHead
+        title="KOLEKSI"
+        meta={`${playlists.length} PLAYLIST`}
+      />
 
-      {/* Koleksi Dipin: Lagu Disukai & Riwayat */}
-      <div style={{ display: "flex", flexDirection: "column", gap: "var(--s-2)" }}>
+      {/* Pintasan 2 kolom ringkas: Lagu Disukai & Riwayat */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "1fr 1fr",
+          gap: "var(--s-2)",
+        }}
+      >
         <button
           type="button"
           onClick={onOpenFavorites}
           style={{
             display: "flex",
             alignItems: "center",
-            gap: "var(--s-3)",
-            padding: "var(--s-2)",
+            gap: "var(--s-2)",
+            padding: "10px",
             border:
               playingSourceId === "favorites"
                 ? "1px solid var(--accent)"
@@ -392,12 +385,13 @@ function MobileKoleksiHub({
             color: "var(--ink)",
             textAlign: "left",
             cursor: "pointer",
+            minWidth: 0,
           }}
         >
           <div
             style={{
-              width: 56,
-              height: 56,
+              width: 36,
+              height: 36,
               background: "var(--accent)",
               color: "var(--accent-ink)",
               display: "grid",
@@ -405,19 +399,25 @@ function MobileKoleksiHub({
               flex: "0 0 auto",
             }}
           >
-            <IkonHati size={24} isi />
+            <IkonHati size={18} isi />
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontFamily: "var(--font-display)", fontSize: 15, fontWeight: 700 }}>
+            <div
+              style={{
+                fontFamily: "var(--font-display)",
+                fontSize: 13,
+                fontWeight: 700,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
               {T.laguDisukai}
             </div>
-            <div className="mono muted" style={{ fontSize: 10.5, marginTop: 2 }}>
-              DIPIN · {favoriteCount} LAGU
+            <div className="mono muted" style={{ fontSize: 10, marginTop: 1 }}>
+              {favoriteCount} LAGU
             </div>
           </div>
-          <span className="mono muted" style={{ fontSize: 14, paddingRight: 6 }}>
-            ›
-          </span>
         </button>
 
         <button
@@ -426,19 +426,20 @@ function MobileKoleksiHub({
           style={{
             display: "flex",
             alignItems: "center",
-            gap: "var(--s-3)",
-            padding: "var(--s-2)",
+            gap: "var(--s-2)",
+            padding: "10px",
             border: "1px solid var(--line)",
             background: "var(--panel)",
             color: "var(--ink)",
             textAlign: "left",
             cursor: "pointer",
+            minWidth: 0,
           }}
         >
           <div
             style={{
-              width: 56,
-              height: 56,
+              width: 36,
+              height: 36,
               background: "var(--bg)",
               border: "1px solid var(--line)",
               color: "var(--ink)",
@@ -447,27 +448,47 @@ function MobileKoleksiHub({
               flex: "0 0 auto",
             }}
           >
-            <IkonRiwayat size={22} />
+            <IkonRiwayat size={18} />
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontFamily: "var(--font-display)", fontSize: 15, fontWeight: 700 }}>
+            <div
+              style={{
+                fontFamily: "var(--font-display)",
+                fontSize: 13,
+                fontWeight: 700,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
               {T.riwayatPutar}
             </div>
-            <div className="mono muted" style={{ fontSize: 10.5, marginTop: 2 }}>
-              {historyCount} LAGU TERAKHIR
+            <div className="mono muted" style={{ fontSize: 10, marginTop: 1 }}>
+              {historyCount} LAGU
             </div>
           </div>
-          <span className="mono muted" style={{ fontSize: 14, paddingRight: 6 }}>
-            ›
-          </span>
         </button>
       </div>
 
-      {/* Daftar Playlist Pengguna */}
+      {/* Header Playlist + Tombol Mix */}
       <div style={{ display: "flex", flexDirection: "column", gap: "var(--s-2)" }}>
-        <span className="mono muted" style={{ fontSize: 10.5, letterSpacing: "0.1em" }}>
-          PLAYLIST KAMU ({playlists.length})
-        </span>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <span className="mono muted" style={{ fontSize: 10.5, letterSpacing: "0.1em" }}>
+            PLAYLIST KAMU ({playlists.length})
+          </span>
+          {onOpenMix && (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic(10);
+                onOpenMix();
+              }}
+              className="k-btn k-btn-accent k-btn-xs"
+            >
+              ⚡ MIX
+            </button>
+          )}
+        </div>
 
         {playlists.length === 0 ? (
           <div
@@ -499,7 +520,7 @@ function MobileKoleksiHub({
                   display: "flex",
                   alignItems: "center",
                   gap: "var(--s-3)",
-                  padding: "var(--s-2)",
+                  padding: "8px 10px",
                   border: aktif ? "1px solid var(--accent)" : "1px solid var(--line)",
                   background: "var(--panel)",
                   color: "var(--ink)",
@@ -508,13 +529,13 @@ function MobileKoleksiHub({
                 }}
               >
                 <div style={{ flex: "0 0 auto" }}>
-                  <PlaylistArt playlist={pl} size={56} />
+                  <PlaylistArt playlist={pl} size={44} />
                 </div>
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div
                     style={{
                       fontFamily: "var(--font-display)",
-                      fontSize: 15,
+                      fontSize: 14,
                       fontWeight: 700,
                       color: aktif ? "var(--accent)" : "var(--ink)",
                       overflow: "hidden",
@@ -527,7 +548,7 @@ function MobileKoleksiHub({
                   <div
                     className="mono muted"
                     style={{
-                      fontSize: 10.5,
+                      fontSize: 10,
                       marginTop: 2,
                       overflow: "hidden",
                       textOverflow: "ellipsis",
@@ -538,7 +559,7 @@ function MobileKoleksiHub({
                     {pl.description ? ` · ${pl.description}` : ""}
                   </div>
                 </div>
-                <span className="mono muted" style={{ fontSize: 14, paddingRight: 6 }}>
+                <span className="mono muted" style={{ fontSize: 14, paddingRight: 4 }}>
                   ›
                 </span>
               </button>
@@ -546,6 +567,6 @@ function MobileKoleksiHub({
           })
         )}
       </div>
-    </div>
+    </section>
   );
 }

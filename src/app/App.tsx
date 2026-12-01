@@ -870,7 +870,18 @@ export function App() {
                   {T.memuatLirik}
                 </div>
               }
-            >{!adaPlayerBar(bp) && (
+            >
+              <LyricsView
+                track={state.track}
+                isPlaying={state.status === "playing"}
+                onSeek={handleSeek}
+                onLyricsLoaded={setCachedLyrics}
+                onOpenFullscreen={() => setFullscreenOpen(true)}
+              />
+            </Suspense>
+          ) : (
+            <>
+              {!adaPlayerBar(bp) && (
                 <MobileTopHeader
                   title={mobileHeaderTitle}
                   subtitle="KASET // TERMINAL"
@@ -891,16 +902,6 @@ export function App() {
                   onGoSearch={() => setRoute("search")}
                 />
               )}
-              <LyricsView
-                track={state.track}
-                isPlaying={state.status === "playing"}
-                onSeek={handleSeek}
-                onLyricsLoaded={setCachedLyrics}
-                onOpenFullscreen={() => setFullscreenOpen(true)}
-              />
-            </Suspense>
-          ) : (
-            <>
               {route === "search" && (
                 <Search
                   onPlay={handlePlay}
