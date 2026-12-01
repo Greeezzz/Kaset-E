@@ -159,10 +159,7 @@ pub fn csv_tidak_masuk(baris: &[BarisCocok]) -> String {
 /// Kutip satu nilai CSV, escape tanda kutip ganda dengan menggandakannya,
 /// dan netralkan awalan formula spreadsheet (`=`, `+`, `-`, `@`, tab, CR).
 fn kutip_csv(v: &str) -> String {
-    let aman = if matches!(
-        v.chars().next(),
-        Some('=' | '+' | '-' | '@' | '\t' | '\r')
-    ) {
+    let aman = if matches!(v.chars().next(), Some('=' | '+' | '-' | '@' | '\t' | '\r')) {
         format!("'{v}")
     } else {
         v.to_string()
