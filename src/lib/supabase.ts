@@ -188,6 +188,7 @@ export async function performFullSync(): Promise<{
                 artist: ct.artist,
                 album: ct.album || undefined,
                 durationMs: ct.duration_ms || 0,
+                coverKey: `v:${ct.video_id}`,
               },
             });
           }
@@ -240,6 +241,7 @@ export async function performFullSync(): Promise<{
             artist: cf.artist,
             album: cf.album || undefined,
             durationMs: cf.duration_ms || 0,
+            coverKey: `v:${cf.video_id}`,
           },
         });
         favoritesSynced++;
