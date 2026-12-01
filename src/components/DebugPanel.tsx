@@ -159,8 +159,8 @@ export function DebugPanel() {
     position: "fixed",
     // Di atas BottomNav (z 50) dan sheet (z 100), tapi kecil dan di pojok.
     zIndex: 9999,
-    right: 8,
-    bottom: 8,
+    right: 10,
+    bottom: 132,
     width: 40,
     height: 40,
     display: "grid",
@@ -174,6 +174,7 @@ export function DebugPanel() {
     color: catatan.length > 0 ? "#fff" : "#ffcc00",
     borderRadius: 0,
     cursor: "pointer",
+    opacity: 0.55,
   };
 
   if (!buka) {

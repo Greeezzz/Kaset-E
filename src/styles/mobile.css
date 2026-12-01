@@ -111,7 +111,7 @@
 }
 
 .mob-nav-btn[aria-current="page"] .mob-nav-icon {
-  color: var(--accent-ink);
+  color: var(--accent);
 }
 
 /* Tactical Bottom Sheet */

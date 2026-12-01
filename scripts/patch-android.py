@@ -110,6 +110,7 @@ class KasetPlaybackService : Service() {{
   private var currentArtist = ""
   private var currentAlbum = ""
   private var isPlaying = false
+  private var isForeground = false
   private var isPrepared = false
   private var pendingStartMs = 0
   private var currentVolume = 1.0f
@@ -150,6 +151,9 @@ class KasetPlaybackService : Service() {{
   }}
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {{
+    if (!isForeground) {{
+      updateSessionAndNotification()
+    }}
     when (intent?.action) {{
       ACTION_LOAD -> {{
         val url = intent.getStringExtra(EXTRA_URL) ?: return START_STICKY
@@ -403,8 +407,10 @@ class KasetPlaybackService : Service() {{
     val notif = buildNotification(session)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {{
       startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+      isForeground = true
     }} else {{
       startForeground(NOTIF_ID, notif)
+      isForeground = true
     }}
   }}
 

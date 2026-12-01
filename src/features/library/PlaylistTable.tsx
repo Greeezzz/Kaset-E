@@ -28,15 +28,6 @@ interface Props {
   labelHapus?: string;
 }
 
-/**
- * Tabel lagu bervirtualisasi untuk halaman Playlist & Lagu Disukai
- * (DESIGN-LAYOUT bagian 3.3).
- *
- * Virtualisasi wajib supaya playlist 500+ lagu tetap mulus: hanya baris di
- * dalam viewport + overscan yang dirender, dengan spacer atas/bawah di aliran
- * dokumen biasa (bukan absolute) agar dropdown menu `⋯` tidak terpotong oleh
- * stacking context.
- */
 export function PlaylistTable({
   tracks,
   scrollContainerRef,
@@ -56,8 +47,6 @@ export function PlaylistTable({
   const [lebar, setLebar] = useState(900);
   const [range, setRange] = useState({ start: 0, end: Math.min(tracks.length, 30) });
 
-  // Pantau lebar tabel untuk menyembunyikan kolom ALBUM saat ruang sempit,
-  // sehingga tidak pernah muncul scroll horizontal.
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
@@ -69,7 +58,6 @@ export function PlaylistTable({
     return () => ro.disconnect();
   }, []);
 
-  // Hitung jendela baris yang terlihat di dalam scroll container `<main>`.
   useEffect(() => {
     const scroller = scrollContainerRef.current;
     const hitung = () => {
@@ -84,8 +72,6 @@ export function PlaylistTable({
       const relScroll = Math.max(0, scroller.scrollTop - listTop);
       const viewportH = scroller.clientHeight || 600;
       const barisTerlihat = Math.ceil(viewportH / ROW_HEIGHT) + OVERSCAN;
-      // Kalau daftar menyusut (filter), posisi scroll lama bisa melewati akhir
-      // daftar. Tanpa penjepitan ini area kosong yang tampil, bukan lagu.
       const start = Math.min(
         Math.max(0, Math.floor(relScroll / ROW_HEIGHT) - OVERSCAN),
         Math.max(0, tracks.length - barisTerlihat),
@@ -104,9 +90,6 @@ export function PlaylistTable({
     };
   }, [scrollContainerRef, tracks.length]);
 
-  // Saat isi daftar berganti (mis. hasil filter berubah), kembali ke baris
-  // pertama. Tanpa ini pengguna yang sedang scroll di tengah playlist akan
-  // melihat hasil filter mulai dari tengah, bukan dari yang paling relevan.
   const tracksSebelumnya = useRef(tracks);
   useEffect(() => {
     if (tracksSebelumnya.current === tracks) return;
@@ -120,10 +103,13 @@ export function PlaylistTable({
     if (scroller.scrollTop > listTop) scroller.scrollTop = listTop;
   }, [tracks, scrollContainerRef]);
 
+  const isCompact = lebar < 520;
   const tampilAlbum = lebar >= 660;
-  const gridCols = tampilAlbum
-    ? "44px minmax(0, 1fr) minmax(0, 200px) 68px 88px"
-    : "44px minmax(0, 1fr) 68px 88px";
+  const gridCols = isCompact
+    ? "minmax(0, 1fr) 48px 36px"
+    : tampilAlbum
+      ? "44px minmax(0, 1fr) minmax(0, 200px) 68px 88px"
+      : "44px minmax(0, 1fr) 68px 88px";
 
   const visibleStart = Math.min(range.start, tracks.length);
   const visibleEnd = Math.min(range.end, tracks.length);
@@ -132,7 +118,7 @@ export function PlaylistTable({
 
   return (
     <div ref={rootRef} role="table" aria-label={T.playlist} style={{ width: "100%", minWidth: 0 }}>
-      {/* Header kolom: mono caps 10px, garis bawah tegas. */}
+      {/* Header kolom */}
       <div
         role="row"
         className="pt-head"
@@ -140,9 +126,11 @@ export function PlaylistTable({
           gridTemplateColumns: gridCols,
         }}
       >
-        <span role="columnheader" style={{ textAlign: "center" }}>
-          #
-        </span>
+        {!isCompact && (
+          <span role="columnheader" style={{ textAlign: "center" }}>
+            #
+          </span>
+        )}
         <span role="columnheader">{T.kolomJudul}</span>
         {tampilAlbum && <span role="columnheader">{T.kolomAlbum}</span>}
         <span role="columnheader" style={{ textAlign: "right" }}>
@@ -151,7 +139,7 @@ export function PlaylistTable({
         <span role="columnheader" aria-hidden="true" />
       </div>
 
-      {/* Isi tabel dengan spacer atas & bawah untuk virtualisasi. */}
+      {/* Isi tabel dengan spacer atas & bawah untuk virtualisasi */}
       <div ref={bodyRef} role="rowgroup">
         {topSpace > 0 && <div style={{ height: topSpace }} aria-hidden="true" />}
 
@@ -165,6 +153,7 @@ export function PlaylistTable({
               index={index}
               gridCols={gridCols}
               tampilAlbum={tampilAlbum}
+              isCompact={isCompact}
               active={active}
               playing={active && isPlaying}
               favorite={favoriteIds.has(track.videoId)}
@@ -190,6 +179,7 @@ function BarisTabel({
   index,
   gridCols,
   tampilAlbum,
+  isCompact,
   active,
   playing,
   favorite,
@@ -205,6 +195,7 @@ function BarisTabel({
   index: number;
   gridCols: string;
   tampilAlbum: boolean;
+  isCompact: boolean;
   active: boolean;
   playing: boolean;
   favorite: boolean;
@@ -221,8 +212,6 @@ function BarisTabel({
   const [fokus, setFokus] = useState(false);
   const [menuBuka, setMenuBuka] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
-
-  // Penutupan menu ditangani `AksiMenu`.
 
   const tampilAksi = hover || fokus || menuBuka;
   const sorot = active || hover;
@@ -243,6 +232,9 @@ function BarisTabel({
   return (
     <div
       role="row"
+      onClick={() => {
+        if (isCompact) klikPutar();
+      }}
       onDoubleClick={() => onPlayFromIndex(index)}
       onMouseEnter={() => {
         setHover(true);
@@ -260,38 +252,41 @@ function BarisTabel({
       style={{
         gridTemplateColumns: gridCols,
         zIndex: menuBuka ? 20 : undefined,
+        cursor: isCompact ? "pointer" : undefined,
       }}
     >
-      {/* Kolom #: nomor / equalizer aktif / tombol play saat hover atau fokus. */}
-      <div role="cell" style={{ display: "grid", placeItems: "center" }}>
-        {tampilAksi ? (
-          <button
-            type="button"
-            onClick={klikPutar}
-            aria-label={playing ? `${T.jeda} ${track.title}` : `${T.putar} ${track.title}`}
-            style={{
-              width: 44,
-              height: 44,
-              display: "grid",
-              placeItems: "center",
-              color: "var(--ink)",
-              fontSize: 13,
-            }}
-          >
-            {playing ? <IkonPause size={13} /> : <IkonPlay size={13} />}
-          </button>
-        ) : playing ? (
-          <span className="eq-bars" style={{ color: "var(--ink)" }} aria-label={T.sedangDiputar}>
-            <span />
-            <span />
-            <span />
-          </span>
-        ) : (
-          <span className="pt-num">{String(index + 1).padStart(2, "0")}</span>
-        )}
-      </div>
+      {/* Kolom #: disembunyikan di layar compact agar judul lega */}
+      {!isCompact && (
+        <div role="cell" style={{ display: "grid", placeItems: "center" }}>
+          {tampilAksi ? (
+            <button
+              type="button"
+              onClick={klikPutar}
+              aria-label={playing ? `${T.jeda} ${track.title}` : `${T.putar} ${track.title}`}
+              style={{
+                width: 44,
+                height: 44,
+                display: "grid",
+                placeItems: "center",
+                color: "var(--ink)",
+                fontSize: 13,
+              }}
+            >
+              {playing ? <IkonPause size={13} /> : <IkonPlay size={13} />}
+            </button>
+          ) : playing ? (
+            <span className="eq-bars" style={{ color: "var(--ink)" }} aria-label={T.sedangDiputar}>
+              <span />
+              <span />
+              <span />
+            </span>
+          ) : (
+            <span className="pt-num">{String(index + 1).padStart(2, "0")}</span>
+          )}
+        </div>
+      )}
 
-      {/* Kolom JUDUL: cover 40x40 + judul (tebal saat aktif) + artis. */}
+      {/* Kolom JUDUL: cover 40x40 + judul + artis */}
       <div
         role="cell"
         style={{ display: "flex", alignItems: "center", gap: "var(--s-3)", minWidth: 0 }}
@@ -303,38 +298,41 @@ function BarisTabel({
         </div>
       </div>
 
-      {/* Kolom ALBUM (disembunyikan saat area tengah sempit). */}
+      {/* Kolom ALBUM */}
       {tampilAlbum && (
         <div role="cell" className="pt-album">
           {track.album ?? "—"}
         </div>
       )}
 
-      {/* Kolom DURASI: lebar tetap, rata kanan, tabular-nums. */}
+      {/* Kolom DURASI */}
       <div role="cell" className="pt-dur">
         {formatDuration(track.durationMs)}
       </div>
 
-      {/* Aksi per baris: hanya tampil saat hover/fokus/menu terbuka (♡ dan ⋯). */}
+      {/* Kolom AKSI */}
       <div
         role="cell"
         className="pt-actions"
+        onClick={(e) => e.stopPropagation()}
         style={{
-          opacity: tampilAksi ? 1 : 0,
-          pointerEvents: tampilAksi ? "auto" : "none",
+          opacity: tampilAksi || isCompact ? 1 : 0,
+          pointerEvents: tampilAksi || isCompact ? "auto" : "none",
           transition: "opacity var(--t-fast) var(--ease)",
         }}
       >
-        <button
-          type="button"
-          onClick={() => onFavorite(track)}
-          aria-label={favorite ? T.hapusDariFavorit : T.favoritkan}
-          aria-pressed={favorite}
-          title={favorite ? T.hapusDariFavorit : T.favoritkan}
-          className="pt-act-btn"
-        >
-          <IkonHati size={15} isi={favorite} />
-        </button>
+        {!isCompact && (
+          <button
+            type="button"
+            onClick={() => onFavorite(track)}
+            aria-label={favorite ? T.hapusDariFavorit : T.favoritkan}
+            aria-pressed={favorite}
+            title={favorite ? T.hapusDariFavorit : T.favoritkan}
+            className="pt-act-btn"
+          >
+            <IkonHati size={15} isi={favorite} />
+          </button>
+        )}
 
         <div ref={menuRef} style={{ position: "relative" }}>
           <button

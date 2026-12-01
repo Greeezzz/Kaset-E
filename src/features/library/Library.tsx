@@ -317,6 +317,7 @@ function MobileBar({
             letterSpacing: "0.08em",
             whiteSpace: "nowrap",
             fontWeight: 700,
+            paddingTop: "calc(env(safe-area-inset-top, 0px) + 8px)",
           }}
         >
           ⚡ MIX

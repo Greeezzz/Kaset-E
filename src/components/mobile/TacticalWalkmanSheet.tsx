@@ -441,6 +441,7 @@ export function TacticalWalkmanSheet({
                 color: repeatMode !== "off" ? "var(--accent)" : "var(--ink-muted)",
                 fontSize: 12,
                 fontWeight: 700,
+                whiteSpace: "nowrap",
               }}
               aria-label={T.repeat}
             >
