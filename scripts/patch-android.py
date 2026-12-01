@@ -66,19 +66,27 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
+import android.media.MediaPlayer
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
+import org.json.JSONObject
 
 class KasetPlaybackService : Service() {{
   companion object {{
     const val CHANNEL_ID = "kaset_playback"
     const val NOTIF_ID = 1001
     const val ACTION_UPDATE = "app.kaset.ACTION_UPDATE"
+    const val ACTION_LOAD = "app.kaset.ACTION_LOAD"
     const val ACTION_PLAY = "app.kaset.ACTION_PLAY"
     const val ACTION_PAUSE = "app.kaset.ACTION_PAUSE"
+    const val ACTION_SEEK = "app.kaset.ACTION_SEEK"
+    const val ACTION_VOLUME = "app.kaset.ACTION_VOLUME"
+    const val ACTION_STOP = "app.kaset.ACTION_STOP"
     const val ACTION_NEXT = "app.kaset.ACTION_NEXT"
     const val ACTION_PREV = "app.kaset.ACTION_PREV"
 
@@ -86,16 +94,40 @@ class KasetPlaybackService : Service() {{
     const val EXTRA_ARTIST = "artist"
     const val EXTRA_ALBUM = "album"
     const val EXTRA_PLAYING = "playing"
+    const val EXTRA_URL = "url"
+    const val EXTRA_START_MS = "start_ms"
+    const val EXTRA_POSITION_MS = "position_ms"
+    const val EXTRA_VOLUME = "volume"
   }}
 
   private var mediaSession: MediaSession? = null
+  private var mediaPlayer: MediaPlayer? = null
   private var wakeLock: PowerManager.WakeLock? = null
   private var audioManager: AudioManager? = null
   private var focusRequest: AudioFocusRequest? = null
+
   private var currentTitle = "Kaset"
   private var currentArtist = ""
   private var currentAlbum = ""
   private var isPlaying = false
+  private var isPrepared = false
+  private var pendingStartMs = 0
+  private var currentVolume = 1.0f
+
+  private val handler = Handler(Looper.getMainLooper())
+  private val progressTicker = object : Runnable {{
+    override fun run() {{
+      val mp = mediaPlayer
+      if (mp != null && isPrepared && isPlaying) {{
+        try {{
+          val pos = mp.currentPosition
+          val dur = if (mp.duration > 0) mp.duration else 0
+          emitAudioEvent("time", pos, dur, null)
+        }} catch (_: Exception) {{}}
+        handler.postDelayed(this, 500L)
+      }}
+    }}
+  }}
 
   override fun onCreate() {{
     super.onCreate()
@@ -103,10 +135,11 @@ class KasetPlaybackService : Service() {{
 
     val session = MediaSession(this, "KasetMediaSession")
     session.setCallback(object : MediaSession.Callback() {{
-      override fun onPlay() {{ MainActivity.dispatchMediaAction("play") }}
-      override fun onPause() {{ MainActivity.dispatchMediaAction("pause") }}
+      override fun onPlay() {{ handlePlay() }}
+      override fun onPause() {{ handlePause() }}
       override fun onSkipToNext() {{ MainActivity.dispatchMediaAction("nexttrack") }}
       override fun onSkipToPrevious() {{ MainActivity.dispatchMediaAction("previoustrack") }}
+      override fun onSeekTo(pos: Long) {{ handleSeek(pos.toInt()) }}
     }})
     session.isActive = true
     mediaSession = session
@@ -118,15 +151,30 @@ class KasetPlaybackService : Service() {{
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {{
     when (intent?.action) {{
-      ACTION_PLAY -> MainActivity.dispatchMediaAction("play")
-      ACTION_PAUSE -> MainActivity.dispatchMediaAction("pause")
+      ACTION_LOAD -> {{
+        val url = intent.getStringExtra(EXTRA_URL) ?: return START_STICKY
+        val startMs = intent.getIntExtra(EXTRA_START_MS, 0)
+        handleLoad(url, startMs)
+      }}
+      ACTION_PLAY -> handlePlay()
+      ACTION_PAUSE -> handlePause()
+      ACTION_SEEK -> {{
+        val posMs = intent.getIntExtra(EXTRA_POSITION_MS, 0)
+        handleSeek(posMs)
+      }}
+      ACTION_VOLUME -> {{
+        val vol = intent.getFloatExtra(EXTRA_VOLUME, 1.0f)
+        currentVolume = vol.coerceIn(0f, 1f)
+        try {{ mediaPlayer?.setVolume(currentVolume, currentVolume) }} catch (_: Exception) {{}}
+      }}
+      ACTION_STOP -> handleStop()
       ACTION_NEXT -> MainActivity.dispatchMediaAction("nexttrack")
       ACTION_PREV -> MainActivity.dispatchMediaAction("previoustrack")
       ACTION_UPDATE -> {{
         intent.getStringExtra(EXTRA_TITLE)?.let {{ currentTitle = it }}
         intent.getStringExtra(EXTRA_ARTIST)?.let {{ currentArtist = it }}
         intent.getStringExtra(EXTRA_ALBUM)?.let {{ currentAlbum = it }}
-        if (intent.hasExtra(EXTRA_PLAYING)) {{
+        if (intent.hasExtra(EXTRA_PLAYING) && mediaPlayer == null) {{
           isPlaying = intent.getBooleanExtra(EXTRA_PLAYING, isPlaying)
         }}
         updateWakeLock()
@@ -134,6 +182,151 @@ class KasetPlaybackService : Service() {{
       }}
     }}
     return START_STICKY
+  }}
+
+  private fun handleLoad(url: String, startMs: Int) {{
+    releasePlayer()
+    isPrepared = false
+    isPlaying = false
+    pendingStartMs = startMs.coerceAtLeast(0)
+    updateSessionAndNotification()
+
+    val mp = MediaPlayer()
+    mp.setAudioAttributes(
+      AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .build()
+    )
+    mp.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
+    mp.setVolume(currentVolume, currentVolume)
+
+    mp.setOnPreparedListener {{ player ->
+      isPrepared = true
+      if (pendingStartMs > 0) {{
+        try {{ player.seekTo(pendingStartMs) }} catch (_: Exception) {{}}
+      }}
+      requestAudioFocus()
+      player.start()
+      isPlaying = true
+      MainActivity.isMediaPlaying = true
+      updateWakeLock()
+      updateSessionAndNotification()
+      emitAudioEvent("playing", player.currentPosition, player.duration.coerceAtLeast(0), null)
+      startTicker()
+    }}
+
+    mp.setOnCompletionListener {{
+      isPlaying = false
+      MainActivity.isMediaPlaying = false
+      stopTicker()
+      updateWakeLock()
+      updateSessionAndNotification()
+      emitAudioEvent("ended", 0, 0, null)
+    }}
+
+    mp.setOnErrorListener {{ _, what, extra ->
+      isPlaying = false
+      isPrepared = false
+      MainActivity.isMediaPlaying = false
+      stopTicker()
+      updateWakeLock()
+      updateSessionAndNotification()
+      emitAudioEvent("error", 0, 0, "MediaPlayer error ($what/$extra)")
+      true
+    }}
+
+    try {{
+      mp.setDataSource(url)
+      mp.prepareAsync()
+      mediaPlayer = mp
+    }} catch (e: Exception) {{
+      emitAudioEvent("error", 0, 0, e.message ?: "Gagal memuat stream")
+      releasePlayer()
+    }}
+  }}
+
+  private fun handlePlay() {{
+    val mp = mediaPlayer
+    if (mp != null && isPrepared) {{
+      if (!mp.isPlaying) {{
+        requestAudioFocus()
+        mp.start()
+        isPlaying = true
+        MainActivity.isMediaPlaying = true
+        updateWakeLock()
+        updateSessionAndNotification()
+        emitAudioEvent("playing", mp.currentPosition, mp.duration.coerceAtLeast(0), null)
+        startTicker()
+      }}
+    }} else {{
+      MainActivity.dispatchMediaAction("play")
+    }}
+  }}
+
+  private fun handlePause() {{
+    val mp = mediaPlayer
+    if (mp != null && isPrepared && mp.isPlaying) {{
+      mp.pause()
+      isPlaying = false
+      MainActivity.isMediaPlaying = false
+      stopTicker()
+      updateWakeLock()
+      updateSessionAndNotification()
+      emitAudioEvent("paused", mp.currentPosition, mp.duration.coerceAtLeast(0), null)
+    }} else {{
+      isPlaying = false
+      MainActivity.isMediaPlaying = false
+      updateWakeLock()
+      updateSessionAndNotification()
+      MainActivity.dispatchMediaAction("pause")
+    }}
+  }}
+
+  private fun handleSeek(posMs: Int) {{
+    val mp = mediaPlayer ?: return
+    if (!isPrepared) return
+    try {{
+      mp.seekTo(posMs.coerceAtLeast(0))
+      emitAudioEvent("time", mp.currentPosition, mp.duration.coerceAtLeast(0), null)
+      updateSessionAndNotification()
+    }} catch (_: Exception) {{}}
+  }}
+
+  private fun handleStop() {{
+    isPlaying = false
+    MainActivity.isMediaPlaying = false
+    stopTicker()
+    releasePlayer()
+    updateWakeLock()
+    updateSessionAndNotification()
+  }}
+
+  private fun releasePlayer() {{
+    mediaPlayer?.let {{
+      try {{ it.stop() }} catch (_: Exception) {{}}
+      try {{ it.release() }} catch (_: Exception) {{}}
+    }}
+    mediaPlayer = null
+    isPrepared = false
+  }}
+
+  private fun startTicker() {{
+    handler.removeCallbacks(progressTicker)
+    handler.post(progressTicker)
+  }}
+
+  private fun stopTicker() {{
+    handler.removeCallbacks(progressTicker)
+  }}
+
+  private fun emitAudioEvent(type: String, pos: Int, dur: Int, message: String?) {{
+    val obj = JSONObject()
+    obj.put("type", type)
+    obj.put("pos", pos)
+    obj.put("dur", dur)
+    if (message != null) obj.put("message", message)
+    MainActivity.dispatchAudioEvent(obj.toString())
   }}
 
   private fun updateWakeLock() {{
@@ -179,23 +372,29 @@ class KasetPlaybackService : Service() {{
 
   private fun updateSessionAndNotification() {{
     val session = mediaSession ?: return
-    val metadata = MediaMetadata.Builder()
+    val dur = if (isPrepared) (mediaPlayer?.duration?.toLong() ?: -1L) else -1L
+    val pos = if (isPrepared) (mediaPlayer?.currentPosition?.toLong() ?: PlaybackState.PLAYBACK_POSITION_UNKNOWN) else PlaybackState.PLAYBACK_POSITION_UNKNOWN
+
+    val metadataBuilder = MediaMetadata.Builder()
       .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
       .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist)
       .putString(MediaMetadata.METADATA_KEY_ALBUM, currentAlbum)
-      .build()
-    session.setMetadata(metadata)
+    if (dur > 0) {{
+      metadataBuilder.putLong(MediaMetadata.METADATA_KEY_DURATION, dur)
+    }}
+    session.setMetadata(metadataBuilder.build())
 
     val actions = PlaybackState.ACTION_PLAY or
       PlaybackState.ACTION_PAUSE or
       PlaybackState.ACTION_PLAY_PAUSE or
       PlaybackState.ACTION_SKIP_TO_NEXT or
-      PlaybackState.ACTION_SKIP_TO_PREVIOUS
+      PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+      PlaybackState.ACTION_SEEK_TO
     val state = PlaybackState.Builder()
       .setActions(actions)
       .setState(
         if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-        PlaybackState.PLAYBACK_POSITION_UNKNOWN,
+        pos,
         if (isPlaying) 1f else 0f
       )
       .build()
@@ -264,10 +463,17 @@ class KasetPlaybackService : Service() {{
 
   private fun servicePendingIntent(action: String, reqCode: Int): PendingIntent {{
     val i = Intent(this, KasetPlaybackService::class.java).setAction(action)
-    return PendingIntent.getService(
-      this, reqCode, i,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    )
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+      PendingIntent.getForegroundService(
+        this, reqCode, i,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
+    }} else {{
+      PendingIntent.getService(
+        this, reqCode, i,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
+    }}
   }}
 
   private fun createNotificationChannel() {{
@@ -286,6 +492,8 @@ class KasetPlaybackService : Service() {{
   }}
 
   override fun onDestroy() {{
+    stopTicker()
+    releasePlayer()
     wakeLock?.let {{ if (it.isHeld) it.release() }}
     abandonAudioFocus()
     mediaSession?.isActive = false
@@ -329,6 +537,14 @@ class MainActivity : TauriActivity() {{
         wv.evaluateJavascript(js, null)
       }}
     }}
+
+    fun dispatchAudioEvent(jsonPayload: String) {{
+      val wv = activeWebView ?: return
+      val js = "window.dispatchEvent(new CustomEvent('kaset:native-audio', {{ detail: $jsonPayload }}));"
+      wv.post {{
+        wv.evaluateJavascript(js, null)
+      }}
+    }}
   }}
 
   private var webViewRef: WebView? = null
@@ -356,22 +572,6 @@ class MainActivity : TauriActivity() {{
     webView.addJavascriptInterface(AndroidMediaBridge(), "KasetAndroidMedia")
     pendingOAuthUrl?.let {{ url ->
       deliverOAuthUrl(webView, url, 1200L)
-    }}
-  }}
-
-  override fun onPause() {{
-    super.onPause()
-    if (isMediaPlaying) {{
-      webViewRef?.onResume()
-      webViewRef?.resumeTimers()
-    }}
-  }}
-
-  override fun onStop() {{
-    super.onStop()
-    if (isMediaPlaying) {{
-      webViewRef?.onResume()
-      webViewRef?.resumeTimers()
     }}
   }}
 
@@ -404,7 +604,7 @@ class MainActivity : TauriActivity() {{
 
   private fun deliverOAuthUrl(webView: WebView, url: String, delayMs: Long) {{
     val quoted = JSONObject.quote(url)
-    val js = "window.__KASET_PENDING_OAUTH__ = $quoted; window.dispatchEvent(new CustomEvent('kaset:oauth-url', {{ detail: $quoted }}));"
+    val js = "window.__KASET_PENDING_OAUTH__ = $quoted; window.dispatchEvent(new CustomEvent('kaset:oauth-url', {{ detail:$quoted }}));"
     webView.postDelayed({{
       webView.evaluateJavascript(js, null)
     }}, delayMs)
@@ -428,6 +628,58 @@ class MainActivity : TauriActivity() {{
       val i = Intent(this@MainActivity, KasetPlaybackService::class.java).apply {{
         action = KasetPlaybackService.ACTION_UPDATE
         putExtra(KasetPlaybackService.EXTRA_PLAYING, playing)
+      }}
+      startMediaService(i)
+    }}
+
+    @JavascriptInterface
+    fun loadUrl(url: String, startMs: Int) {{
+      val i = Intent(this@MainActivity, KasetPlaybackService::class.java).apply {{
+        action = KasetPlaybackService.ACTION_LOAD
+        putExtra(KasetPlaybackService.EXTRA_URL, url)
+        putExtra(KasetPlaybackService.EXTRA_START_MS, startMs)
+      }}
+      startMediaService(i)
+    }}
+
+    @JavascriptInterface
+    fun play() {{
+      val i = Intent(this@MainActivity, KasetPlaybackService::class.java).apply {{
+        action = KasetPlaybackService.ACTION_PLAY
+      }}
+      startMediaService(i)
+    }}
+
+    @JavascriptInterface
+    fun pause() {{
+      val i = Intent(this@MainActivity, KasetPlaybackService::class.java).apply {{
+        action = KasetPlaybackService.ACTION_PAUSE
+      }}
+      startMediaService(i)
+    }}
+
+    @JavascriptInterface
+    fun seek(posMs: Int) {{
+      val i = Intent(this@MainActivity, KasetPlaybackService::class.java).apply {{
+        action = KasetPlaybackService.ACTION_SEEK
+        putExtra(KasetPlaybackService.EXTRA_POSITION_MS, posMs)
+      }}
+      startMediaService(i)
+    }}
+
+    @JavascriptInterface
+    fun setVolume(vol: Float) {{
+      val i = Intent(this@MainActivity, KasetPlaybackService::class.java).apply {{
+        action = KasetPlaybackService.ACTION_VOLUME
+        putExtra(KasetPlaybackService.EXTRA_VOLUME, vol)
+      }}
+      startMediaService(i)
+    }}
+
+    @JavascriptInterface
+    fun stop() {{
+      val i = Intent(this@MainActivity, KasetPlaybackService::class.java).apply {{
+        action = KasetPlaybackService.ACTION_STOP
       }}
       startMediaService(i)
     }}
