@@ -52,6 +52,21 @@ pub struct YtDlpResolver {
     binary: PathBuf,
 }
 
+/// Validasi ketat video_id YouTube: 11 karakter, alphanumeric + '-' + '_'.
+/// Mencegah injection via video_id yang dikontrol user (search/import).
+fn validasi_video_id(video_id: &str) -> AppResult<()> {
+    if video_id.len() != 11 {
+        return Err(AppError::invalid("video_id harus 11 karakter"));
+    }
+    if !video_id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(AppError::invalid("video_id hanya boleh alphanumeric, '-', '_'"));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Deserialize)]
 struct YtDlpFormat {
     #[serde(default)]
@@ -207,10 +222,31 @@ pub async fn ensure_available() -> AppResult<PathBuf> {
         } else {
             "yt-dlp"
         };
+        let sums_asset_name = if cfg!(windows) {
+            "yt-dlp.exe"
+        } else {
+            "yt-dlp_macos"
+        };
         let dest = dir.join(file_name);
         let url = release_url();
+        let url_sums = super::biner::url_sums();
+        if !super::biner::url_rilis_sah(url) || !super::biner::url_rilis_sah(&url_sums) {
+            return Err(AppError::stream(
+                "URL unduhan yt-dlp bukan rilis resmi".to_string(),
+                false,
+            ));
+        }
 
         tracing::info!(%url, dest = %dest.display(), "mengunduh yt-dlp");
+
+        let sums_bytes = unduh_bytes(&url_sums).await?;
+        let sums = String::from_utf8_lossy(&sums_bytes);
+        let diharapkan = super::biner::hash_untuk(&sums, sums_asset_name).ok_or_else(|| {
+            AppError::stream(
+                format!("daftar hash resmi tidak mencantumkan {sums_asset_name}"),
+                false,
+            )
+        })?;
 
         let resp = reqwest::Client::builder()
             // Unduhan binary bisa besar (~24 MB di Windows); beri waktu layak.
@@ -238,6 +274,13 @@ pub async fn ensure_available() -> AppResult<PathBuf> {
             .bytes()
             .await
             .map_err(|e| AppError::stream(format!("unduhan terputus: {e}"), false))?;
+
+        if !super::biner::hash_cocok(&bytes, &diharapkan) {
+            return Err(AppError::stream(
+                "hash unduhan yt-dlp satu-file tidak cocok — berkas ditolak".to_string(),
+                false,
+            ));
+        }
 
         // Tulis ke file sementara lalu pindahkan: kalau unduhan/penulisan gagal
         // di tengah, kita tidak meninggalkan file rusak yang terlihat valid.
@@ -578,12 +621,17 @@ async fn ekstrak_dan_pasang(
 fn ekstrak_zip(bytes: &[u8], tujuan: &std::path::Path) -> AppResult<()> {
     use std::io::Read;
 
+    const MAX_ENTRY_BYTES: u64 = 128 * 1024 * 1024;
+    const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+
     let reader = std::io::Cursor::new(bytes);
     let mut arsip = zip::ZipArchive::new(reader)
         .map_err(|e| AppError::stream(format!("zip rusak: {e}"), false))?;
 
+    let mut total_bytes: u64 = 0;
+
     for i in 0..arsip.len() {
-        let mut entri = arsip
+        let entri = arsip
             .by_index(i)
             .map_err(|e| AppError::stream(format!("entri zip rusak: {e}"), false))?;
 
@@ -602,8 +650,23 @@ fn ekstrak_zip(bytes: &[u8], tujuan: &std::path::Path) -> AppResult<()> {
         if let Some(induk) = keluar.parent() {
             std::fs::create_dir_all(induk)?;
         }
-        let mut buf = Vec::with_capacity(entri.size() as usize);
-        entri.read_to_end(&mut buf)?;
+
+        let cap = usize::try_from(entri.size().min(MAX_ENTRY_BYTES)).unwrap_or(0);
+        let mut buf = Vec::with_capacity(cap);
+        entri.take(MAX_ENTRY_BYTES + 1).read_to_end(&mut buf)?;
+        if buf.len() as u64 > MAX_ENTRY_BYTES {
+            return Err(AppError::stream(
+                "entri zip melebihi batas ukuran aman".to_string(),
+                false,
+            ));
+        }
+        total_bytes = total_bytes.saturating_add(buf.len() as u64);
+        if total_bytes > MAX_TOTAL_BYTES {
+            return Err(AppError::stream(
+                "total ukuran ekstrak zip melebihi batas aman".to_string(),
+                false,
+            ));
+        }
         std::fs::write(&keluar, &buf)?;
     }
     Ok(())
@@ -908,22 +971,18 @@ impl StreamResolver for YtDlpResolver {
         if video_id.trim().is_empty() {
             return Err(AppError::invalid("video_id kosong"));
         }
+        validasi_video_id(video_id)?;
 
         let url = format!("https://www.youtube.com/watch?v={video_id}");
 
         let mut cmd = Command::new(&self.binary);
         cmd.args([
-            "-j", // dump metadata JSON, jangan unduh
-            // `--no-warnings` SENGAJA TIDAK dipakai lagi: peringatan yt-dlp
-            // (mis. "No supported JavaScript runtime could be found") adalah
-            // satu-satunya tanda bahwa ekstraksi akan rusak. Dulu dibuang,
-            // jadi peringatan deprecation itu tidak pernah terlihat di log.
-            // Sekarang ditangkap, didedupe, dan dicatat sekali per sesi.
+            "-j",
             "--no-playlist",
             "--no-progress",
             "-f",
-            // batasi ke audio saja; format terbaik dipilih ulang setelah parsing
             "bestaudio/best",
+            "--",
             &url,
         ])
         .stdin(Stdio::null())
@@ -1219,5 +1278,16 @@ mod tests {
         let p = peringatan_unik("WARNING:    \nWARNING:  pesan   dengan   spasi  \n");
         assert_eq!(p.len(), 1);
         assert_eq!(p[0], "pesan dengan spasi");
+    }
+
+    #[test]
+    fn validasi_video_id_ketat() {
+        assert!(validasi_video_id("dQw4w9WgXcQ").is_ok());
+        assert!(validasi_video_id("aB1_-234567").is_ok());
+        assert!(validasi_video_id("").is_err());
+        assert!(validasi_video_id("terlalu-pendek").is_err());
+        assert!(validasi_video_id("dQw4w9WgXc&").is_err());
+        assert!(validasi_video_id("dQw4w9WgXc/").is_err());
+        assert!(validasi_video_id("--exec=evil").is_err());
     }
 }

@@ -30,6 +30,26 @@ use crate::resolver::ytdlp::{ensure_available, tanpa_jendela};
 /// (25 detik) karena playlist besar bisa butuh puluhan detik untuk dienumerasi.
 const TIMEOUT: Duration = Duration::from_secs(180);
 
+/// Validasi ketat URL playlist YouTube: harus host youtube.com, path /playlist,
+/// dan parameter list= dengan ID valid (alphanumeric, -, _).
+fn validasi_playlist_url(url: &str) -> AppResult<()> {
+    let url = url.trim();
+    if !url.starts_with("https://www.youtube.com/playlist?list=") {
+        return Err(AppError::invalid("URL playlist tidak valid"));
+    }
+    let id = url.strip_prefix("https://www.youtube.com/playlist?list=").unwrap();
+    if !(10..=100).contains(&id.len()) {
+        return Err(AppError::invalid("ID playlist panjang tidak wajar"));
+    }
+    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(AppError::invalid("ID playlist mengandung karakter tidak valid"));
+    }
+    if id.starts_with("RD") {
+        return Err(AppError::invalid("Playlist mix otomatis tidak diizinkan"));
+    }
+    Ok(())
+}
+
 /// Hasil satu kali ambil playlist.
 #[derive(Debug, Clone)]
 pub struct HasilAmbil {
@@ -69,17 +89,16 @@ struct EntriJson {
 /// Ambil metadata playlist dari URL kanonis hasil `tautan::parse`.
 #[cfg(not(target_os = "android"))]
 pub async fn ambil(url: &str) -> AppResult<HasilAmbil> {
+    validasi_playlist_url(url)?;
     let biner = ensure_available().await?;
 
     let mut cmd = Command::new(&biner);
     cmd.args([
-        // Jangan buka tiap video: satu daftar, satu proses.
         "--flat-playlist",
-        // Seluruh playlist sebagai satu objek JSON, bukan NDJSON per baris.
         "--dump-single-json",
         "--no-progress",
-        // Entri rusak dilewati, bukan menggagalkan seluruh playlist.
         "--ignore-errors",
+        "--",
         url,
     ])
     .stdin(Stdio::null())
@@ -352,5 +371,14 @@ mod tests {
         assert!(urai_json(b"").is_err());
         assert!(urai_json(b"bukan json").is_err());
         assert!(urai_json(br#"{"title":"Video tunggal"}"#).is_err());
+    }
+
+    #[test]
+    fn validasi_playlist_url_ketat() {
+        assert!(validasi_playlist_url("https://www.youtube.com/playlist?list=PLabc123456789").is_ok());
+        assert!(validasi_playlist_url("https://evil.com/playlist?list=PLabc123456789").is_err());
+        assert!(validasi_playlist_url("https://www.youtube.com/playlist?list=RDabc123456789").is_err());
+        assert!(validasi_playlist_url("https://www.youtube.com/playlist?list=PLabc123456789&x=1").is_err());
+        assert!(validasi_playlist_url("--exec=calc.exe").is_err());
     }
 }
