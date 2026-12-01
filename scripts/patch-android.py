@@ -89,8 +89,12 @@ class KasetPlaybackService : Service() {{
     const val ACTION_STOP = "app.kaset.ACTION_STOP"
     const val ACTION_NEXT = "app.kaset.ACTION_NEXT"
     const val ACTION_PREV = "app.kaset.ACTION_PREV"
+    const val ACTION_SLEEP_TIMER = "app.kaset.ACTION_SLEEP_TIMER"
 
     const val EXTRA_TITLE = "title"
+    ...
+    const val EXTRA_START_MS = "start_ms"
+    const val EXTRA_DELAY_MS = "delay_ms"
     const val EXTRA_ARTIST = "artist"
     const val EXTRA_ALBUM = "album"
     const val EXTRA_PLAYING = "playing"
@@ -159,15 +163,14 @@ class KasetPlaybackService : Service() {{
       updateSessionAndNotification()
     }}
 
-    ACTION_SLEEP_TIMER -> {{
-      val delayMs = intent.getLongExtra(EXTRA_DELAY_MS, 0L)
-      handler.removeCallbacks(sleepRunnable)
-      if (delayMs > 0L) {{
-        handler.postDelayed(sleepRunnable, delayMs)
-      }}
-    }}
-
     when (intent?.action) {{
+      ACTION_SLEEP_TIMER -> {{
+        val delayMs = intent.getLongExtra(EXTRA_DELAY_MS, 0L)
+        handler.removeCallbacks(sleepRunnable)
+        if (delayMs > 0L) {{
+          handler.postDelayed(sleepRunnable, delayMs)
+        }}
+      }}
       ACTION_LOAD -> {{
         val url = intent.getStringExtra(EXTRA_URL) ?: return START_STICKY
         val startMs = intent.getIntExtra(EXTRA_START_MS, 0)
@@ -542,9 +545,6 @@ class MainActivity : TauriActivity() {{
   companion object {{
     @Volatile
     private var activeWebView: WebView? = null
-
-    const val ACTION_SLEEP_TIMER = "app.kaset.ACTION_SLEEP_TIMER"
-    const val EXTRA_DELAY_MS = "delay_ms"
 
     @Volatile
     var isMediaPlaying: Boolean = false
