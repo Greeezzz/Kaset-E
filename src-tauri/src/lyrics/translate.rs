@@ -116,12 +116,25 @@ fn url_encode(input: &str) -> String {
     encoded
 }
 
+/// Validasi kode bahasa target agar tidak bisa menyuntikkan query parameter ke URL.
+fn validasi_target_lang(lang: &str) -> AppResult<()> {
+    if !(2..=16).contains(&lang.len())
+        || !lang
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return Err(AppError::invalid("kode bahasa target tidak valid"));
+    }
+    Ok(())
+}
+
 /// Memanggil API Google Translate gtx dengan POST application/x-www-form-urlencoded
 async fn call_gtx_translate(
     client: &reqwest::Client,
     text: &str,
     target_lang: &str,
 ) -> Result<(String, String), AppError> {
+    validasi_target_lang(target_lang)?;
     let url = format!(
         "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={}&dt=t",
         target_lang
@@ -212,6 +225,7 @@ pub async fn translate_lyrics_lines(
     lines: Vec<String>,
     target_lang: &str,
 ) -> Result<TranslationResult, AppError> {
+    validasi_target_lang(target_lang)?;
     if lines.is_empty() {
         return Ok(TranslationResult {
             source_lang: "auto".into(),
@@ -323,4 +337,19 @@ pub async fn translate_lyrics_lines(
         same_language,
         lines: final_lines,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validasi_target_lang;
+
+    #[test]
+    fn validasi_kode_bahasa_target() {
+        assert!(validasi_target_lang("id").is_ok());
+        assert!(validasi_target_lang("en").is_ok());
+        assert!(validasi_target_lang("zh-cn").is_ok());
+        assert!(validasi_target_lang("").is_err());
+        assert!(validasi_target_lang("id&admin=1").is_err());
+        assert!(validasi_target_lang("../en").is_err());
+    }
 }
