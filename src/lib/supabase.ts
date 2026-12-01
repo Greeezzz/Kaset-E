@@ -3,9 +3,15 @@ import { invoke } from "./tauri";
 import { T } from "./strings";
 import type { Track } from "../types";
 
-export const SUPABASE_URL = "https://itqcjpunnnqsnudgbpli.supabase.co";
-export const SUPABASE_ANON_KEY =
+const DEFAULT_SUPABASE_URL = "https://itqcjpunnnqsnudgbpli.supabase.co";
+const DEFAULT_SUPABASE_ANON_KEY =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Iml0cWNqcHVubm5xc251ZGdicGxpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU3OTA1ODYsImV4cCI6MjExMTM2NjU4Nn0.eMipMryNEhrBZP8XD0b3WXXPKrjxjqbGMhy3istV2Ow";
+
+export const SUPABASE_URL =
+  (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || DEFAULT_SUPABASE_URL;
+export const SUPABASE_ANON_KEY =
+  (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() ||
+  DEFAULT_SUPABASE_ANON_KEY;
 
 function isMobilePlatform(): boolean {
   return typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -83,14 +89,31 @@ interface LocalPlaylist {
   coverMode: string;
 }
 
-/**
- * Sinkronisasi dua arah (Two-way Sync) BATCH antara SQLite lokal dan Cloud Supabase.
- * Menggunakan batch upsert (1 query untuk ratusan lagu) agar proses selesai dalam < 1 detik.
- */
-export async function performFullSync(): Promise<{
+export interface FullSyncResult {
   playlistsSynced: number;
   favoritesSynced: number;
-}> {
+  historySynced: number;
+  preferencesSynced: boolean;
+}
+
+interface LocalHistoryItem {
+  videoId: string;
+  title: string;
+  artist: string;
+  album?: string;
+  durationMs?: number;
+  playedAt?: number;
+}
+
+interface ListenSummary {
+  totalMs?: number;
+}
+
+/**
+ * Sinkronisasi dua arah (Two-way Sync) BATCH antara SQLite lokal dan Cloud Supabase.
+ * Menggunakan batch upsert idempoten + conflict resolution berbasis UUID/video_id & updated_at.
+ */
+export async function performFullSync(): Promise<FullSyncResult> {
   const {
     data: { session },
   } = await supabase.auth.getSession();
@@ -102,6 +125,8 @@ export async function performFullSync(): Promise<{
   const nowIso = new Date().toISOString();
   let playlistsSynced = 0;
   let favoritesSynced = 0;
+  let historySynced = 0;
+  let preferencesSynced = false;
 
   // 1. Sinkronisasi PLAYLISTS & TRACKS (Batch)
   const localPlaylists = await invoke<LocalPlaylist[]>("list_playlists");
@@ -157,7 +182,7 @@ export async function performFullSync(): Promise<{
     }
   }
 
-  // 1c. Pull cloud playlists yang belum ada di lokal
+  // 1c. Pull cloud playlists & merge lagu yang belum ada di lokal
   const { data: cloudPlaylists } = await supabase
     .from("cloud_playlists")
     .select("*")
@@ -166,10 +191,23 @@ export async function performFullSync(): Promise<{
 
   if (cloudPlaylists && cloudPlaylists.length > 0) {
     for (const cp of cloudPlaylists) {
-      const matchLocal = localPlaylists.find((p) => p.uuid === cp.client_uuid);
-      if (!matchLocal) {
-        // Buat playlist lokal baru
-        const created = await invoke<LocalPlaylist>("create_playlist", { name: cp.name });
+      let targetLocal =
+        localPlaylists.find((p) => p.uuid === cp.client_uuid) ??
+        localPlaylists.find((p) => p.name.trim().toLowerCase() === String(cp.name).trim().toLowerCase());
+
+      if (!targetLocal) {
+        targetLocal = await invoke<LocalPlaylist>("create_playlist", { name: cp.name });
+        if (targetLocal?.id && cp.description) {
+          await invoke("playlist_update_details", {
+            id: targetLocal.id,
+            name: cp.name,
+            description: cp.description,
+          }).catch(() => {});
+        }
+        playlistsSynced++;
+      }
+
+      if (targetLocal?.id) {
         const { data: cloudTracks } = await supabase
           .from("cloud_playlist_tracks")
           .select("*")
@@ -178,22 +216,26 @@ export async function performFullSync(): Promise<{
           .is("deleted_at", null)
           .order("position", { ascending: true });
 
-        if (cloudTracks && created?.id) {
+        if (cloudTracks && cloudTracks.length > 0) {
+          const existingTracks = await invoke<Track[]>("playlist_tracks", { id: targetLocal.id });
+          const existingIds = new Set(existingTracks.map((t) => t.videoId));
           for (const ct of cloudTracks) {
-            await invoke("add_to_playlist", {
-              id: created.id,
-              track: {
-                videoId: ct.video_id,
-                title: ct.title,
-                artist: ct.artist,
-                album: ct.album || undefined,
-                durationMs: ct.duration_ms || 0,
-                coverKey: `v:${ct.video_id}`,
-              },
-            });
+            if (!existingIds.has(ct.video_id)) {
+              await invoke("add_to_playlist", {
+                id: targetLocal.id,
+                track: {
+                  videoId: ct.video_id,
+                  title: ct.title,
+                  artist: ct.artist,
+                  album: ct.album || undefined,
+                  durationMs: ct.duration_ms || 0,
+                  coverKey: `v:${ct.video_id}`,
+                },
+              });
+              existingIds.add(ct.video_id);
+            }
           }
         }
-        playlistsSynced++;
       }
     }
   }
@@ -249,9 +291,91 @@ export async function performFullSync(): Promise<{
     }
   }
 
+  // 3. Sinkronisasi PLAY HISTORY (graceful fallback bila migrasi cloud_play_history belum dijalankan)
+  try {
+    const localHistory = await invoke<LocalHistoryItem[]>("list_history", { limit: 150 });
+    if (localHistory.length > 0) {
+      const baseTs = Date.now();
+      const historyPayloads = localHistory.map((h, idx) => ({
+        user_id: userId,
+        video_id: h.videoId,
+        title: h.title,
+        artist: h.artist,
+        album: h.album || null,
+        duration_ms: h.durationMs || 0,
+        played_at: h.playedAt && h.playedAt > 0 ? h.playedAt : baseTs - idx * 1000,
+        updated_at: nowIso,
+      }));
+      const { error: histErr } = await supabase
+        .from("cloud_play_history")
+        .upsert(historyPayloads, { onConflict: "user_id,video_id,played_at" });
+      if (!histErr) {
+        historySynced += historyPayloads.length;
+      }
+    }
+
+    const { data: cloudHistory, error: pullHistErr } = await supabase
+      .from("cloud_play_history")
+      .select("*")
+      .eq("user_id", userId)
+      .order("played_at", { ascending: false })
+      .limit(100);
+
+    if (!pullHistErr && cloudHistory && cloudHistory.length > 0) {
+      const localHistIds = new Set(localHistory.map((h) => h.videoId));
+      for (const ch of cloudHistory) {
+        if (!localHistIds.has(ch.video_id)) {
+          await invoke("record_play", {
+            track: {
+              videoId: ch.video_id,
+              title: ch.title,
+              artist: ch.artist,
+              album: ch.album || undefined,
+              durationMs: ch.duration_ms || 0,
+              coverKey: `v:${ch.video_id}`,
+            },
+          }).catch(() => {});
+          localHistIds.add(ch.video_id);
+          historySynced++;
+        }
+      }
+    }
+  } catch {
+    // Tabel cloud_play_history opsional: jangan gagalkan sync utama jika belum dimigrasi.
+  }
+
+  // 4. Sinkronisasi PREFERENCES & LISTENING SNAPSHOT (last-write-wins berbasis updated_at)
+  try {
+    const [theme, accent, lang, quality, summary] = await Promise.all([
+      invoke<string | null>("setting_get", { key: "theme" }).catch(() => null),
+      invoke<string | null>("setting_get", { key: "accent" }).catch(() => null),
+      invoke<string | null>("setting_get", { key: "lang" }).catch(() => null),
+      invoke<string | null>("setting_get", { key: "quality" }).catch(() => null),
+      invoke<ListenSummary | null>("listen_summary").catch(() => null),
+    ]);
+
+    const { error: prefErr } = await supabase.from("cloud_user_preferences").upsert(
+      {
+        user_id: userId,
+        theme,
+        accent,
+        lang,
+        quality,
+        total_listen_ms: summary?.totalMs ?? 0,
+        updated_at: nowIso,
+      },
+      { onConflict: "user_id" },
+    );
+    if (!prefErr) {
+      preferencesSynced = true;
+    }
+  } catch {
+    // Tabel cloud_user_preferences opsional: jangan gagalkan sync utama jika belum dimigrasi.
+  }
+
   // Simpan timestamp sync terakhir ke SQLite settings
   const now = Date.now();
   await invoke("setting_set", { key: "last_sync_at", value: String(now) }).catch(() => {});
 
-  return { playlistsSynced, favoritesSynced };
+  return { playlistsSynced, favoritesSynced, historySynced, preferencesSynced };
 }

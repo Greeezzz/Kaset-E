@@ -38,6 +38,7 @@ import { TacticalBottomSheet } from "../components/mobile/TacticalBottomSheet";
 import { HomePage } from "../features/home/HomePage";
 import { MediaSessionBridge } from "../lib/mediaSession";
 import { recordPlaylistPlay } from "../lib/homeSignals";
+import { useSyncStore } from "../stores/syncStore";
 
 const KasetMode = lazy(() =>
   import("../features/player/KasetMode").then((m) => ({ default: m.KasetMode })),
@@ -731,6 +732,10 @@ export function App() {
       });
     }, 500);
   }
+
+  useEffect(() => {
+    useSyncStore.getState().init();
+  }, []);
 
   useEffect(() => {
     if (typeof playingSourceId === "number") {

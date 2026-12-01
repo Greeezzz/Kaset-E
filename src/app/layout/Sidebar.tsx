@@ -11,6 +11,7 @@ import {
   IkonStatistik,
 } from "../../components/icons";
 import { AksiMenu } from "../../components/AksiMenu";
+import { SyncStatusBadge } from "../../components/SyncStatusBadge";
 import type { Playlist } from "../../hooks/useLibrary";
 import type { Track } from "../../types";
 import { IkonHome } from "../../components/icons";
@@ -359,6 +360,16 @@ export function Sidebar({
             ),
           )
         )}
+      </div>
+      <div
+        style={{
+          padding: rel ? "var(--s-2) var(--s-1)" : "var(--s-2) var(--s-3)",
+          borderTop: "1px solid var(--line)",
+          display: "flex",
+          justifyContent: rel ? "center" : "flex-start",
+        }}
+      >
+        <SyncStatusBadge onOpenSettings={() => onNavigate("settings")} compact={rel} />
       </div>
     </nav>
   );
