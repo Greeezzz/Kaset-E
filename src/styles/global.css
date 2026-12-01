@@ -3577,6 +3577,14 @@ body.no-grid .fs-grid-layar {
   padding-left: 20px;
 }
 
+/* Aturan redup di atas memakai `.lirik-scroll[data-sync] .lirik-baris`
+ * (0,3,0) sehingga mengalahkan `.lirik-baris.is-aktif` (0,2,0): baris aktif
+ * ikut menjadi 35% dan teksnya terlihat abu-abu seperti baris lain. Baris
+ * aktif ditulis ulang dengan selektor yang sama-sama spesifik agar menang. */
+.lirik-scroll[data-sync="synced"] .lirik-baris.is-aktif {
+  opacity: 1;
+}
+
 .lirik-baris:focus-visible {
   outline: 2px solid var(--line-strong);
   outline-offset: -2px;
@@ -3633,6 +3641,7 @@ body.no-grid .fs-grid-layar {
 }
 
 .lirik-baris.is-aktif .lirik-teks {
+  color: var(--ink);
   font-size: 22px;
   font-weight: 700;
 }
@@ -4089,6 +4098,12 @@ body.no-grid .fs-grid-layar {
   border-left-color: var(--accent);
 }
 
+/* Sama seperti panel lirik: aturan redup tersinkron lebih spesifik daripada
+ * `.fs-baris.is-aktif`, jadi opasitas baris aktif ditulis ulang di sini. */
+.fs-isi[data-sync="synced"] .fs-baris.is-aktif {
+  opacity: 1;
+}
+
 .fs-baris:focus-visible {
   outline: 2px solid var(--line-strong);
   outline-offset: -2px;
@@ -4109,6 +4124,7 @@ body.no-grid .fs-grid-layar {
 }
 
 .fs-baris.is-aktif .fs-teks {
+  color: var(--ink);
   font-weight: 700;
 }
 
