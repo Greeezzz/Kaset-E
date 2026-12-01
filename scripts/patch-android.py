@@ -87,6 +87,8 @@ class KasetPlaybackService : Service() {{
 
   private var mediaSession: MediaSession? = null
   private var wakeLock: PowerManager.WakeLock? = null
+  private var audioManager: AudioManager? = null
+  private var focusRequest: AudioFocusRequest? = null
   private var currentTitle = "Kaset"
   private var currentArtist = ""
   private var currentAlbum = ""
@@ -100,6 +102,13 @@ class KasetPlaybackService : Service() {{
     session.setCallback(object : MediaSession.Callback() {{
       override fun onPlay() {{ MainActivity.dispatchMediaAction("play") }}
       override fun onPause() {{ MainActivity.dispatchMediaAction("pause") }}
+      override fun onStop() {{
+        super.onStop()
+        if (isMediaPlaying) {{
+          webViewRef?.onResume()
+          webViewRef?.resumeTimers()
+        }}
+      }}
       override fun onSkipToNext() {{ MainActivity.dispatchMediaAction("nexttrack") }}
       override fun onSkipToPrevious() {{ MainActivity.dispatchMediaAction("previoustrack") }}
     }})
@@ -108,6 +117,7 @@ class KasetPlaybackService : Service() {{
 
     val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
     wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Kaset::PlaybackWakeLock")
+    audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
   }}
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {{
@@ -131,11 +141,43 @@ class KasetPlaybackService : Service() {{
   }}
 
   private fun updateWakeLock() {{
-    val wl = wakeLock ?: return
-    if (isPlaying) {{
-      if (!wl.isHeld) wl.acquire(60 * 60 * 1000L)
+  val wl = wakeLock ?: return
+  if (isPlaying) {{
+    if (!wl.isHeld) wl.acquire(60 * 60 * 1000L)
+    requestAudioFocus()
+  }} else {{
+    if (wl.isHeld) wl.release()
+    abandonAudioFocus()
+  }}
+}}
+
+private fun requestAudioFocus() {{
+  val am = audioManager ?: return
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+    if (focusRequest == null) {{
+      val attrs = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .build()
+      focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(attrs)
+        .setOnAudioFocusChangeListener {{}}
+        .build()
+    }}
+    focusRequest?.let {{ am.requestAudioFocus(it) }}
+  }} else {{
+    @Suppress("DEPRECATION")
+    am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+  }}
+}}
+
+  private fun abandonAudioFocus() {{
+    val am = audioManager ?: return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+      focusRequest?.let {{ am.abandonAudioFocusRequest(it) }}
     }} else {{
-      if (wl.isHeld) wl.release()
+      @Suppress("DEPRECATION")
+      am.abandonAudioFocus(null)
     }}
   }}
 
@@ -251,6 +293,7 @@ class KasetPlaybackService : Service() {{
     wakeLock?.let {{ if (it.isHeld) it.release() }}
     mediaSession?.isActive = false
     mediaSession?.release()
+    abandonAudioFocus()
     super.onDestroy()
   }}
 
@@ -271,6 +314,9 @@ import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import org.json.JSONObject
+android.media.AudioAttributes
+android.media.AudioFocusRequest
+android.media.AudioManager
 
 class MainActivity : TauriActivity() {{
   companion object {{

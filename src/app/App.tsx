@@ -342,6 +342,20 @@ export function App() {
       const offTrayPrev = await listen("tray://previous", () =>
         mediaControlsRef.current.previous(),
       );
+      MediaSessionBridge.registerActionHandlers({
+        play: () => {
+          if (usePlayerStore.getState().state.status !== "playing") {
+            mediaControlsRef.current.toggle();
+          }
+        },
+        pause: () => {
+          if (usePlayerStore.getState().state.status === "playing") {
+            mediaControlsRef.current.toggle();
+          }
+        },
+        nexttrack: () => mediaControlsRef.current.next(),
+        previoustrack: () => mediaControlsRef.current.previous(),
+      });
       if (disposed) {
         offState();
         offQueue();
