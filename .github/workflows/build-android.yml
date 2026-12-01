@@ -109,8 +109,8 @@ jobs:
               done
 
               if ! grep -q 'android:scheme="kaset"' "$MANIFEST"; then
-                python3 -c 'p="src-tauri/gen/android/app/src/main/AndroidManifest.xml"; s=open(p).read(); assert "</activity>" in s, "</activity> tidak ditemukan"; open(p,"w").write(s.replace("</activity>","            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <category android:name=\"android.intent.category.BROWSABLE\" />\n                <data android:scheme=\"kaset\" />\n            </intent-filter>\n        </activity>",1))'
-                echo "Menambahkan intent-filter deep link kaset://"
+                python3 -c 'p="src-tauri/gen/android/app/src/main/AndroidManifest.xml"; s=open(p).read(); assert "</activity>" in s, "</activity> tidak ditemukan"; open(p,"w").write(s.replace("</activity>","            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <category android:name=\"android.intent.category.BROWSABLE\" />\n                <data android:scheme=\"kaset\" android:host=\"auth\" android:pathPrefix=\"/callback\" />\n            </intent-filter>\n        </activity>",1))'
+                echo "Menambahkan intent-filter deep link kaset://auth/callback"
               fi
             fi
           else
