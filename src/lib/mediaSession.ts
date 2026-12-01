@@ -1,16 +1,34 @@
 import type { Track } from "../types";
 
+interface AndroidMediaBridge {
+  updateMetadata: (title: string, artist: string, album: string) => void;
+  updatePlaybackState: (playing: boolean) => void;
+}
+
+type KasetMediaWindow = Window & {
+  KasetAndroidMedia?: AndroidMediaBridge;
+};
+
+let nativeActionListener: ((e: Event) => void) | null = null;
+
 /**
- * Integrasi standar Web MediaSession API untuk Android / Desktop Media Control.
- *
- * Di Android WebView, MediaSession API terhubung langsung ke Media3 / MediaNotification
- * pada notification bar dan lockscreen, serta merespons tombol hardware headset / Bluetooth TWS.
+ * Integrasi standar Web MediaSession API + Android Foreground Service Bridge.
  */
 export class MediaSessionBridge {
   static updateMetadata(track: Track | null) {
-    if (typeof window === "undefined" || !("mediaSession" in navigator) || !track) {
-      return;
+    if (typeof window === "undefined" || !track) return;
+
+    try {
+      (window as KasetMediaWindow).KasetAndroidMedia?.updateMetadata(
+        track.title,
+        track.artist,
+        track.album ?? "",
+      );
+    } catch {
+      // ignore
     }
+
+    if (!("mediaSession" in navigator)) return;
 
     try {
       const artwork = track.coverKey
@@ -35,7 +53,15 @@ export class MediaSessionBridge {
   }
 
   static updatePlaybackState(playing: boolean) {
-    if (typeof window === "undefined" || !("mediaSession" in navigator)) return;
+    if (typeof window === "undefined") return;
+
+    try {
+      (window as KasetMediaWindow).KasetAndroidMedia?.updatePlaybackState(playing);
+    } catch {
+      // ignore
+    }
+
+    if (!("mediaSession" in navigator)) return;
     try {
       navigator.mediaSession.playbackState = playing ? "playing" : "paused";
     } catch {
@@ -72,7 +98,21 @@ export class MediaSessionBridge {
     previoustrack: () => void;
     seekto?: (details: MediaSessionActionDetails) => void;
   }) {
-    if (typeof window === "undefined" || !("mediaSession" in navigator)) return;
+    if (typeof window === "undefined") return;
+
+    if (nativeActionListener) {
+      window.removeEventListener("kaset:media-action", nativeActionListener);
+    }
+    nativeActionListener = (e: Event) => {
+      const action = (e as CustomEvent<string>).detail;
+      if (action === "play") actions.play();
+      else if (action === "pause") actions.pause();
+      else if (action === "nexttrack") actions.nexttrack();
+      else if (action === "previoustrack") actions.previoustrack();
+    };
+    window.addEventListener("kaset:media-action", nativeActionListener);
+
+    if (!("mediaSession" in navigator)) return;
 
     try {
       navigator.mediaSession.setActionHandler("play", () => actions.play());
