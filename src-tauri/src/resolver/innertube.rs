@@ -11,23 +11,6 @@ use crate::models::{Quality, ResolvedStream};
 ///
 /// Bekerja tanpa runtime Python atau binary eksternal yt-dlp, sehingga jalan
 /// langsung di Android maupun sebagai fallback di desktop.
-///
-/// ## Kenapa beberapa client, bukan satu
-///
-/// YouTube menolak request `player` dengan **HTTP 400** kalau kombinasi
-/// `clientName` + `clientVersion` sudah terlalu tua atau tidak cocok dengan
-/// header `X-YouTube-Client-*` / `User-Agent` yang dikirim. Versi client yang
-/// dulu dipakai (`ANDROID` 19.29.37) sekarang kena persis itu.
-///
-/// Karena itu tiga client dicoba berurutan: `ANDROID_VR` (paling stabil untuk
-/// direct audio URL karena tidak butuh signature decipher), lalu `IOS`, lalu
-/// `ANDROID` versi baru. Yang berhasil lebih dulu dipakai; yang gagal dilewati
-/// dengan alasannya dicatat, sehingga satu client diblokir tidak mematikan
-/// seluruh pemutaran.
-///
-/// Setiap client WAJIB mengirim `clientName`/`clientVersion` di body DAN header
-/// `X-YouTube-Client-Name`/`X-YouTube-Client-Version`/`User-Agent` yang cocok.
-/// Body saja tidak cukup: server membandingkan keduanya.
 pub struct InnerTubeResolver {
     client: reqwest::Client,
     error_sink: Option<Arc<parking_lot::RwLock<Option<String>>>>,
@@ -49,24 +32,22 @@ struct ClientProfil {
     context: serde_json::Value,
 }
 
-/// Urutan percobaan client InnerTube.
+/// Urutan percobaan client InnerTube yang terverifikasi mengembalikan direct audio URL:
 ///
-/// 1) ANDROID_VR (1.71.26) - direct URL, stabil
-/// 2) ANDROID_VR_ALT (1.62.27) - versi alternatif
-/// 3) TV_EMBEDDED (2.0) - TV HTML5 embedded player
-/// 4) ANDROID_MUSIC (8.10.52) - audio focused
-/// 5) IOS (20.10.4) - direct audio
+/// 1) ANDROID_VR (1.60.19) - paling stabil untuk direct audio URL tanpa PO Token
+/// 2) ANDROID_VR_ALT (1.56.21) - cadangan versi VR stabil
+/// 3) IOS (20.10.4) - fallback direct audio URL
 fn profil_client() -> Vec<ClientProfil> {
     vec![
         ClientProfil {
             label: "ANDROID_VR",
             header_nama: "28",
-            client_version: "1.71.26",
-            user_agent: "com.google.android.apps.youtube.vr.oculus/1.71.26 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            client_version: "1.60.19",
+            user_agent: "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
             context_client_name: "ANDROID_VR",
             context: serde_json::json!({
                 "clientName": "ANDROID_VR",
-                "clientVersion": "1.71.26",
+                "clientVersion": "1.60.19",
                 "deviceMake": "Oculus",
                 "deviceModel": "Quest 3",
                 "osName": "Android",
@@ -79,47 +60,17 @@ fn profil_client() -> Vec<ClientProfil> {
         ClientProfil {
             label: "ANDROID_VR_ALT",
             header_nama: "28",
-            client_version: "1.62.27",
-            user_agent: "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            client_version: "1.56.21",
+            user_agent: "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
             context_client_name: "ANDROID_VR",
             context: serde_json::json!({
                 "clientName": "ANDROID_VR",
-                "clientVersion": "1.62.27",
+                "clientVersion": "1.56.21",
                 "deviceMake": "Oculus",
                 "deviceModel": "Quest 3",
                 "osName": "Android",
                 "osVersion": "12L",
                 "androidSdkVersion": 32,
-                "hl": "en",
-                "gl": "US"
-            }),
-        },
-        ClientProfil {
-            label: "TV_EMBEDDED",
-            header_nama: "85",
-            client_version: "2.0",
-            user_agent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/5.0 Chrome/85.0.4183.93 TV Safari/537.36",
-            context_client_name: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            context: serde_json::json!({
-                "clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-                "clientVersion": "2.0",
-                "hl": "en",
-                "gl": "US",
-                "thirdParty": {
-                    "embedUrl": "https://www.youtube.com/"
-                }
-            }),
-        },
-        ClientProfil {
-            label: "ANDROID_MUSIC",
-            header_nama: "21",
-            client_version: "8.10.52",
-            user_agent: "com.google.android.apps.youtube.music/8.10.52 (Linux; U; Android 15) gzip",
-            context_client_name: "ANDROID_MUSIC",
-            context: serde_json::json!({
-                "clientName": "ANDROID_MUSIC",
-                "clientVersion": "8.10.52",
-                "androidSdkVersion": 35,
                 "hl": "en",
                 "gl": "US"
             }),
@@ -198,11 +149,10 @@ impl InnerTubeResolver {
         Ok(Self { client, error_sink })
     }
 
-    /// Lakukan probe 64 KB (`Range: bytes=0-65535`) ke URL stream googlevideo.
+    /// Lakukan probe bounded 64 KB (`Range: bytes=0-65535`) ke URL stream googlevideo.
     ///
-    /// Hanya menerima status 200 atau 206 (Partial Content).
-    /// Mengembalikan Ok(status_code) jika lolos, atau Err(pesan) jika gagal / status lain (misal 403).
-    /// Catatan: Jika 200, response body sengaja tidak dibaca seluruhnya agar tidak mengunduh seluruh file.
+    /// Hanya menerima status 200 atau 206. Response langsung di-drop tanpa
+    /// mengunduh body agar ringan dan cepat.
     async fn probe_stream_url(&self, url: &str, user_agent: &str) -> Result<u16, String> {
         let resp = self
             .client
@@ -217,7 +167,6 @@ impl InnerTubeResolver {
         let status = resp.status();
         let code = status.as_u16();
         if code == 200 || code == 206 {
-            // Drop response langsung tanpa membaca seluruh body
             Ok(code)
         } else {
             let body = resp.text().await.unwrap_or_default();
@@ -227,10 +176,6 @@ impl InnerTubeResolver {
     }
 
     /// Satu percobaan dengan satu profil client.
-    ///
-    /// `Err(String)` berisi alasan yang bisa dibaca manusia; pemanggil
-    /// menggabungkan semua alasan kalau seluruh client gagal, supaya penyebab
-    /// sebenarnya tidak hilang di balik kata "gagal".
     async fn coba_client(
         &self,
         profil: &ClientProfil,
@@ -240,8 +185,6 @@ impl InnerTubeResolver {
         let body = serde_json::json!({
             "videoId": video_id,
             "context": { "client": profil.context },
-            // Wajib untuk client mobile modern: tanpa ini YouTube sering
-            // menjawab 400 walau bagian body lain sudah benar.
             "contentCheckOk": true,
             "racyCheckOk": true,
         });
@@ -261,8 +204,6 @@ impl InnerTubeResolver {
 
         let status = resp.status();
         if !status.is_success() {
-            // Body penolakan memuat alasan sebenarnya. Tanpa ini pesannya cuma
-            // "400 Bad Request" yang tidak bisa ditindaklanjuti.
             let body_teks = resp.text().await.unwrap_or_default();
             return Err(format!(
                 "{}: HTTP {status} — {}",
@@ -359,12 +300,18 @@ impl InnerTubeResolver {
     }
 }
 
-/// Ambil timestamp expire dari parameter `expire=<epoch>` pada URL googlevideo
+/// Ambil bagian query string setelah `?` dan sebelum `#`.
+fn query_string(url: &str) -> Option<&str> {
+    let (_, q) = url.split_once('?')?;
+    Some(q.split_once('#').map_or(q, |(before, _)| before))
+}
+
+/// Ambil timestamp expire dari parameter `expire=<epoch>` pada URL googlevideo.
 fn parse_expire_ms(url: &str) -> Option<i64> {
-    url.split('&').find_map(|p| {
-        let mut it = p.splitn(2, '=');
-        if it.next()? == "expire" {
-            let secs: i64 = it.next()?.parse().ok()?;
+    query_string(url)?.split('&').find_map(|p| {
+        let (k, v) = p.split_once('=')?;
+        if k == "expire" {
+            let secs: i64 = v.parse().ok()?;
             Some(secs.saturating_mul(1000))
         } else {
             None
@@ -372,14 +319,15 @@ fn parse_expire_ms(url: &str) -> Option<i64> {
     })
 }
 
-/// Ekstrak parameter penting seperti `c=` dan `ip=` dari URL googlevideo
-/// untuk memudahkan diagnostik saat terkena penolakan 403.
+/// Ekstrak parameter penting seperti `c=` dan `ip=` dari URL googlevideo.
 fn ekstrak_parameter_kunci(url: &str) -> String {
+    let Some(query) = query_string(url) else {
+        return String::new();
+    };
     let mut c_val = None;
     let mut ip_val = None;
-    for part in url.split('&') {
-        let mut it = part.splitn(2, '=');
-        if let (Some(k), Some(v)) = (it.next(), it.next()) {
+    for part in query.split('&') {
+        if let Some((k, v)) = part.split_once('=') {
             if k == "c" {
                 c_val = Some(v);
             } else if k == "ip" {
@@ -400,9 +348,6 @@ fn ekstrak_parameter_kunci(url: &str) -> String {
 /// Format dipisahkan menjadi dua kelompok:
 /// 1. `audio/mp4` (prioritas utama di Android / WebView)
 /// 2. `audio/webm` atau format audio lainnya (fallback jika audio/mp4 gagal)
-///
-/// Dalam masing-masing kelompok, format diurutkan menurun menurut bitrate,
-/// dengan pilihan sesuai preferensi kualitas (`Low`, `Medium`, `High`).
 fn kumpulkan_kandidat_audio(streaming: StreamingData, quality: Quality) -> Vec<FormatItem> {
     let mut all_formats = streaming.adaptive_formats;
     all_formats.extend(streaming.formats);
@@ -435,7 +380,6 @@ fn kumpulkan_kandidat_audio(streaming: StreamingData, quality: Quality) -> Vec<F
 
     let mut hasil = Vec::new();
 
-    // Urutkan dan masukkan mp4 lebih dulu
     if !mp4_formats.is_empty() {
         mp4_formats.sort_by_key(|f| std::cmp::Reverse(f.bitrate.unwrap_or(0)));
         let chosen_idx = match quality {
@@ -447,7 +391,6 @@ fn kumpulkan_kandidat_audio(streaming: StreamingData, quality: Quality) -> Vec<F
         hasil.extend(mp4_formats);
     }
 
-    // Masukkan format lain (mis. audio/webm) sebagai fallback
     if !other_formats.is_empty() {
         other_formats.sort_by_key(|f| std::cmp::Reverse(f.bitrate.unwrap_or(0)));
         let chosen_idx = match quality {
@@ -463,12 +406,6 @@ fn kumpulkan_kandidat_audio(streaming: StreamingData, quality: Quality) -> Vec<F
 }
 
 /// Ringkas body error jadi satu baris pendek untuk pesan log.
-///
-/// Body penolakan YouTube bisa panjang dan multi-baris; tanpa dipangkas, pesan
-/// error membanjiri log dan DebugPanel. 300 karakter cukup untuk memuat alasan
-/// seperti "The following content is not available on this app".
-///
-/// `pub(crate)`: juga dipakai `audio_proxy` untuk merangkum penolakan upstream.
 pub(crate) fn ringkas_body(teks: &str) -> String {
     let satu_baris = teks.split_whitespace().collect::<Vec<_>>().join(" ");
     if satu_baris.chars().count() > 300 {
@@ -499,18 +436,12 @@ impl StreamResolver for InnerTubeResolver {
                     return Ok(stream);
                 }
                 Err(e) => {
-                    // Level warn: satu client gagal itu normal (fallback
-                    // berikutnya mungkin berhasil), tapi kalau semuanya gagal
-                    // jejaknya tetap ada di log.
                     tracing::warn!(client = profil.label, error = %e, "InnerTube client gagal");
                     alasan.push(e);
                 }
             }
         }
 
-        // `permanent: false` — kegagalan di sini bisa sembuh sendiri (client
-        // diblokir sementara, jaringan, dsb). Circuit breaker tidak boleh
-        // membuka permanen hanya karena satu resolve gagal.
         let semua_gagal = format!("semua client InnerTube gagal: {}", alasan.join(" | "));
         if let Some(sink) = &self.error_sink {
             *sink.write() = Some(semua_gagal.clone());
@@ -530,34 +461,27 @@ mod tests {
     #[test]
     fn profil_client_berurutan_sesuai_prioritas() {
         let p = profil_client();
-        assert_eq!(p.len(), 5);
+        assert_eq!(p.len(), 3);
         assert_eq!(p[0].label, "ANDROID_VR");
         assert_eq!(p[1].label, "ANDROID_VR_ALT");
-        assert_eq!(p[2].label, "TV_EMBEDDED");
-        assert_eq!(p[3].label, "ANDROID_MUSIC");
-        assert_eq!(p[4].label, "IOS");
+        assert_eq!(p[2].label, "IOS");
     }
 
     #[test]
     fn setiap_profil_punya_header_dan_context_konsisten() {
         for p in profil_client() {
-            // Header WAJIB angka: server menolak kalau X-YouTube-Client-Name
-            // berisi nama client, bukan ID numerik.
             assert!(
                 p.header_nama.chars().all(|c| c.is_ascii_digit()),
                 "header_nama {} harus angka",
                 p.header_nama
             );
             assert!(!p.client_version.is_empty());
-            if p.label != "TV_EMBEDDED" {
-                assert!(
-                    p.user_agent.contains(p.client_version),
-                    "UA {} harus memuat versi {}",
-                    p.user_agent,
-                    p.client_version
-                );
-            }
-            // Versi dan nama di body HARUS sama dengan yang di header.
+            assert!(
+                p.user_agent.contains(p.client_version),
+                "UA {} harus memuat versi {}",
+                p.user_agent,
+                p.client_version
+            );
             assert_eq!(
                 p.context.get("clientVersion").and_then(|v| v.as_str()),
                 Some(p.client_version),
