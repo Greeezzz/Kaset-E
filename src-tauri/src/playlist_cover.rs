@@ -107,6 +107,22 @@ pub fn is_safe_file_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
 }
 
+/// Buang prefix verbatim Windows (`\\?\`) agar path tetap kompatibel dengan
+/// `convertFileSrc` / asset protocol scope Tauri di Windows.
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(s) = path.to_str() {
+            if let Some(stripped) = s.strip_prefix(r"\\?\") {
+                if !stripped.starts_with("UNC\\") {
+                    return PathBuf::from(stripped);
+                }
+            }
+        }
+    }
+    path
+}
+
 /// Path absolut cover yang sudah ada di dalam `dir`, atau `None` kalau namanya
 /// tidak aman, file belum ada, atau resolusi keluar dari folder `dir` (symlink traversal).
 pub fn resolve(dir: &Path, name: &str) -> Option<PathBuf> {
@@ -117,7 +133,7 @@ pub fn resolve(dir: &Path, name: &str) -> Option<PathBuf> {
     let candidate = dir_canon.join(name);
     let file_canon = std::fs::canonicalize(&candidate).ok()?;
     (file_canon != dir_canon && file_canon.starts_with(&dir_canon) && file_canon.is_file())
-        .then_some(file_canon)
+        .then(|| strip_verbatim_prefix(file_canon))
 }
 
 /// Tulis cover ke `dir/name` secara atomik (tulis `.part` lalu rename).
@@ -141,7 +157,7 @@ pub fn write(dir: &Path, name: &str, data: &[u8]) -> AppResult<PathBuf> {
 
     std::fs::write(&tmp, data)?;
     std::fs::rename(&tmp, &target)?;
-    Ok(target)
+    Ok(strip_verbatim_prefix(target))
 }
 
 /// Hapus file cover lama. Gagal hapus hanya dicatat — berkas yatim lebih baik
