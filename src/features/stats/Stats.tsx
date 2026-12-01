@@ -133,7 +133,7 @@ export function Stats() {
   return (
     <section
       className="page-enter"
-      style={{ padding: "var(--s-6) var(--s-6) var(--s-8)", maxWidth: 860 }}
+      style={{ padding: "var(--s-6) var(--s-6) var(--s-8)", minWidth: 0 }}
     >
       <PageHead
         title={T.statsJudul}
