@@ -83,11 +83,14 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
   const [authMsg, setAuthMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [manualTokenInput, setManualTokenInput] = useState("");
   const [showManualToken, setShowManualToken] = useState(false);
+  const lastProcessedOAuthRef = useRef<string | null>(null);
 
   async function processAuthHash(hashString: string) {
+    const raw = hashString.trim();
+    if (!raw || lastProcessedOAuthRef.current === raw) return;
+    lastProcessedOAuthRef.current = raw;
     try {
       setAuthBusy(true);
-      const raw = hashString.trim();
       const hashPart = raw.includes("#") ? raw.substring(raw.indexOf("#") + 1) : "";
       const queryPart = raw.includes("?")
         ? raw.substring(raw.indexOf("?") + 1, raw.includes("#") ? raw.indexOf("#") : undefined)
@@ -288,8 +291,32 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
       });
     }
 
+    const checkPendingOAuth = () => {
+      void invoke<string | null>("take_pending_oauth_url")
+        .then((url) => {
+          if (url) void processAuthHash(url);
+        })
+        .catch(() => {});
+    };
+
+    checkPendingOAuth();
+
+    let resumeTimer: number | null = null;
+    const onResume = () => {
+      if (document.visibilityState === "hidden") return;
+      checkPendingOAuth();
+      if (resumeTimer) window.clearTimeout(resumeTimer);
+      resumeTimer = window.setTimeout(checkPendingOAuth, 500);
+    };
+
+    window.addEventListener("focus", onResume);
+    document.addEventListener("visibilitychange", onResume);
+
     return () => {
       if (offOAuth) offOAuth();
+      if (resumeTimer) window.clearTimeout(resumeTimer);
+      window.removeEventListener("focus", onResume);
+      document.removeEventListener("visibilitychange", onResume);
     };
   }, []);
 

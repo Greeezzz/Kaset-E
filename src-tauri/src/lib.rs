@@ -25,6 +25,49 @@ use tauri::Manager;
 
 /// Titik masuk yang dipanggil `main.rs`. Dipisah dari main supaya bisa diuji
 /// dan supaya Android dapat memakai entri yang sama (ARCHITECTURE.md §9).
+
+#[cfg(mobile)]
+static PENDING_OAUTH_URL: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
+#[cfg(mobile)]
+static LAST_OAUTH_URL: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
+
+#[cfg(mobile)]
+fn simpan_pending_oauth_url(url: String) {
+    let mut last = LAST_OAUTH_URL.lock();
+    if last.as_deref() == Some(url.as_str()) {
+        return;
+    }
+    *last = Some(url.clone());
+    *PENDING_OAUTH_URL.lock() = Some(url);
+}
+
+#[tauri::command]
+fn take_pending_oauth_url(app: tauri::AppHandle) -> Option<String> {
+    #[cfg(mobile)]
+    {
+        if let Some(url) = PENDING_OAUTH_URL.lock().take() {
+            return Some(url);
+        }
+        use tauri_plugin_deep_link::DeepLinkExt;
+        if let Ok(Some(urls)) = app.deep_link().get_current() {
+            if let Some(found) = urls.into_iter().find(|u| u.scheme() == "kaset") {
+                let raw = found.as_str().to_string();
+                let mut last = LAST_OAUTH_URL.lock();
+                if last.as_deref() != Some(raw.as_str()) {
+                    *last = Some(raw.clone());
+                    return Some(raw);
+                }
+            }
+        }
+        None
+    }
+    #[cfg(not(mobile))]
+    {
+        let _ = app;
+        None
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::fmt()
@@ -76,19 +119,20 @@ pub fn run() {
                     app.deep_link().on_open_url(move |event| {
                         for url in event.urls() {
                             if url.scheme() == "kaset" {
+                                let raw = url.as_str().to_string();
                                 tracing::info!("deep link auth diterima");
-                                let payload =
-                                    serde_json::json!({ "hash": url.as_str() }).to_string();
+                                simpan_pending_oauth_url(raw.clone());
+                                let payload = serde_json::json!({ "hash": raw }).to_string();
                                 let _ = h_open.emit("oauth://token", payload);
                             }
                         }
                     });
 
-                    // Jaga-jaga jika Android melakukan cold-start saat membuka deep link
                     if let Ok(Some(urls)) = app.deep_link().get_current() {
                         if let Some(url) = urls.into_iter().find(|u| u.scheme() == "kaset") {
-                            let h_cold = handle.clone();
                             let raw = url.as_str().to_string();
+                            simpan_pending_oauth_url(raw.clone());
+                            let h_cold = handle.clone();
                             tauri::async_runtime::spawn(async move {
                                 tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
                                 let payload = serde_json::json!({ "hash": raw }).to_string();
@@ -174,6 +218,8 @@ pub fn run() {
             commands::setting_get,
             commands::setting_set,
             commands::start_oauth_server,
+            commands::start_oauth_server,
+            take_pending_oauth_url,
             commands::queue_get,
             commands::queue_add,
             commands::queue_play_now,
