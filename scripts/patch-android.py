@@ -277,11 +277,16 @@ class MainActivity : TauriActivity() {{
     @Volatile
     private var activeWebView: WebView? = null
 
+    @Volatile
+    var isMediaPlaying: Boolean = false
+
     fun dispatchMediaAction(action: String) {{
       val wv = activeWebView ?: return
       val quoted = JSONObject.quote(action)
       val js = "window.dispatchEvent(new CustomEvent('kaset:media-action', {{ detail: $quoted }}));"
       wv.post {{
+        wv.onResume()
+        wv.resumeTimers()
         wv.evaluateJavascript(js, null)
       }}
     }}
@@ -308,9 +313,18 @@ class MainActivity : TauriActivity() {{
     super.onWebViewCreate(webView)
     webViewRef = webView
     activeWebView = webView
+    webView.settings.mediaPlaybackRequiresUserGesture = false
     webView.addJavascriptInterface(AndroidMediaBridge(), "KasetAndroidMedia")
     pendingOAuthUrl?.let {{ url ->
       deliverOAuthUrl(webView, url, 1200L)
+    }}
+  }}
+
+  override fun onPause() {{
+    super.onPause()
+    if (isMediaPlaying) {{
+      webViewRef?.onResume()
+      webViewRef?.resumeTimers()
     }}
   }}
 
@@ -326,6 +340,8 @@ class MainActivity : TauriActivity() {{
 
   override fun onResume() {{
     super.onResume()
+    webViewRef?.onResume()
+    webViewRef?.resumeTimers()
     val url = pendingOAuthUrl ?: return
     val wv = webViewRef ?: return
     pendingOAuthUrl = null
@@ -361,6 +377,7 @@ class MainActivity : TauriActivity() {{
 
     @JavascriptInterface
     fun updatePlaybackState(playing: Boolean) {{
+      isMediaPlaying = playing
       val i = Intent(this@MainActivity, KasetPlaybackService::class.java).apply {{
         action = KasetPlaybackService.ACTION_UPDATE
         putExtra(KasetPlaybackService.EXTRA_PLAYING, playing)
