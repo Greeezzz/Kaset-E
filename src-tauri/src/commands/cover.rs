@@ -32,11 +32,9 @@ pub async fn cover_get(state: State<'_, AppState>, key: String) -> AppResult<Cov
     })?;
 
     match row {
-        // Verifikasi file benar-benar ada: DB bisa saja bilang 'ok' padahal user
-        // menghapus folder data. Jangan pernah kembalikan path hantu ke UI.
+        // Verifikasi file benar-benar ada dan berada di dalam covers_dir (cegah traversal/symlink escape).
         Some((Some(path), status)) if status == "ok" => {
-            let abs = covers_dir.join(&path);
-            if abs.is_file() {
+            if let Some(abs) = crate::playlist_cover::resolve(&covers_dir, &path) {
                 Ok(CoverLookup {
                     key,
                     path: Some(abs.to_string_lossy().to_string()),
@@ -123,6 +121,19 @@ const MAX_COVER_BYTES: u64 = 5 * 1024 * 1024;
 
 const COVER_TANGGA: &[&str] = &["maxresdefault", "sddefault", "hqdefault", "mqdefault"];
 
+fn validasi_cover_id(id: &str) -> AppResult<()> {
+    if id.is_empty() || id.len() > 64 {
+        return Err(AppError::invalid("id cover tidak valid"));
+    }
+    if !id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(AppError::invalid("id cover mengandung karakter tidak aman"));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn cover_download(
     state: State<'_, AppState>,
@@ -134,6 +145,7 @@ pub async fn cover_download(
     }
 
     let video_id = key.strip_prefix("v:").unwrap_or(&key);
+    validasi_cover_id(video_id)?;
     let covers_dir = state.covers_dir();
     std::fs::create_dir_all(&covers_dir)?;
 
@@ -349,12 +361,13 @@ fn evict(
         }
 
         if let Some(rel) = &path {
-            let abs = covers_dir.join(rel);
-            if std::fs::remove_file(&abs).is_ok() {
-                bytes_dibebaskan += bytes;
-                total_bytes -= bytes;
-                jumlah -= 1;
-                dihapus += 1;
+            if let Some(abs) = crate::playlist_cover::resolve(covers_dir, rel) {
+                if std::fs::remove_file(&abs).is_ok() {
+                    bytes_dibebaskan += bytes;
+                    total_bytes -= bytes;
+                    jumlah -= 1;
+                    dihapus += 1;
+                }
             }
         }
 
@@ -550,5 +563,42 @@ mod tests {
         ]));
         assert!(!is_gambar_valid(&[0x00, 0x01]));
         assert!(!is_gambar_valid(b"bukan gambar"));
+    }
+
+    #[test]
+    fn validasi_cover_id_menolak_traversal() {
+        assert!(validasi_cover_id("dQw4w9WgXcQ").is_ok());
+        assert!(validasi_cover_id("MPREb_abc").is_ok());
+        assert!(validasi_cover_id("").is_err());
+        assert!(validasi_cover_id("../../etc/passwd").is_err());
+        assert!(validasi_cover_id("abc?x=1").is_err());
+    }
+
+    #[test]
+    fn eviction_menolak_path_traversal_dari_db() {
+        let (db, dir) = siapkan(4, 1000);
+        let luar = std::env::temp_dir().join(format!("kaset_luar_{}.txt", std::process::id()));
+        std::fs::write(&luar, b"jangan dihapus").expect("tulis luar");
+
+        db.with(|c| {
+            c.execute(
+                "INSERT INTO covers (key, kind, path, bytes, status, attempts, fetched_at)
+                 VALUES ('v:jahat', 'track', ?1, 1000, 'ok', 1, 1)",
+                rusqlite::params![format!(
+                    "../{}",
+                    luar.file_name().unwrap().to_string_lossy()
+                )],
+            )?;
+            Ok(())
+        })
+        .expect("insert");
+
+        let _ = evict(&db, &dir, i64::MAX, 2).expect("evict");
+        assert!(
+            luar.exists(),
+            "file di luar covers_dir tidak boleh terhapus"
+        );
+        std::fs::remove_file(&luar).ok();
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
