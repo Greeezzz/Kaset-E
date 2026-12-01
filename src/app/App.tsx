@@ -732,12 +732,13 @@ export function App() {
     }, 500);
   }
 
-    useEffect(() => {
+  useEffect(() => {
     if (typeof playingSourceId === "number") {
       recordPlaylistPlay(playingSourceId);
     }
+  }, [playingSourceId]);
 
-    useEffect(() => {
+  useEffect(() => {
     const win = window as Window & { __kasetHandleBack?: () => boolean };
     win.__kasetHandleBack = () => {
       if (fullscreenOpen) {
@@ -779,7 +780,6 @@ export function App() {
     selectedPlaylistId,
     libTab,
   ]);
-  }, [playingSourceId]);
 
   async function handlePlayPlaylist(id: number) {
     try {
