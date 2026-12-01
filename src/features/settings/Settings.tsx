@@ -91,6 +91,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
     lastProcessedOAuthRef.current = raw;
     try {
       setAuthBusy(true);
+      setAuthMsg({ text: "Callback diterima, memproses sesi..." });
       const hashPart = raw.includes("#") ? raw.substring(raw.indexOf("#") + 1) : "";
       const queryPart = raw.includes("?")
         ? raw.substring(raw.indexOf("?") + 1, raw.includes("#") ? raw.indexOf("#") : undefined)
@@ -291,7 +292,18 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
       });
     }
 
-    const checkPendingOAuth = () => {
+    type KasetOAuthWindow = Window & { __KASET_PENDING_OAUTH__?: string | null };
+
+    const checkWindowOAuth = () => {
+      const w = window as KasetOAuthWindow;
+      if (w.__KASET_PENDING_OAUTH__) {
+        const pending = w.__KASET_PENDING_OAUTH__;
+        w.__KASET_PENDING_OAUTH__ = null;
+        void processAuthHash(pending);
+      }
+    };
+
+    const checkRustOAuth = () => {
       void invoke<string | null>("take_pending_oauth_url")
         .then((url) => {
           if (url) void processAuthHash(url);
@@ -299,22 +311,40 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
         .catch(() => {});
     };
 
-    checkPendingOAuth();
+    const onNativeOAuth = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      const w = window as KasetOAuthWindow;
+      if (w.__KASET_PENDING_OAUTH__ === detail) {
+        w.__KASET_PENDING_OAUTH__ = null;
+      }
+      if (detail) void processAuthHash(detail);
+    };
+
+    window.addEventListener("kaset:oauth-url", onNativeOAuth);
+    checkWindowOAuth();
+    checkRustOAuth();
 
     let resumeTimer: number | null = null;
     const onResume = () => {
       if (document.visibilityState === "hidden") return;
-      checkPendingOAuth();
+      checkWindowOAuth();
+      checkRustOAuth();
       if (resumeTimer) window.clearTimeout(resumeTimer);
-      resumeTimer = window.setTimeout(checkPendingOAuth, 500);
+      resumeTimer = window.setTimeout(() => {
+        checkWindowOAuth();
+        checkRustOAuth();
+      }, 500);
     };
 
     window.addEventListener("focus", onResume);
     document.addEventListener("visibilitychange", onResume);
+    const pollTimer = window.setInterval(checkWindowOAuth, 500);
 
     return () => {
       if (offOAuth) offOAuth();
       if (resumeTimer) window.clearTimeout(resumeTimer);
+      window.clearInterval(pollTimer);
+      window.removeEventListener("kaset:oauth-url", onNativeOAuth);
       window.removeEventListener("focus", onResume);
       document.removeEventListener("visibilitychange", onResume);
     };

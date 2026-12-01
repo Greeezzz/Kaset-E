@@ -96,26 +96,10 @@ jobs:
           if [ ! -d "src-tauri/gen/android" ]; then
             echo "Direktori src-tauri/gen/android belum ada. Menjalankan tauri android init..."
             npx @tauri-apps/cli android init --ci --skip-targets-install
-
-            # Pastikan permission penting & intent-filter deep link terpasang di AndroidManifest.xml
-            MANIFEST="src-tauri/gen/android/app/src/main/AndroidManifest.xml"
-            if [ -f "$MANIFEST" ]; then
-              echo "Memverifikasi permission di $MANIFEST..."
-              for PERM in "android.permission.INTERNET" "android.permission.FOREGROUND_SERVICE" "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" "android.permission.WAKE_LOCK"; do
-                if ! grep -q "$PERM" "$MANIFEST"; then
-                  sed -i "/<manifest/a \    <uses-permission android:name=\"$PERM\" />" "$MANIFEST"
-                  echo "Menambahkan $PERM"
-                fi
-              done
-
-              if ! grep -q 'android:scheme="kaset"' "$MANIFEST"; then
-                python3 -c 'p="src-tauri/gen/android/app/src/main/AndroidManifest.xml"; s=open(p).read(); assert "</activity>" in s, "</activity> tidak ditemukan"; open(p,"w").write(s.replace("</activity>","            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <category android:name=\"android.intent.category.BROWSABLE\" />\n                <data android:scheme=\"kaset\" />\n            </intent-filter>\n        </activity>",1))'
-                echo "Menambahkan intent-filter deep link kaset://"
-              fi
-            fi
           else
-            echo "Direktori src-tauri/gen/android sudah ada. Mempertahankan konfigurasi native yang ada."
+            echo "Direktori src-tauri/gen/android sudah ada."
           fi
+          python3 scripts/patch-android.py
 
       - name: Build Android APK
         env:
