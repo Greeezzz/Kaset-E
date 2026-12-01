@@ -150,12 +150,8 @@ jobs:
               ALIAS="$KEY_ALIAS"
               ALIAS_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
             else
-              echo "::warning ::GitHub Secrets untuk keystore rilis belum diatur. Membuat temporary debug keystore agar APK tetap bisa langsung di-install!"
-              keytool -genkeypair -v -keystore temp-debug.keystore -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
-              KEY_FILE="temp-debug.keystore"
-              STORE_PASS="android"
-              ALIAS="androiddebugkey"
-              ALIAS_PASS="android"
+              echo "::error ::GitHub Secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, dan KEY_ALIAS wajib diisi untuk build release!"
+              exit 1
             fi
 
             for UNSIGNED_APK in $(find "$APK_DIR" -type f -name "*unsigned.apk"); do
