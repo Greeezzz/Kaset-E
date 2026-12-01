@@ -156,27 +156,42 @@ pub fn csv_tidak_masuk(baris: &[BarisCocok]) -> String {
     out
 }
 
-/// Kutip satu nilai CSV, escape tanda kutip ganda dengan menggandakannya.
-///
-/// Selalu dikutip, bukan hanya saat perlu: lebih mudah dibaca di diff dan
-/// tidak ada kasus tepi "ternyata ada koma".
+/// Kutip satu nilai CSV, escape tanda kutip ganda dengan menggandakannya,
+/// dan netralkan awalan formula spreadsheet (`=`, `+`, `-`, `@`, tab, CR).
 fn kutip_csv(v: &str) -> String {
-    format!("\"{}\"", v.replace('"', "\"\""))
+    let aman = if matches!(v.chars().next(), Some('=' | '+' | '-' | '@' | '\t' | '\r')) {
+        format!("'{v}")
+    } else {
+        v.to_string()
+    };
+    format!("\"{}\"", aman.replace('"', "\"\""))
 }
 
 /// Tulis CSV ke path yang dipilih pengguna.
 ///
 /// Path datang dari dialog simpan native, jadi pengguna sudah menyetujuinya.
-/// Tetap ditolak kalau kosong, dan folder induk dibuat bila perlu (dialog
-/// Windows mengizinkan mengetik folder yang belum ada).
+/// Tetap ditolak kalau kosong, mengandung `..`, atau bukan ekstensi `.csv`.
 #[tauri::command]
 pub async fn import_ekspor_tidak_masuk(baris: Vec<BarisCocok>, path: String) -> AppResult<usize> {
     if path.trim().is_empty() {
         return Err(AppError::invalid("path ekspor kosong"));
     }
+    let p = std::path::Path::new(&path);
+    if p.components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(AppError::invalid("path ekspor tidak aman"));
+    }
+    let is_csv = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("csv"))
+        .unwrap_or(false);
+    if !is_csv {
+        return Err(AppError::invalid("ekspor harus berekstensi .csv"));
+    }
     let isi = csv_tidak_masuk(&baris);
     let jumlah = isi.lines().count().saturating_sub(1);
-    let p = std::path::Path::new(&path);
     if let Some(induk) = p.parent() {
         if !induk.as_os_str().is_empty() {
             std::fs::create_dir_all(induk)?;
@@ -614,5 +629,19 @@ mod tests_csv {
             0.7512,
         )];
         assert!(csv_tidak_masuk(&b).contains("0.75"));
+    }
+
+    #[test]
+    fn formula_csv_dinetralkan() {
+        let b = vec![baris(
+            "=CMD|'/C calc'!A0",
+            "@SUM(1+1)",
+            Keputusan::TidakAda,
+            None,
+            0.0,
+        )];
+        let csv = csv_tidak_masuk(&b);
+        assert!(csv.contains("\"'=CMD"));
+        assert!(csv.contains("\"'@SUM"));
     }
 }
