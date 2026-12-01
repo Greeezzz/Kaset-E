@@ -115,6 +115,10 @@ class KasetPlaybackService : Service() {{
   private var pendingStartMs = 0
   private var currentVolume = 1.0f
 
+  private val sleepRunnable = Runnable {{
+  handlePause()
+  }}
+
   private val handler = Handler(Looper.getMainLooper())
   private val progressTicker = object : Runnable {{
     override fun run() {{
@@ -154,6 +158,15 @@ class KasetPlaybackService : Service() {{
     if (!isForeground) {{
       updateSessionAndNotification()
     }}
+
+    ACTION_SLEEP_TIMER -> {{
+      val delayMs = intent.getLongExtra(EXTRA_DELAY_MS, 0L)
+      handler.removeCallbacks(sleepRunnable)
+      if (delayMs > 0L) {{
+        handler.postDelayed(sleepRunnable, delayMs)
+      }}
+    }}
+
     when (intent?.action) {{
       ACTION_LOAD -> {{
         val url = intent.getStringExtra(EXTRA_URL) ?: return START_STICKY
@@ -530,6 +543,9 @@ class MainActivity : TauriActivity() {{
     @Volatile
     private var activeWebView: WebView? = null
 
+    const val ACTION_SLEEP_TIMER = "app.kaset.ACTION_SLEEP_TIMER"
+    const val EXTRA_DELAY_MS = "delay_ms"
+
     @Volatile
     var isMediaPlaying: Boolean = false
 
@@ -624,6 +640,15 @@ class MainActivity : TauriActivity() {{
         putExtra(KasetPlaybackService.EXTRA_TITLE, title)
         putExtra(KasetPlaybackService.EXTRA_ARTIST, artist)
         putExtra(KasetPlaybackService.EXTRA_ALBUM, album)
+      }}
+      startMediaService(i)
+    }}
+
+    @JavascriptInterface
+    fun setSleepTimer(delayMs: Long) {{
+      val i = Intent(this@MainActivity, KasetPlaybackService::class.java).apply {{
+        action = KasetPlaybackService.ACTION_SLEEP_TIMER
+        putExtra(KasetPlaybackService.EXTRA_DELAY_MS, delayMs)
       }}
       startMediaService(i)
     }}

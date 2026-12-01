@@ -32,6 +32,10 @@ import { MixPlaylistDialog } from "../features/library/MixPlaylistDialog";
 import { MobileMiniPlayer } from "../components/mobile/MobileMiniPlayer";
 import { MobileBottomNav } from "../components/mobile/MobileBottomNav";
 import { TacticalWalkmanSheet } from "../components/mobile/TacticalWalkmanSheet";
+import { MobileTopHeader } from "../components/mobile/MobileTopHeader";
+import { MobileProfileDrawer } from "../components/mobile/MobileProfileDrawer";
+import { TacticalBottomSheet } from "../components/mobile/TacticalBottomSheet";
+import { HomePage } from "../features/home/HomePage";
 import { MediaSessionBridge } from "../lib/mediaSession";
 import { DebugPanel } from "../components/DebugPanel";
 
@@ -65,7 +69,9 @@ function errMessage(err: unknown, fallback: string): string {
 
 export function App() {
   const menyiapkanPemutar = useMenyiapkanPemutar();
-  const [route, setRoute] = useState<Route>("search");
+  const [route, setRoute] = useState<Route>("home");
+  const [profileDrawerBuka, setProfileDrawerBuka] = useState(false);
+  const [createSheetBuka, setCreateSheetBuka] = useState(false);
   // Mode panggung tengah: null = rute biasa (Search, Library, Stats, dll); "kaset" = KasetMode; "lyrics" = LyricsView
   const [centerMode, setCenterMode] = useState<"kaset" | "lyrics" | null>(null);
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
@@ -722,6 +728,26 @@ export function App() {
     }, 500);
   }
 
+  const playingSourceLabel =
+    playingSourceId === "favorites"
+      ? "LAGU DISUKAI"
+      : typeof playingSourceId === "number"
+        ? (lib.playlists.find((p) => p.id === playingSourceId)?.name ?? "PLAYLIST")
+        : "ANTREAN";
+
+  const mobileHeaderTitle =
+    route === "home"
+      ? "HOME"
+      : route === "search"
+        ? "SEARCH"
+        : route === "library"
+          ? "KOLEKSI"
+          : route === "stats"
+            ? "STATS"
+            : route === "settings"
+              ? "SETTINGS"
+              : "KASET";
+
   return (
     <div
       style={{
@@ -820,7 +846,24 @@ export function App() {
                   {T.memuatLirik}
                 </div>
               }
-            >
+            >{!adaPlayerBar(bp) && (
+                <MobileTopHeader
+                  title={mobileHeaderTitle}
+                  subtitle="KASET // TERMINAL"
+                  onOpenProfile={() => setProfileDrawerBuka(true)}
+                />
+              )}
+              {route === "home" && (
+                <HomePage
+                  playlists={lib.playlists}
+                  favorites={lib.favorites}
+                  history={lib.history}
+                  onPlayTrack={handlePlay}
+                  onOpenPlaylist={handleSelectPlaylist}
+                  onOpenFavorites={handleSelectFavorites}
+                  onGoSearch={() => setRoute("search")}
+                />
+              )}
               <LyricsView
                 track={state.track}
                 isPlaying={state.status === "playing"}
@@ -1022,7 +1065,11 @@ export function App() {
             onNext={() => void playNextInQueue()}
             onPrevious={() => void playPreviousInQueue()}
           />
-          <MobileBottomNav route={route} onNavigate={setRoute} />
+          <MobileBottomNav
+            route={route}
+            onNavigate={handleNavigate}
+            onOpenCreate={() => setCreateSheetBuka(true)}
+          />
         </>
       )}
 
@@ -1039,6 +1086,7 @@ export function App() {
           onTutup={() => setWalkmanMobileBuka(false)}
           state={state}
           queue={queue.view.items}
+          sourceLabel={playingSourceLabel}
           isFavorite={
             state.track ? lib.favorites.some((f) => f.videoId === state.track?.videoId) : false
           }
@@ -1069,8 +1117,63 @@ export function App() {
           }}
           onClearQueue={() => void queue.clear()}
           onJumpQueue={(idx) => void playQueueIndex(idx)}
+          onMoveQueue={(from, to) => void queue.move(from, to)}
+          onRemoveQueue={(idx) => void queue.remove(idx)}
         />
       )}
+
+      <MobileProfileDrawer
+        buka={profileDrawerBuka}
+        onTutup={() => setProfileDrawerBuka(false)}
+        activeRoute={route}
+        onNavigate={handleNavigate}
+        totalTracks={lib.playlists.reduce((acc, p) => acc + p.trackCount, 0)}
+        totalPlaylists={lib.playlists.length}
+      />
+
+      <TacticalBottomSheet
+        buka={createSheetBuka}
+        onTutup={() => setCreateSheetBuka(false)}
+        judul="BUAT PLAYLIST"
+        subjudul="PILIH METODE"
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "var(--s-2)" }}>
+          <button
+            type="button"
+            className="k-btn k-btn-accent"
+            style={{ width: "100%", padding: "12px", textAlign: "left" }}
+            onClick={() => {
+              setCreateSheetBuka(false);
+              void handleCreatePlaylist();
+            }}
+          >
+            + PLAYLIST BARU KOSONG
+          </button>
+          <button
+            type="button"
+            className="k-btn"
+            style={{ width: "100%", padding: "12px", textAlign: "left" }}
+            onClick={() => {
+              setCreateSheetBuka(false);
+              setImportBuka(true);
+            }}
+          >
+            ↓ IMPORT PLAYLIST YOUTUBE
+          </button>
+          <button
+            type="button"
+            className="k-btn"
+            style={{ width: "100%", padding: "12px", textAlign: "left" }}
+            onClick={() => {
+              setCreateSheetBuka(false);
+              setMixBuka(true);
+            }}
+          >
+            ⚡ MIX PLAYLIST OTOMATIS
+          </button>
+        </div>
+      </TacticalBottomSheet>
+      {/* === SAMPAI SINI === */}
 
       {fullscreenOpen && (
         <Suspense fallback={null}>
