@@ -37,7 +37,7 @@ import { MobileProfileDrawer } from "../components/mobile/MobileProfileDrawer";
 import { TacticalBottomSheet } from "../components/mobile/TacticalBottomSheet";
 import { HomePage } from "../features/home/HomePage";
 import { MediaSessionBridge } from "../lib/mediaSession";
-import { DebugPanel } from "../components/DebugPanel";
+import { recordPlaylistPlay } from "../lib/homeSignals";
 
 const KasetMode = lazy(() =>
   import("../features/player/KasetMode").then((m) => ({ default: m.KasetMode })),
@@ -607,6 +607,10 @@ export function App() {
 
   function handleNavigate(r: Route) {
     setCenterMode(null);
+    if (!adaPlayerBar(bp) && r === "library") {
+      setSelectedPlaylistId(null);
+      setLibTab("Playlist");
+    }
     setRoute(r);
   }
 
@@ -728,6 +732,26 @@ export function App() {
     }, 500);
   }
 
+    useEffect(() => {
+    if (typeof playingSourceId === "number") {
+      recordPlaylistPlay(playingSourceId);
+    }
+  }, [playingSourceId]);
+
+  async function handlePlayPlaylist(id: number) {
+    try {
+      const tracks = await invoke<Track[]>("playlist_tracks", { id });
+      if (tracks.length > 0) {
+        void playTrackList(tracks, 0, id);
+      } else {
+        handleSelectPlaylist(id);
+      }
+    } catch (e) {
+      console.error("gagal memutar playlist:", e);
+      handleSelectPlaylist(id);
+    }
+  }
+
   const playingSourceLabel =
     playingSourceId === "favorites"
       ? "LAGU DISUKAI"
@@ -794,11 +818,11 @@ export function App() {
             onSelectFavorites={handleSelectFavorites}
             onCreatePlaylist={handleCreatePlaylist}
             onImportPlaylist={() => setImportBuka(true)}
-            onOpenMix={() => setMixBuka(true)}
+            onOpenMix={() => setMixBuka(true)}            
             onRenamePlaylist={handleRenamePlaylist}
             onEditPlaylist={(id) => {
-              setDetailBaru(false);
-              setDetailId(id);
+                    setDetailBaru(false);
+                    setDetailId(id);
             }}
             onDeletePlaylist={handleDeletePlaylist}
           />
@@ -858,7 +882,10 @@ export function App() {
                   playlists={lib.playlists}
                   favorites={lib.favorites}
                   history={lib.history}
+                  activeVideoId={state.track?.videoId ?? null}
                   onPlayTrack={handlePlay}
+                  onPlayTracks={(tracks, startIdx) => void playTrackList(tracks, startIdx, null)}
+                  onPlayPlaylist={(id) => void handlePlayPlaylist(id)}
                   onOpenPlaylist={handleSelectPlaylist}
                   onOpenFavorites={handleSelectFavorites}
                   onGoSearch={() => setRoute("search")}
@@ -1072,12 +1099,6 @@ export function App() {
           />
         </>
       )}
-
-      {/* Panel debug melayang — hanya mode pengembangan (`import.meta.env.DEV`).
-          Saat build produksi komponen ini dibuang bundler, jadi tidak pernah
-          muncul di APK release. Berguna untuk memotret keadaan jembatan Tauri
-          di HP tanpa USB/ADB. */}
-      <DebugPanel />
 
       {/* Tactical Walkman Sheet untuk Mobile/Portrait */}
       {walkmanMobileBuka && (

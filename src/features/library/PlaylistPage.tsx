@@ -43,6 +43,7 @@ interface Props {
   onAddToPlaylist: (track: Track) => void;
   onRemoveFromPlaylist?: (track: Track) => void;
   onRenamePlaylist?: (id: number, name: string) => Promise<void>;
+  onEditPlaylist?: (id: number) => void;
   onDeletePlaylist?: (id: number) => Promise<void>;
   onGoSearch: () => void;
   /** Pintasan membuka daftar riwayat putar (hanya ditampilkan di Lagu Disukai). */
@@ -73,6 +74,7 @@ export function PlaylistPage({
   onFavorite,
   onAddToPlaylist,
   onRemoveFromPlaylist,
+  onEditPlaylist,
   onRenamePlaylist,
   onDeletePlaylist,
   onGoSearch,
@@ -291,6 +293,16 @@ export function PlaylistPage({
           {T.acak}
         </button>
 
+        {playlist && onEditPlaylist && (
+          <button
+            type="button"
+            onClick={() => onEditPlaylist(playlist.id)}
+            className="plp-btn"
+          >
+            EDIT DETAIL
+          </button>
+        )}
+
         {playlist && (onRenamePlaylist || onDeletePlaylist) && (
           <div ref={menuRef} style={{ position: "relative" }}>
             <button
@@ -309,6 +321,17 @@ export function PlaylistPage({
                 anchor={menuRef.current}
                 onClose={() => setMenuBuka(false)}
                 aksi={[
+                  ...(onEditPlaylist
+                    ? [
+                        {
+                          label: "Edit nama, bio & cover",
+                          onClick: () => {
+                            setMenuBuka(false);
+                            onEditPlaylist(playlist.id);
+                          },
+                        },
+                      ]
+                    : []),
                   ...(onRenamePlaylist ? [{ label: T.gantiNama, onClick: mulaiRename }] : []),
                   ...(onDeletePlaylist
                     ? [

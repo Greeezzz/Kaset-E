@@ -7,6 +7,8 @@ import { T } from "../../lib/strings";
 import { IkonPlay, IkonPause, IkonMenu, IkonHati } from "../../components/icons";
 import { AksiMenu } from "../../components/AksiMenu";
 import { usePrefetchHover } from "../../hooks/usePrefetchHover";
+import { TacticalBottomSheet } from "../../components/mobile/TacticalBottomSheet";
+import { triggerHaptic } from "../../lib/mobileSensors";
 
 const ROW_HEIGHT = 56;
 const OVERSCAN = 6;
@@ -46,6 +48,7 @@ export function PlaylistTable({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [lebar, setLebar] = useState(900);
   const [range, setRange] = useState({ start: 0, end: Math.min(tracks.length, 30) });
+  const [sheetTrack, setSheetTrack] = useState<Track | null>(null);
 
   useEffect(() => {
     const el = rootRef.current;
@@ -115,62 +118,151 @@ export function PlaylistTable({
   const visibleEnd = Math.min(range.end, tracks.length);
   const topSpace = visibleStart * ROW_HEIGHT;
   const bottomSpace = Math.max(0, (tracks.length - visibleEnd) * ROW_HEIGHT);
+  const sheetIsFav = sheetTrack ? favoriteIds.has(sheetTrack.videoId) : false;
 
   return (
-    <div ref={rootRef} role="table" aria-label={T.playlist} style={{ width: "100%", minWidth: 0 }}>
-      {/* Header kolom */}
-      <div
-        role="row"
-        className="pt-head"
-        style={{
-          gridTemplateColumns: gridCols,
-        }}
-      >
-        {!isCompact && (
-          <span role="columnheader" style={{ textAlign: "center" }}>
-            #
+    <>
+      <div ref={rootRef} role="table" aria-label={T.playlist} style={{ width: "100%", minWidth: 0 }}>
+        {/* Header kolom */}
+        <div
+          role="row"
+          className="pt-head"
+          style={{
+            gridTemplateColumns: gridCols,
+          }}
+        >
+          {!isCompact && (
+            <span role="columnheader" style={{ textAlign: "center" }}>
+              #
+            </span>
+          )}
+          <span role="columnheader">{T.kolomJudul}</span>
+          {tampilAlbum && <span role="columnheader">{T.kolomAlbum}</span>}
+          <span role="columnheader" style={{ textAlign: "right" }}>
+            {T.kolomDurasi}
           </span>
+          <span role="columnheader" aria-hidden="true" />
+        </div>
+
+        {/* Isi tabel dengan spacer atas & bawah untuk virtualisasi */}
+        <div ref={bodyRef} role="rowgroup">
+          {topSpace > 0 && <div style={{ height: topSpace }} aria-hidden="true" />}
+
+          {tracks.slice(visibleStart, visibleEnd).map((track, offset) => {
+            const index = visibleStart + offset;
+            const active = activeVideoId === track.videoId;
+            return (
+              <BarisTabel
+                key={`${track.videoId}-${index}`}
+                track={track}
+                index={index}
+                gridCols={gridCols}
+                tampilAlbum={tampilAlbum}
+                isCompact={isCompact}
+                active={active}
+                playing={active && isPlaying}
+                favorite={favoriteIds.has(track.videoId)}
+                onPlayFromIndex={onPlayFromIndex}
+                onTogglePlay={onTogglePlay}
+                onQueue={onQueue}
+                onFavorite={onFavorite}
+                onAddToPlaylist={onAddToPlaylist}
+                onRemove={onRemove}
+                labelHapus={labelHapus}
+                onOpenMobileSheet={(t) => setSheetTrack(t)}
+              />
+            );
+          })}
+
+          {bottomSpace > 0 && <div style={{ height: bottomSpace }} aria-hidden="true" />}
+        </div>
+      </div>
+
+      {/* Bottom Sheet Aksi Lagu untuk layar mobile/compact */}
+      <TacticalBottomSheet
+        buka={sheetTrack !== null}
+        onTutup={() => setSheetTrack(null)}
+        judul={sheetTrack?.title ?? ""}
+        subjudul={sheetTrack?.artist ?? ""}
+      >
+        {sheetTrack && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "var(--s-2)" }}>
+            <button
+              type="button"
+              className="k-btn"
+              style={{
+                width: "100%",
+                padding: "13px 12px",
+                display: "flex",
+                alignItems: "center",
+                gap: "var(--s-3)",
+                textAlign: "left",
+                color: sheetIsFav ? "var(--danger)" : "var(--ink)",
+              }}
+              onClick={() => {
+                triggerHaptic(10);
+                const t = sheetTrack;
+                setSheetTrack(null);
+                onFavorite(t);
+              }}
+            >
+              <IkonHati size={16} isi={sheetIsFav} />
+              <span>{sheetIsFav ? T.hapusDariFavorit : T.favoritkan}</span>
+            </button>
+
+            <button
+              type="button"
+              className="k-btn"
+              style={{ width: "100%", padding: "13px 12px", textAlign: "left" }}
+              onClick={() => {
+                triggerHaptic(10);
+                const t = sheetTrack;
+                setSheetTrack(null);
+                onQueue(t);
+              }}
+            >
+              {T.tambahKeAntrean}
+            </button>
+
+            <button
+              type="button"
+              className="k-btn"
+              style={{ width: "100%", padding: "13px 12px", textAlign: "left" }}
+              onClick={() => {
+                triggerHaptic(10);
+                const t = sheetTrack;
+                setSheetTrack(null);
+                onAddToPlaylist(t);
+              }}
+            >
+              {T.tambahKePlaylist}
+            </button>
+
+            {onRemove && (
+              <button
+                type="button"
+                className="k-btn"
+                style={{
+                  width: "100%",
+                  padding: "13px 12px",
+                  textAlign: "left",
+                  color: "var(--danger)",
+                  borderColor: "var(--danger)",
+                }}
+                onClick={() => {
+                  triggerHaptic(12);
+                  const t = sheetTrack;
+                  setSheetTrack(null);
+                  onRemove(t);
+                }}
+              >
+                {labelHapus ?? T.hapusDariPlaylist}
+              </button>
+            )}
+          </div>
         )}
-        <span role="columnheader">{T.kolomJudul}</span>
-        {tampilAlbum && <span role="columnheader">{T.kolomAlbum}</span>}
-        <span role="columnheader" style={{ textAlign: "right" }}>
-          {T.kolomDurasi}
-        </span>
-        <span role="columnheader" aria-hidden="true" />
-      </div>
-
-      {/* Isi tabel dengan spacer atas & bawah untuk virtualisasi */}
-      <div ref={bodyRef} role="rowgroup">
-        {topSpace > 0 && <div style={{ height: topSpace }} aria-hidden="true" />}
-
-        {tracks.slice(visibleStart, visibleEnd).map((track, offset) => {
-          const index = visibleStart + offset;
-          const active = activeVideoId === track.videoId;
-          return (
-            <BarisTabel
-              key={`${track.videoId}-${index}`}
-              track={track}
-              index={index}
-              gridCols={gridCols}
-              tampilAlbum={tampilAlbum}
-              isCompact={isCompact}
-              active={active}
-              playing={active && isPlaying}
-              favorite={favoriteIds.has(track.videoId)}
-              onPlayFromIndex={onPlayFromIndex}
-              onTogglePlay={onTogglePlay}
-              onQueue={onQueue}
-              onFavorite={onFavorite}
-              onAddToPlaylist={onAddToPlaylist}
-              onRemove={onRemove}
-              labelHapus={labelHapus}
-            />
-          );
-        })}
-
-        {bottomSpace > 0 && <div style={{ height: bottomSpace }} aria-hidden="true" />}
-      </div>
-    </div>
+      </TacticalBottomSheet>
+    </>
   );
 }
 
@@ -190,6 +282,7 @@ function BarisTabel({
   onAddToPlaylist,
   onRemove,
   labelHapus,
+  onOpenMobileSheet,
 }: {
   track: Track;
   index: number;
@@ -206,6 +299,7 @@ function BarisTabel({
   onAddToPlaylist: (track: Track) => void;
   onRemove?: (track: Track) => void;
   labelHapus?: string;
+  onOpenMobileSheet: (track: Track) => void;
 }) {
   const [hover, setHover] = useState(false);
   const hoverPrefetch = usePrefetchHover();
@@ -337,17 +431,24 @@ function BarisTabel({
         <div ref={menuRef} style={{ position: "relative" }}>
           <button
             type="button"
-            onClick={() => setMenuBuka((b) => !b)}
+            onClick={() => {
+              if (isCompact) {
+                triggerHaptic(10);
+                onOpenMobileSheet(track);
+              } else {
+                setMenuBuka((b) => !b);
+              }
+            }}
             aria-label={T.aksiLain}
             aria-haspopup="menu"
-            aria-expanded={menuBuka}
+            aria-expanded={!isCompact ? menuBuka : undefined}
             title={T.aksiLain}
             className="pt-act-btn"
           >
             <IkonMenu size={16} />
           </button>
 
-          {menuBuka && (
+          {!isCompact && menuBuka && (
             <AksiMenu
               anchor={menuRef.current}
               onClose={() => setMenuBuka(false)}
