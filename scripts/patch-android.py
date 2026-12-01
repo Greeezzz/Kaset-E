@@ -92,14 +92,12 @@ class KasetPlaybackService : Service() {{
     const val ACTION_SLEEP_TIMER = "app.kaset.ACTION_SLEEP_TIMER"
 
     const val EXTRA_TITLE = "title"
-    ...
     const val EXTRA_START_MS = "start_ms"
     const val EXTRA_DELAY_MS = "delay_ms"
     const val EXTRA_ARTIST = "artist"
     const val EXTRA_ALBUM = "album"
     const val EXTRA_PLAYING = "playing"
     const val EXTRA_URL = "url"
-    const val EXTRA_START_MS = "start_ms"
     const val EXTRA_POSITION_MS = "position_ms"
     const val EXTRA_VOLUME = "volume"
   }}
