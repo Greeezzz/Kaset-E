@@ -55,7 +55,6 @@ jobs:
           # Cari versi NDK yang sudah terpasang di runner Ubuntu
           NDK_ROOT="$ANDROID_HOME/ndk"
           if [ -d "$NDK_ROOT" ]; then
-            # Ambil NDK versi terbaru yang tersedia
             SELECTED_NDK=$(ls -1 "$NDK_ROOT" | sort -V | tail -n 1)
             if [ -n "$SELECTED_NDK" ]; then
               echo "NDK_HOME=$NDK_ROOT/$SELECTED_NDK" >> $GITHUB_ENV
@@ -97,18 +96,22 @@ jobs:
           if [ ! -d "src-tauri/gen/android" ]; then
             echo "Direktori src-tauri/gen/android belum ada. Menjalankan tauri android init..."
             npx @tauri-apps/cli android init --ci --skip-targets-install
-            
-            # Pastikan permission penting terpasang di AndroidManifest.xml
+
+            # Pastikan permission penting & intent-filter deep link terpasang di AndroidManifest.xml
             MANIFEST="src-tauri/gen/android/app/src/main/AndroidManifest.xml"
             if [ -f "$MANIFEST" ]; then
               echo "Memverifikasi permission di $MANIFEST..."
-              # Tambahkan permission jika belum ada
               for PERM in "android.permission.INTERNET" "android.permission.FOREGROUND_SERVICE" "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" "android.permission.WAKE_LOCK"; do
                 if ! grep -q "$PERM" "$MANIFEST"; then
                   sed -i "/<manifest/a \    <uses-permission android:name=\"$PERM\" />" "$MANIFEST"
                   echo "Menambahkan $PERM"
                 fi
               done
+
+              if ! grep -q 'android:scheme="kaset"' "$MANIFEST"; then
+                python3 -c 'p="src-tauri/gen/android/app/src/main/AndroidManifest.xml"; s=open(p).read(); assert "</activity>" in s, "</activity> tidak ditemukan"; open(p,"w").write(s.replace("</activity>","            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <category android:name=\"android.intent.category.BROWSABLE\" />\n                <data android:scheme=\"kaset\" />\n            </intent-filter>\n        </activity>",1))'
+                echo "Menambahkan intent-filter deep link kaset://"
+              fi
             fi
           else
             echo "Direktori src-tauri/gen/android sudah ada. Mempertahankan konfigurasi native yang ada."
@@ -128,9 +131,6 @@ jobs:
           if [ "$BUILD_TYPE" = "debug" ]; then
             export VITE_DEBUG_PANEL=1
             echo "Panel debug DIAKTIFKAN untuk build debug"
-          fi
-
-          if [ "$BUILD_TYPE" = "debug" ]; then
             FLAGS="$FLAGS --debug"
           fi
 
@@ -152,14 +152,12 @@ jobs:
           BUILD_TOOLS_DIR=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
           echo "Build tools: $BUILD_TOOLS_DIR"
 
-          # Cari seluruh file APK hasil build
           APK_DIR="src-tauri/gen/android/app/build/outputs/apk"
           find "$APK_DIR" -type f -name "*.apk"
 
           if [ "$BUILD_TYPE" = "release" ]; then
             echo "Memeriksa signing untuk APK release..."
-            
-            # Siapkan keystore
+
             if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
               echo "Menggunakan release keystore dari GitHub Secrets."
               echo "$KEYSTORE_BASE64" | base64 -d > release.jks
@@ -175,18 +173,17 @@ jobs:
               ALIAS="androiddebugkey"
               ALIAS_PASS="android"
             fi
-            
-            # Sign setiap unsigned apk
+
             for UNSIGNED_APK in $(find "$APK_DIR" -type f -name "*unsigned.apk"); do
               SIGNED_APK="${UNSIGNED_APK/-unsigned.apk/-signed.apk}"
               ALIGNED_APK="${UNSIGNED_APK/-unsigned.apk/-aligned.apk}"
-              
+
               echo "Zipalign: $UNSIGNED_APK -> $ALIGNED_APK"
               "$BUILD_TOOLS_DIR/zipalign" -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK" || cp "$UNSIGNED_APK" "$ALIGNED_APK"
-              
+
               echo "Signing: $ALIGNED_APK"
               "$BUILD_TOOLS_DIR/apksigner" sign --ks "$KEY_FILE" --ks-pass "pass:$STORE_PASS" --ks-key-alias "$ALIAS" --key-pass "pass:$ALIAS_PASS" --out "$SIGNED_APK" "$ALIGNED_APK"
-              
+
               echo "Verifikasi APK:"
               "$BUILD_TOOLS_DIR/apksigner" verify "$SIGNED_APK"
             done
@@ -201,14 +198,12 @@ jobs:
 
           APK_DIR="src-tauri/gen/android/app/build/outputs/apk"
 
-          # Prioritaskan APK yang sudah di-sign jika release, atau APK debug
           if [ "$BUILD_TYPE" = "release" ]; then
             CHOSEN_APK=$(find "$APK_DIR" -type f -name "*-signed.apk" | head -n 1)
           else
             CHOSEN_APK=$(find "$APK_DIR" -type f -name "*.apk" ! -name "*-unsigned.apk" | head -n 1)
           fi
 
-          # Fallback ke apk apa pun jika filter di atas tidak ketemu
           if [ -z "$CHOSEN_APK" ]; then
             CHOSEN_APK=$(find "$APK_DIR" -type f -name "*.apk" | head -n 1)
           fi

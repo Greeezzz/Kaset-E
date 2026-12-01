@@ -39,6 +39,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init());
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_deep_link::init());
 
     builder
         .setup(|app| {
@@ -62,14 +64,39 @@ pub fn run() {
             // langsung (perilaku lama), jadi spawn ini dibungkus catch diam.
             #[cfg(target_os = "android")]
             {
-                let h = handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    let state = h.state::<state::AppState>();
-                    let sink = state.resolver_error_sink();
-                    let status = state.status_proxy_sink();
-                    let port = crate::audio_proxy::mulai(sink, status).await;
-                    tracing::info!(?port, "proxy audio Android siap");
-                });
+                // Android/iOS: tangkap callback OAuth `kaset://auth/callback#...`
+                // lalu teruskan ke frontend lewat event `oauth://token` (format sama
+                // persis seperti auth_server desktop).
+                #[cfg(mobile)]
+                {
+                    use tauri::Emitter;
+                    use tauri_plugin_deep_link::DeepLinkExt;
+
+                    let h_open = handle.clone();
+                    app.deep_link().on_open_url(move |event| {
+                        for url in event.urls() {
+                            if url.scheme() == "kaset" {
+                                tracing::info!("deep link auth diterima");
+                                let payload =
+                                    serde_json::json!({ "hash": url.as_str() }).to_string();
+                                let _ = h_open.emit("oauth://token", payload);
+                            }
+                        }
+                    });
+
+                    // Jaga-jaga jika Android melakukan cold-start saat membuka deep link
+                    if let Ok(Some(urls)) = app.deep_link().get_current() {
+                        if let Some(url) = urls.into_iter().find(|u| u.scheme() == "kaset") {
+                            let h_cold = handle.clone();
+                            let raw = url.as_str().to_string();
+                            tauri::async_runtime::spawn(async move {
+                                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                                let payload = serde_json::json!({ "hash": raw }).to_string();
+                                let _ = h_cold.emit("oauth://token", payload);
+                            });
+                        }
+                    }
+                }
             }
 
             #[cfg(desktop)]

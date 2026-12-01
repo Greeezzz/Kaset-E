@@ -19,11 +19,21 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
  * Memulai login dengan Google OAuth.
  * Di desktop Tauri, membuka URL autentikasi Supabase di browser default.
  */
+function isMobilePlatform(): boolean {
+  return typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
+/**
+ * Memulai login dengan Google OAuth.
+ * - Desktop: redirect ke loopback server lokal `http://localhost:3000`
+ * - Android/iOS: redirect ke deep link `kaset://auth/callback`
+ */
 export async function signInWithGoogleOAuth(): Promise<{ url?: string; error?: string }> {
+  const redirectTo = isMobilePlatform() ? "kaset://auth/callback" : "http://localhost:3000";
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: "google",
     options: {
-      redirectTo: "http://localhost:3000",
+      redirectTo,
       skipBrowserRedirect: true,
     },
   });

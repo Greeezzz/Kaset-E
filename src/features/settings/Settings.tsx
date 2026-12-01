@@ -87,15 +87,31 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
   async function processAuthHash(hashString: string) {
     try {
       setAuthBusy(true);
-      let cleaned = hashString.trim();
-      if (cleaned.includes("#")) {
-        cleaned = cleaned.substring(cleaned.indexOf("#") + 1);
-      } else if (cleaned.includes("?")) {
-        cleaned = cleaned.substring(cleaned.indexOf("?") + 1);
+      const raw = hashString.trim();
+      const hashPart = raw.includes("#") ? raw.substring(raw.indexOf("#") + 1) : "";
+      const queryPart = raw.includes("?")
+        ? raw.substring(raw.indexOf("?") + 1, raw.includes("#") ? raw.indexOf("#") : undefined)
+        : "";
+
+      const hashParams = new URLSearchParams(hashPart || (!raw.includes("?") ? raw : ""));
+      const queryParams = new URLSearchParams(queryPart);
+
+      const errDesc =
+        hashParams.get("error_description") ||
+        queryParams.get("error_description") ||
+        hashParams.get("error") ||
+        queryParams.get("error");
+      if (errDesc) {
+        setAuthMsg({ text: T.authGagalLogin(errDesc), error: true });
+        return;
       }
-      const params = new URLSearchParams(cleaned);
-      const accessToken = params.get("access_token");
-      const refreshToken = params.get("refresh_token");
+
+      const accessToken = hashParams.get("access_token") || queryParams.get("access_token");
+      const refreshToken = hashParams.get("refresh_token") || queryParams.get("refresh_token");
+      const authCode = queryParams.get("code") || hashParams.get("code");
+
+      let sessionUserEmail: string | null = null;
+
       if (accessToken && refreshToken) {
         const { data, error } = await supabase.auth.setSession({
           access_token: accessToken,
@@ -103,20 +119,30 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
         });
         if (error) {
           setAuthMsg({ text: T.authGagalLogin(error.message), error: true });
-        } else if (data?.session?.user) {
-          setSyncStatus((s) => ({
-            ...s,
-            isLoggedIn: true,
-            userEmail: data.session!.user.email ?? null,
-          }));
-          setAuthMsg({ text: T.authBerhasilGoogle });
-          setShowManualToken(false);
-          setManualTokenInput("");
-          void handleSync();
+          return;
         }
+        sessionUserEmail = data?.session?.user?.email ?? null;
+      } else if (authCode) {
+        const { data, error } = await supabase.auth.exchangeCodeForSession(authCode);
+        if (error) {
+          setAuthMsg({ text: T.authGagalLogin(error.message), error: true });
+          return;
+        }
+        sessionUserEmail = data?.session?.user?.email ?? null;
       } else {
         setAuthMsg({ text: T.authTokenTidakAda, error: true });
+        return;
       }
+
+      setSyncStatus((s) => ({
+        ...s,
+        isLoggedIn: true,
+        userEmail: sessionUserEmail,
+      }));
+      setAuthMsg({ text: T.authBerhasilGoogle });
+      setShowManualToken(false);
+      setManualTokenInput("");
+      void handleSync();
     } catch (e) {
       console.error("Gagal parse token:", e);
       setAuthMsg({ text: T.authGagalToken, error: true });
