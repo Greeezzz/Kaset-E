@@ -1,4 +1,4 @@
-from pathlib import Path
+﻿from pathlib import Path
 
 manifest_path = Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
 if manifest_path.exists():
@@ -62,6 +62,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -102,13 +105,6 @@ class KasetPlaybackService : Service() {{
     session.setCallback(object : MediaSession.Callback() {{
       override fun onPlay() {{ MainActivity.dispatchMediaAction("play") }}
       override fun onPause() {{ MainActivity.dispatchMediaAction("pause") }}
-      override fun onStop() {{
-        super.onStop()
-        if (isMediaPlaying) {{
-          webViewRef?.onResume()
-          webViewRef?.resumeTimers()
-        }}
-      }}
       override fun onSkipToNext() {{ MainActivity.dispatchMediaAction("nexttrack") }}
       override fun onSkipToPrevious() {{ MainActivity.dispatchMediaAction("previoustrack") }}
     }})
@@ -141,35 +137,35 @@ class KasetPlaybackService : Service() {{
   }}
 
   private fun updateWakeLock() {{
-  val wl = wakeLock ?: return
-  if (isPlaying) {{
-    if (!wl.isHeld) wl.acquire(60 * 60 * 1000L)
-    requestAudioFocus()
-  }} else {{
-    if (wl.isHeld) wl.release()
-    abandonAudioFocus()
-  }}
-}}
-
-private fun requestAudioFocus() {{
-  val am = audioManager ?: return
-  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
-    if (focusRequest == null) {{
-      val attrs = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_MEDIA)
-        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-        .build()
-      focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-        .setAudioAttributes(attrs)
-        .setOnAudioFocusChangeListener {{}}
-        .build()
+    val wl = wakeLock ?: return
+    if (isPlaying) {{
+      if (!wl.isHeld) wl.acquire(60 * 60 * 1000L)
+      requestAudioFocus()
+    }} else {{
+      if (wl.isHeld) wl.release()
+      abandonAudioFocus()
     }}
-    focusRequest?.let {{ am.requestAudioFocus(it) }}
-  }} else {{
-    @Suppress("DEPRECATION")
-    am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
   }}
-}}
+
+  private fun requestAudioFocus() {{
+    val am = audioManager ?: return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+      if (focusRequest == null) {{
+        val attrs = AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_MEDIA)
+          .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+          .build()
+        focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+          .setAudioAttributes(attrs)
+          .setOnAudioFocusChangeListener {{}}
+          .build()
+      }}
+      focusRequest?.let {{ am.requestAudioFocus(it) }}
+    }} else {{
+      @Suppress("DEPRECATION")
+      am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+    }}
+  }}
 
   private fun abandonAudioFocus() {{
     val am = audioManager ?: return
@@ -291,9 +287,9 @@ private fun requestAudioFocus() {{
 
   override fun onDestroy() {{
     wakeLock?.let {{ if (it.isHeld) it.release() }}
+    abandonAudioFocus()
     mediaSession?.isActive = false
     mediaSession?.release()
-    abandonAudioFocus()
     super.onDestroy()
   }}
 
@@ -314,9 +310,6 @@ import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import org.json.JSONObject
-android.media.AudioAttributes
-android.media.AudioFocusRequest
-android.media.AudioManager
 
 class MainActivity : TauriActivity() {{
   companion object {{
@@ -368,6 +361,14 @@ class MainActivity : TauriActivity() {{
 
   override fun onPause() {{
     super.onPause()
+    if (isMediaPlaying) {{
+      webViewRef?.onResume()
+      webViewRef?.resumeTimers()
+    }}
+  }}
+
+  override fun onStop() {{
+    super.onStop()
     if (isMediaPlaying) {{
       webViewRef?.onResume()
       webViewRef?.resumeTimers()
