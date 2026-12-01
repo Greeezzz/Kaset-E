@@ -42,6 +42,9 @@ const CHUNK_LANJUT: u64 = 1024 * 1024;
 /// Batas waktu diam (idle read) per potongan byte dari socket upstream.
 const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Batas maksimum ukuran stream yang ditampung di RAM (128 MB) untuk mencegah OOM.
+const MAKS_BUFFER_BYTES: u64 = 128 * 1024 * 1024;
+
 /// In-memory stream buffer untuk melayani elemen `<audio>` WebView secara lokal.
 pub struct StreamBuffer {
     pub data: RwLock<Vec<u8>>,
@@ -522,6 +525,17 @@ fn pastikan_mengunduh(proxy: Arc<Proxy>, entri: Arc<Entri>) {
 async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
     let buf = &entri.buffer;
     let mut known_total = ekstrak_clen(&entri.url).unwrap_or(0);
+    if known_total > MAKS_BUFFER_BYTES {
+        lapor_gagal_downloader(
+            &proxy,
+            &entri,
+            502,
+            0,
+            known_total,
+            "ukuran stream melebihi batas memori".to_string(),
+        );
+        return;
+    }
     let mut offset: u64 = 0;
     let mut percobaan_gagal: u32 = 0;
 
@@ -591,6 +605,17 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
                     }
                 }
 
+                if known_total > MAKS_BUFFER_BYTES {
+                    lapor_gagal_downloader(
+                        &proxy,
+                        &entri,
+                        502,
+                        offset,
+                        known_total,
+                        "ukuran stream melebihi batas memori".to_string(),
+                    );
+                    return;
+                }
                 if known_total > 0 && buf.total_len.load(Ordering::Relaxed) == 0 {
                     buf.total_len.store(known_total, Ordering::Release);
                     buf.notify.notify_waiters();
@@ -613,6 +638,17 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
                                 }
                                 &bytes[..bytes.len().min(sisa)]
                             };
+                            if offset.saturating_add(slice.len() as u64) > MAKS_BUFFER_BYTES {
+                                lapor_gagal_downloader(
+                                    &proxy,
+                                    &entri,
+                                    502,
+                                    offset,
+                                    known_total,
+                                    "ukuran stream melebihi batas memori".to_string(),
+                                );
+                                return;
+                            }
                             {
                                 let mut data = buf.data.write();
                                 data.extend_from_slice(slice);
