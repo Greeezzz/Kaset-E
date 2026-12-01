@@ -99,6 +99,7 @@ pub fn file_name_for(playlist_id: i64) -> String {
 /// folder. Mencegah DB yang rusak menghapus file di luar folder cover.
 pub fn is_safe_file_name(name: &str) -> bool {
     !name.is_empty()
+        && !name.starts_with('.')
         && !name.contains(['/', '\\', ':'])
         && !name.contains("..")
         && name
@@ -106,17 +107,38 @@ pub fn is_safe_file_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
 }
 
-/// Path absolut cover di dalam `dir`, atau `None` kalau namanya tidak aman.
+/// Path absolut cover yang sudah ada di dalam `dir`, atau `None` kalau namanya
+/// tidak aman, file belum ada, atau resolusi keluar dari folder `dir` (symlink traversal).
 pub fn resolve(dir: &Path, name: &str) -> Option<PathBuf> {
-    is_safe_file_name(name).then(|| dir.join(name))
+    if !is_safe_file_name(name) {
+        return None;
+    }
+    let dir_canon = std::fs::canonicalize(dir).ok()?;
+    let candidate = dir_canon.join(name);
+    let file_canon = std::fs::canonicalize(&candidate).ok()?;
+    (file_canon != dir_canon && file_canon.starts_with(&dir_canon) && file_canon.is_file())
+        .then_some(file_canon)
 }
 
 /// Tulis cover ke `dir/name` secara atomik (tulis `.part` lalu rename).
 pub fn write(dir: &Path, name: &str, data: &[u8]) -> AppResult<PathBuf> {
-    let target =
-        resolve(dir, name).ok_or_else(|| AppError::invalid("nama file cover tidak aman"))?;
+    if !is_safe_file_name(name) {
+        return Err(AppError::invalid("nama file cover tidak aman"));
+    }
     std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!("{name}.part"));
+    let dir_canon = std::fs::canonicalize(dir)?;
+    let target = dir_canon.join(name);
+    let tmp = dir_canon.join(format!("{name}.part"));
+
+    // Tolak jika target atau file sementara adalah symlink yang sudah ditanam.
+    for path in [&tmp, &target] {
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            if meta.file_type().is_symlink() {
+                return Err(AppError::invalid("nama file cover tidak aman"));
+            }
+        }
+    }
+
     std::fs::write(&tmp, data)?;
     std::fs::rename(&tmp, &target)?;
     Ok(target)
@@ -238,7 +260,38 @@ mod tests {
         assert!(!is_safe_file_name("../kaset.db"));
         assert!(!is_safe_file_name("a/b.jpg"));
         assert!(!is_safe_file_name("C:\\x.jpg"));
+        assert!(!is_safe_file_name("."));
+        assert!(!is_safe_file_name(".hidden"));
         assert!(!is_safe_file_name(""));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_mencegah_symlink_traversal() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target_dir = tempfile::tempdir().expect("target_dir");
+
+        // Buat symlink di folder cover yang menembak ke luar
+        let symlink_path = dir.path().join("evil.jpg");
+        symlink(target_dir.path(), &symlink_path).expect("symlink");
+
+        // resolve harus menolak karena canonicalize keluar dari dir
+        let result = resolve(dir.path(), "evil.jpg");
+        assert!(result.is_none(), "resolve harus menolak symlink traversal");
+    }
+
+    #[test]
+    fn resolve_dan_write_menolak_path_tidak_aman() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert!(resolve(dir.path(), "../rahasia.jpg").is_none());
+        assert!(resolve(dir.path(), "belum-ada.jpg").is_none());
+        assert!(write(dir.path(), "../rahasia.jpg", b"x").is_err());
+        assert!(write(dir.path(), ".hidden.jpg", b"x").is_err());
+
+        // Direktori di dalam dir bukan file cover valid.
+        std::fs::create_dir_all(dir.path().join("subdir")).expect("mkdir");
+        assert!(resolve(dir.path(), "subdir").is_none());
     }
 
     #[test]
