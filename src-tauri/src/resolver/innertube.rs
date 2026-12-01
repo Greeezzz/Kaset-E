@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use parking_lot::RwLock;
 use serde::Deserialize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,20 +14,22 @@ use crate::models::{Quality, ResolvedStream};
 /// langsung di Android maupun sebagai fallback di desktop.
 pub struct InnerTubeResolver {
     client: reqwest::Client,
-    error_sink: Option<Arc<parking_lot::RwLock<Option<String>>>>,
+    error_sink: Option<Arc<RwLock<Option<String>>>>,
+    /// Cache `visitorData` agar client VR tidak mudah terkena bot-check di IP 4G/CGNAT.
+    visitor_data: RwLock<Option<String>>,
 }
 
 const ENDPOINT: &str = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false";
+const VISITOR_ENDPOINT: &str =
+    "https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false";
 
 /// Satu konfigurasi client InnerTube: body context + header yang cocok.
 struct ClientProfil {
-    /// Nama client, dipakai juga sebagai label log/error.
     label: &'static str,
-    /// Nilai `X-YouTube-Client-Name` — ID numerik, bukan nama.
     header_nama: &'static str,
     client_version: &'static str,
     user_agent: &'static str,
-    /// Objek `context.client` yang dikirim di body.
+    pakai_visitor_data: bool,
     #[cfg_attr(not(test), allow(dead_code))]
     context_client_name: &'static str,
     context: serde_json::Value,
@@ -36,7 +39,7 @@ struct ClientProfil {
 ///
 /// 1) ANDROID_VR (1.60.19) - paling stabil untuk direct audio URL tanpa PO Token
 /// 2) ANDROID_VR_ALT (1.56.21) - cadangan versi VR stabil
-/// 3) IOS (20.10.4) - fallback direct audio URL
+/// 3) IOS (20.10.4) - fallback direct audio URL (kuat di jaringan 4G/CGNAT)
 fn profil_client() -> Vec<ClientProfil> {
     vec![
         ClientProfil {
@@ -44,6 +47,7 @@ fn profil_client() -> Vec<ClientProfil> {
             header_nama: "28",
             client_version: "1.60.19",
             user_agent: "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            pakai_visitor_data: true,
             context_client_name: "ANDROID_VR",
             context: serde_json::json!({
                 "clientName": "ANDROID_VR",
@@ -62,6 +66,7 @@ fn profil_client() -> Vec<ClientProfil> {
             header_nama: "28",
             client_version: "1.56.21",
             user_agent: "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            pakai_visitor_data: true,
             context_client_name: "ANDROID_VR",
             context: serde_json::json!({
                 "clientName": "ANDROID_VR",
@@ -80,6 +85,7 @@ fn profil_client() -> Vec<ClientProfil> {
             header_nama: "5",
             client_version: "20.10.4",
             user_agent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            pakai_visitor_data: false,
             context_client_name: "IOS",
             context: serde_json::json!({
                 "clientName": "IOS",
@@ -93,6 +99,18 @@ fn profil_client() -> Vec<ClientProfil> {
             }),
         },
     ]
+}
+
+#[derive(Debug, Deserialize)]
+struct VisitorResponse {
+    #[serde(rename = "responseContext")]
+    response_context: Option<VisitorContext>,
+}
+
+#[derive(Debug, Deserialize)]
+struct VisitorContext {
+    #[serde(rename = "visitorData")]
+    visitor_data: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -136,9 +154,7 @@ impl InnerTubeResolver {
         Self::with_sink(None)
     }
 
-    pub fn with_sink(
-        error_sink: Option<Arc<parking_lot::RwLock<Option<String>>>>,
-    ) -> AppResult<Self> {
+    pub fn with_sink(error_sink: Option<Arc<RwLock<Option<String>>>>) -> AppResult<Self> {
         let client = crate::http_client::build_streaming_client(
             Some(Duration::from_secs(15)),
             Some(Duration::from_secs(15)),
@@ -146,13 +162,51 @@ impl InnerTubeResolver {
         .map_err(|e| {
             AppError::stream(format!("gagal membuat HTTP client InnerTube: {e}"), false)
         })?;
-        Ok(Self { client, error_sink })
+        Ok(Self {
+            client,
+            error_sink,
+            visitor_data: RwLock::new(None),
+        })
+    }
+
+    /// Ambil dan cache `visitorData` segar dari InnerTube untuk membantu
+    /// client `ANDROID_VR` melewati bot-check di jaringan seluler/CGNAT.
+    async fn ambil_visitor_data(&self, profil: &ClientProfil) -> Option<String> {
+        if let Some(cached) = self.visitor_data.read().clone() {
+            return Some(cached);
+        }
+
+        let body = serde_json::json!({
+            "context": { "client": profil.context }
+        });
+
+        let resp = self
+            .client
+            .post(VISITOR_ENDPOINT)
+            .header("Content-Type", "application/json")
+            .header("X-YouTube-Client-Name", profil.header_nama)
+            .header("X-YouTube-Client-Version", profil.client_version)
+            .header("User-Agent", profil.user_agent)
+            .json(&body)
+            .send()
+            .await
+            .ok()?;
+
+        if !resp.status().is_success() {
+            return None;
+        }
+
+        let parsed: VisitorResponse = resp.json().await.ok()?;
+        let vd = parsed
+            .response_context
+            .and_then(|c| c.visitor_data)
+            .filter(|v| !v.is_empty())?;
+
+        *self.visitor_data.write() = Some(vd.clone());
+        Some(vd)
     }
 
     /// Lakukan probe bounded 64 KB (`Range: bytes=0-65535`) ke URL stream googlevideo.
-    ///
-    /// Hanya menerima status 200 atau 206. Response langsung di-drop tanpa
-    /// mengunduh body agar ringan dan cepat.
     async fn probe_stream_url(&self, url: &str, user_agent: &str) -> Result<u16, String> {
         let resp = self
             .client
@@ -182,21 +236,39 @@ impl InnerTubeResolver {
         video_id: &str,
         quality: Quality,
     ) -> Result<ResolvedStream, String> {
+        let mut client_ctx = profil.context.clone();
+        let vd = if profil.pakai_visitor_data {
+            self.ambil_visitor_data(profil).await
+        } else {
+            None
+        };
+        if let (Some(v), Some(obj)) = (vd.as_deref(), client_ctx.as_object_mut()) {
+            obj.insert(
+                "visitorData".to_string(),
+                serde_json::Value::String(v.to_string()),
+            );
+        }
+
         let body = serde_json::json!({
             "videoId": video_id,
-            "context": { "client": profil.context },
+            "context": { "client": client_ctx },
             "contentCheckOk": true,
             "racyCheckOk": true,
         });
 
-        let resp = self
+        let mut req = self
             .client
             .post(ENDPOINT)
             .header("Content-Type", "application/json")
             .header("X-YouTube-Client-Name", profil.header_nama)
             .header("X-YouTube-Client-Version", profil.client_version)
             .header("User-Agent", profil.user_agent)
-            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Accept-Language", "en-US,en;q=0.9");
+        if let Some(v) = vd.as_deref() {
+            req = req.header("X-Goog-Visitor-Id", v);
+        }
+
+        let resp = req
             .json(&body)
             .send()
             .await
@@ -344,10 +416,6 @@ fn ekstrak_parameter_kunci(url: &str) -> String {
 }
 
 /// Kumpulkan dan urutkan kandidat format audio dari response streamingData.
-///
-/// Format dipisahkan menjadi dua kelompok:
-/// 1. `audio/mp4` (prioritas utama di Android / WebView)
-/// 2. `audio/webm` atau format audio lainnya (fallback jika audio/mp4 gagal)
 fn kumpulkan_kandidat_audio(streaming: StreamingData, quality: Quality) -> Vec<FormatItem> {
     let mut all_formats = streaming.adaptive_formats;
     all_formats.extend(streaming.formats);

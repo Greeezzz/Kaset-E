@@ -2,14 +2,15 @@
 //!
 //! ## Arsitektur
 //!
-//! Server TCP di `127.0.0.1:<port acak>` yang menarik audio dari `googlevideo.com`
-//! menggunakan potongan **bounded 512 KB** (menghindari throttling/403 pada
-//! request open-ended) ke dalam `StreamBuffer` di RAM.
+//! Server TCP di `127.0.0.1:<port acak>` yang menarik seluruh lagu dari
+//! `googlevideo.com` dalam **1 request bounded penuh** (`&range=0-<clen-1>`,
+//! fallback ke header `Range: bytes=0-<clen-1>`) ke dalam `StreamBuffer` di RAM.
+//! Jika koneksi seluler terputus di tengah jalan, downloader otomatis melanjutkan
+//! dari offset terakhir tanpa memutus pemutaran.
 //!
-//! Elemen `<audio>` di WebView membaca seluruh range request (termasuk koneksi
+//! Elemen `<audio>` di WebView membaca semua range request (termasuk koneksi
 //! kedua setelah buffer awal Chromium penuh, maupun seek maju-mundur) langsung
-//! dari `StreamBuffer` lokal — cepat, mulus, dan tidak pernah membuka koneksi
-//! duplikat ke YouTube.
+//! dari `StreamBuffer` lokal di RAM.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -31,28 +32,21 @@ const MAKS_BUFFER_AKTIF: usize = 4;
 /// Batas ukuran header request yang dibaca.
 const MAKS_HEADER: usize = 8 * 1024;
 
-/// Ukuran potongan bounded request ke `googlevideo.com` (512 KB).
-/// Request open-ended (`Range: bytes=0-` atau tanpa Range) sering di-throttle
-/// atau ditolak 403 oleh YouTube, sedangkan potongan 512 KB selalu tembus penuh.
-const CHUNK_UPSTREAM: u64 = 512 * 1024;
+/// Ukuran potongan cadangan (512 KB) jika URL tidak menyertakan `clen`.
+const CHUNK_FALLBACK: u64 = 512 * 1024;
+
+/// Batas waktu diam (idle read) per potongan byte dari socket upstream.
+const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// In-memory stream buffer untuk melayani elemen `<audio>` WebView secara lokal.
 pub struct StreamBuffer {
-    /// Buffer byte audio yang sudah terunduh.
     pub data: RwLock<Vec<u8>>,
-    /// Panjang total stream (0 jika belum diketahui).
     pub total_len: AtomicU64,
-    /// Content-Type MIME (mis. audio/mp4 atau audio/webm).
     pub content_type: RwLock<String>,
-    /// Menandakan apakah seluruh file selesai diunduh.
     pub selesai: AtomicBool,
-    /// Error jika upstream gagal sebelum atau saat mengunduh.
     pub gagal: RwLock<Option<String>>,
-    /// Status HTTP error upstream (mis. 403, 502).
     pub kode_gagal: AtomicU16,
-    /// Notifikasi untuk reader yang menunggu byte baru.
     pub notify: Arc<Notify>,
-    /// Menjamin hanya 1 task background downloader yang berjalan.
     pub downloader_aktif: AtomicBool,
 }
 
@@ -70,8 +64,6 @@ impl StreamBuffer {
         }
     }
 
-    /// Bersihkan buffer memori untuk entri lama yang di-evict, dan reset state
-    /// supaya tetap aman jika sewaktu-waktu diminta ulang.
     pub fn bersihkan(&self) {
         let mut d = self.data.write();
         d.clear();
@@ -92,9 +84,9 @@ struct Entri {
     #[allow(dead_code)]
     mime: String,
     client: String,
-    /// Jika true, langsung pakai query param `&range=` tanpa header HTTP `Range:`.
-    prefer_query_range: Arc<AtomicBool>,
-    /// Buffer audio in-memory.
+    /// Jika true, pakai header HTTP `Range: bytes=start-end`;
+    /// default false = pakai query param `&range=start-end` (paling cepat di YouTube).
+    prefer_header_range: Arc<AtomicBool>,
     buffer: Arc<StreamBuffer>,
 }
 
@@ -185,18 +177,16 @@ pub async fn mulai(
         return None;
     }
 
-    // Timeout per-chunk 20 detik aman karena tiap chunk hanya 512 KB, dan mencegah
-    // koneksi macet selamanya di jaringan seluler yang tersendat.
-    let client = match crate::http_client::build_streaming_client(
-        Some(Duration::from_secs(20)),
-        Some(Duration::from_secs(15)),
-    ) {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::warn!(error = %e, "proxy audio gagal membuat HTTP client");
-            return None;
-        }
-    };
+    // Tanpa total request timeout supaya lagu panjang di sinyal seluler lambat
+    // tidak diputus paksa; deteksi macet ditangani lewat IDLE_READ_TIMEOUT per chunk.
+    let client =
+        match crate::http_client::build_streaming_client(None, Some(Duration::from_secs(15))) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(error = %e, "proxy audio gagal membuat HTTP client");
+                return None;
+            }
+        };
 
     let proxy = Arc::new(Proxy {
         port,
@@ -271,7 +261,7 @@ pub fn daftar(url: &str, user_agent: &str, mime: &str, client: Option<&str>) -> 
         user_agent: user_agent.to_string(),
         mime: mime.to_string(),
         client: client_label,
-        prefer_query_range: Arc::new(AtomicBool::new(false)),
+        prefer_header_range: Arc::new(AtomicBool::new(false)),
         buffer: Arc::new(StreamBuffer::baru(mime.to_string())),
     });
     proxy.registry.write().masukkan(id.clone(), entri);
@@ -297,6 +287,30 @@ fn catat_request(status: &Arc<RwLock<StatusProxy>>, metode: &str, path: &str) {
 
 fn catat_upstream(status: &Arc<RwLock<StatusProxy>>, isi: String) {
     status.write().upstream_terakhir = isi;
+}
+
+/// Catat kegagalan downloader (baik di awal maupun di tengah lagu) ke
+/// `StreamBuffer` sekaligus ke panel DBG agar tidak pernah gagal diam-diam.
+fn lapor_gagal_downloader(
+    proxy: &Proxy,
+    entri: &Entri,
+    kode: u16,
+    offset: u64,
+    known_total: u64,
+    pesan: String,
+) {
+    let itag_val = ekstrak_itag(&entri.url)
+        .map(|i| i.to_string())
+        .unwrap_or_else(|| "?".into());
+    let diag = format!(
+        "upstream {kode} client={} itag={itag_val} offset={offset}/{known_total}: {pesan}",
+        entri.client
+    );
+    catat_upstream(&proxy.status, diag.clone());
+    catat_error(&proxy.error_sink, format!("proxy audio: {diag}"));
+    *entri.buffer.gagal.write() = Some(pesan);
+    entri.buffer.kode_gagal.store(kode, Ordering::Relaxed);
+    entri.buffer.notify.notify_waiters();
 }
 
 /// Snapshot status untuk command Tauri.
@@ -358,28 +372,22 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
 
     let buf = &entri.buffer;
 
-    // Tunggu sampai chunk pertama berhasil dibuka sehingga total_len valid.
+    // Tunggu sampai koneksi upstream pertama berhasil dibuka sehingga total_len valid.
     let total_len = {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
         loop {
-            let error_snapshot: Option<(u16, String)> = {
+            let error_kode: Option<u16> = {
                 let gagal = buf.gagal.read();
-                gagal.as_ref().map(|msg| {
+                gagal.as_ref().map(|_| {
                     let kode = buf.kode_gagal.load(Ordering::Relaxed);
-                    let kode_resp = if kode > 0 { kode } else { 502 };
-                    (kode_resp, msg.clone())
+                    if kode > 0 {
+                        kode
+                    } else {
+                        502
+                    }
                 })
             };
-            if let Some((kode_resp, msg)) = error_snapshot {
-                let itag_val = ekstrak_itag(&entri.url)
-                    .map(|i| i.to_string())
-                    .unwrap_or_else(|| "?".into());
-                let diag = format!(
-                    "upstream {kode_resp} client={} itag={itag_val}: {msg}",
-                    entri.client
-                );
-                catat_upstream(&proxy.status, diag.clone());
-                catat_error(&proxy.error_sink, format!("proxy audio: {diag}"));
+            if let Some(kode_resp) = error_kode {
                 return balas_kosong(&mut stream, kode_resp, alasan_frasa(kode_resp)).await;
             }
             let tl = buf.total_len.load(Ordering::Acquire);
@@ -503,8 +511,11 @@ fn pastikan_mengunduh(proxy: Arc<Proxy>, entri: Arc<Entri>) {
     });
 }
 
-/// Background downloader: mengunduh stream ke `StreamBuffer` per potongan
-/// **bounded 512 KB** (`Range: bytes=start-end` dengan fallback `&range=start-end`).
+/// Background downloader: mengunduh stream ke `StreamBuffer` dengan **1 request
+/// bounded penuh (`offset..=total-1`)** lewat `&range=` (fallback ke header `Range`).
+///
+/// Jika jaringan seluler terputus di tengah lagu, otomatis melanjutkan dari
+/// `offset` terakhir sampai 100% selesai.
 async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
     let buf = &entri.buffer;
     let mut known_total = ekstrak_clen(&entri.url).unwrap_or(0);
@@ -524,25 +535,21 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
             return;
         }
 
-        let chunk_end = if known_total > 0 {
-            offset
-                .saturating_add(CHUNK_UPSTREAM - 1)
-                .min(known_total - 1)
+        // Jika `clen` diketahui, minta langsung sampai akhir lagu dalam 1 request
+        // bounded (`offset..=known_total-1`) agar selesai dalam ~2-3 detik tanpa
+        // buka-tutup banyak koneksi di 4G. Jika `clen` tidak ada, pakai 512 KB.
+        let req_end = if known_total > 0 {
+            known_total - 1
         } else {
-            offset.saturating_add(CHUNK_UPSTREAM - 1)
+            offset.saturating_add(CHUNK_FALLBACK - 1)
         };
-        let expected_len = chunk_end - offset + 1;
+        let expected_len = req_end - offset + 1;
 
-        match ambil_chunk_upstream(&proxy.client, &entri, offset, chunk_end).await {
+        match ambil_range_upstream(&proxy.client, &entri, offset, req_end).await {
             Err((kode, pesan)) => {
                 percobaan_gagal += 1;
-                // Jika 403 tetap terjadi padahal header Range + query &range= sudah dicoba,
-                // langsung laporkan gagal agar tidak menunda respons terlalu lama.
                 if (kode == 403 && offset == 0) || percobaan_gagal >= 3 {
-                    tracing::warn!(kode, offset, %pesan, "downloader gagal membuka chunk upstream");
-                    *buf.gagal.write() = Some(pesan);
-                    buf.kode_gagal.store(kode, Ordering::Relaxed);
-                    buf.notify.notify_waiters();
+                    lapor_gagal_downloader(&proxy, &entri, kode, offset, known_total, pesan);
                     return;
                 }
                 tracing::warn!(
@@ -550,13 +557,11 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
                     offset,
                     percobaan_gagal,
                     %pesan,
-                    "chunk upstream gagal; mencoba ulang"
+                    "request upstream gagal; mencoba ulang"
                 );
-                tokio::time::sleep(Duration::from_millis(250 * percobaan_gagal as u64)).await;
+                tokio::time::sleep(Duration::from_millis(300 * percobaan_gagal as u64)).await;
             }
             Ok((mut resp, used_query_range)) => {
-                percobaan_gagal = 0;
-
                 if offset == 0 {
                     if let Some(ct) = resp
                         .headers()
@@ -567,11 +572,6 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
                     }
                 }
 
-                // Tentukan panjang total file:
-                // 1) Content-Range (paling akurat pada HTTP 206)
-                // 2) clen dari URL (selalu ada di URL googlevideo adaptive)
-                // 3) Content-Length HANYA jika server membalas 200 tanpa query &range=
-                //    (artinya server mengirim seluruh file sekaligus).
                 let full_unranged = resp.status() == reqwest::StatusCode::OK && !used_query_range;
                 if let Some(cr_total) = resp
                     .headers()
@@ -591,18 +591,18 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
                     buf.notify.notify_waiters();
                 }
 
-                let mut chunk_written: u64 = 0;
+                let mut written_this_req: u64 = 0;
                 let mut stream_err = false;
                 loop {
-                    match resp.chunk().await {
-                        Ok(Some(bytes)) => {
+                    match tokio::time::timeout(IDLE_READ_TIMEOUT, resp.chunk()).await {
+                        Ok(Ok(Some(bytes))) => {
                             if bytes.is_empty() {
                                 continue;
                             }
                             let slice = if full_unranged {
                                 &bytes[..]
                             } else {
-                                let sisa = (expected_len - chunk_written) as usize;
+                                let sisa = (expected_len - written_this_req) as usize;
                                 if sisa == 0 {
                                     break;
                                 }
@@ -613,21 +613,30 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
                                 data.extend_from_slice(slice);
                             }
                             let n = slice.len() as u64;
-                            chunk_written += n;
+                            written_this_req += n;
                             offset += n;
                             buf.notify.notify_waiters();
 
-                            if !full_unranged && chunk_written >= expected_len {
+                            if !full_unranged && written_this_req >= expected_len {
                                 break;
                             }
                         }
-                        Ok(None) => break,
-                        Err(e) => {
+                        Ok(Ok(None)) => break,
+                        Ok(Err(e)) => {
                             tracing::warn!(
                                 offset,
                                 total = known_total,
                                 error = %e,
-                                "stream chunk terputus; akan lanjut dari offset terakhir"
+                                "stream upstream terputus; akan lanjut dari offset terakhir"
+                            );
+                            stream_err = true;
+                            break;
+                        }
+                        Err(_) => {
+                            tracing::warn!(
+                                offset,
+                                total = known_total,
+                                "idle timeout saat membaca upstream; akan lanjut dari offset terakhir"
                             );
                             stream_err = true;
                             break;
@@ -645,56 +654,61 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
                     return;
                 }
 
-                if chunk_written == 0 {
-                    percobaan_gagal += 1;
-                    if percobaan_gagal >= 3 {
-                        let msg = format!("upstream mengirim 0 byte di offset={offset}");
-                        *buf.gagal.write() = Some(msg);
-                        buf.kode_gagal.store(502, Ordering::Relaxed);
+                if written_this_req > 0 {
+                    percobaan_gagal = 0;
+                    if !stream_err && known_total == 0 && written_this_req < expected_len {
+                        known_total = offset;
+                        buf.total_len.store(known_total, Ordering::Release);
+                        buf.selesai.store(true, Ordering::Release);
                         buf.notify.notify_waiters();
                         return;
                     }
-                    tokio::time::sleep(Duration::from_millis(250 * percobaan_gagal as u64)).await;
-                } else if !stream_err && known_total == 0 && chunk_written < expected_len {
-                    // Mencapai EOF alami untuk URL tanpa `clen` maupun `Content-Range`.
-                    known_total = offset;
-                    buf.total_len.store(known_total, Ordering::Release);
-                    buf.selesai.store(true, Ordering::Release);
-                    buf.notify.notify_waiters();
-                    return;
+                } else {
+                    percobaan_gagal += 1;
+                    if percobaan_gagal >= 3 {
+                        lapor_gagal_downloader(
+                            &proxy,
+                            &entri,
+                            502,
+                            offset,
+                            known_total,
+                            format!("upstream mengirim 0 byte / timeout di offset={offset}"),
+                        );
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(300 * percobaan_gagal as u64)).await;
                 }
             }
         }
     }
 }
 
-/// Ambil satu potongan bounded `start..=end` dari upstream.
+/// Ambil rentang bounded `start..=end` dari upstream.
 ///
-/// Mencoba header HTTP `Range: bytes=start-end` terlebih dahulu; jika ditolak
-/// `403`/`400`, beralih permanen untuk entri ini ke query param `&range=start-end`
-/// tanpa header `Range`.
-async fn ambil_chunk_upstream(
+/// Mengutamakan query parameter bawaan YouTube `&range=start-end` (lebih cepat
+/// dan tidak terkena penolakan header `Range`), dengan fallback otomatis ke
+/// header HTTP `Range: bytes=start-end` jika ditolak 400/403.
+async fn ambil_range_upstream(
     client: &reqwest::Client,
     entri: &Entri,
     start: u64,
     end: u64,
 ) -> Result<(reqwest::Response, bool), (u16, String)> {
-    let pakai_query = entri.prefer_query_range.load(Ordering::Relaxed);
+    let pakai_header = entri.prefer_header_range.load(Ordering::Relaxed);
 
-    if !pakai_query {
-        let range_header = format!("bytes={start}-{end}");
+    if !pakai_header {
+        let url_range = pasang_param_range(&entri.url, start, end);
         let resp = client
-            .get(&entri.url)
+            .get(&url_range)
             .header(reqwest::header::USER_AGENT, entri.user_agent.as_str())
             .header(reqwest::header::ACCEPT, "*/*")
-            .header(reqwest::header::RANGE, &range_header)
             .send()
             .await
-            .map_err(|e| (502u16, format!("koneksi upstream gagal: {e}")))?;
+            .map_err(|e| (502u16, format!("koneksi upstream query-range gagal: {e}")))?;
 
         let status = resp.status();
         if status.is_success() {
-            return Ok((resp, false));
+            return Ok((resp, true));
         }
 
         if status != reqwest::StatusCode::FORBIDDEN && status != reqwest::StatusCode::BAD_REQUEST {
@@ -703,22 +717,22 @@ async fn ambil_chunk_upstream(
             return Err((kode, crate::resolver::innertube::ringkas_body(&body)));
         }
 
-        // Beralih ke mode query `&range=start-end` untuk chunk ini dan selanjutnya.
-        entri.prefer_query_range.store(true, Ordering::Relaxed);
+        entri.prefer_header_range.store(true, Ordering::Relaxed);
     }
 
-    let url_range = pasang_param_range(&entri.url, start, end);
+    let range_header = format!("bytes={start}-{end}");
     let resp2 = client
-        .get(&url_range)
+        .get(&entri.url)
         .header(reqwest::header::USER_AGENT, entri.user_agent.as_str())
         .header(reqwest::header::ACCEPT, "*/*")
+        .header(reqwest::header::RANGE, &range_header)
         .send()
         .await
-        .map_err(|e| (502u16, format!("koneksi upstream query-range gagal: {e}")))?;
+        .map_err(|e| (502u16, format!("koneksi upstream header-range gagal: {e}")))?;
 
     let st2 = resp2.status();
     if st2.is_success() {
-        Ok((resp2, true))
+        Ok((resp2, false))
     } else {
         let kode = st2.as_u16();
         let body = resp2.text().await.unwrap_or_default();
@@ -917,7 +931,7 @@ mod tests {
                     user_agent: "ua".into(),
                     mime: "audio/webm".into(),
                     client: "TEST".into(),
-                    prefer_query_range: Arc::new(AtomicBool::new(false)),
+                    prefer_header_range: Arc::new(AtomicBool::new(false)),
                     buffer: Arc::new(StreamBuffer::baru("audio/webm".into())),
                 }),
             );
@@ -938,7 +952,7 @@ mod tests {
                 user_agent: "ua".into(),
                 mime: "audio/webm".into(),
                 client: "TEST".into(),
-                prefer_query_range: Arc::new(AtomicBool::new(false)),
+                prefer_header_range: Arc::new(AtomicBool::new(false)),
                 buffer: Arc::new(StreamBuffer::baru("audio/webm".into())),
             })
         };
@@ -1156,9 +1170,6 @@ mod tests {
         );
     }
 
-    /// Tes E2E nyata ke YouTube (simulasi persis Chromium Android: koneksi 1 baca
-    /// 288 KB lalu tutup, koneksi 2 lanjut dari 294912 sampai 100% akhir lagu,
-    /// koneksi 3 seek 64 KB di tengah lagu). Diberi `#[ignore]` agar CI tetap offline.
     #[tokio::test]
     #[ignore]
     async fn live_e2e_innertube_dan_proxy_penuh() {
@@ -1209,7 +1220,6 @@ mod tests {
             (head, body_len)
         }
 
-        // Koneksi #1: 288 KB pertama lalu tutup (persis perilaku Chromium)
         let (h1, b1) = baca_range(p, &path, "bytes=0-294911").await;
         println!(
             "CONN #1: status={} body={b1}",
@@ -1218,7 +1228,6 @@ mod tests {
         assert!(h1.starts_with("HTTP/1.1 206"), "header #1: {h1}");
         assert_eq!(b1, 294_912);
 
-        // Koneksi #2: lanjut dari 294912 sampai 100% akhir lagu
         let (h2, b2) = baca_range(p, &path, "bytes=294912-").await;
         println!(
             "CONN #2: status={} body={b2}",
@@ -1227,7 +1236,6 @@ mod tests {
         assert!(h2.starts_with("HTTP/1.1 206"), "header #2: {h2}");
         assert!(b2 > 1_000_000, "sisa lagu terlalu kecil: {b2}");
 
-        // Koneksi #3: seek 64 KB di tengah lagu (harus instan dari RAM)
         let (h3, b3) = baca_range(p, &path, "bytes=500000-565535").await;
         println!(
             "CONN #3 (seek): status={} body={b3}",
