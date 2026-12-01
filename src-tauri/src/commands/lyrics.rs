@@ -179,7 +179,9 @@ pub async fn lyrics_import_file(
         || p.components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
     {
-        return Err(crate::error::AppError::invalid("Path berkas lirik tidak valid"));
+        return Err(crate::error::AppError::invalid(
+            "Path berkas lirik tidak valid",
+        ));
     }
 
     let metadata = std::fs::metadata(p)?;
