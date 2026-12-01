@@ -412,7 +412,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
   return (
     <section
       className="page-enter"
-      style={{ padding: "var(--s-6) var(--s-6) var(--s-8)", maxWidth: 960 }}
+      style={{ padding: "var(--s-6) var(--s-6) var(--s-8)", minWidth: 0 }}
     >
       <PageHead title={T.pengaturan} meta="SYS//CONFIG" />
 
