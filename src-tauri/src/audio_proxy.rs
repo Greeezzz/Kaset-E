@@ -2,13 +2,13 @@
 //!
 //! ## Arsitektur
 //!
-//! Server TCP di `127.0.0.1:<port acak>` yang menarik seluruh lagu dari
-//! `googlevideo.com` dalam **1 request bounded penuh** (`&range=0-<clen-1>`,
-//! fallback ke header `Range: bytes=0-<clen-1>`) ke dalam `StreamBuffer` di RAM.
-//! Jika koneksi seluler terputus di tengah jalan, downloader otomatis melanjutkan
-//! dari offset terakhir tanpa memutus pemutaran.
+//! Server TCP di `127.0.0.1:<port acak>` yang menarik stream dari
+//! `googlevideo.com` per potongan **bounded** (512 KB pertama untuk start cepat
+//! dan mengetahui `Content-Range`, lalu 1 MB per potongan) ke dalam `StreamBuffer`
+//! di RAM. Mendukung baik audio-only (`itag=140`) maupun progresif (`itag=18`
+//! tanpa parameter `clen` dan dengan redirect 302).
 //!
-//! Elemen `<audio>` di WebView membaca semua range request (termasuk koneksi
+//! Elemen `<audio>` di WebView membaca seluruh range request (termasuk koneksi
 //! kedua setelah buffer awal Chromium penuh, maupun seek maju-mundur) langsung
 //! dari `StreamBuffer` lokal di RAM.
 
@@ -26,14 +26,18 @@ use tokio::sync::Notify;
 /// Jumlah maksimum stream yang diingat di registry.
 const KAPASITAS: usize = 32;
 
-/// Jumlah maksimum buffer in-memory penuh yang aktif (~12-16 MB RAM).
-const MAKS_BUFFER_AKTIF: usize = 4;
+/// Jumlah maksimum buffer in-memory penuh yang aktif (hemat RAM di Android,
+/// termasuk jika fallback memakai `itag=18` berukuran ~10-15 MB).
+const MAKS_BUFFER_AKTIF: usize = 2;
 
 /// Batas ukuran header request yang dibaca.
 const MAKS_HEADER: usize = 8 * 1024;
 
-/// Ukuran potongan cadangan (512 KB) jika URL tidak menyertakan `clen`.
-const CHUNK_FALLBACK: u64 = 512 * 1024;
+/// Potongan pertama (512 KB) agar pemutaran mulai cepat & langsung mendapat `Content-Range`.
+const CHUNK_AWAL: u64 = 512 * 1024;
+
+/// Potongan berikutnya (1 MB) agar hemat roundtrip sekaligus bebas throttling.
+const CHUNK_LANJUT: u64 = 1024 * 1024;
 
 /// Batas waktu diam (idle read) per potongan byte dari socket upstream.
 const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(15);
@@ -84,9 +88,10 @@ struct Entri {
     #[allow(dead_code)]
     mime: String,
     client: String,
-    /// Jika true, pakai header HTTP `Range: bytes=start-end`;
-    /// default false = pakai query param `&range=start-end` (paling cepat di YouTube).
-    prefer_header_range: Arc<AtomicBool>,
+    /// Jika true, pakai query param `&range=start-end`;
+    /// default false = pakai header HTTP `Range: bytes=start-end` (mengembalikan
+    /// `206` + `Content-Range` sehingga bekerja walau URL tanpa `clen` seperti `itag=18`).
+    prefer_query_range: Arc<AtomicBool>,
     buffer: Arc<StreamBuffer>,
 }
 
@@ -177,7 +182,7 @@ pub async fn mulai(
         return None;
     }
 
-    // Tanpa total request timeout supaya lagu panjang di sinyal seluler lambat
+    // Tanpa total request timeout supaya download di sinyal seluler lambat
     // tidak diputus paksa; deteksi macet ditangani lewat IDLE_READ_TIMEOUT per chunk.
     let client =
         match crate::http_client::build_streaming_client(None, Some(Duration::from_secs(15))) {
@@ -261,7 +266,7 @@ pub fn daftar(url: &str, user_agent: &str, mime: &str, client: Option<&str>) -> 
         user_agent: user_agent.to_string(),
         mime: mime.to_string(),
         client: client_label,
-        prefer_header_range: Arc::new(AtomicBool::new(false)),
+        prefer_query_range: Arc::new(AtomicBool::new(false)),
         buffer: Arc::new(StreamBuffer::baru(mime.to_string())),
     });
     proxy.registry.write().masukkan(id.clone(), entri);
@@ -372,7 +377,7 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
 
     let buf = &entri.buffer;
 
-    // Tunggu sampai koneksi upstream pertama berhasil dibuka sehingga total_len valid.
+    // Tunggu sampai chunk pertama berhasil dibuka sehingga total_len valid.
     let total_len = {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
         loop {
@@ -511,11 +516,9 @@ fn pastikan_mengunduh(proxy: Arc<Proxy>, entri: Arc<Entri>) {
     });
 }
 
-/// Background downloader: mengunduh stream ke `StreamBuffer` dengan **1 request
-/// bounded penuh (`offset..=total-1`)** lewat `&range=` (fallback ke header `Range`).
-///
-/// Jika jaringan seluler terputus di tengah lagu, otomatis melanjutkan dari
-/// `offset` terakhir sampai 100% selesai.
+/// Background downloader: mengunduh stream ke `StreamBuffer` per potongan
+/// bounded (512 KB pertama agar start instan & langsung tahu `Content-Range`,
+/// lalu 1 MB per potongan sampai 100% selesai).
 async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
     let buf = &entri.buffer;
     let mut known_total = ekstrak_clen(&entri.url).unwrap_or(0);
@@ -535,17 +538,19 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
             return;
         }
 
-        // Jika `clen` diketahui, minta langsung sampai akhir lagu dalam 1 request
-        // bounded (`offset..=known_total-1`) agar selesai dalam ~2-3 detik tanpa
-        // buka-tutup banyak koneksi di 4G. Jika `clen` tidak ada, pakai 512 KB.
-        let req_end = if known_total > 0 {
-            known_total - 1
+        let ukuran_chunk = if offset == 0 {
+            CHUNK_AWAL
         } else {
-            offset.saturating_add(CHUNK_FALLBACK - 1)
+            CHUNK_LANJUT
+        };
+        let req_end = if known_total > 0 {
+            offset.saturating_add(ukuran_chunk - 1).min(known_total - 1)
+        } else {
+            offset.saturating_add(ukuran_chunk - 1)
         };
         let expected_len = req_end - offset + 1;
 
-        match ambil_range_upstream(&proxy.client, &entri, offset, req_end).await {
+        match ambil_range_upstream(&proxy.client, &entri, offset, req_end, known_total > 0).await {
             Err((kode, pesan)) => {
                 percobaan_gagal += 1;
                 if (kode == 403 && offset == 0) || percobaan_gagal >= 3 {
@@ -685,54 +690,59 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
 
 /// Ambil rentang bounded `start..=end` dari upstream.
 ///
-/// Mengutamakan query parameter bawaan YouTube `&range=start-end` (lebih cepat
-/// dan tidak terkena penolakan header `Range`), dengan fallback otomatis ke
-/// header HTTP `Range: bytes=start-end` jika ditolak 400/403.
+/// Mengutamakan header HTTP `Range: bytes=start-end` agar server selalu
+/// membalas `206` lengkap dengan `Content-Range: .../TOTAL` (penting untuk
+/// `itag=18` yang tidak punya `clen` di URL). Jika ditolak `400`/`403` dan
+/// panjang total sudah diketahui, fallback otomatis ke query `&range=start-end`.
 async fn ambil_range_upstream(
     client: &reqwest::Client,
     entri: &Entri,
     start: u64,
     end: u64,
+    total_diketahui: bool,
 ) -> Result<(reqwest::Response, bool), (u16, String)> {
-    let pakai_header = entri.prefer_header_range.load(Ordering::Relaxed);
+    let pakai_query = total_diketahui && entri.prefer_query_range.load(Ordering::Relaxed);
 
-    if !pakai_header {
-        let url_range = pasang_param_range(&entri.url, start, end);
+    if !pakai_query {
+        let range_header = format!("bytes={start}-{end}");
         let resp = client
-            .get(&url_range)
+            .get(&entri.url)
             .header(reqwest::header::USER_AGENT, entri.user_agent.as_str())
             .header(reqwest::header::ACCEPT, "*/*")
+            .header(reqwest::header::RANGE, &range_header)
             .send()
             .await
-            .map_err(|e| (502u16, format!("koneksi upstream query-range gagal: {e}")))?;
+            .map_err(|e| (502u16, format!("koneksi upstream header-range gagal: {e}")))?;
 
         let status = resp.status();
         if status.is_success() {
-            return Ok((resp, true));
+            return Ok((resp, false));
         }
 
-        if status != reqwest::StatusCode::FORBIDDEN && status != reqwest::StatusCode::BAD_REQUEST {
+        if !total_diketahui
+            || (status != reqwest::StatusCode::FORBIDDEN
+                && status != reqwest::StatusCode::BAD_REQUEST)
+        {
             let kode = status.as_u16();
             let body = resp.text().await.unwrap_or_default();
             return Err((kode, crate::resolver::innertube::ringkas_body(&body)));
         }
 
-        entri.prefer_header_range.store(true, Ordering::Relaxed);
+        entri.prefer_query_range.store(true, Ordering::Relaxed);
     }
 
-    let range_header = format!("bytes={start}-{end}");
+    let url_range = pasang_param_range(&entri.url, start, end);
     let resp2 = client
-        .get(&entri.url)
+        .get(&url_range)
         .header(reqwest::header::USER_AGENT, entri.user_agent.as_str())
         .header(reqwest::header::ACCEPT, "*/*")
-        .header(reqwest::header::RANGE, &range_header)
         .send()
         .await
-        .map_err(|e| (502u16, format!("koneksi upstream header-range gagal: {e}")))?;
+        .map_err(|e| (502u16, format!("koneksi upstream query-range gagal: {e}")))?;
 
     let st2 = resp2.status();
     if st2.is_success() {
-        Ok((resp2, false))
+        Ok((resp2, true))
     } else {
         let kode = st2.as_u16();
         let body = resp2.text().await.unwrap_or_default();
@@ -931,7 +941,7 @@ mod tests {
                     user_agent: "ua".into(),
                     mime: "audio/webm".into(),
                     client: "TEST".into(),
-                    prefer_header_range: Arc::new(AtomicBool::new(false)),
+                    prefer_query_range: Arc::new(AtomicBool::new(false)),
                     buffer: Arc::new(StreamBuffer::baru("audio/webm".into())),
                 }),
             );
@@ -952,7 +962,7 @@ mod tests {
                 user_agent: "ua".into(),
                 mime: "audio/webm".into(),
                 client: "TEST".into(),
-                prefer_header_range: Arc::new(AtomicBool::new(false)),
+                prefer_query_range: Arc::new(AtomicBool::new(false)),
                 buffer: Arc::new(StreamBuffer::baru("audio/webm".into())),
             })
         };
@@ -1170,6 +1180,8 @@ mod tests {
         );
     }
 
+    /// Tes E2E nyata ke YouTube untuk video biasa (`dQw4w9WgXcQ`) DAN lagu musik
+    /// berlisensi (`gzbLODUb1sA`) yang sebelumnya kena pagar 1 MB PO Token.
     #[tokio::test]
     #[ignore]
     async fn live_e2e_innertube_dan_proxy_penuh() {
@@ -1178,34 +1190,12 @@ mod tests {
         use crate::resolver::innertube::InnerTubeResolver;
 
         let resolver = InnerTubeResolver::new().expect("buat resolver");
-        let resolved = resolver
-            .resolve("dQw4w9WgXcQ", Quality::High)
-            .await
-            .expect("resolve InnerTube harus berhasil");
-
-        println!(
-            "RESOLVED: client={:?} mime={} bitrate={:?}",
-            resolved.client, resolved.mime, resolved.bitrate_kbps
-        );
-
         let sink = Arc::new(RwLock::new(None));
         let status = Arc::new(RwLock::new(StatusProxy::default()));
         let p = match mulai(sink, status).await {
             Some(port) => port,
             None => port().expect("proxy sudah jalan"),
         };
-
-        let local_url = daftar(
-            &resolved.url,
-            resolved.user_agent.as_deref().unwrap_or(""),
-            &resolved.mime,
-            resolved.client.as_deref(),
-        )
-        .expect("daftar stream");
-        let path = local_url
-            .split_once(&format!("127.0.0.1:{p}"))
-            .map(|(_, rest)| rest.to_string())
-            .expect("path lokal");
 
         async fn baca_range(port: u16, path: &str, range: &str) -> (String, usize) {
             let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -1220,30 +1210,56 @@ mod tests {
             (head, body_len)
         }
 
-        let (h1, b1) = baca_range(p, &path, "bytes=0-294911").await;
-        println!(
-            "CONN #1: status={} body={b1}",
-            h1.lines().next().unwrap_or("")
-        );
-        assert!(h1.starts_with("HTTP/1.1 206"), "header #1: {h1}");
-        assert_eq!(b1, 294_912);
+        for vid in ["dQw4w9WgXcQ", "gzbLODUb1sA"] {
+            let resolved = resolver
+                .resolve(vid, Quality::High)
+                .await
+                .unwrap_or_else(|e| panic!("resolve {vid} gagal: {e}"));
 
-        let (h2, b2) = baca_range(p, &path, "bytes=294912-").await;
-        println!(
-            "CONN #2: status={} body={b2}",
-            h2.lines().next().unwrap_or("")
-        );
-        assert!(h2.starts_with("HTTP/1.1 206"), "header #2: {h2}");
-        assert!(b2 > 1_000_000, "sisa lagu terlalu kecil: {b2}");
+            println!(
+                "\n[{vid}] RESOLVED: client={:?} mime={} itag={:?}",
+                resolved.client,
+                resolved.mime,
+                ekstrak_itag(&resolved.url)
+            );
 
-        let (h3, b3) = baca_range(p, &path, "bytes=500000-565535").await;
-        println!(
-            "CONN #3 (seek): status={} body={b3}",
-            h3.lines().next().unwrap_or("")
-        );
-        assert!(h3.starts_with("HTTP/1.1 206"), "header #3: {h3}");
-        assert_eq!(b3, 65_536);
+            let local_url = daftar(
+                &resolved.url,
+                resolved.user_agent.as_deref().unwrap_or(""),
+                &resolved.mime,
+                resolved.client.as_deref(),
+            )
+            .expect("daftar stream");
+            let path = local_url
+                .split_once(&format!("127.0.0.1:{p}"))
+                .map(|(_, rest)| rest.to_string())
+                .expect("path lokal");
 
-        println!("SUKSES 100%! Total byte lagu = {}", b1 + b2);
+            // Koneksi #1: 288 KB awal lalu tutup (simulasi Chromium)
+            let (h1, b1) = baca_range(p, &path, "bytes=0-294911").await;
+            println!("  CONN #1: {} body={b1}", h1.lines().next().unwrap_or(""));
+            assert!(h1.starts_with("HTTP/1.1 206"), "header #1: {h1}");
+            assert_eq!(b1, 294_912);
+
+            // Koneksi #2: tembus lewat batas 1 MB (bytes 1 MB..2 MB)
+            let (h2, b2) = baca_range(p, &path, "bytes=1048576-2097151").await;
+            println!(
+                "  CONN #2 (>1MB): {} body={b2}",
+                h2.lines().next().unwrap_or("")
+            );
+            assert!(h2.starts_with("HTTP/1.1 206"), "header #2: {h2}");
+            assert_eq!(b2, 1_048_576);
+
+            // Koneksi #3: seek kembali ke tengah awal (instan dari RAM)
+            let (h3, b3) = baca_range(p, &path, "bytes=500000-565535").await;
+            println!(
+                "  CONN #3 (seek): {} body={b3}",
+                h3.lines().next().unwrap_or("")
+            );
+            assert!(h3.starts_with("HTTP/1.1 206"), "header #3: {h3}");
+            assert_eq!(b3, 65_536);
+
+            println!("[{vid}] SUKSES TEMBUS >1MB!");
+        }
     }
 }
