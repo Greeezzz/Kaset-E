@@ -39,12 +39,20 @@ pub struct LaguImport {
 /// ~1 jam pencarian dan hampir pasti bukan keinginan pengguna.
 pub const MAKS_LAGU: usize = 5_000;
 
+/// Batas ukuran berkas impor mentah sebelum di-parse ke DOM/CSV (mencegah OOM).
+pub const MAKS_BERKAS_BYTES: usize = 16 * 1024 * 1024;
+
 /// Baca CSV hasil ekspor Spotify (Exportify) atau CSV generik.
 ///
 /// Kolom yang dikenali (nama persis dari Exportify): `Track Name`,
 /// `Artist Name(s)`, `Album Name`, `Duration (ms)`. Untuk CSV lain, dicari
 /// alias umum (`title`, `name`, `artist`, `artists`, ...).
 pub fn parse_csv(isi: &str) -> AppResult<Vec<LaguImport>> {
+    if isi.len() > MAKS_BERKAS_BYTES {
+        return Err(AppError::invalid(
+            "ukuran berkas impor terlalu besar (maks 16 MB)",
+        ));
+    }
     // BOM UTF-8 sering ikut di berkas ekspor Windows/Excel. Tanpa dibuang,
     // nama kolom pertama jadi "\u{feff}Track Name" dan tidak pernah cocok.
     let isi = isi.strip_prefix('\u{feff}').unwrap_or(isi);
@@ -119,6 +127,11 @@ pub fn parse_csv(isi: &str) -> AppResult<Vec<LaguImport>> {
 /// Bentuk yang diterima sengaja longgar — banyak alat ekspor memakai nama kunci
 /// berbeda. Yang penting tiap objek punya judul dan artis.
 pub fn parse_json(isi: &str) -> AppResult<Vec<LaguImport>> {
+    if isi.len() > MAKS_BERKAS_BYTES {
+        return Err(AppError::invalid(
+            "ukuran berkas impor terlalu besar (maks 16 MB)",
+        ));
+    }
     let root: serde_json::Value = serde_json::from_str(isi)
         .map_err(|e| AppError::invalid(format!("JSON tidak valid: {e}")))?;
 
@@ -434,5 +447,12 @@ Ada Judul,Ada Artis\n";
     fn csv_kosong_atau_rusak_tidak_panic() {
         assert!(parse_csv("").is_err());
         assert!(parse_csv("bukan,csv,berarti").is_err());
+    }
+
+    #[test]
+    fn menolak_berkas_terlalu_besar() {
+        let besar = "a".repeat(MAKS_BERKAS_BYTES + 1);
+        assert!(matches!(parse_csv(&besar), Err(AppError::Invalid(_))));
+        assert!(matches!(parse_json(&besar), Err(AppError::Invalid(_))));
     }
 }
