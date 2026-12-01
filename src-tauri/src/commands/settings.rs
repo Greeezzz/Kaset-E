@@ -23,19 +23,18 @@ pub async fn setting_set(state: State<'_, AppState>, key: String, value: String)
 }
 
 #[tauri::command]
-pub async fn start_oauth_server(app: tauri::AppHandle, lang: Option<String>) -> AppResult<()> {
-    // Halaman callback memakai bahasa aplikasi; nilai tak dikenal → English.
-
+pub async fn start_oauth_server(app: tauri::AppHandle, lang: Option<String>) -> Result<(), String> {
     #[cfg(desktop)]
-    crate::auth_server::set_callback_lang(lang.as_deref().unwrap_or("en")).await;
     {
+        crate::auth_server::set_callback_lang(lang.as_deref().unwrap_or("en")).await;
         crate::auth_server::start_oauth_listener(app)
             .await
-            .map_err(AppError::invalid)?;
+            .map_err(|e| e.to_string())
     }
-    #[cfg(not(desktop))]
-    let _ = app;
-    let _ = lang;
 
-    Ok(())
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, lang);
+        Ok(())
+    }
 }
