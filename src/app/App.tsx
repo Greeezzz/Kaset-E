@@ -736,6 +736,49 @@ export function App() {
     if (typeof playingSourceId === "number") {
       recordPlaylistPlay(playingSourceId);
     }
+
+    useEffect(() => {
+    const win = window as Window & { __kasetHandleBack?: () => boolean };
+    win.__kasetHandleBack = () => {
+      if (fullscreenOpen) {
+        setFullscreenOpen(false);
+        return true;
+      }
+      if (createSheetBuka) {
+        setCreateSheetBuka(false);
+        return true;
+      }
+      if (profileDrawerBuka) {
+        setProfileDrawerBuka(false);
+        return true;
+      }
+      if (walkmanMobileBuka) {
+        setWalkmanMobileBuka(false);
+        return true;
+      }
+      if (route === "library" && (selectedPlaylistId !== null || libTab !== "Playlist")) {
+        setSelectedPlaylistId(null);
+        setLibTab("Playlist");
+        return true;
+      }
+      if (route !== "home") {
+        setRoute("home");
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete win.__kasetHandleBack;
+    };
+  }, [
+    fullscreenOpen,
+    createSheetBuka,
+    profileDrawerBuka,
+    walkmanMobileBuka,
+    route,
+    selectedPlaylistId,
+    libTab,
+  ]);
   }, [playingSourceId]);
 
   async function handlePlayPlaylist(id: number) {

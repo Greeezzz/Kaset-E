@@ -1,7 +1,7 @@
 import React, { useRef } from "react";
 import type { Track } from "../../types";
 import { CoverArt } from "../CoverArt";
-import { IkonPlay, IkonPause } from "../icons";
+import { IkonPlay, IkonPause, IkonHati } from "../icons";
 import { triggerHaptic } from "../../lib/mobileSensors";
 import { T } from "../../lib/strings";
 
@@ -131,7 +131,7 @@ export function MobileMiniPlayer({
           }}
           aria-label={isFavorite ? T.hapusDariFavorit : T.favoritkan}
         >
-          <span style={{ fontSize: 16 }}>{isFavorite ? "♥" : "♡"}</span>
+          <IkonHati size={18} isi={isFavorite} />
         </button>
       )}
 

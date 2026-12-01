@@ -538,6 +538,7 @@ import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import org.json.JSONObject
+import androidx.activity.OnBackPressedCallback
 
 class MainActivity : TauriActivity() {{
   companion object {{
@@ -574,6 +575,21 @@ class MainActivity : TauriActivity() {{
     super.onCreate(savedInstanceState)
     captureOAuthIntent(intent)
     requestNotificationPermissionIfNeeded()
+
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {{
+      override fun handleOnBackPressed() {{
+        val wv = webViewRef
+        if (wv == null) {{
+          moveTaskToBack(true)
+          return
+        }}
+        wv.evaluateJavascript("(window.__kasetHandleBack ? window.__kasetHandleBack() : false)") {{ result ->
+          if (result != "true") {{
+            moveTaskToBack(true)
+          }}
+        }}
+      }}
+    }})
   }}
 
   private fun requestNotificationPermissionIfNeeded() {{

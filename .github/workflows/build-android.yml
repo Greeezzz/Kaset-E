@@ -99,8 +99,10 @@ jobs:
           else
             echo "Direktori src-tauri/gen/android sudah ada."
           fi
+          if [ -d "src-tauri/icons/android" ]; then
+            cp -r src-tauri/icons/android/* src-tauri/gen/android/app/src/main/res/
+          fi
           python3 scripts/patch-android.py
-
       - name: Build Android APK
         env:
           BUILD_TYPE: ${{ github.event.inputs.build_type || (startsWith(github.ref, 'refs/tags/v') && 'release' || 'debug') }}
