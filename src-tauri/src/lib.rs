@@ -1,23 +1,49 @@
-// Proxy audio lokal: dikompilasi di semua platform (supaya `cargo check` desktop
-// ikut memeriksa tipenya), tapi HANYA dipakai di Android — lihat `audio_proxy.rs`.
-pub mod audio_proxy;
+//! Kaset — lapisan Tauri.
+//!
+//! ## Pembagian tanggung jawab
+//!
+//! Semua logika domain ada di crate `kaset-core` (db, katalog, resolver, antrean,
+//! lirik, impor, proxy audio, `AppState`). Crate ini HANYA berisi bagian yang
+//! benar-benar butuh Tauri:
+//!
+//! - `commands/` — `#[tauri::command]` + `State<AppState>`, jembatan IPC ke webview
+//! - `tray.rs` — menu tray (desktop)
+//! - `media_keys.rs` — shortcut global (desktop)
+//! - `auth_server.rs` — server loopback OAuth yang mengirim event ke webview lewat
+//!   `AppHandle`/`Emitter`/`Manager`. Inilah alasan modul itu TIDAK ikut pindah ke
+//!   `kaset-core`: ia terikat pada tipe Tauri, dan mengabstraksikannya butuh trait
+//!   callback tersendiri.
+//!
+//! ## Kenapa ada `pub use kaset_core::...` di bawah
+//!
+//! Supaya path `crate::db`, `crate::models`, `crate::state`, dst. tetap valid di
+//! `commands/`. Tanpa re-export ini, 100+ baris `use crate::…` harus ditulis ulang
+//! menjadi `use kaset_core::…` — perubahan besar yang tidak menambah nilai dan
+//! memperbesar risiko salah. Re-export membuat pemindahan crate jadi transparan
+//! bagi kode pemakai.
+//!
+//! Aturan ke depan: modul BARU yang tidak butuh Tauri harus ditulis di
+//! `kaset-core`, lalu di-re-export di sini bila `commands/` perlu memakainya.
+pub use kaset_core::audio_proxy;
+pub use kaset_core::catalog;
+pub use kaset_core::db;
+pub use kaset_core::error;
+pub use kaset_core::http_client;
+pub use kaset_core::import;
+pub use kaset_core::lyrics;
+pub use kaset_core::models;
+pub use kaset_core::paths;
+pub use kaset_core::playlist_cover;
+pub use kaset_core::queue;
+pub use kaset_core::resolver;
+pub use kaset_core::state;
+
+// Modul milik crate ini sendiri — semuanya menyentuh API Tauri.
 #[cfg(desktop)]
 pub mod auth_server;
-pub mod catalog;
 pub mod commands;
-pub mod db;
-pub mod error;
-pub mod http_client;
-pub mod import;
-pub mod lyrics;
 #[cfg(desktop)]
 pub mod media_keys;
-pub mod models;
-pub mod paths;
-pub mod playlist_cover;
-pub mod queue;
-pub mod resolver;
-pub mod state;
 #[cfg(desktop)]
 pub mod tray;
 
@@ -89,8 +115,13 @@ fn take_pending_oauth_url(app: tauri::AppHandle) -> Option<String> {
 pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "kaset_lib=debug,warn".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                // `kaset_core` HARUS ikut difilter secara eksplisit. Domain kini
+                // hidup di crate itu, jadi `kaset_lib=debug` saja akan menyaring
+                // habis log resolver/katalog/db yang justru paling berguna saat
+                // mendiagnosis pemutaran.
+                "kaset_lib=debug,kaset_core=debug,warn".into()
+            }),
         )
         .init();
 
@@ -115,50 +146,75 @@ pub fn run() {
                 .map_err(|e| format!("gagal menyiapkan state: {e}"))?;
             tracing::info!(dir = %state.data_dir.display(), "Kaset mulai");
             let handle = app.handle().clone();
+
+            // Ambil sink SEBELUM `app.manage(state)` memindahkan kepemilikan
+            // state; keduanya Arc murah yang juga dipakai task proxy di bawah.
+            // Di-gate `target_os = "android"`: satu-satunya pemakaian ada di blok
+            // proxy Android di bawah, jadi di desktop keduanya hanya jadi
+            // variabel mati yang memicu warning.
+            #[cfg(target_os = "android")]
+            let (resolver_error_sink, status_proxy_sink) =
+                (state.resolver_error_sink(), state.status_proxy_sink());
+
             app.manage(state);
 
             // Android: jalankan proxy audio lokal di 127.0.0.1:<port acak>.
             // WebView tidak bisa mengirim User-Agent googlevideo yang benar saat
             // mengambil URL langsung, jadi Rust yang mengalirkan byte-nya. Lihat
-            // `audio_proxy.rs`. Gagal bind tidak fatal: pemutaran kembali ke URL
-            // langsung (perilaku lama), jadi spawn ini dibungkus catch diam.
+            // `kaset_core::audio_proxy`. Gagal bind tidak fatal: pemutaran kembali
+            // ke URL langsung, jadi spawn ini tidak perlu penanganan error khusus.
+            //
+            // PENTING: pemanggilan ini pernah hilang tanpa sengaja saat fitur
+            // deep-link OAuth ditambahkan, yang membuat `daftar()` selalu
+            // mengembalikan None dan Android kembali memutar URL langsung (gagal).
+            // Kalau playback Android rusak lagi, periksa blok ini lebih dulu.
             #[cfg(target_os = "android")]
             {
-                // Android/iOS: tangkap callback OAuth `kaset://auth/callback#...`
-                // lalu teruskan ke frontend lewat event `oauth://token` (format sama
-                // persis seperti auth_server desktop).
-                #[cfg(mobile)]
-                {
-                    use tauri::Emitter;
-                    use tauri_plugin_deep_link::DeepLinkExt;
+                tauri::async_runtime::spawn(async move {
+                    let port = audio_proxy::mulai(resolver_error_sink, status_proxy_sink).await;
+                    tracing::info!(?port, "proxy audio Android siap");
+                });
+            }
 
-                    let h_open = handle.clone();
-                    app.deep_link().on_open_url(move |event| {
-                        for url in event.urls() {
-                            if is_valid_oauth_deep_link(url.as_str()) {
-                                let raw = url.as_str().to_string();
-                                tracing::info!("deep link auth diterima");
-                                simpan_pending_oauth_url(raw.clone());
-                                let payload = serde_json::json!({ "hash": raw }).to_string();
-                                let _ = h_open.emit("oauth://token", payload);
-                            }
-                        }
-                    });
+            // Mobile: tangkap callback OAuth `kaset://auth/callback#...` lalu
+            // teruskan ke frontend lewat event `oauth://token` (format sama
+            // persis seperti auth_server desktop).
+            //
+            // Di-gate `mobile`, bukan `target_os = "android"`: plugin deep-link
+            // dideklarasikan untuk `cfg(any(android, ios))` di Cargo.toml, jadi
+            // menyempitkannya ke android saja akan mematikan login OAuth di iOS
+            // tanpa error kompilasi apa pun.
+            #[cfg(mobile)]
+            {
+                use tauri::Emitter;
+                use tauri_plugin_deep_link::DeepLinkExt;
 
-                    if let Ok(Some(urls)) = app.deep_link().get_current() {
-                        if let Some(url) = urls
-                            .into_iter()
-                            .find(|u| is_valid_oauth_deep_link(u.as_str()))
-                        {
+                let h_open = handle.clone();
+                app.deep_link().on_open_url(move |event| {
+                    for url in event.urls() {
+                        if is_valid_oauth_deep_link(url.as_str()) {
                             let raw = url.as_str().to_string();
+                            tracing::info!("deep link auth diterima");
                             simpan_pending_oauth_url(raw.clone());
-                            let h_cold = handle.clone();
-                            tauri::async_runtime::spawn(async move {
-                                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-                                let payload = serde_json::json!({ "hash": raw }).to_string();
-                                let _ = h_cold.emit("oauth://token", payload);
-                            });
+                            let payload = serde_json::json!({ "hash": raw }).to_string();
+                            let _ = h_open.emit("oauth://token", payload);
                         }
+                    }
+                });
+
+                if let Ok(Some(urls)) = app.deep_link().get_current() {
+                    if let Some(url) = urls
+                        .into_iter()
+                        .find(|u| is_valid_oauth_deep_link(u.as_str()))
+                    {
+                        let raw = url.as_str().to_string();
+                        simpan_pending_oauth_url(raw.clone());
+                        let h_cold = handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                            let payload = serde_json::json!({ "hash": raw }).to_string();
+                            let _ = h_cold.emit("oauth://token", payload);
+                        });
                     }
                 }
             }
@@ -195,7 +251,7 @@ pub fn run() {
                 // Pembersihan cadangan tidak butuh jaringan; jalankan setelah
                 // resolver siap supaya tidak berebut disk saat unduhan.
                 #[cfg(windows)]
-                crate::resolver::ytdlp::bersihkan_cadangan_lama();
+                resolver::ytdlp::bersihkan_cadangan_lama();
             });
 
             // Bersihkan cache cover sekali saat start, setelah katalog siap.
@@ -238,7 +294,6 @@ pub fn run() {
             commands::cover_evict,
             commands::setting_get,
             commands::setting_set,
-            commands::start_oauth_server,
             commands::start_oauth_server,
             take_pending_oauth_url,
             commands::queue_get,
@@ -305,88 +360,9 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::db::{get_setting, set_setting, table_names, Db};
-
-    #[test]
-    fn migrasi_membuat_semua_tabel_inti() {
-        let db = Db::open_in_memory().expect("buka db in-memory");
-        let tables = table_names(&db).expect("daftar tabel");
-        for expected in [
-            "tracks",
-            "playlists",
-            "playlist_tracks",
-            "favorites",
-            "history",
-            "queue_items",
-            "settings",
-            "covers",
-            "search_history",
-            "lyrics",
-        ] {
-            assert!(
-                tables.iter().any(|t| t == expected),
-                "tabel {expected} hilang; yang ada: {tables:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn migrasi_idempoten() {
-        let db = Db::open_in_memory().expect("buka db in-memory");
-        // Menjalankan ulang migrasi tidak boleh error dan tidak menggandakan baris.
-        super::db::migrations::run(&db).expect("migrasi kedua harus no-op");
-        let count: i64 = db
-            .with(|c| Ok(c.query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))?))
-            .expect("hitung migrasi");
-        assert_eq!(count as usize, super::db::migrations::versions().len());
-    }
-
-    #[test]
-    fn versi_skema_terakhir_tercatat() {
-        let db = Db::open_in_memory().expect("buka db in-memory");
-        let v = db.schema_version().expect("versi");
-
-        // Jangan hardcode nomor migrasi: menambah migrasi baru akan mematahkan
-        // tes ini padahal tidak ada yang rusak. Yang penting adalah versi
-        // tercatat SAMA dengan migrasi terakhir yang benar-benar terpasang.
-        let daftar = super::db::migrations::versions();
-        let terakhir = daftar.last().expect("daftar migrasi tidak boleh kosong");
-        assert_eq!(v.as_deref(), Some(*terakhir));
-    }
-
-    #[test]
-    fn settings_roundtrip() {
-        let db = Db::open_in_memory().expect("buka db in-memory");
-        assert_eq!(get_setting(&db, "tema").expect("get"), None);
-        set_setting(&db, "tema", "gelap").expect("set");
-        assert_eq!(
-            get_setting(&db, "tema").expect("get"),
-            Some("gelap".to_string())
-        );
-        set_setting(&db, "tema", "terang").expect("update");
-        assert_eq!(
-            get_setting(&db, "tema").expect("get"),
-            Some("terang".to_string())
-        );
-    }
-
-    #[test]
-    fn foreign_key_aktif() {
-        let db = Db::open_in_memory().expect("buka db in-memory");
-        // playlist_tracks.video_id mereferensikan tracks — harus ditolak.
-        let res = db.with(|c| {
-            c.execute(
-                "INSERT INTO playlist_tracks (playlist_id, video_id, position, added_at)
-                 VALUES (1, 'tidak-ada', 0, 1)",
-                [],
-            )?;
-            Ok(())
-        });
-        assert!(
-            res.is_err(),
-            "FK seharusnya menolak video_id yang tidak ada"
-        );
-    }
+    // Tes domain (migrasi, settings roundtrip, foreign key) ikut pindah ke
+    // `crates/kaset-core/src/lib.rs` bersama modulnya. Yang tersisa di sini
+    // hanya tes untuk kode yang memang milik crate Tauri ini.
 
     #[test]
     fn validasi_deep_link_oauth_hanya_izinkan_callback_sah() {

@@ -1,0 +1,39 @@
+[package]
+name = "kaset-desktop"
+version = "0.1.0"
+description = "UI desktop native Kaset (GPUI) — Tahap 0: skeleton + integrasi SQLite"
+authors = ["Kaset"]
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+
+# Tahap 0: hanya biner, belum perlu lib. Kalau nanti perlu diuji sebagai library,
+# tambahkan [lib] tanpa mengubah biner ini.
+[[bin]]
+name = "kaset-desktop"
+path = "src/main.rs"
+
+[dependencies]
+kaset-core = { path = "../kaset-core" }
+
+# GPUI 0.2.2 adalah rilis crates.io terbaru dan SUDAH diverifikasi mengompilasi di
+# Windows (backend DirectX/DirectWrite lengkap di `src/platform/windows/`).
+#
+# `default-features = false` dipakai karena fitur default menarik `wayland` dan
+# `x11`. Dependensinya memang target-gated sehingga tidak merusak build Windows,
+# tapi menonaktifkannya membuat resolusi dependensi di Windows jauh lebih ringan
+# dan tidak mengunduh puluhan crate Linux yang tidak pernah dipakai.
+# `windows-manifest` dikembalikan agar biner Windows membawa manifest yang benar.
+gpui = { version = "0.2.2", default-features = false, features = ["windows-manifest"] }
+
+# Tokio hanya untuk runtime async: kaset-core memakai `tokio::spawn` di beberapa
+# jalur (cek pembaruan yt-dlp), jadi perlu runtime multi-thread yang aktif saat
+# kode itu berjalan. Fitur `net`/`process` TIDAK dibutuhkan crate ini —
+# kaset-core sudah mendeklarasikannya sendiri.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+
+# Logging supaya kegagalan baca database terlihat di terminal, bukan diam.
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+anyhow = "1"

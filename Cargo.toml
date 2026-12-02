@@ -1,0 +1,54 @@
+# =============================================================================
+# Workspace root — Kaset
+# =============================================================================
+#
+# Struktur tiga crate (Tahap 0 migrasi ke UI native GPUI):
+#
+#   crates/kaset-core     Domain murni: db, catalog, lyrics, resolver, import,
+#                         queue, models, audio_proxy, http_client, playlist_cover,
+#                         error, paths, state. TIDAK bergantung pada `tauri`
+#                         maupun `gpui`, jadi bisa dipakai kedua UI.
+#   crates/kaset-desktop  UI native GPUI. Memakai kaset-core.
+#   src-tauri             Thin wrapper Tauri (commands, tray, media_keys,
+#                         auth_server) di atas kaset-core. Tetap dibangun untuk
+#                         desktop maupun Android selama masa transisi.
+#
+# Kenapa `auth_server` TIDAK ikut ke kaset-core: modul itu memakai
+# `tauri::{AppHandle, Emitter, Manager}` untuk mengirim event `oauth://token` ke
+# webview dan memunculkan jendela. Mengabstraksikannya butuh trait callback —
+# pekerjaan tersendiri, bukan bagian ekstraksi ini.
+#
+# Catatan build: karena ini workspace, artefak kompilasi pindah dari
+# `src-tauri/target/` ke `target/` di root, dan `Cargo.lock` tunggal ada di root.
+[workspace]
+resolver = "2"
+members = [
+    "crates/kaset-core",
+    "crates/kaset-desktop",
+    "src-tauri",
+]
+
+# `website/` adalah proyek Node (Next.js), bukan crate Rust — tidak perlu
+# di-exclude karena `members` di atas eksplisit. Daftar ini tetap ditulis agar
+# Cargo tidak pernah mencoba auto-discover paket di folder lain.
+exclude = ["website", "node_modules"]
+
+# -----------------------------------------------------------------------------
+# Profil release
+# -----------------------------------------------------------------------------
+# Dipindah dari `src-tauri/Cargo.toml`. Cargo MENGABAIKAN `[profile.*]` di
+# package non-root dan memperingatkannya, jadi di workspace nilainya hanya boleh
+# didefinisikan di sini.
+#
+# Nilai dipertahankan PERSIS seperti sebelumnya supaya biner Tauri release tidak
+# berubah sifatnya akibat restrukturisasi ini. Konsekuensinya `opt-level = "s"`
+# juga berlaku untuk kaset-desktop/GPUI; kalau UI native nanti terasa kurang
+# responsif, tambahkan override per-package:
+#   [profile.release.package.gpui]
+#   opt-level = 3
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

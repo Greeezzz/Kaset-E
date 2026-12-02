@@ -194,7 +194,13 @@ impl AppState {
                 #[cfg(windows)]
                 {
                     let db = self.db.clone();
-                    tauri::async_runtime::spawn(async move {
+                    // `tokio::spawn`, bukan `tauri::async_runtime::spawn`: crate
+                    // ini tidak boleh mengenal framework UI. Tauri menjalankan
+                    // runtime-nya di atas tokio multi-thread, jadi perilakunya
+                    // identik. Konsekuensinya: `upgrade_resolver` harus dipanggil
+                    // dari dalam konteks runtime tokio (Tauri `spawn` dan GPUI
+                    // keduanya memenuhinya).
+                    tokio::spawn(async move {
                         crate::resolver::ytdlp::cek_pembaruan_latar(&db).await;
                     });
                 }

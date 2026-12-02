@@ -4,9 +4,6 @@ version = "0.1.0"
 description = "Kaset — pemutar musik pribadi tanpa iklan"
 authors = ["Kaset"]
 edition = "2021"
-# 1.85 adalah batas bawah karena `ib-romaji` (romanisasi Jepang) memakai
-# edition 2024. Toolchain proyek saat ini 1.100, jadi ini hanya deklarasi ulang
-# supaya `rust-version` tidak berbohong.
 rust-version = "1.85"
 license = "MIT"
 
@@ -17,62 +14,40 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2.7", features = [] }
 
+# =============================================================================
+# Thin wrapper Tauri
+# =============================================================================
+# Seluruh logika domain pindah ke `kaset-core`. Crate ini hanya menyisakan
+# lapisan yang benar-benar butuh Tauri: `commands/` (#[tauri::command] + State),
+# `tray`, `media_keys`, dan `auth_server` (OAuth loopback yang mengirim event ke
+# webview lewat `AppHandle`/`Emitter` — itulah sebab ia tidak ikut pindah).
+#
+# Dependensi di bawah HANYA yang benar-benar dipakai file-file itu. Sisanya
+# (image, csv, sha2, zip, ytmapi-rs, async-trait, ib-romaji, pinyin, rustls,
+# webpki-root-certs, ...) sudah pindah ke kaset-core dan sengaja TIDAK
+# didaftarkan ulang: Cargo 1.100 memperingatkan `unused_dependencies`, dan CI
+# menjalankan `clippy -D warnings` sehingga satu dependensi menganggur pun akan
+# membuat build merah.
 [dependencies]
+kaset-core = { path = "../crates/kaset-core" }
+
 tauri = { version = "2.12", features = ["tray-icon", "protocol-asset"] }
 tauri-plugin-opener = "2.7"
 tauri-plugin-dialog = "2"
 
 serde = { version = "1", features = ["derive"] }
-
-# Parser CSV untuk import playlist (Fase 5). Ditulis sendiri berarti salah
-# menangani tanda kutip di dalam tanda kutip — dan judul lagu penuh tanda kutip.
-csv = "1"
 serde_json = "1"
-sha2 = "0.11"
-zip = { version = "9", default-features = false, features = ["deflate"] }
 
-# Katalog metadata YouTube Music. Client-nya menyimpan connection pool, jadi
-# dibuat sekali di AppState, bukan per request.
-ytmapi-rs = { version = "0.3", features = ["reqwest"] }
-
-# Dipakai untuk mengunduh binary yt-dlp saat pertama kali dijalankan, supaya
-# pengguna tidak perlu memasang apa pun manual. Fitur TLS-nya bernama "rustls"
-# di 0.13 (bukan "rustls-tls"), dan itu sudah diverifikasi lewat `cargo add`.
+# Dipakai langsung oleh `commands/` (query ringan lewat `Db::with`) dan
+# `auth_server` / `commands::cover` (reqwest).
+rusqlite = { version = "0.43", features = ["bundled"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
 
-# bundled: SQLite dikompilasi bersama aplikasi, jadi user tidak perlu install apa pun.
-# Catatan: butuh C compiler (MSVC di Windows) — sama seperti kebutuhan Rust itu sendiri.
-rusqlite = { version = "0.43", features = ["bundled"] }
-
-# Pemrosesan cover playlist upload (DESIGN-LAYOUT §5). Fitur dibatasi ke tiga
-# format yang boleh diunggah — default `image` menarik puluhan codec lain
-# (TIFF, AVIF, DDS, ...) yang menambah waktu kompilasi tanpa dipakai.
-# `jpeg`+`png`+`webp` untuk decode; `jpeg` saja yang dipakai saat encode.
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-
-tokio = { version = "1", features = ["sync", "time", "macros", "rt-multi-thread", "process", "io-util", "net"] }
-async-trait = "0.1"
-thiserror = "2"
-anyhow = "1"
+tokio = { version = "1", features = ["sync", "time", "macros", "rt-multi-thread", "io-util", "net"] }
 uuid = { version = "1", features = ["v4"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 parking_lot = "0.13"
-
-# Romanisasi lirik (FEATURES-V3 §4 L6). Dua kamus ini sengaja dipilih setelah
-# membandingkan alternatifnya:
-# - `ib-romaji`: kanji + kana -> Hepburn. Kamus JMdict ditanam di crate (tidak
-#   ada unduhan saat build seperti `lindera-ipadic`, yang mengambil tar.gz dari
-#   Lindera.dev lewat build.rs) dan lisensinya MIT (kakasi GPL-3, tidak cocok).
-#   Biayanya ~4,8 MiB di biner. Romanizer-nya dibangun sekali per proses.
-# - `pinyin`: hanzi -> pinyin. `default-features = false` karena fitur
-#   `heteronym` menarik kamus kedua yang besar dan tidak dipakai di sini.
-# Korea tidak butuh crate: Revised Romanization cukup tabel tetap (lihat
-# `lyrics/romanize.rs`).
-ib-romaji = "0.2"
-pinyin = { version = "0.11", default-features = false, features = ["plain", "with_tone"] }
-rustls = "0.23.46"
-webpki-root-certs = "1.0.12"
 
 [dev-dependencies]
 tempfile = "3"
@@ -88,9 +63,6 @@ tauri-plugin-deep-link = "2"
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 
-[profile.release]
-codegen-units = 1
-lto = true
-opt-level = "s"
-panic = "abort"
-strip = true
+# CATATAN: `[profile.release]` TIDAK boleh ada di sini. Cargo mengabaikan
+# `[profile.*]` pada package non-root dan memperingatkannya, jadi satu-satunya
+# definisi ada di `Cargo.toml` workspace pada root repo.
