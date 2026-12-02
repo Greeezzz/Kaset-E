@@ -16,13 +16,16 @@ pub enum PlaybackStatus {
     Error(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AudioSnapshot {
     pub generation: u64,
     pub status: PlaybackStatus,
     pub position_ms: u64,
     /// True sekali saja saat lagu selesai diputar alami sampai habis.
     pub finished: bool,
+    /// Volume aktif (0.0..=1.0). Disimpan di snapshot agar UI bisa menampilkan
+    /// level tanpa perlu bertanya ke thread audio.
+    pub volume: f32,
 }
 
 impl Default for AudioSnapshot {
@@ -32,15 +35,21 @@ impl Default for AudioSnapshot {
             status: PlaybackStatus::Idle,
             position_ms: 0,
             finished: false,
+            volume: 0.85,
         }
     }
 }
 
 enum AudioCmd {
-    PlayBytes { generation: u64, bytes: Vec<u8> },
+    PlayBytes {
+        generation: u64,
+        bytes: Vec<u8>,
+    },
     TogglePause,
     Stop,
     SetVolume(f32),
+    /// Seek absolut ke posisi milidetik.
+    Seek(i64),
 }
 
 /// Sumber audio yang bisa dibaca + di-seek, dibungkus trait object supaya
@@ -114,7 +123,10 @@ fn decode_symphonia(bytes: &[u8]) -> Result<(Vec<f32>, u32, u16), String> {
     use symphonia::core::meta::MetadataOptions;
     use symphonia::core::probe::Hint;
 
-    let mss = MediaSourceStream::new(Box::new(ByteSource::new(bytes.to_vec())), Default::default());
+    let mss = MediaSourceStream::new(
+        Box::new(ByteSource::new(bytes.to_vec())),
+        Default::default(),
+    );
     let probed = symphonia::default::get_probe()
         .format(
             &Hint::new(),
@@ -205,7 +217,9 @@ fn buat_sumber(bytes: &[u8]) -> Result<(PlaySource, Option<tempfile::NamedTempFi
             let buf = rodio::buffer::SamplesBuffer::new(channels, rate, samples);
             return Ok((PlaySource::Samples(buf), None));
         }
-        Ok(Err(e)) => tracing::debug!(error = %e, "decode symphonia langsung gagal; coba rodio Decoder"),
+        Ok(Err(e)) => {
+            tracing::debug!(error = %e, "decode symphonia langsung gagal; coba rodio Decoder")
+        }
         Err(p) => tracing::warn!(
             panic = %panik_message(&p),
             "panic decode symphonia langsung; coba rodio Decoder"
@@ -373,6 +387,33 @@ impl AudioEngine {
                                 if let Some(ref s_ref) = sink {
                                     s_ref.set_volume(volume);
                                 }
+                                if let Ok(mut st) = state_bg.lock() {
+                                    st.volume = volume;
+                                }
+                            }
+                            AudioCmd::Seek(ms) => {
+                                let target = ms.max(0) as u64;
+                                match sink {
+                                    Some(ref s_ref) => match s_ref
+                                        .try_seek(Duration::from_millis(target))
+                                    {
+                                        Ok(()) => {
+                                            if let Ok(mut st) = state_bg.lock() {
+                                                st.position_ms = target;
+                                            }
+                                        }
+                                        // Source tidak mendukung seek (mis. decoder
+                                        // streaming): catat, jangan matikan thread.
+                                        Err(e) => tracing::warn!(
+                                            target_ms = target, error = %e,
+                                            "seek gagal (sumber tidak mendukung seek)"
+                                        ),
+                                    },
+                                    None => tracing::debug!(
+                                        target_ms = target,
+                                        "seek diabaikan: belum ada audio aktif"
+                                    ),
+                                }
                             }
                         },
                         Err(RecvTimeoutError::Timeout) => {}
@@ -431,9 +472,27 @@ impl AudioEngine {
         let _ = self.tx.send(AudioCmd::TogglePause);
     }
 
-    #[allow(dead_code)]
+    /// Seek absolut ke posisi milidetik. Sumber yang mendukung seek (PCM dari
+    /// symphonia & decoder seekable) akan melompat; yang tidak mendukung dicatat
+    /// di log oleh thread audio, bukan error fatal.
+    pub fn seek_ms(&self, ms: i64) {
+        let _ = self.tx.send(AudioCmd::Seek(ms));
+    }
+
+    /// Ubah volume (0.0..=1.0). Berlaku untuk audio aktif DAN lagu berikutnya
+    /// (thread audio menyimpan level ini dan menerapkannya ke setiap sink baru).
     pub fn set_volume(&self, volume: f32) {
-        let _ = self.tx.send(AudioCmd::SetVolume(volume));
+        let v = volume.clamp(0.0, 1.0);
+        // Perbarui snapshot lebih dulu supaya UI responsif seketika.
+        if let Ok(mut s) = self.state.lock() {
+            s.volume = v;
+        }
+        let _ = self.tx.send(AudioCmd::SetVolume(v));
+    }
+
+    /// Hentikan pemutaran (dipakai saat antrean habis).
+    pub fn stop(&self) {
+        let _ = self.tx.send(AudioCmd::Stop);
     }
 
     pub fn snapshot(&self) -> AudioSnapshot {

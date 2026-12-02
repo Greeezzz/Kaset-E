@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use kaset_core::db;
-use kaset_core::models::Quality;
+use kaset_core::models::{Quality, RepeatMode, Track};
 use kaset_core::state::AppState;
 
 use crate::audio::{AudioEngine, AudioSnapshot, PlaybackStatus};
@@ -31,6 +31,17 @@ struct TrackRow {
     title: String,
     artist: String,
     duration_ms: Option<u64>,
+}
+
+impl TrackRow {
+    fn from_track(t: &Track) -> Self {
+        Self {
+            video_id: t.video_id.clone(),
+            title: t.title.clone(),
+            artist: t.artist.clone(),
+            duration_ms: t.duration_ms,
+        }
+    }
 }
 
 struct LoadResult {
@@ -102,6 +113,10 @@ struct Root {
     selected_track: Option<TrackRow>,
     current_index: Option<usize>,
     audio_snap: AudioSnapshot,
+    /// Cermin status antrean untuk UI (dibaca dari QueueManager, di-cache agar
+    /// tidak perlu meng-clone seluruh antrean tiap frame).
+    shuffle_on: bool,
+    repeat_mode: RepeatMode,
 }
 
 impl Root {
@@ -126,8 +141,9 @@ impl Root {
                     (next_snap.position_ms / 1000) != (root.audio_snap.position_ms / 1000);
                 let status_changed = next_snap.status != root.audio_snap.status
                     || next_snap.generation != root.audio_snap.generation;
+                let volume_changed = (next_snap.volume - root.audio_snap.volume).abs() > 0.001;
 
-                if sec_changed || status_changed {
+                if sec_changed || status_changed || volume_changed {
                     root.audio_snap = next_snap;
                     cx.notify();
                 }
@@ -143,6 +159,12 @@ impl Root {
         })
         .detach();
 
+        // Cermin status antrean tersimpan (dipulihkan dari kaset.db saat start).
+        let (shuffle_on, repeat_mode) = {
+            let q = state.queue_snapshot();
+            (q.shuffle_enabled(), q.repeat())
+        };
+
         Self {
             rt,
             state,
@@ -155,6 +177,8 @@ impl Root {
             selected_track: None,
             current_index: None,
             audio_snap: AudioSnapshot::default(),
+            shuffle_on,
+            repeat_mode,
         }
     }
 
@@ -162,15 +186,11 @@ impl Root {
         match db::playlist::tracks(&self.state.db, pl.id) {
             Ok(items) => {
                 tracing::info!(playlist = %pl.name, count = items.len(), "lagu playlist dimuat");
-                self.tracks = items
-                    .into_iter()
-                    .map(|t| TrackRow {
-                        video_id: t.video_id,
-                        title: t.title,
-                        artist: t.artist,
-                        duration_ms: t.duration_ms,
-                    })
-                    .collect();
+                // Sinkronkan antrean ke AppState (dipersist ke kaset.db) supaya
+                // PREV/NEXT/SHUFFLE/REPEAT bekerja di atas QueueManager, bukan
+                // indeks lokal. Mulai dari lagu pertama urutan tampilan.
+                self.state.with_queue(|q| q.replace(items.clone(), 0));
+                self.tracks = items.iter().map(TrackRow::from_track).collect();
                 self.tracks_error = None;
             }
             Err(e) => {
@@ -189,9 +209,33 @@ impl Root {
         let Some(track) = self.tracks.get(index).cloned() else {
             return;
         };
+        // Klik lagu = jadikan lagu ini titik aktif antrean, supaya NEXT lanjut
+        // dari sini. `play_order` dipakai agar benar walau shuffle aktif.
+        self.jump_queue_to(&track.video_id);
+        self.start_playback(track, cx);
+    }
 
+    /// Set cursor antrean ke lagu `video_id` (berdasar urutan main saat ini).
+    fn jump_queue_to(&self, video_id: &str) {
+        self.state.with_queue(|q| {
+            if let Some(pos) = q
+                .play_order()
+                .iter()
+                .position(|it| it.track.video_id == video_id)
+            {
+                q.jump_to(pos);
+            }
+        });
+    }
+
+    /// Mulai memutar `track`. Tidak menyentuh cursor antrean — pemanggil yang
+    /// mengatur, supaya navigasi NEXT/PREV dari QueueManager tidak di-jump ulang.
+    fn start_playback(&mut self, track: TrackRow, cx: &mut Context<Self>) {
         let gen = self.play_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        self.current_index = Some(index);
+        self.current_index = self
+            .tracks
+            .iter()
+            .position(|t| t.video_id == track.video_id);
         self.selected_track = Some(track.clone());
         self.audio.set_loading(gen);
         self.audio_snap = self.audio.snapshot();
@@ -290,8 +334,10 @@ impl Root {
                         .get(reqwest::header::CONTENT_RANGE)
                         .and_then(|v| v.to_str().ok())
                     {
-                        if let Some(t) =
-                            cr.rsplit('/').next().and_then(|s| s.trim().parse::<u64>().ok())
+                        if let Some(t) = cr
+                            .rsplit('/')
+                            .next()
+                            .and_then(|s| s.trim().parse::<u64>().ok())
                         {
                             if t > 0 {
                                 total = Some(t);
@@ -378,29 +424,80 @@ impl Root {
     }
 
     fn play_next(&mut self, cx: &mut Context<Self>) {
-        if self.tracks.is_empty() {
-            return;
+        // Repeat One: ulangi lagu aktif. Selain itu, `advance` menangani
+        // Repeat All (bungkus ke awal) dan Off (berhenti).
+        let next = self.state.with_queue(|q| {
+            if q.repeat() == RepeatMode::One {
+                q.current().map(|it| TrackRow::from_track(&it.track))
+            } else {
+                q.advance().map(|it| TrackRow::from_track(&it.track))
+            }
+        });
+        match next {
+            Some(track) => self.start_playback(track, cx),
+            None => {
+                // Antrean habis (Repeat Off): berhenti dengan bersih.
+                self.audio.stop();
+                self.audio_snap = self.audio.snapshot();
+                self.current_index = None;
+                cx.notify();
+            }
         }
-        let next = match self.current_index {
-            Some(i) if i + 1 < self.tracks.len() => i + 1,
-            _ => 0,
-        };
-        self.play_track_at(next, cx);
     }
 
     fn play_prev(&mut self, cx: &mut Context<Self>) {
-        if self.tracks.is_empty() {
-            return;
+        let prev = self
+            .state
+            .with_queue(|q| q.retreat().map(|it| TrackRow::from_track(&it.track)));
+        if let Some(track) = prev {
+            self.start_playback(track, cx);
         }
-        let prev = match self.current_index {
-            Some(i) if i > 0 => i - 1,
-            _ => self.tracks.len() - 1,
-        };
-        self.play_track_at(prev, cx);
     }
 
     fn toggle_pause(&mut self, cx: &mut Context<Self>) {
         self.audio.toggle_pause();
+        self.audio_snap = self.audio.snapshot();
+        cx.notify();
+    }
+
+    /// Shuffle ON/OFF lewat QueueManager (urutan asli tetap aman).
+    fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
+        let on = !self.shuffle_on;
+        self.state.with_queue(|q| q.set_shuffle(on));
+        self.shuffle_on = on;
+        cx.notify();
+    }
+
+    /// Siklus repeat: Off → All → One → Off.
+    fn cycle_repeat(&mut self, cx: &mut Context<Self>) {
+        let next = match self.repeat_mode {
+            RepeatMode::Off => RepeatMode::All,
+            RepeatMode::All => RepeatMode::One,
+            RepeatMode::One => RepeatMode::Off,
+        };
+        self.state.with_queue(|q| q.set_repeat(next));
+        self.repeat_mode = next;
+        cx.notify();
+    }
+
+    /// Seek ke fraksi (0.0..=1.0) dari durasi lagu aktif.
+    fn seek_fraction(&mut self, frac: f64, cx: &mut Context<Self>) {
+        let Some(total) = self.selected_track.as_ref().and_then(|t| t.duration_ms) else {
+            return;
+        };
+        if total == 0 {
+            return;
+        }
+        let target = (total as f64 * frac.clamp(0.0, 1.0)) as i64;
+        self.audio.seek_ms(target);
+        self.audio_snap = self.audio.snapshot();
+        cx.notify();
+    }
+
+    /// Ubah volume dengan langkah (mis. +0.1 / -0.1).
+    fn volume_step(&mut self, delta: f32, cx: &mut Context<Self>) {
+        let v = (self.audio_snap.volume + delta).clamp(0.0, 1.0);
+        self.audio.set_volume(v);
         self.audio_snap = self.audio.snapshot();
         cx.notify();
     }
@@ -737,117 +834,293 @@ impl Root {
             PlaybackStatus::Loading => "...",
             _ => "PLAY",
         };
-        let time_str = format!("{} / {}", format_ms(self.audio_snap.position_ms), total_str);
+
+        // Seek bar: durasi total dari metadata lagu aktif.
+        let total_ms = self
+            .selected_track
+            .as_ref()
+            .and_then(|t| t.duration_ms)
+            .unwrap_or(0);
+        let pos_str = format_ms(self.audio_snap.position_ms);
+        let time_str = format!("{} / {}", pos_str, total_str);
+        let frac_cur = if total_ms > 0 {
+            (self.audio_snap.position_ms as f64 / total_ms as f64).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+
+        // Bar seek tersegmentasi: klik satu segmen = lompat ke fraksi waktu itu.
+        const SEEK_SEG: usize = 40;
+        let mut seek_bar = div().w_full().h(px(10.0)).flex().flex_row().gap_1();
+        for i in 0..SEEK_SEG {
+            let frac_at = (i as f64 + 1.0) / SEEK_SEG as f64;
+            let filled = ((i as f64 + 0.5) / SEEK_SEG as f64) <= frac_cur;
+            let color = if filled {
+                theme::accent()
+            } else {
+                theme::line()
+            };
+            seek_bar = seek_bar.child(
+                div()
+                    .id(SharedString::from(format!("seek-{i}")))
+                    .flex_1()
+                    .h_full()
+                    .bg(color)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::panel_2()))
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        this.seek_fraction(frac_at, cx);
+                    })),
+            );
+        }
+
+        // Volume.
+        let vol_pct = (self.audio_snap.volume * 100.0).round() as i32;
+        let volume_note = format!("VOL {vol_pct}%");
+
+        // Label shuffle / repeat.
+        let shuffle_active = self.shuffle_on;
+        let repeat_label = match self.repeat_mode {
+            RepeatMode::Off => "REP OFF",
+            RepeatMode::All => "REP ALL",
+            RepeatMode::One => "REP ONE",
+        };
+        let repeat_active = self.repeat_mode != RepeatMode::Off;
 
         div()
-            .h(px(76.0))
+            .h(px(100.0))
             .w_full()
             .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap_4()
+            .flex_col()
+            .gap_2()
             .px_4()
+            .py_2()
             .bg(theme::panel())
             .border_t_1()
             .border_color(theme::line())
-            // Kiri: info lagu
+            // ===== Seek bar + waktu =====
             .child(
                 div()
-                    .flex_1()
-                    .min_w(px(0.0))
+                    .w_full()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .overflow_hidden()
+                    .child(seek_bar)
                     .child(
                         div()
-                            .text_sm()
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .text_color(if self.selected_track.is_some() {
-                                theme::ink()
-                            } else {
-                                theme::muted()
-                            })
-                            .child(SharedString::from(title)),
-                    )
-                    .child(
-                        div()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .justify_between()
                             .text_xs()
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .text_color(if is_error {
-                                theme::accent()
-                            } else {
-                                theme::muted()
-                            })
-                            .child(SharedString::from(subtitle)),
+                            .text_color(theme::muted())
+                            .child(SharedString::from(pos_str))
+                            .child(SharedString::from(total_str.clone())),
                     ),
             )
-            // Tengah: tombol kontrol
+            // ===== Baris kontrol =====
             .child(
                 div()
+                    .w_full()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap_2()
+                    .justify_between()
+                    .gap_4()
+                    // Kiri: info lagu
                     .child(
                         div()
-                            .id("btn-prev")
-                            .cursor_pointer()
-                            .px_3()
-                            .py_1()
-                            .text_xs()
-                            .border_1()
-                            .border_color(theme::line())
-                            .text_color(theme::ink())
-                            .hover(|s| s.bg(theme::panel_2()))
-                            .on_click(cx.listener(|this, _, _window, cx| {
-                                this.play_prev(cx);
-                            }))
-                            .child("PREV"),
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .whitespace_nowrap()
+                                    .overflow_hidden()
+                                    .text_color(if self.selected_track.is_some() {
+                                        theme::ink()
+                                    } else {
+                                        theme::muted()
+                                    })
+                                    .child(SharedString::from(title)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .overflow_hidden()
+                                    .text_color(if is_error {
+                                        theme::accent()
+                                    } else {
+                                        theme::muted()
+                                    })
+                                    .child(SharedString::from(subtitle)),
+                            ),
                     )
+                    // Tengah: transport + shuffle/repeat
                     .child(
                         div()
-                            .id("btn-play-pause")
-                            .cursor_pointer()
-                            .px_4()
-                            .py_1()
-                            .text_xs()
-                            .bg(theme::accent())
-                            .text_color(theme::accent_ink())
-                            .on_click(cx.listener(|this, _, _window, cx| {
-                                this.toggle_pause(cx);
-                            }))
-                            .child(play_label),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("btn-shuffle")
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py_1()
+                                    .text_xs()
+                                    .border_1()
+                                    .border_color(theme::line())
+                                    .bg(if shuffle_active {
+                                        theme::accent()
+                                    } else {
+                                        theme::panel()
+                                    })
+                                    .text_color(if shuffle_active {
+                                        theme::accent_ink()
+                                    } else {
+                                        theme::muted()
+                                    })
+                                    .on_click(
+                                        cx.listener(|this, _, _window, cx| this.toggle_shuffle(cx)),
+                                    )
+                                    .child("SHUF"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-prev")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py_1()
+                                    .text_xs()
+                                    .border_1()
+                                    .border_color(theme::line())
+                                    .text_color(theme::ink())
+                                    .hover(|s| s.bg(theme::panel_2()))
+                                    .on_click(
+                                        cx.listener(|this, _, _window, cx| this.play_prev(cx)),
+                                    )
+                                    .child("PREV"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-play-pause")
+                                    .cursor_pointer()
+                                    .px_4()
+                                    .py_1()
+                                    .text_xs()
+                                    .bg(theme::accent())
+                                    .text_color(theme::accent_ink())
+                                    .on_click(
+                                        cx.listener(|this, _, _window, cx| this.toggle_pause(cx)),
+                                    )
+                                    .child(play_label),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-next")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py_1()
+                                    .text_xs()
+                                    .border_1()
+                                    .border_color(theme::line())
+                                    .text_color(theme::ink())
+                                    .hover(|s| s.bg(theme::panel_2()))
+                                    .on_click(
+                                        cx.listener(|this, _, _window, cx| this.play_next(cx)),
+                                    )
+                                    .child("NEXT"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-repeat")
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py_1()
+                                    .text_xs()
+                                    .border_1()
+                                    .border_color(theme::line())
+                                    .bg(if repeat_active {
+                                        theme::accent()
+                                    } else {
+                                        theme::panel()
+                                    })
+                                    .text_color(if repeat_active {
+                                        theme::accent_ink()
+                                    } else {
+                                        theme::muted()
+                                    })
+                                    .on_click(
+                                        cx.listener(|this, _, _window, cx| this.cycle_repeat(cx)),
+                                    )
+                                    .child(repeat_label),
+                            ),
                     )
+                    // Kanan: volume + waktu
                     .child(
                         div()
-                            .id("btn-next")
-                            .cursor_pointer()
-                            .px_3()
-                            .py_1()
-                            .text_xs()
-                            .border_1()
-                            .border_color(theme::line())
-                            .text_color(theme::ink())
-                            .hover(|s| s.bg(theme::panel_2()))
-                            .on_click(cx.listener(|this, _, _window, cx| {
-                                this.play_next(cx);
-                            }))
-                            .child("NEXT"),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("btn-vol-down")
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py_1()
+                                    .text_xs()
+                                    .border_1()
+                                    .border_color(theme::line())
+                                    .text_color(theme::ink())
+                                    .hover(|s| s.bg(theme::panel_2()))
+                                    .on_click(cx.listener(|this, _, _window, cx| {
+                                        this.volume_step(-0.1, cx)
+                                    }))
+                                    .child("VOL-"),
+                            )
+                            .child(
+                                div()
+                                    .min_w(px(64.0))
+                                    .text_xs()
+                                    .text_color(theme::muted())
+                                    .child(SharedString::from(volume_note)),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-vol-up")
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py_1()
+                                    .text_xs()
+                                    .border_1()
+                                    .border_color(theme::line())
+                                    .text_color(theme::ink())
+                                    .hover(|s| s.bg(theme::panel_2()))
+                                    .on_click(
+                                        cx.listener(|this, _, _window, cx| {
+                                            this.volume_step(0.1, cx)
+                                        }),
+                                    )
+                                    .child("VOL+"),
+                            )
+                            .child(
+                                div()
+                                    .min_w(px(90.0))
+                                    .flex()
+                                    .justify_end()
+                                    .text_xs()
+                                    .text_color(theme::accent())
+                                    .child(SharedString::from(time_str)),
+                            ),
                     ),
-            )
-            // Kanan: durasi
-            .child(
-                div()
-                    .w(px(120.0))
-                    .flex()
-                    .justify_end()
-                    .text_xs()
-                    .text_color(theme::accent())
-                    .child(SharedString::from(time_str)),
             )
     }
 }
