@@ -15,6 +15,22 @@ path = "src/main.rs"
 
 [dependencies]
 kaset-core = { path = "../kaset-core" }
+rodio = { version = "0.20", features = ["symphonia-aac", "symphonia-isomp4"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+# Dipakai langsung untuk memasang CryptoProvider default sekali di awal main().
+# Di workspace ini DUA provider ikut terkompilasi — `ring` (lewat gpui/zed-reqwest)
+# dan `aws-lc-rs` (lewat reqwest) — sehingga rustls tidak bisa memilih default
+# sendiri dan panic "Could not automatically determine the process-level
+# CryptoProvider". Memasang eksplisit menyelesaikannya. Lihat main().
+rustls = "0.23"
+# Fallback decode: symphonia bisa panic saat seek init untuk sebagian MP4/AAC
+# YouTube. Menulis ke file temporer memberi `Read + Seek` sejati yang sering
+# menghindari jalur bug tersebut. Sudah ada di Cargo.lock (transitif).
+tempfile = "3"
+# Dekode MP4/AAC langsung (melewati bug `byte_len()` di rodio::Decoder).
+# Fitur dipilih secukupnya agar tidak menarik codec/container yang tak dipakai;
+# crate ini sudah ada di Cargo.lock lewat rodio.
+symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4", "mp3"] }
 
 # GPUI 0.2.2 adalah rilis crates.io terbaru dan SUDAH diverifikasi mengompilasi di
 # Windows (backend DirectX/DirectWrite lengkap di `src/platform/windows/`).

@@ -78,3 +78,8 @@ pub fn ink() -> Hsla {
 pub fn muted() -> Hsla {
     warna(0x9A9A94)
 }
+
+/// Teks gelap di atas latar aksen kuning.
+pub fn accent_ink() -> Hsla {
+    warna(0x111111)
+}

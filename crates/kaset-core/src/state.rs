@@ -231,6 +231,25 @@ impl AppState {
         }
     }
 
+    /// Seperti `upgrade_resolver`, tapi memakai varian yt-dlp yang
+    /// memprioritaskan audio AAC/M4A — paling kompatibel di WebView Android.
+    /// Kalau yt-dlp tidak tersedia, jatuh ke `upgrade_resolver` biasa.
+    #[cfg(not(target_os = "android"))]
+    pub async fn upgrade_resolver_prefer_aac(&self) -> bool {
+        match crate::resolver::ytdlp::ensure_available().await {
+            Ok(path) => {
+                let real: Arc<dyn StreamResolver> = Arc::new(ResilientResolver::new(Box::new(
+                    YtDlpResolver::with_binary_prefer_aac(path.clone()),
+                )));
+                *self.resolver.write() = real;
+                *self.last_resolver_error.write() = None;
+                tracing::info!(path = %path.display(), "resolver yt-dlp (prefer AAC) aktif");
+                true
+            }
+            Err(_) => self.upgrade_resolver().await,
+        }
+    }
+
     /// True kalau resolver nyata (yt-dlp) sudah aktif.
     pub fn resolver_is_live(&self) -> bool {
         self.resolver.read().is_live()

@@ -50,6 +50,7 @@ const TIMEOUT: Duration = Duration::from_secs(25);
 #[cfg(not(target_os = "android"))]
 pub struct YtDlpResolver {
     binary: PathBuf,
+    prefer_aac: bool,
 }
 
 /// Validasi ketat video_id YouTube: 11 karakter, alphanumeric + '-' + '_'.
@@ -107,7 +108,10 @@ impl YtDlpResolver {
 
         for name in candidates {
             if let Some(path) = which(name) {
-                return Ok(Self { binary: path });
+                return Ok(Self {
+                    binary: path,
+                    prefer_aac: false,
+                });
             }
         }
 
@@ -117,10 +121,20 @@ impl YtDlpResolver {
         ))
     }
 
-    /// Untuk test: pakai path eksplisit.
-    pub fn with_binary(binary: impl Into<PathBuf>) -> Self {
+    /// Untuk test/konfigurasi eksplisit: pakai path, codec preferensi default.
+    pub fn with_binary(binary: PathBuf) -> Self {
         Self {
-            binary: binary.into(),
+            binary,
+            prefer_aac: false,
+        }
+    }
+
+    /// Varian yang memprioritaskan audio AAC/M4A — paling kompatibel di WebView
+    /// Android. Konsumsi preferensi ada di `pick_best_audio_with_pref`.
+    pub fn with_binary_prefer_aac(binary: PathBuf) -> Self {
+        Self {
+            binary,
+            prefer_aac: true,
         }
     }
 }
@@ -811,7 +825,16 @@ fn parse_expire_ms(url: &str) -> Option<i64> {
 /// Pilih format audio terbaik: audio-only, bitrate tertinggi.
 /// Kalau tidak ada audio-only (jarang), jatuhkan ke format apa pun yang punya
 /// codec audio — lebih baik bunyi daripada gagal total.
+///
+/// Hanya dipakai unit test; jalur produksi memanggil
+/// `pick_best_audio_with_pref` langsung (dengan preferensi codec). Di-gate
+/// `cfg(test)` agar tidak memicu peringatan dead-code di build biasa.
+#[cfg(test)]
 fn pick_best_audio(formats: &[YtDlpFormat]) -> Option<&YtDlpFormat> {
+    pick_best_audio_with_pref(formats, false)
+}
+
+fn pick_best_audio_with_pref(formats: &[YtDlpFormat], prefer_aac: bool) -> Option<&YtDlpFormat> {
     let has_audio = |f: &YtDlpFormat| {
         f.acodec
             .as_deref()
@@ -822,19 +845,38 @@ fn pick_best_audio(formats: &[YtDlpFormat]) -> Option<&YtDlpFormat> {
         has_audio(f)
             && f.vcodec
                 .as_deref()
-                .map(|c| c.is_empty() || c == "none")
+                .map(|v| v.is_empty() || v == "none")
                 .unwrap_or(true)
     };
+    let cmp_abr = |a: &&YtDlpFormat, b: &&YtDlpFormat| {
+        a.abr
+            .unwrap_or(0.0)
+            .partial_cmp(&b.abr.unwrap_or(0.0))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    };
+
+    if prefer_aac {
+        let aac_only = formats
+            .iter()
+            .filter(|f| {
+                is_audio_only(f)
+                    && f.url.is_some()
+                    && (f.ext.as_deref() == Some("m4a")
+                        || f.acodec
+                            .as_deref()
+                            .map(|c| c.starts_with("mp4a"))
+                            .unwrap_or(false))
+            })
+            .max_by(cmp_abr);
+        if aac_only.is_some() {
+            return aac_only;
+        }
+    }
 
     let audio_only = formats
         .iter()
         .filter(|f| is_audio_only(f) && f.url.is_some())
-        .max_by(|a, b| {
-            a.abr
-                .unwrap_or(0.0)
-                .partial_cmp(&b.abr.unwrap_or(0.0))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        .max_by(cmp_abr);
     if audio_only.is_some() {
         return audio_only;
     }
@@ -842,12 +884,7 @@ fn pick_best_audio(formats: &[YtDlpFormat]) -> Option<&YtDlpFormat> {
     formats
         .iter()
         .filter(|f| has_audio(f) && f.url.is_some())
-        .max_by(|a, b| {
-            a.abr
-                .unwrap_or(0.0)
-                .partial_cmp(&b.abr.unwrap_or(0.0))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
+        .max_by(cmp_abr)
 }
 
 /// Ambil baris `WARNING:` dari stderr yt-dlp, sudah dinormalisasi.
@@ -1024,9 +1061,10 @@ impl StreamResolver for YtDlpResolver {
             AppError::stream(format!("output yt-dlp tidak bisa dibaca: {e}"), false)
         })?;
 
-        let chosen = pick_best_audio(&parsed.formats).ok_or_else(|| {
-            AppError::stream("tidak ada format audio yang tersedia untuk lagu ini", true)
-        })?;
+        let chosen =
+            pick_best_audio_with_pref(&parsed.formats, self.prefer_aac).ok_or_else(|| {
+                AppError::stream("tidak ada format audio yang tersedia untuk lagu ini", true)
+            })?;
 
         let stream_url = chosen
             .url

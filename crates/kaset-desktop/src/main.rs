@@ -1,147 +1,411 @@
-//! Kaset Desktop — UI native GPUI (Tahap 0).
-//!
-//! ## Apa yang ada di Tahap 0
-//!
-//! Skeleton arsitektur + SATU bukti integrasi end-to-end: membaca daftar
-//! playlist dari database SQLite yang sama dengan aplikasi Tauri dan
-//! menampilkannya di sidebar. Pemutar audio native dan halaman-halaman lain
-//! BELUM ada — itu tahap berikutnya.
-//!
-//! ## Kenapa baca database sebelum `Application::run`
-//!
-//! `kaset-core` async-nya di atas tokio, sedangkan GPUI punya executor sendiri.
-//! Menyatukan keduanya (spawn query dari dalam view) adalah pekerjaan nyata yang
-//! bisa salah. Untuk bukti integrasi Tahap 0, playlist dibaca sekali di `main`
-//! SEBELUM GPUI mengambil alih thread, lalu hasilnya dioper sebagai data biasa ke
-//! root view. Ini cukup untuk membuktikan `kaset-core` + SQLite jalan dari biner
-//! non-Tauri, tanpa menambah lapisan async yang belum diperlukan.
-//!
-//! ## Read-only
-//!
-//! Koneksi dibuka lewat `Db::open_read_only` (lihat kaset-core): skeleton ini
-//! tidak boleh bisa menulis ke database asli, jadi bug apa pun di sini tidak
-//! bisa merusak data pengguna. Migrasi juga tidak dijalankan dari sini.
+//! Kaset Desktop — UI native GPUI (Tahap 1B: Playlist, uniform_list & Audio Native).
 mod appdata;
+mod audio;
 mod theme;
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
 use gpui::{
-    div, prelude::*, px, size, App, Application, Bounds, Context, SharedString, Window,
-    WindowBounds, WindowOptions,
+    div, prelude::*, px, size, uniform_list, App, Application, Bounds, Context, Div, SharedString,
+    Window, WindowBounds, WindowOptions,
 };
 
-use kaset_core::db::{self, Db};
+use kaset_core::db;
+use kaset_core::models::Quality;
+use kaset_core::state::AppState;
 
-/// Satu baris playlist, sudah dilepas dari lifetime/koneksi database.
-///
-/// Disalin jadi struct owned sederhana supaya root view tidak memegang `Db`
-/// (yang berisi Mutex dan tidak `Send` lintas konteks GPUI).
+use crate::audio::{AudioEngine, AudioSnapshot, PlaybackStatus};
+
 #[derive(Clone)]
 struct PlaylistRow {
+    id: i64,
     name: String,
     track_count: i64,
 }
 
-/// Ringkasan hasil muat database, termasuk pesan kalau gagal.
+#[derive(Clone)]
+struct TrackRow {
+    video_id: String,
+    title: String,
+    artist: String,
+    duration_ms: Option<u64>,
+}
+
 struct LoadResult {
     playlists: Vec<PlaylistRow>,
     db_path: String,
-    /// `Some(pesan)` kalau database tidak bisa dibuka/dibaca. Ditampilkan apa
-    /// adanya di UI supaya kegagalan tidak terlihat seperti "playlist kosong".
     error: Option<String>,
 }
 
-/// Baca playlist dari database yang sama dengan aplikasi Tauri.
-fn muat_playlist() -> LoadResult {
-    let Some(path) = appdata::db_path() else {
-        return LoadResult {
-            playlists: vec![],
-            db_path: "<path konfigurasi tidak tersedia>".into(),
-            error: Some(
-                "Tidak bisa menentukan folder data aplikasi (APPDATA/HOME tidak ada).".into(),
-            ),
-        };
-    };
-
-    let path_str = path.display().to_string();
-
-    if !path.exists() {
-        return LoadResult {
-            playlists: vec![],
-            db_path: path_str.clone(),
-            error: Some(format!(
-                "Database belum ada di {path_str}. Jalankan aplikasi Kaset (Tauri) sekali lebih dulu."
-            )),
-        };
-    }
-
-    // Read-only: tidak menjalankan migrasi, tidak bisa menulis.
-    let conn = match Db::open_read_only(&path) {
-        Ok(c) => c,
-        Err(e) => {
-            return LoadResult {
-                playlists: vec![],
-                db_path: path_str,
-                error: Some(format!("Gagal membuka database (read-only): {e}")),
-            }
+fn format_duration(ms: Option<u64>) -> String {
+    match ms {
+        Some(ms) => {
+            let total_secs = ms / 1000;
+            let mins = total_secs / 60;
+            let secs = total_secs % 60;
+            format!("{mins:02}:{secs:02}")
         }
-    };
+        None => "--:--".into(),
+    }
+}
 
-    match db::playlist::list(&conn) {
+fn format_ms(ms: u64) -> String {
+    let total_secs = ms / 1000;
+    let mins = total_secs / 60;
+    let secs = total_secs % 60;
+    format!("{mins:02}:{secs:02}")
+}
+
+fn muat_playlist(state: &AppState) -> LoadResult {
+    // Pakai helper appdata supaya nama berkas & folder tetap satu sumber
+    // kebenaran dengan yang dipakai saat startup (dan penjaga regresi di
+    // appdata::tests tetap bermakna). Fallback ke data_dir sebagai jaring aman.
+    let db_path = appdata::db_path()
+        .unwrap_or_else(|| state.data_dir.join("kaset.db"))
+        .display()
+        .to_string();
+    match db::playlist::list(&state.db) {
         Ok(items) => {
             let playlists = items
                 .into_iter()
                 .map(|p| PlaylistRow {
+                    id: p.id,
                     name: p.name,
                     track_count: p.track_count,
                 })
                 .collect();
             LoadResult {
                 playlists,
-                db_path: path_str,
+                db_path,
                 error: None,
             }
         }
         Err(e) => LoadResult {
             playlists: vec![],
-            db_path: path_str,
+            db_path,
             error: Some(format!("Gagal membaca daftar playlist: {e}")),
         },
     }
 }
 
-/// Root view: tata letak 3 kolom dasar (Sidebar | Main | Player Bar bawah).
 struct Root {
+    rt: Arc<tokio::runtime::Runtime>,
+    state: Arc<AppState>,
+    audio: Arc<AudioEngine>,
+    play_gen: Arc<AtomicU64>,
     load: LoadResult,
-}
-
-impl Render for Root {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme::bg())
-            .text_color(theme::ink())
-            // ===== Baris atas: sidebar + main =====
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_row()
-                    .min_h(px(0.0))
-                    // --- Kolom 1: Sidebar ---
-                    .child(self.render_sidebar())
-                    // --- Kolom 2: Main Area ---
-                    .child(self.render_main()),
-            )
-            // ===== Baris bawah: Player Bar =====
-            .child(self.render_player_bar())
-    }
+    selected_playlist: Option<PlaylistRow>,
+    tracks: Vec<TrackRow>,
+    tracks_error: Option<String>,
+    selected_track: Option<TrackRow>,
+    current_index: Option<usize>,
+    audio_snap: AudioSnapshot,
 }
 
 impl Root {
-    /// Kolom kiri: daftar playlist dari SQLite.
-    fn render_sidebar(&self) -> impl IntoElement {
+    fn new(
+        rt: Arc<tokio::runtime::Runtime>,
+        state: Arc<AppState>,
+        audio: Arc<AudioEngine>,
+        load: LoadResult,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // Poll snapshot audio setiap 250ms; hanya render ulang saat ada perubahan.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+
+            let alive = this.update(cx, |root, cx| {
+                let next_snap = root.audio.snapshot();
+                let finished = root.audio.take_finished();
+
+                let sec_changed =
+                    (next_snap.position_ms / 1000) != (root.audio_snap.position_ms / 1000);
+                let status_changed = next_snap.status != root.audio_snap.status
+                    || next_snap.generation != root.audio_snap.generation;
+
+                if sec_changed || status_changed {
+                    root.audio_snap = next_snap;
+                    cx.notify();
+                }
+
+                if finished {
+                    root.play_next(cx);
+                }
+            });
+
+            if alive.is_err() {
+                break;
+            }
+        })
+        .detach();
+
+        Self {
+            rt,
+            state,
+            audio,
+            play_gen: Arc::new(AtomicU64::new(0)),
+            load,
+            selected_playlist: None,
+            tracks: Vec::new(),
+            tracks_error: None,
+            selected_track: None,
+            current_index: None,
+            audio_snap: AudioSnapshot::default(),
+        }
+    }
+
+    fn select_playlist(&mut self, pl: PlaylistRow, cx: &mut Context<Self>) {
+        match db::playlist::tracks(&self.state.db, pl.id) {
+            Ok(items) => {
+                tracing::info!(playlist = %pl.name, count = items.len(), "lagu playlist dimuat");
+                self.tracks = items
+                    .into_iter()
+                    .map(|t| TrackRow {
+                        video_id: t.video_id,
+                        title: t.title,
+                        artist: t.artist,
+                        duration_ms: t.duration_ms,
+                    })
+                    .collect();
+                self.tracks_error = None;
+            }
+            Err(e) => {
+                tracing::warn!(playlist = %pl.name, error = %e, "gagal memuat lagu playlist");
+                self.tracks.clear();
+                self.tracks_error = Some(format!("Gagal membaca lagu playlist: {e}"));
+            }
+        }
+
+        self.selected_playlist = Some(pl);
+        self.current_index = None;
+        cx.notify();
+    }
+
+    fn play_track_at(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(track) = self.tracks.get(index).cloned() else {
+            return;
+        };
+
+        let gen = self.play_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.current_index = Some(index);
+        self.selected_track = Some(track.clone());
+        self.audio.set_loading(gen);
+        self.audio_snap = self.audio.snapshot();
+        cx.notify();
+
+        let state = Arc::clone(&self.state);
+        let audio = Arc::clone(&self.audio);
+        let play_gen = Arc::clone(&self.play_gen);
+        let video_id = track.video_id.clone();
+        let title = track.title.clone();
+
+        self.rt.spawn(async move {
+            tracing::info!(video_id = %video_id, title = %title, "resolve stream dimulai");
+
+            // Pastikan resolver asli sudah siap kalau user klik cepat saat startup.
+            if !state.resolver_is_live() {
+                state.upgrade_resolver_prefer_aac().await;
+            }
+
+            if play_gen.load(Ordering::SeqCst) != gen {
+                return;
+            }
+
+            let resolved = match state.resolver().resolve(&video_id, Quality::High).await {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::warn!(video_id = %video_id, error = %e, "resolve stream gagal");
+                    audio.set_error(gen, format!("Resolve gagal: {e}"));
+                    return;
+                }
+            };
+
+            if play_gen.load(Ordering::SeqCst) != gen {
+                return;
+            }
+
+            tracing::info!(
+                video_id = %video_id,
+                mime = %resolved.mime,
+                bitrate = ?resolved.bitrate_kbps,
+                "mengunduh stream audio"
+            );
+
+            let mut client_builder = reqwest::Client::builder().timeout(Duration::from_secs(60));
+            if let Some(ref ua) = resolved.user_agent {
+                client_builder = client_builder.user_agent(ua.clone());
+            }
+            let client = match client_builder.build() {
+                Ok(c) => c,
+                Err(e) => {
+                    audio.set_error(gen, format!("HTTP client gagal: {e}"));
+                    return;
+                }
+            };
+
+            // googlevideo.com men-throttle satu GET besar TANPA Range. Unduh
+            // per-potongan (Range) supaya tiap request kecil & cepat, dan
+            // progresnya terlihat di log. 512 KiB per potong sudah cukup cepat
+            // tanpa terlalu banyak round-trip.
+            const CHUNK: u64 = 512 * 1024;
+            let mut buf: Vec<u8> = Vec::new();
+            let mut start: u64 = 0;
+            let mut total: Option<u64> = None;
+
+            loop {
+                if play_gen.load(Ordering::SeqCst) != gen {
+                    return; // user ganti lagu / stop di tengah unduh
+                }
+
+                let end = start.saturating_add(CHUNK - 1);
+                let resp = match client
+                    .get(&resolved.url)
+                    .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
+                    .send()
+                    .await
+                {
+                    Ok(r) => r,
+                    Err(e) => {
+                        tracing::warn!(
+                            video_id = %video_id, start, error = %e,
+                            "unduh potongan gagal (jaringan)"
+                        );
+                        audio.set_error(gen, format!("Unduh stream gagal: {e}"));
+                        return;
+                    }
+                };
+
+                let status = resp.status();
+
+                // Ukuran total: utamakan Content-Range ("bytes a-b/TOTAL"),
+                // fallback ke Content-Length (mis. server mengabaikan Range
+                // dan mengirim 200 utuh).
+                if total.is_none() {
+                    if let Some(cr) = resp
+                        .headers()
+                        .get(reqwest::header::CONTENT_RANGE)
+                        .and_then(|v| v.to_str().ok())
+                    {
+                        if let Some(t) =
+                            cr.rsplit('/').next().and_then(|s| s.trim().parse::<u64>().ok())
+                        {
+                            if t > 0 {
+                                total = Some(t);
+                            }
+                        }
+                    } else if let Some(cl) = resp.content_length() {
+                        if cl > 0 {
+                            total = Some(cl);
+                        }
+                    }
+                }
+
+                if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+                    // start sudah melewati akhir berkas: selesai.
+                    break;
+                }
+                if !status.is_success() {
+                    tracing::warn!(
+                        video_id = %video_id, %status, start,
+                        "unduh potongan HTTP gagal"
+                    );
+                    audio.set_error(gen, format!("Stream HTTP {status}"));
+                    return;
+                }
+
+                let chunk = match resp.bytes().await {
+                    Ok(b) => b,
+                    Err(e) => {
+                        tracing::warn!(
+                            video_id = %video_id, start, error = %e,
+                            "baca potongan stream terputus"
+                        );
+                        audio.set_error(gen, format!("Baca stream terputus: {e}"));
+                        return;
+                    }
+                };
+
+                let got = chunk.len() as u64;
+                if got == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk);
+                start += got;
+
+                tracing::debug!(
+                    video_id = %video_id,
+                    unduh_kb = buf.len() / 1024,
+                    total_kb = total.map(|t| t / 1024),
+                    "progres unduh potongan"
+                );
+
+                match total {
+                    Some(t) if start >= t => break,
+                    Some(_) => {}
+                    // Total tak diketahui: berhenti saat potongan terakhir
+                    // lebih kecil dari yang diminta (server habis data).
+                    None if got < CHUNK => break,
+                    None => {}
+                }
+            }
+
+            if buf.is_empty() {
+                audio.set_error(gen, "Stream kosong (tidak ada byte diterima)".into());
+                return;
+            }
+
+            if play_gen.load(Ordering::SeqCst) != gen {
+                return;
+            }
+
+            let bytes = buf;
+
+            if play_gen.load(Ordering::SeqCst) != gen {
+                return;
+            }
+
+            tracing::info!(
+                video_id = %video_id,
+                kb = bytes.len() / 1024,
+                "memutar audio native"
+            );
+            audio.play_bytes(gen, bytes);
+        });
+    }
+
+    fn play_next(&mut self, cx: &mut Context<Self>) {
+        if self.tracks.is_empty() {
+            return;
+        }
+        let next = match self.current_index {
+            Some(i) if i + 1 < self.tracks.len() => i + 1,
+            _ => 0,
+        };
+        self.play_track_at(next, cx);
+    }
+
+    fn play_prev(&mut self, cx: &mut Context<Self>) {
+        if self.tracks.is_empty() {
+            return;
+        }
+        let prev = match self.current_index {
+            Some(i) if i > 0 => i - 1,
+            _ => self.tracks.len() - 1,
+        };
+        self.play_track_at(prev, cx);
+    }
+
+    fn toggle_pause(&mut self, cx: &mut Context<Self>) {
+        self.audio.toggle_pause();
+        self.audio_snap = self.audio.snapshot();
+        cx.notify();
+    }
+
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> Div {
         let mut panel = div()
             .w(px(260.0))
             .h_full()
@@ -153,7 +417,6 @@ impl Root {
             .p_3()
             .gap_2();
 
-        // Judul seksi.
         panel = panel.child(
             div()
                 .text_color(theme::muted())
@@ -161,11 +424,9 @@ impl Root {
                 .child("PLAYLIST // SQL"),
         );
 
-        // Garis pemisah tipis.
         panel = panel.child(div().h(px(1.0)).bg(theme::line()));
 
         match &self.load.error {
-            // Ada masalah: tampilkan pesannya, bukan daftar kosong yang menyesatkan.
             Some(err) => panel.child(
                 div()
                     .text_xs()
@@ -181,7 +442,8 @@ impl Root {
                             .child("Belum ada playlist."),
                     )
                 } else {
-                    // Daftar playlist, bisa di-scroll kalau panjang.
+                    let selected_id = self.selected_playlist.as_ref().map(|p| p.id);
+
                     let mut list = div()
                         .id("playlist-list")
                         .flex_1()
@@ -191,26 +453,48 @@ impl Root {
                         .gap_1();
 
                     for pl in &self.load.playlists {
-                        list = list.child(
-                            div()
-                                .id(SharedString::from(format!("pl-{}", pl.name)))
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .px_2()
-                                .py_1()
-                                .text_sm()
-                                .text_color(theme::ink())
-                                .hover(|s| s.bg(theme::panel_2()))
-                                .child(SharedString::from(pl.name.clone()))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme::accent())
-                                        .child(SharedString::from(format!("{}", pl.track_count))),
-                                ),
-                        );
+                        let is_selected = selected_id == Some(pl.id);
+                        let pl_clone = pl.clone();
+
+                        let row = div()
+                            .id(SharedString::from(format!("pl-{}", pl.id)))
+                            .cursor_pointer()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .px_2()
+                            .py_1()
+                            .text_sm()
+                            .when(is_selected, |el| {
+                                el.bg(theme::accent()).text_color(theme::accent_ink())
+                            })
+                            .when(!is_selected, |el| {
+                                el.text_color(theme::ink())
+                                    .hover(|s| s.bg(theme::panel_2()))
+                            })
+                            .on_click(cx.listener(move |this, _, _window, cx| {
+                                this.select_playlist(pl_clone.clone(), cx);
+                            }))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .child(SharedString::from(pl.name.clone())),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(if is_selected {
+                                        theme::accent_ink()
+                                    } else {
+                                        theme::accent()
+                                    })
+                                    .child(SharedString::from(format!("{}", pl.track_count))),
+                            );
+
+                        list = list.child(row);
                     }
                     panel.child(list)
                 }
@@ -218,105 +502,438 @@ impl Root {
         }
     }
 
-    /// Kolom tengah: placeholder Tahap 0. Konten nyata menyusul di tahap berikut.
-    fn render_main(&self) -> impl IntoElement {
-        div()
+    fn render_main(&self, cx: &mut Context<Self>) -> Div {
+        let Some(pl) = &self.selected_playlist else {
+            return div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .p_6()
+                .child(
+                    div()
+                        .text_xl()
+                        .text_color(theme::ink())
+                        .child("KASET // NATIVE DESKTOP"),
+                )
+                .child(
+                    div().text_sm().text_color(theme::muted()).child(
+                        "Pilih salah satu playlist di sidebar, lalu klik lagu untuk memutar.",
+                    ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::muted())
+                        .child(SharedString::from(format!("DB: {}", self.load.db_path))),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::accent())
+                        .child(SharedString::from(format!(
+                            "{} playlist terbaca dari database",
+                            self.load.playlists.len()
+                        ))),
+                );
+        };
+
+        let mut container = div()
             .flex_1()
             .h_full()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .p_6()
-            .child(
+            .p_4()
+            .gap_3();
+
+        container = container.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .pb_2()
+                .border_b_1()
+                .border_color(theme::line())
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme::accent())
+                                .child("01 // PLAYLIST"),
+                        )
+                        .child(
+                            div()
+                                .text_xl()
+                                .text_color(theme::ink())
+                                .child(SharedString::from(pl.name.clone())),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::muted())
+                        .child(SharedString::from(format!("{} TRACKS", self.tracks.len()))),
+                ),
+        );
+
+        if let Some(err) = &self.tracks_error {
+            return container.child(
                 div()
-                    .text_xl()
-                    .text_color(theme::ink())
-                    .child("KASET // NATIVE DESKTOP"),
-            )
-            .child(
+                    .text_sm()
+                    .text_color(theme::accent())
+                    .child(SharedString::from(err.clone())),
+            );
+        }
+
+        if self.tracks.is_empty() {
+            return container.child(
                 div()
                     .text_sm()
                     .text_color(theme::muted())
-                    .child("Tahap 0 — skeleton GPUI + integrasi SQLite kaset-core."),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme::muted())
-                    .child(SharedString::from(format!("DB: {}", self.load.db_path))),
-            )
-            // Bukti koneksi: jumlah playlist yang terbaca.
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme::accent())
-                    .child(SharedString::from(format!(
-                        "{} playlist terbaca dari database",
-                        self.load.playlists.len()
-                    ))),
-            )
+                    .child("Playlist ini belum memiliki lagu."),
+            );
+        }
+
+        container = container.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .px_2()
+                .pb_1()
+                .text_xs()
+                .text_color(theme::muted())
+                .gap_3()
+                .child(div().w(px(36.0)).child("#"))
+                .child(div().flex_1().child("TITLE / ARTIST"))
+                .child(div().w(px(56.0)).child("TIME")),
+        );
+
+        let list_id = SharedString::from(format!("track-list-{}", pl.id));
+        let item_count = self.tracks.len();
+
+        let list = uniform_list(
+            list_id,
+            item_count,
+            cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
+                let active_vid = this.selected_track.as_ref().map(|t| t.video_id.clone());
+                let mut items = Vec::with_capacity(range.len());
+
+                for idx in range {
+                    let Some(trk) = this.tracks.get(idx) else {
+                        continue;
+                    };
+
+                    let is_active = active_vid.as_deref() == Some(trk.video_id.as_str());
+
+                    items.push(
+                        div()
+                            .id(SharedString::from(format!("trk-{idx}-{}", trk.video_id)))
+                            .w_full()
+                            .h(px(52.0))
+                            .cursor_pointer()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .px_2()
+                            .gap_3()
+                            .border_b_1()
+                            .border_color(theme::line())
+                            .when(is_active, |el| el.bg(theme::panel_2()))
+                            .when(!is_active, |el| el.hover(|s| s.bg(theme::panel_2())))
+                            .on_click(cx.listener(move |this, _, _window, cx| {
+                                this.play_track_at(idx, cx);
+                            }))
+                            .child(
+                                div()
+                                    .w(px(36.0))
+                                    .text_xs()
+                                    .text_color(if is_active {
+                                        theme::accent()
+                                    } else {
+                                        theme::muted()
+                                    })
+                                    .child(SharedString::from(format!("{:02}", idx + 1))),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex()
+                                    .flex_col()
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .whitespace_nowrap()
+                                            .overflow_hidden()
+                                            .text_color(if is_active {
+                                                theme::accent()
+                                            } else {
+                                                theme::ink()
+                                            })
+                                            .child(SharedString::from(trk.title.clone())),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .whitespace_nowrap()
+                                            .overflow_hidden()
+                                            .text_color(theme::muted())
+                                            .child(SharedString::from(trk.artist.clone())),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w(px(56.0))
+                                    .text_xs()
+                                    .text_color(theme::muted())
+                                    .child(SharedString::from(format_duration(trk.duration_ms))),
+                            ),
+                    );
+                }
+
+                items
+            }),
+        )
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full();
+
+        container.child(list)
     }
 
-    /// Baris bawah: placeholder player bar (belum ada audio di Tahap 0).
-    fn render_player_bar(&self) -> impl IntoElement {
+    fn render_player_bar(&self, cx: &mut Context<Self>) -> Div {
+        let (title, subtitle, total_str) = match &self.selected_track {
+            Some(t) => {
+                let status_note = match &self.audio_snap.status {
+                    PlaybackStatus::Loading => format!("{}  •  LOADING...", t.artist),
+                    PlaybackStatus::Playing => format!("{}  •  PLAYING", t.artist),
+                    PlaybackStatus::Paused => format!("{}  •  PAUSED", t.artist),
+                    PlaybackStatus::Error(err) => format!("ERR: {err}"),
+                    PlaybackStatus::Idle => t.artist.clone(),
+                };
+                (t.title.clone(), status_note, format_duration(t.duration_ms))
+            }
+            None => (
+                "PLAYER // pilih lagu untuk mulai".to_string(),
+                "Native Audio Engine (Pure Rust)".to_string(),
+                "00:00".to_string(),
+            ),
+        };
+
+        let is_error = matches!(self.audio_snap.status, PlaybackStatus::Error(_));
+        let play_label = match self.audio_snap.status {
+            PlaybackStatus::Playing => "PAUSE",
+            PlaybackStatus::Loading => "...",
+            _ => "PLAY",
+        };
+        let time_str = format!("{} / {}", format_ms(self.audio_snap.position_ms), total_str);
+
         div()
-            .h(px(72.0))
+            .h(px(76.0))
             .w_full()
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
+            .gap_4()
             .px_4()
             .bg(theme::panel())
             .border_t_1()
             .border_color(theme::line())
+            // Kiri: info lagu
             .child(
                 div()
-                    .text_sm()
-                    .text_color(theme::muted())
-                    .child("PLAYER // belum aktif di Tahap 0"),
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .text_sm()
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_color(if self.selected_track.is_some() {
+                                theme::ink()
+                            } else {
+                                theme::muted()
+                            })
+                            .child(SharedString::from(title)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_color(if is_error {
+                                theme::accent()
+                            } else {
+                                theme::muted()
+                            })
+                            .child(SharedString::from(subtitle)),
+                    ),
             )
+            // Tengah: tombol kontrol
             .child(
                 div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("btn-prev")
+                            .cursor_pointer()
+                            .px_3()
+                            .py_1()
+                            .text_xs()
+                            .border_1()
+                            .border_color(theme::line())
+                            .text_color(theme::ink())
+                            .hover(|s| s.bg(theme::panel_2()))
+                            .on_click(cx.listener(|this, _, _window, cx| {
+                                this.play_prev(cx);
+                            }))
+                            .child("PREV"),
+                    )
+                    .child(
+                        div()
+                            .id("btn-play-pause")
+                            .cursor_pointer()
+                            .px_4()
+                            .py_1()
+                            .text_xs()
+                            .bg(theme::accent())
+                            .text_color(theme::accent_ink())
+                            .on_click(cx.listener(|this, _, _window, cx| {
+                                this.toggle_pause(cx);
+                            }))
+                            .child(play_label),
+                    )
+                    .child(
+                        div()
+                            .id("btn-next")
+                            .cursor_pointer()
+                            .px_3()
+                            .py_1()
+                            .text_xs()
+                            .border_1()
+                            .border_color(theme::line())
+                            .text_color(theme::ink())
+                            .hover(|s| s.bg(theme::panel_2()))
+                            .on_click(cx.listener(|this, _, _window, cx| {
+                                this.play_next(cx);
+                            }))
+                            .child("NEXT"),
+                    ),
+            )
+            // Kanan: durasi
+            .child(
+                div()
+                    .w(px(120.0))
+                    .flex()
+                    .justify_end()
                     .text_xs()
                     .text_color(theme::accent())
-                    .child("00:00 / 00:00"),
+                    .child(SharedString::from(time_str)),
             )
     }
 }
 
+impl Render for Root {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme::bg())
+            .text_color(theme::ink())
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_row()
+                    .min_h(px(0.0))
+                    .child(self.render_sidebar(cx))
+                    .child(self.render_main(cx)),
+            )
+            .child(self.render_player_bar(cx))
+    }
+}
+
 fn main() {
-    // Logging ke stderr supaya kegagalan baca DB terlihat di terminal.
+    // WAJIB paling awal: dua provider rustls (ring + aws-lc-rs) terkompilasi di
+    // workspace ini, jadi rustls tak bisa menebak default dan panic di worker
+    // tokio ("Could not automatically determine the process-level
+    // CryptoProvider"). Pilih aws-lc-rs — sama dengan yang dipakai reqwest di
+    // kaset-core. `let _ =` karena error hanya berarti sudah dipasang duluan.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "kaset_desktop=debug,kaset_core=warn,warn".into()),
+                .unwrap_or_else(|_| "kaset_desktop=debug,kaset_core=info,warn".into()),
         )
         .with_writer(std::io::stderr)
         .init();
 
-    // Baca database SEBELUM GPUI mengambil alih thread utama.
-    let load = muat_playlist();
-    match &load.error {
-        Some(e) => tracing::warn!(error = %e, "playlist tidak bisa dimuat"),
-        None => {
-            tracing::info!(count = load.playlists.len(), path = %load.db_path, "playlist dimuat")
-        }
+    let rt = Arc::new(
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("gagal memulai runtime tokio"),
+    );
+
+    let data_dir = appdata::data_dir().expect("folder APPDATA/HOME tidak ditemukan");
+    // WAJIB sebelum AppState/upgrade_resolver: resolver yt-dlp mencari (dan
+    // mengunduh) binary ke folder data lewat `kaset_core::paths`. Di aplikasi
+    // Tauri ini di-set di setup plugin (lihat src-tauri/src/lib.rs); di GPUI
+    // kita set di sini. Tanpa ini, yt-dlp gagal dengan "tidak bisa menentukan
+    // folder data aplikasi".
+    kaset_core::paths::set_data_dir(data_dir.clone());
+    let state = Arc::new(AppState::new(data_dir).expect("gagal inisialisasi AppState"));
+    let load = muat_playlist(&state);
+
+    // Upgrade resolver yt-dlp (prefer AAC) di background segera saat startup.
+    {
+        let state_bg = Arc::clone(&state);
+        rt.spawn(async move {
+            state_bg.upgrade_resolver_prefer_aac().await;
+        });
     }
+
+    let audio = Arc::new(AudioEngine::new());
 
     Application::new().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1100.0), px(720.0)), cx);
-        // `load` sudah dihitung di `main` dan dipindah (move) ke closure ini;
-        // diteruskan apa adanya ke root view. Jangan dibuat ulang di dalam —
-        // nilai kosong akan menutupi data yang benar-benar terbaca.
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |_, cx| cx.new(|_| Root { load }),
+            |_, cx| {
+                cx.new(|cx| {
+                    Root::new(
+                        Arc::clone(&rt),
+                        Arc::clone(&state),
+                        Arc::clone(&audio),
+                        load,
+                        cx,
+                    )
+                })
+            },
         )
         .unwrap();
         cx.activate(true);
