@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, adaTauri } from "../../lib/tauri";
 import { T, getAppLanguage } from "../../lib/strings";
 import { formatShortDuration } from "../../lib/format";
@@ -65,6 +65,9 @@ export function Stats() {
   const [data, setData] = useState<Statistik | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [memuat, setMemuat] = useState(true);
+  const [siapHapus, setSiapHapus] = useState(false);
+  const [hapusMsg, setHapusMsg] = useState<string | null>(null);
+  const hapusTimerRef = useRef<number | null>(null);
 
   // Pemformatan durasi & label satuan mengikuti bahasa aplikasi.
   const lang = getAppLanguage();
@@ -74,15 +77,15 @@ export function Stats() {
   // tandanya dibalik agar sesuai yang diharapkan backend.
   const tzOffsetMin = -new Date().getTimezoneOffset();
 
-  useEffect(() => {
-    let batal = false;
+  const muatStats = useCallback(() => {
     setMemuat(true);
     setError(null);
     if (!adaTauri()) {
       setMemuat(false);
       setData(null);
-      return;
+      return () => {};
     }
+    let batal = false;
     invoke<Statistik>("listen_stats", { rentang, tzOffsetMin, limit: 15 })
       .then((r) => {
         if (!batal) setData(r);
@@ -97,6 +100,34 @@ export function Stats() {
       batal = true;
     };
   }, [rentang, tzOffsetMin]);
+
+  useEffect(() => muatStats(), [muatStats]);
+
+  async function hapusStatistik() {
+    setHapusMsg(null);
+    try {
+      const n = await invoke<number>("listen_clear");
+      setHapusMsg(T.statsDihapus(n));
+      setSiapHapus(false);
+      if (hapusTimerRef.current) clearTimeout(hapusTimerRef.current);
+      muatStats();
+    } catch {
+      setHapusMsg(T.statsHapusGagal);
+      setSiapHapus(false);
+    }
+  }
+
+  function handleHapusDuaKetukan() {
+    if (!siapHapus) {
+      setSiapHapus(true);
+      if (hapusTimerRef.current) clearTimeout(hapusTimerRef.current);
+      hapusTimerRef.current = window.setTimeout(() => {
+        setSiapHapus(false);
+      }, 4000);
+      return;
+    }
+    void hapusStatistik();
+  }
 
   const jamMaks = useMemo(
     () => Math.max(1, ...(data?.perJam.map((j) => j.totalMs) ?? [1])),
@@ -285,9 +316,38 @@ export function Stats() {
             />
           </Bagian>
 
-          <p className="muted" style={{ fontSize: 11, marginTop: "var(--s-5)" }}>
-            {T.statsCatatanData}
-          </p>
+          <div
+            style={{
+              marginTop: "var(--s-5)",
+              paddingTop: "var(--s-4)",
+              borderTop: "1px solid var(--line)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "var(--s-3)",
+              flexWrap: "wrap",
+            }}
+          >
+            <p className="muted" style={{ fontSize: 11, margin: 0, flex: "1 1 260px" }}>
+              {T.statsCatatanData}
+            </p>
+            <div style={{ display: "flex", alignItems: "center", gap: "var(--s-2)" }}>
+              {hapusMsg && (
+                <span className="muted" style={{ fontSize: 11.5 }} role="status">
+                  {hapusMsg}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={handleHapusDuaKetukan}
+                aria-label={T.statsHapusLabel}
+                title={T.statsHapusHint}
+                className={`k-btn k-btn-xs btn-bahaya${siapHapus ? " is-siap" : ""}`}
+              >
+                {siapHapus ? T.statsHapusYakin : T.statsHapus}
+              </button>
+            </div>
+          </div>
         </>
       )}
     </section>

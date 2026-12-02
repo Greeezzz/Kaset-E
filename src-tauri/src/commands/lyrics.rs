@@ -84,7 +84,7 @@ pub async fn lyrics_delete(state: State<'_, AppState>, video_id: String) -> AppR
     lyrics::delete_lyrics(&state.db, &video_id)
 }
 
-/// Mengambil lirik dari LRCLIB jika setting `lirik.lrclib` bernilai "1" (§4 L5).
+/// Mengambil lirik otomatis dari LRCLIB saat lagu belum punya lirik lokal.
 /// Jika berhasil ditemukan, otomatis disimpan ke database SQLite sebagai sumber "lrclib".
 #[tauri::command]
 pub async fn lyrics_fetch_lrclib(
@@ -94,13 +94,7 @@ pub async fn lyrics_fetch_lrclib(
     artist: String,
     duration_secs: Option<f64>,
 ) -> AppResult<Option<LyricsResponse>> {
-    // 1. Cek setting privasi (opt-in)
-    let opt_in = crate::db::get_setting(&state.db, "lirik.lrclib")?.unwrap_or_else(|| "0".into());
-    if opt_in != "1" {
-        return Ok(None);
-    }
-
-    // 2. Cek apakah di database sudah ada lirik (hindari network request ganda)
+    // 1. Cek apakah di database sudah ada lirik (hindari network request ganda)
     if let Some(existing) = lyrics::get_lyrics(&state.db, &video_id)? {
         let parsed = parse_lrc(&existing.lrc);
         return Ok(Some(LyricsResponse {
@@ -113,7 +107,7 @@ pub async fn lyrics_fetch_lrclib(
         }));
     }
 
-    // 3. Panggil API LRCLIB
+    // 2. Panggil API LRCLIB
     match fetch_lrclib(&title, &artist, duration_secs).await {
         Ok(Some(text)) => {
             let parsed = parse_lrc(&text);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   LrclibCandidate,
   LrclibMetadata,
@@ -10,6 +10,7 @@ import { audioEngine } from "../../lib/audio";
 import { teksBaris } from "../../lib/aksara";
 import { formatDuration } from "../../lib/format";
 import { T } from "../../lib/strings";
+import { CoverArt } from "../../components/CoverArt";
 import { IkonFullscreen } from "../../components/icons";
 import { TombolKasetLyric } from "../../components/TombolKasetLyric";
 import { invoke, adaTauri } from "../../lib/tauri";
@@ -60,7 +61,7 @@ export function LyricsView({
   const [targetLang, setTargetLang] = useState<"id" | "en">("id");
   const [translating, setTranslating] = useState(false);
   const [translation, setTranslation] = useState<TranslationResult | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; kind: "info" | "error" } | null>(null);
   const [syncToolsOpen, setSyncToolsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -75,6 +76,8 @@ export function LyricsView({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const menuWrapRef = useRef<HTMLDivElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   // Ref untuk menghindari stale closure dalam rAF loop
   const activeIndexRef = useRef(activeIndex);
@@ -106,6 +109,34 @@ export function LyricsView({
     if (localShow === "1") setShowTranslate(true);
   }, []);
 
+  const showLyricsToast = useCallback((text: string, kind: "info" | "error", durationMs = 3500) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setToast({ text, kind });
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
+    }, durationMs);
+  }, []);
+
+  // Tutup menu opsi saat klik di luar atau tekan Escape
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
+
   const terjemahkanLirik = useCallback(
     async (currentData: LyricsResponse, lang: string) => {
       if (!currentData.parsed.lines.length || !videoId) return;
@@ -119,20 +150,20 @@ export function LyricsView({
         });
         setTranslation(res);
         if (res.same_language) {
-          setToastMsg(
+          showLyricsToast(
             T.lirikSudahBahasa(lang === "id" ? T.lirikBahasaIndonesia : T.lirikBahasaInggris),
+            "info",
+            3500,
           );
-          setTimeout(() => setToastMsg(null), 3500);
         }
       } catch (e) {
         console.error("Gagal terjemahkan lirik:", e);
-        setToastMsg(T.lirikTerjemahGagal);
-        setTimeout(() => setToastMsg(null), 4000);
+        showLyricsToast(T.lirikTerjemahGagal, "error", 4000);
       } finally {
         setTranslating(false);
       }
     },
-    [videoId],
+    [videoId, showLyricsToast],
   );
 
   useEffect(() => {
@@ -149,6 +180,26 @@ export function LyricsView({
       return next;
     });
   };
+
+  const pilihBahasaTerjemah = (lang: "id" | "en") => {
+    setTargetLang(lang);
+    localStorage.setItem("kaset.lirik.target_lang", lang);
+    if (adaTauri()) {
+      void invoke("setting_set", { key: "lirik.target_lang", value: lang }).catch(() => {});
+    }
+    if (!showTranslate) {
+      setShowTranslate(true);
+      localStorage.setItem("kaset.lirik.show_translate", "1");
+    }
+  };
+
+  const hasMixedScript = useMemo(() => {
+    if (!data?.parsed.lines.length) return false;
+    return data.parsed.lines.some((line) => {
+      const b = teksBaris(line, { tampilAksara: true, tampilLatin: true });
+      return b.asli !== null && b.latin !== null;
+    });
+  }, [data]);
 
   // Muat lirik dari DB saat lagu berubah, fallback ke LRCLIB jika opt-in aktif (§4 L5)
   const muatLirik = useCallback(
@@ -569,67 +620,123 @@ export function LyricsView({
         }}
       />
 
-      {toastMsg && (
-        <div role="status" className="lirik-toast">
-          {toastMsg}
+      {toast && (
+        <div role="status" className={`lirik-toast${toast.kind === "info" ? " is-info" : ""}`}>
+          {toast.text}
         </div>
       )}
 
       {loading ? (
-        <p className="lirik-memuat">{T.memuat}</p>
+        <div className="lirik-memuat" role="status" aria-label={T.lirikMencariOtomatis}>
+          {track && (
+            <div className="lirik-head">
+              <div className="lirik-head-kiri">
+                <CoverArt coverKey={track.coverKey} title={track.title} size={36} radius={0} />
+                <div className="lirik-track-meta">
+                  <div className="lirik-track-judul">{track.title}</div>
+                  <div className="lirik-track-artis">{track.artist}</div>
+                </div>
+              </div>
+              <span className="lirik-badge">{T.lirikMencariOtomatis}</span>
+            </div>
+          )}
+          <div style={{ display: "grid", gap: 10, paddingTop: "var(--s-2)" }}>
+            {[0.85, 0.7, 0.55, 0.4, 0.25, 0.15].map((op, i) => (
+              <div
+                key={i}
+                className="skeleton"
+                style={{
+                  height: 22,
+                  width: `${48 + ((i * 19) % 38)}%`,
+                  opacity: op,
+                }}
+              />
+            ))}
+          </div>
+        </div>
       ) : data ? (
         <div className="lirik-isi">
-          {/* Kepala panel: judul, lencana sinkron, lalu alat. */}
+          {/* Kepala panel: identitas lagu, lencana status/sumber, lalu alat. */}
           <div className="lirik-head">
             <div className="lirik-head-kiri">
-              <span className="lirik-judul">{T.lirikPanelJudul}</span>
-              <span className={`lirik-badge${data.parsed.is_synced ? " is-sync" : ""}`}>
-                {data.parsed.is_synced ? "SYNCED" : "TEXT"}
-              </span>
-              {offsetMs !== 0 && (
-                <span className="lirik-badge is-offset">
-                  {offsetMs >= 0 ? `+${offsetMs}ms` : `${offsetMs}ms`}
-                </span>
+              {track ? (
+                <>
+                  <CoverArt coverKey={track.coverKey} title={track.title} size={36} radius={0} />
+                  <div className="lirik-track-meta">
+                    <div className="lirik-track-judul">{track.title}</div>
+                    <div className="lirik-track-artis">{track.artist}</div>
+                  </div>
+                </>
+              ) : (
+                <span className="lirik-judul">{T.lirikPanelJudul}</span>
               )}
+              <div className="lirik-badges">
+                <span className={`lirik-badge${data.parsed.is_synced ? " is-sync" : ""}`}>
+                  {data.parsed.is_synced ? "SYNCED" : "TEXT"}
+                </span>
+                {data.sumber && <span className="lirik-badge">{data.sumber.toUpperCase()}</span>}
+                {offsetMs !== 0 && (
+                  <span className="lirik-badge is-offset">
+                    {offsetMs >= 0 ? `+${offsetMs}ms` : `${offsetMs}ms`}
+                  </span>
+                )}
+              </div>
             </div>
 
-            {/* Alat: AKSARA, LATIN, TERJEMAH, SYNC TOOLS, layar penuh, menu. */}
+            {/* Alat: AKSARA/LATIN (bila ada), TERJEMAH + ID/EN, SYNC TOOLS, fullscreen, menu. */}
             <div className="lirik-alat">
-              {/* AKSARA di kiri LATIN: urutannya mengikuti tampilan baris
-                  (aksara asli di atas, latin di bawah), jadi mata turun
-                  searah dengan tombolnya. */}
-              <button
-                type="button"
-                onClick={() => setTampilAksara((a) => !a)}
-                aria-pressed={tampilAksara}
-                className={`k-btn lirik-tombol${tampilAksara ? " is-aktif" : ""}`}
-                title={T.lirikAksaraTip}
-              >
-                {T.lirikAksara}
-              </button>
+              {hasMixedScript && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setTampilAksara((a) => !a)}
+                    aria-pressed={tampilAksara}
+                    className={`k-btn lirik-tombol${tampilAksara ? " is-aktif" : ""}`}
+                    title={T.lirikAksaraTip}
+                  >
+                    {T.lirikAksara}
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => setTampilLatin((r) => !r)}
-                aria-pressed={tampilLatin}
-                className={`k-btn lirik-tombol${tampilLatin ? " is-aktif" : ""}`}
-                title={T.lirikLatinTip}
-              >
-                {T.lirikLatin}
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => setTampilLatin((r) => !r)}
+                    aria-pressed={tampilLatin}
+                    className={`k-btn lirik-tombol${tampilLatin ? " is-aktif" : ""}`}
+                    title={T.lirikLatinTip}
+                  >
+                    {T.lirikLatin}
+                  </button>
+                </>
+              )}
 
-              <button
-                type="button"
-                onClick={toggleTranslate}
-                aria-pressed={showTranslate}
-                className={`k-btn lirik-tombol${showTranslate ? " is-aktif" : ""}`}
-                style={{ opacity: translating ? 0.7 : 1 }}
-                title={T.lirikTerjemahTip(
-                  targetLang === "id" ? T.lirikBahasaIndonesia : T.lirikBahasaInggris,
-                )}
-              >
-                {translating ? T.lirikMenerjemahkan : T.lirikTerjemah}
-              </button>
+              <div className="lirik-translate-group" role="group" aria-label={T.lirikPilihBahasa}>
+                <button
+                  type="button"
+                  onClick={toggleTranslate}
+                  aria-pressed={showTranslate}
+                  className={`k-btn lirik-tombol${showTranslate ? " is-aktif" : ""}`}
+                  style={{ opacity: translating ? 0.7 : 1 }}
+                  title={T.lirikTerjemahTip(
+                    targetLang === "id" ? T.lirikBahasaIndonesia : T.lirikBahasaInggris,
+                  )}
+                >
+                  {translating ? T.lirikMenerjemahkan : T.lirikTerjemah}
+                </button>
+                {(["id", "en"] as const).map((lang) => (
+                  <button
+                    key={lang}
+                    type="button"
+                    onClick={() => pilihBahasaTerjemah(lang)}
+                    aria-pressed={targetLang === lang}
+                    className={`k-btn lirik-tombol lirik-lang-btn${targetLang === lang ? " is-aktif" : ""}`}
+                    title={T.lirikTerjemahTip(
+                      lang === "id" ? T.lirikBahasaIndonesia : T.lirikBahasaInggris,
+                    )}
+                  >
+                    {lang.toUpperCase()}
+                  </button>
+                ))}
+              </div>
 
               <button
                 type="button"
@@ -653,7 +760,7 @@ export function LyricsView({
               )}
 
               {/* Menu tambahan */}
-              <div style={{ position: "relative" }}>
+              <div ref={menuWrapRef} style={{ position: "relative" }}>
                 <button
                   type="button"
                   onClick={() => setMenuOpen((m) => !m)}
@@ -666,9 +773,10 @@ export function LyricsView({
                   ⋯
                 </button>
                 {menuOpen && (
-                  <div className="lirik-menu">
+                  <div className="lirik-menu" role="menu">
                     <button
                       type="button"
+                      role="menuitem"
                       onClick={() => {
                         void ubahOffset(0);
                         setMenuOpen(false);
@@ -681,6 +789,7 @@ export function LyricsView({
                     <div className="lirik-menu-sep" />
                     <button
                       type="button"
+                      role="menuitem"
                       onClick={() => {
                         void handleHapus();
                         setMenuOpen(false);
@@ -766,88 +875,105 @@ export function LyricsView({
 
           {errorMsg && <p className="lirik-galat">{errorMsg}</p>}
 
-          {/* Area lirik dengan masker gradasi atas-bawah. */}
-          <div
-            ref={containerRef}
-            onWheel={() => setUserScrolled(true)}
-            onTouchMove={() => setUserScrolled(true)}
-            className="lirik-scroll"
-            data-sync={data.parsed.is_synced && activeIndex >= 0 ? "synced" : undefined}
-          >
-            {data.parsed.lines.map((line, idx) => {
-              const aktif = data.parsed.is_synced && idx === activeIndex;
-              const bentuk = teksBaris(line, { tampilAksara, tampilLatin });
+          {/* Area lirik dengan masker gradasi atas-bawah dan tombol kembali mengambang. */}
+          <div className="lirik-stage">
+            <div
+              ref={containerRef}
+              onWheel={() => setUserScrolled(true)}
+              onTouchMove={() => setUserScrolled(true)}
+              className="lirik-scroll"
+              data-sync={data.parsed.is_synced && activeIndex >= 0 ? "synced" : undefined}
+            >
+              {data.parsed.lines.map((line, idx) => {
+                const aktif = data.parsed.is_synced && idx === activeIndex;
+                const bentuk = teksBaris(line, { tampilAksara, tampilLatin });
 
-              return (
-                <div
-                  key={idx}
-                  ref={(el) => {
-                    lineRefs.current[idx] = el;
-                  }}
-                  onClick={() => {
-                    if (data.parsed.is_synced) {
-                      handleLineClick(line.time_ms);
-                    }
-                  }}
-                  role={data.parsed.is_synced ? "button" : undefined}
-                  tabIndex={data.parsed.is_synced ? 0 : undefined}
-                  aria-current={aktif ? "true" : undefined}
-                  onKeyDown={(e) => {
-                    if (data.parsed.is_synced && (e.key === "Enter" || e.key === " ")) {
-                      e.preventDefault();
-                      handleLineClick(line.time_ms);
-                    }
-                  }}
-                  className={`lirik-baris${aktif ? " is-aktif" : ""}`}
-                >
-                  {data.parsed.is_synced && (
-                    <span className="lirik-ts">{formatDuration(line.time_ms)}</span>
-                  )}
-                  <div className={`lirik-kolom${bentuk.asli === null ? " is-latin-saja" : ""}`}>
-                    {bentuk.asli !== null && <span className="lirik-teks">{bentuk.asli}</span>}
-                    {bentuk.latin && <span className="lirik-romaji">{bentuk.latin}</span>}
+                return (
+                  <div
+                    key={idx}
+                    ref={(el) => {
+                      lineRefs.current[idx] = el;
+                    }}
+                    onClick={() => {
+                      if (data.parsed.is_synced) {
+                        handleLineClick(line.time_ms);
+                      }
+                    }}
+                    role={data.parsed.is_synced ? "button" : undefined}
+                    tabIndex={data.parsed.is_synced ? 0 : undefined}
+                    aria-current={aktif ? "true" : undefined}
+                    onKeyDown={(e) => {
+                      if (data.parsed.is_synced && (e.key === "Enter" || e.key === " ")) {
+                        e.preventDefault();
+                        handleLineClick(line.time_ms);
+                      }
+                    }}
+                    className={`lirik-baris${aktif ? " is-aktif" : ""}`}
+                  >
+                    {data.parsed.is_synced && (
+                      <span className="lirik-ts">{formatDuration(line.time_ms)}</span>
+                    )}
+                    <div className={`lirik-kolom${bentuk.asli === null ? " is-latin-saja" : ""}`}>
+                      {bentuk.asli !== null && <span className="lirik-teks">{bentuk.asli}</span>}
+                      {bentuk.latin && <span className="lirik-romaji">{bentuk.latin}</span>}
 
-                    {showTranslate &&
-                      translation?.lines[idx] &&
-                      !translation.same_language &&
-                      translation.lines[idx]!.trim().toLowerCase() !==
-                        line.text.trim().toLowerCase() && (
-                        <span className="lirik-terjemahan">{translation.lines[idx]}</span>
-                      )}
+                      {showTranslate &&
+                        translation?.lines[idx] &&
+                        !translation.same_language &&
+                        translation.lines[idx]!.trim().toLowerCase() !==
+                          line.text.trim().toLowerCase() && (
+                          <span className="lirik-terjemahan">{translation.lines[idx]}</span>
+                        )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Kembali ke baris aktif setelah pengguna menggulir sendiri. */}
-          {userScrolled && activeIndex >= 0 && (
-            <div className="lirik-kembali">
-              <button
-                type="button"
-                onClick={scrollToActive}
-                className="k-btn k-btn-accent lirik-tombol"
-                style={{ padding: "0 16px", boxShadow: "0 4px 12px rgba(0,0,0,0.3)" }}
-              >
-                {T.kembaliKeBarisAktif}
-              </button>
+                );
+              })}
             </div>
-          )}
+
+            {/* Kembali ke baris aktif setelah pengguna menggulir sendiri. */}
+            {userScrolled && activeIndex >= 0 && (
+              <div className="lirik-kembali">
+                <button
+                  type="button"
+                  onClick={scrollToActive}
+                  className="k-btn k-btn-accent lirik-tombol"
+                  style={{ padding: "0 16px", boxShadow: "0 4px 12px rgba(0,0,0,0.3)" }}
+                >
+                  {T.kembaliKeBarisAktif}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       ) : (
         /* Keadaan kosong */
-        <div className="lirik-kosong">
-          <p className="lirik-kosong-teks">{T.lirikTidakAda}</p>
+        <div className="lirik-kosong-card">
+          {track && (
+            <div
+              style={{ display: "flex", alignItems: "center", gap: "var(--s-2)", maxWidth: "100%" }}
+            >
+              <CoverArt coverKey={track.coverKey} title={track.title} size={40} radius={0} />
+              <div style={{ minWidth: 0, textAlign: "left" }}>
+                <div className="lirik-track-judul">{track.title}</div>
+                <div className="lirik-track-artis">{track.artist}</div>
+              </div>
+            </div>
+          )}
 
-          {/* Satu aksi per baris, dari yang paling ringan: cari otomatis di
-              LRCLIB, lalu jalur manual (unduh .lrc latin dari KasetLyric),
-              lalu impor berkas sendiri. Sebelumnya ketiganya berdesakan dalam
-              satu baris sehingga tidak jelas mana yang harus ditekan dulu. */}
+          <div>
+            <div className="mono muted" style={{ fontSize: 10, letterSpacing: "0.1em" }}>
+              SYS // {T.lirikTidakAda}
+            </div>
+            <p className="lirik-kosong-teks" style={{ marginTop: 4 }}>
+              {track ? T.lirikKosongSub : T.pilihLaguDariCari}
+            </p>
+          </div>
+
           <button
             type="button"
             onClick={() => void bukaCariManual()}
             aria-expanded={manualOpen}
-            className="k-btn lirik-tombol lirik-kosong-lebar"
+            className="k-btn k-btn-accent lirik-tombol lirik-kosong-lebar"
           >
             {T.lrclibCari}
           </button>
@@ -864,7 +990,7 @@ export function LyricsView({
           <button
             type="button"
             onClick={handlePilihBerkas}
-            className="k-btn k-btn-accent lirik-tombol lirik-kosong-lebar"
+            className="k-btn lirik-tombol lirik-kosong-lebar"
           >
             {T.imporLrc}
           </button>

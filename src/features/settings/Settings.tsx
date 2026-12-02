@@ -25,7 +25,7 @@ interface ImportReport {
   tracksAdded: number;
 }
 
-type SettingsTab = "appearance" | "player" | "data" | "sync" | "all";
+type SettingsTab = "appearance" | "data" | "sync" | "all";
 
 /**
  * Settings. Fase 1: menampilkan status katalog (nyata vs mock) supaya user tahu
@@ -42,29 +42,10 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
   const [backupMsg, setBackupMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
-  // Statistik (Fase 4b)
-  const [statsAktif, setStatsAktif] = useSetting<boolean>("listen_stats", true, {
-    serialize: (v) => (v ? "1" : "0"),
-    deserialize: (raw) => raw !== "0",
-  });
-  const [statsMsg, setStatsMsg] = useState<string | null>(null);
-  const [statsSiapHapus, setStatsSiapHapus] = useState(false);
-  const statsTimeoutRef = useRef<number | null>(null);
 
   const [modeNp, setModeNp] = useSetting<"standar" | "kaset">("nowplaying.mode", "standar", {
     deserialize: (raw) => (raw === "kaset" ? "kaset" : "standar"),
   });
-  const [lrclibAktif, setLrclibAktif] = useSetting<boolean>("lirik.lrclib", false, {
-    serialize: (v) => (v ? "1" : "0"),
-    deserialize: (raw) => raw === "1",
-  });
-  const [targetLang, setTargetLang] = useSetting<"id" | "en">(
-    "lirik.target_lang",
-    (localStorage.getItem("kaset.lirik.target_lang") as "id" | "en") || "id",
-    {
-      deserialize: (raw) => (raw === "en" ? "en" : "id"),
-    },
-  );
   const [appLang, setAppLangState] = useState<AppLang>(() => getAppLanguage());
 
   useEffect(() => {
@@ -462,31 +443,6 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
     }
   }
 
-  async function hapusStatistik() {
-    setStatsMsg(null);
-    try {
-      const n = await invoke<number>("listen_clear");
-      setStatsMsg(T.statsDihapus(n));
-      setStatsSiapHapus(false);
-      if (statsTimeoutRef.current) clearTimeout(statsTimeoutRef.current);
-    } catch {
-      setStatsMsg(T.statsHapusGagal);
-      setStatsSiapHapus(false);
-    }
-  }
-
-  function handleHapusDuaKetukan() {
-    if (!statsSiapHapus) {
-      setStatsSiapHapus(true);
-      if (statsTimeoutRef.current) clearTimeout(statsTimeoutRef.current);
-      statsTimeoutRef.current = window.setTimeout(() => {
-        setStatsSiapHapus(false);
-      }, 4000);
-      return;
-    }
-    void hapusStatistik();
-  }
-
   const statusText =
     catalogLive === null ? T.memeriksa : catalogLive ? T.katalogAktif : T.katalogMock;
 
@@ -506,7 +462,6 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
         {(
           [
             { id: "appearance", label: T.setTabTampilan },
-            { id: "player", label: T.setTabPemutar },
             { id: "data", label: T.setTabData },
             { id: "sync", label: T.setTabSync },
             { id: "all", label: T.setTabSemua },
@@ -656,103 +611,9 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
           </Kartu>
         )}
 
-        {/* 02 / LIRIK — LRCLIB otomatis + bahasa terjemahan. */}
-        {(activeTab === "all" || activeTab === "player") && (
-          <Kartu no="02" judul={T.pengaturanLirik}>
-            <Baris
-              label={T.lrclibAktif}
-              hint={T.lrclibKet}
-              kontrol={
-                <Saklar
-                  aktif={lrclibAktif}
-                  label={T.lrclibAktif}
-                  onChange={(v) => setLrclibAktif(v)}
-                />
-              }
-            />
-
-            <Baris
-              label={T.lirikBahasaTerjemahan}
-              hint={T.lirikBahasaTerjemahanHint}
-              tumpuk
-              kontrol={
-                <div
-                  className="seg-tabs"
-                  role="radiogroup"
-                  aria-label={T.lirikBahasaTerjemahan}
-                  onKeyDown={(e) => {
-                    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-                      e.preventDefault();
-                      const next = targetLang === "id" ? "en" : "id";
-                      setTargetLang(next);
-                      localStorage.setItem("kaset.lirik.target_lang", next);
-                    }
-                  }}
-                >
-                  {(["id", "en"] as const).map((lang) => (
-                    <button
-                      key={lang}
-                      type="button"
-                      role="radio"
-                      tabIndex={targetLang === lang ? 0 : -1}
-                      aria-checked={targetLang === lang}
-                      aria-pressed={targetLang === lang}
-                      onClick={() => {
-                        setTargetLang(lang);
-                        localStorage.setItem("kaset.lirik.target_lang", lang);
-                      }}
-                      className="seg-tab"
-                    >
-                      {lang === "id" ? "INDONESIA" : "ENGLISH"}
-                    </button>
-                  ))}
-                </div>
-              }
-            />
-          </Kartu>
-        )}
-
-        {/* 03 / STATISTIK — pencatatan + hapus data. */}
-        {(activeTab === "all" || activeTab === "player") && (
-          <Kartu no="03" judul={T.statsPengaturan}>
-            <Baris
-              label={T.statsCatat}
-              hint={T.statsCatatHint}
-              kontrol={
-                <Saklar
-                  aktif={statsAktif}
-                  label={T.statsCatat}
-                  onChange={(v) => setStatsAktif(v)}
-                />
-              }
-            />
-
-            <Baris
-              label={T.statsHapusLabel}
-              hint={T.statsHapusHint}
-              kontrol={
-                <div style={{ display: "flex", alignItems: "center", gap: "var(--s-2)" }}>
-                  {statsMsg && (
-                    <span className="muted" style={{ fontSize: 11.5 }} role="status">
-                      {statsMsg}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleHapusDuaKetukan}
-                    className={`k-btn k-btn-xs btn-bahaya${statsSiapHapus ? " is-siap" : ""}`}
-                  >
-                    {statsSiapHapus ? T.statsHapusYakin : T.statsHapus}
-                  </button>
-                </div>
-              }
-            />
-          </Kartu>
-        )}
-
-        {/* 04 / CADANGAN & DIAGNOSTIK — status sistem + ekspor/impor. */}
+        {/* 02 / CADANGAN & DIAGNOSTIK — status sistem + ekspor/impor. */}
         {(activeTab === "all" || activeTab === "data") && (
-          <Kartu no="04" judul={T.pengaturanDiagnostik}>
+          <Kartu no="02" judul={T.pengaturanDiagnostik}>
             <div className="tele-grid">
               <Sel label={T.pengaturanShell} nilai={adaTauri() ? T.shellDesktop : T.shellBrowser} />
               <Sel
@@ -827,10 +688,10 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
           </Kartu>
         )}
 
-        {/* 05 / AKUN & SINKRON — lebar penuh, di bawah setelan lokal. */}
+        {/* 03 / AKUN & SINKRON — lebar penuh, di bawah setelan lokal. */}
         {(activeTab === "all" || activeTab === "sync") && (
           <Kartu
-            no="05"
+            no="03"
             judul={T.pengaturanAkun}
             lebar
             lencana={
@@ -1052,9 +913,9 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
           </Kartu>
         )}
 
-        {/* 06 / SARAN & MASUKAN — Tautan langsung ke pengembang di Telegram @grreeedd1 */}
+        {/* 04 / SARAN & MASUKAN — Tautan langsung ke pengembang di Telegram @grreeedd1 */}
         {(activeTab === "all" || activeTab === "data") && (
-          <Kartu no="06" judul={T.saranMasukanJudul} lebar={activeTab === "all"}>
+          <Kartu no="04" judul={T.saranMasukanJudul} lebar={activeTab === "all"}>
             <Baris
               label={T.saranMasukanLabel}
               hint={T.saranMasukanHint}

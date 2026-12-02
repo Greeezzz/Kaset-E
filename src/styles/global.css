@@ -3389,6 +3389,37 @@ body.no-grid .fs-grid-layar {
   display: flex;
   align-items: center;
   gap: var(--s-2);
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.lirik-track-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.lirik-track-judul {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lirik-track-artis {
+  font-size: 11px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lirik-badges {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .lirik-judul {
@@ -3399,13 +3430,14 @@ body.no-grid .fs-grid-layar {
 }
 
 .lirik-badge {
-  padding: 2px 7px;
+  padding: 2px 6px;
   border: 1px solid var(--line);
   color: var(--ink-muted);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .lirik-badge.is-sync {
@@ -3423,6 +3455,22 @@ body.no-grid .fs-grid-layar {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.lirik-translate-group {
+  display: inline-flex;
+  align-items: stretch;
+}
+
+.lirik-translate-group .lirik-tombol + .lirik-tombol {
+  margin-left: -1px;
+}
+
+.lirik-lang-btn {
+  min-width: 32px;
+  padding: 0 7px;
+  font-size: 10px;
+  font-weight: 700;
 }
 
 /* Tombol alat lirik: 32px. Berderet lima-enam tombol, jadi 44px akan
@@ -3528,6 +3576,14 @@ body.no-grid .fs-grid-layar {
 
 /* Area lirik: masker gradasi atas-bawah supaya baris tidak "terpotong" tajam
  * di tepi kontainer. */
+.lirik-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .lirik-scroll {
   position: relative;
   display: flex;
@@ -3536,59 +3592,57 @@ body.no-grid .fs-grid-layar {
   gap: 2px;
   min-height: 0;
   height: 100%;
-  padding: var(--s-6) 0;
+  padding: var(--s-4) 0 64px;
   overflow-y: auto;
+  overflow-x: hidden;
   scroll-behavior: smooth;
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent 0,
-    #000 10%,
+    #000 6%,
     #000 90%,
     transparent 100%
   );
-  mask-image: linear-gradient(to bottom, transparent 0, #000 10%, #000 90%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 6%, #000 90%, transparent 100%);
 }
 
-/* Baris lirik. Saat tersinkron dan ada baris aktif, yang lain meredup;
- * lirik teks biasa (belum tersinkron) tetap terbaca. */
+/* Baris lirik: tanpa perubahan ukuran font agar scroll tidak melompat-lompat. */
 .lirik-baris {
   display: flex;
   align-items: flex-start;
-  gap: var(--s-4);
-  padding: 8px var(--s-3);
+  gap: var(--s-3);
+  padding: 9px var(--s-3);
   border-left: 3px solid transparent;
   opacity: 0.85;
   transition:
     opacity var(--t-base) var(--ease),
     background-color var(--t-fast) var(--ease),
     border-color var(--t-fast) var(--ease),
-    padding-left var(--t-base) var(--ease);
+    transform var(--t-fast) var(--ease);
 }
 
 .lirik-baris:hover {
-  opacity: 0.85;
+  opacity: 0.92;
   background: var(--panel-2);
 }
 
 .lirik-scroll[data-sync="synced"] .lirik-baris {
-  opacity: 0.35;
+  opacity: 0.52;
 }
 
 .lirik-scroll[data-sync="synced"] .lirik-baris:hover {
-  opacity: 0.85;
+  opacity: 0.9;
 }
 
 .lirik-baris.is-aktif {
   opacity: 1;
-  background: var(--panel-2);
+  background: var(--accent-soft);
   border-left-color: var(--accent);
-  padding-left: 20px;
+  transform: translateX(4px);
 }
 
 /* Aturan redup di atas memakai `.lirik-scroll[data-sync] .lirik-baris`
- * (0,3,0) sehingga mengalahkan `.lirik-baris.is-aktif` (0,2,0): baris aktif
- * ikut menjadi 35% dan teksnya terlihat abu-abu seperti baris lain. Baris
- * aktif ditulis ulang dengan selektor yang sama-sama spesifik agar menang. */
+ * (0,3,0) sehingga mengalahkan `.lirik-baris.is-aktif` (0,2,0). */
 .lirik-scroll[data-sync="synced"] .lirik-baris.is-aktif {
   opacity: 1;
 }
@@ -3606,29 +3660,33 @@ body.no-grid .fs-grid-layar {
   display: flex;
   flex-direction: column;
   flex-grow: 1;
+  min-width: 0;
 }
 
 .lirik-kembali {
-  display: flex;
-  justify-content: center;
-  margin-top: -8px;
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
 }
 
 .lirik-memuat {
-  margin: 0;
-  color: var(--ink-muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-3) 0;
 }
 
 .lirik-ts {
   flex: 0 0 auto;
   min-width: 46px;
-  margin-top: 3px;
+  margin-top: 2px;
   padding: 2px 6px;
   border: 1px solid transparent;
   color: var(--ink-muted);
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   text-align: center;
 }
@@ -3644,13 +3702,12 @@ body.no-grid .fs-grid-layar {
   display: block;
   font-size: 17px;
   font-weight: 500;
-  line-height: 1.4;
-  transition: font-size var(--t-base) var(--ease);
+  line-height: 1.45;
+  color: var(--ink);
 }
 
 .lirik-baris.is-aktif .lirik-teks {
   color: var(--ink);
-  font-size: 22px;
   font-weight: 700;
 }
 
@@ -3677,26 +3734,34 @@ body.no-grid .fs-grid-layar {
 }
 
 .lirik-baris.is-aktif .lirik-kolom.is-latin-saja .lirik-romaji {
-  font-size: 22px;
   font-weight: 700;
 }
 
 .lirik-terjemahan {
   display: block;
-  margin-top: 2px;
+  margin-top: 4px;
+  padding-left: 8px;
+  border-left: 2px solid var(--line);
   color: var(--ink-muted);
-  font-size: 15px;
-  line-height: 1.35;
+  font-size: 13.5px;
+  line-height: 1.4;
 }
 
 .lirik-baris.is-aktif .lirik-terjemahan {
+  border-left-color: var(--accent);
   color: var(--ink);
 }
 
-.lirik-kosong {
-  display: grid;
-  place-items: center;
+.lirik-kosong-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: var(--s-3);
+  width: 100%;
+  max-width: 460px;
+  padding: var(--s-6);
+  background: var(--bg);
+  border: 1px solid var(--line);
   text-align: center;
 }
 
@@ -3765,6 +3830,10 @@ body.no-grid .fs-grid-layar {
   white-space: nowrap;
   transform: translateX(-50%);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.lirik-toast.is-info {
+  border-left-color: var(--accent);
 }
 
 /* ---------- Panel cari lirik (LRCLIB) ---------- */
