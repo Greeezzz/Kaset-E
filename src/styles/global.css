@@ -4344,3 +4344,446 @@ body.no-grid .fs-grid-layar {
   transform: translateX(-50%);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
 }
+
+/* ============================================================================
+ * HOME PAGE — Endfield Tactical Redesign (Desktop + Android Responsive)
+ * ============================================================================ */
+.home-root {
+  padding: var(--s-5) var(--s-5) 140px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  max-width: 1120px;
+  width: 100%;
+}
+
+.home-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  flex-wrap: wrap;
+  padding: var(--s-4) var(--s-5);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+}
+
+.home-hero-left {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
+.home-hero-avatar {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border: 1px solid var(--line-strong);
+  flex-shrink: 0;
+}
+
+.home-hero-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--accent-fg);
+  font-weight: 700;
+}
+
+.home-hero-name {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.home-stat-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.home-stat-strip strong {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.home-stat-sep {
+  opacity: 0.35;
+}
+
+.home-stat-link {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.home-stat-link:hover {
+  color: var(--ink);
+}
+
+.home-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+
+.home-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.home-sec-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+.home-sec-title {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.11em;
+  color: var(--accent-fg);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.home-sec-sq {
+  width: 7px;
+  height: 7px;
+  background: var(--accent);
+  border: 1px solid var(--accent-ink);
+  flex: 0 0 auto;
+}
+
+.home-sec-sub {
+  font-size: 10px;
+  margin-top: 3px;
+  letter-spacing: 0.05em;
+}
+
+.home-empty-card {
+  padding: var(--s-4);
+  border: 1px dashed var(--line-strong);
+  background: var(--panel);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+}
+
+/* Playlist visual cards */
+.home-playlist-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: var(--s-3);
+}
+
+.home-pl-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  transition: border-color 120ms ease, transform 120ms ease;
+  overflow: hidden;
+}
+
+.home-pl-card:hover {
+  border-color: var(--line-strong);
+  transform: translateY(-2px);
+}
+
+.home-pl-art-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.home-pl-art-btn {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.home-pl-art-btn > * {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.home-pl-rank {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+}
+
+.home-pl-play {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border: 1px solid var(--accent-ink);
+  cursor: pointer;
+  transition: transform 100ms ease;
+}
+
+.home-pl-play:hover {
+  transform: scale(1.06);
+}
+
+.home-pl-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 11px;
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+  min-width: 0;
+}
+
+.home-pl-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
+}
+
+.home-pl-count {
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+}
+
+/* Recently played playlists compact rail */
+.home-recent-pl-rail {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--s-2);
+}
+
+.home-recent-pl-chip {
+  display: flex;
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+
+.home-recent-pl-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  background: transparent;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.home-recent-pl-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.home-recent-pl-play {
+  width: 36px;
+  height: 36px;
+  margin-right: 6px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.home-recent-pl-play:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+
+/* Recommended 2-column readable grid */
+.home-rec-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-2);
+}
+
+.home-rec-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px 8px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 100ms ease, background 100ms ease;
+}
+
+.home-rec-card:hover {
+  border-color: var(--line-strong);
+}
+
+.home-rec-card.is-active {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.home-rec-card.is-active .home-track-title {
+  color: var(--accent-fg);
+}
+
+.home-track-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+
+.home-track-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-track-artist {
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-track-dur {
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+/* Recently played indexed panel list */
+.home-history-list {
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.home-history-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: background 100ms ease;
+}
+
+.home-history-row:last-child {
+  border-bottom: none;
+}
+
+.home-history-row:hover {
+  background: var(--accent-dim);
+}
+
+.home-history-row.is-active {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.home-history-row.is-active .home-track-title,
+.home-history-row.is-active .home-history-idx {
+  color: var(--accent-fg);
+}
+
+.home-history-idx {
+  width: 22px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+/* Mobile / Android Responsive Polish */
+@media (max-width: 760px) {
+  .home-root {
+    padding: var(--s-4) var(--s-3) 140px;
+    gap: var(--s-5);
+  }
+
+  .home-hero {
+    padding: var(--s-3);
+  }
+
+  .home-playlist-grid {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    gap: 10px;
+    padding-bottom: 4px;
+  }
+
+  .home-pl-card {
+    flex: 0 0 148px;
+    scroll-snap-align: start;
+  }
+
+  .home-rec-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .home-history-row {
+    padding: 8px 10px;
+    gap: 10px;
+  }
+}
