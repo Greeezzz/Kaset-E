@@ -889,9 +889,12 @@ export function TacticalWalkmanSheet({
             </div>
           )}
 
-          {/* Daftar Antrean dengan Drag-Reorder */}
+          {/* Daftar Antrean dengan Drag-Reorder (hanya lagu aktif & belum diputar) */}
           <div style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
-            {queue.map((it, idx) => {
+            {queue
+              .map((it, idx) => ({ it, idx }))
+              .filter(({ it }) => currentTrack?.videoId === it.track.videoId || !it.sudahDiputar)
+              .map(({ it, idx }) => {
               const aktif = currentTrack?.videoId === it.track.videoId;
               const isDragging = dragFrom === idx;
               const isDropTarget = dragFrom !== null && dragOver === idx && dragFrom !== idx;

@@ -202,7 +202,19 @@ class KasetPlaybackService : Service() {{
     return START_STICKY
   }}
 
+  private val transitionReleaseRunnable = Runnable {{
+    if (!isPlaying) {{
+      updateWakeLock()
+      updateSessionAndNotification()
+    }}
+  }}
+
   private fun handleLoad(url: String, startMs: Int) {{
+    handler.removeCallbacks(transitionReleaseRunnable)
+    // Jaga CPU tetap bangun selama proses buffer/prepare lagu berikutnya di background
+    wakeLock?.let {{ wl ->
+      if (!wl.isHeld) wl.acquire(60 * 60 * 1000L)
+    }}
     releasePlayer()
     isPrepared = false
     isPlaying = false
@@ -236,10 +248,15 @@ class KasetPlaybackService : Service() {{
 
     mp.setOnCompletionListener {{
       isPlaying = false
-      MainActivity.isMediaPlaying = false
       stopTicker()
-      updateWakeLock()
-      updateSessionAndNotification()
+      // JANGAN langsung lepas WakeLock / AudioFocus di sini: JS butuh waktu
+      // 1-5 detik untuk resolve_stream lagu berikutnya saat layar mati (Doze).
+      // Lepas otomatis hanya jika tidak ada lagu baru dalam 15 detik.
+      wakeLock?.let {{ wl ->
+        if (!wl.isHeld) wl.acquire(20_000L)
+      }}
+      handler.removeCallbacks(transitionReleaseRunnable)
+      handler.postDelayed(transitionReleaseRunnable, 15_000L)
       emitAudioEvent("ended", 0, 0, null)
     }}
 
@@ -562,7 +579,12 @@ class MainActivity : TauriActivity() {{
     fun dispatchAudioEvent(jsonPayload: String) {{
       val wv = activeWebView ?: return
       val js = "window.dispatchEvent(new CustomEvent('kaset:native-audio', {{ detail: $jsonPayload }}));"
+      val needsWake = jsonPayload.contains("\\"ended\\"") || jsonPayload.contains("\\"error\\"")
       wv.post {{
+        if (needsWake) {{
+          wv.onResume()
+          wv.resumeTimers()
+        }}
         wv.evaluateJavascript(js, null)
       }}
     }}
