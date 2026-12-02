@@ -6,6 +6,7 @@ export type AppLang = "en" | "id";
 
 export const ID_STRINGS = {
   // Navigasi
+  navHome: "BERANDA",
   navCari: "CARI",
   navLibrary: "LIBRARY",
   menyiapkanPemutar: "MENYIAPKAN PEMUTAR…",
@@ -519,6 +520,26 @@ export const ID_STRINGS = {
   kasetlyricUrlTidakValid: "URL KasetLyric tidak valid.",
   imporNamaDefault: "Hasil impor",
 
+  // Beranda & tab pengaturan
+  homeTersimpan: "TERSIMPAN",
+  homeTopPlaylist: "01 // TOP 3 PLAYLIST",
+  homeBaruDiputarPlaylist: "02 // BARU DIPUTAR (PLAYLIST)",
+  homeRekomendasi: "03 // REKOMENDASI UNTUKMU",
+  homeBerdasarkan: "BERDASARKAN",
+  homePutarMix: "PUTAR MIX",
+  homeRekomendasiKosong:
+    "Putar beberapa lagu dulu supaya Kaset bisa meracik rekomendasi sesuai seleramu.",
+  homeTerakhirDiputar: "04 // TERAKHIR DIPUTAR",
+  homePlaylistKosong: "Belum ada playlist. Mulai cari lagu atau impor playlist YouTube.",
+  homePutarPlaylist: (nama: string) => `Putar ${nama}`,
+  homeBukaPlaylist: (nama: string) => `Buka ${nama}`,
+  setTabSemua: "SEMUA",
+  setTabTampilan: "TAMPILAN",
+  setTabPemutar: "PEMUTAR & LIRIK",
+  setTabData: "DATA & SISTEM",
+  setTabSync: "AKUN & SYNC",
+  layarPenuh: "Layar Penuh",
+
   // Panel debug
   debugCekUlang: "CEK ULANG",
   debugBukaPanel: (n: number) => (n > 0 ? `Buka panel debug, ${n} error` : "Buka panel debug"),
@@ -529,6 +550,7 @@ export const ID_STRINGS = {
 
 export const EN_STRINGS: typeof ID_STRINGS = {
   // Navigasi
+  navHome: "HOME",
   navCari: "SEARCH",
   navLibrary: "LIBRARY",
   menyiapkanPemutar: "INITIALIZING PLAYER…",
@@ -1040,6 +1062,26 @@ export const EN_STRINGS: typeof ID_STRINGS = {
   // KasetLyric & import
   kasetlyricUrlTidakValid: "Invalid KasetLyric URL.",
   imporNamaDefault: "Import result",
+
+  // Beranda & tab pengaturan
+  homeTersimpan: "SAVED TRACKS",
+  homeTopPlaylist: "01 // TOP 3 PLAYLISTS",
+  homeBaruDiputarPlaylist: "02 // RECENTLY PLAYED (PLAYLISTS)",
+  homeRekomendasi: "03 // RECOMMENDED FOR YOU",
+  homeBerdasarkan: "BASED ON",
+  homePutarMix: "PLAY MIX",
+  homeRekomendasiKosong:
+    "Play a few tracks first so Kaset can build recommendations tailored to your taste.",
+  homeTerakhirDiputar: "04 // RECENTLY PLAYED",
+  homePlaylistKosong: "No playlists yet. Search for tracks or import a YouTube playlist.",
+  homePutarPlaylist: (nama: string) => `Play ${nama}`,
+  homeBukaPlaylist: (nama: string) => `Open ${nama}`,
+  setTabSemua: "ALL",
+  setTabTampilan: "APPEARANCE",
+  setTabPemutar: "PLAYER & LYRICS",
+  setTabData: "DATA & SYSTEM",
+  setTabSync: "ACCOUNT & SYNC",
+  layarPenuh: "Fullscreen",
 
   // Debug panel
   debugCekUlang: "REFRESH",

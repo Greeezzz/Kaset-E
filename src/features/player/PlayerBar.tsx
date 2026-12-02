@@ -4,14 +4,18 @@ import { SeekBar } from "./SeekBar";
 import { VolumeControl } from "./VolumeControl";
 import { T } from "../../lib/strings";
 import {
-  IkonPlay,
-  IkonPause,
-  IkonPrev,
-  IkonNext,
+  IkonAcak,
+  IkonAcakPintar,
+  IkonExpandDiagonal,
+  IkonHati,
   IkonKaset,
   IkonLirikMic,
+  IkonNext,
+  IkonPause,
+  IkonPlay,
+  IkonPrev,
   IkonQueueLayers,
-  IkonExpandDiagonal,
+  IkonRepeat,
 } from "../../components/icons";
 
 /**
@@ -33,6 +37,13 @@ export function PlayerBar({
   onToggleLyrics,
   onToggleQueue,
   onOpenFullscreen,
+  onToggleFavorite,
+  onToggleShuffle,
+  onCycleRepeat,
+  isFavorite = false,
+  shuffle = false,
+  shufflePintar = false,
+  repeat = "off",
   kasetActive = false,
   lyricsActive = false,
   queueOpen = false,
@@ -47,6 +58,13 @@ export function PlayerBar({
   onToggleLyrics?: () => void;
   onToggleQueue?: () => void;
   onOpenFullscreen?: () => void;
+  onToggleFavorite?: () => void;
+  onToggleShuffle?: () => void;
+  onCycleRepeat?: () => void;
+  isFavorite?: boolean;
+  shuffle?: boolean;
+  shufflePintar?: boolean;
+  repeat?: "off" | "all" | "one";
   kasetActive?: boolean;
   lyricsActive?: boolean;
   queueOpen?: boolean;
@@ -55,6 +73,7 @@ export function PlayerBar({
   const loading = state.status === "loading";
   const failed = state.status === "error";
   const ada = Boolean(state.track);
+  const labelRepeat = repeat === "one" ? T.repeatOne : repeat === "all" ? T.repeatAll : T.repeatOff;
 
   return (
     <footer
@@ -105,12 +124,36 @@ export function PlayerBar({
           )}
         </span>
 
-        <div className="pb-identity">
+        <div className="pb-identity" style={{ flex: 1 }}>
           <div className="pb-title">{state.track?.title ?? T.belumAdaLagu}</div>
           <div className="pb-artist">
             {failed ? T.audioGagalPutar : (state.track?.artist ?? "\u2014")}
           </div>
         </div>
+
+        {onToggleFavorite && (
+          <button
+            type="button"
+            onClick={onToggleFavorite}
+            disabled={!ada}
+            aria-label={isFavorite ? T.hapusDariFavorit : T.favoritkan}
+            aria-pressed={isFavorite}
+            title={isFavorite ? T.hapusDariFavorit : T.favoritkan}
+            style={{
+              width: 36,
+              height: 36,
+              minWidth: 36,
+              display: "grid",
+              placeItems: "center",
+              flex: "0 0 auto",
+              color: isFavorite ? "var(--accent-fg)" : "var(--ink-muted)",
+              opacity: ada ? 1 : 0.4,
+              cursor: ada ? "pointer" : "not-allowed",
+            }}
+          >
+            <IkonHati size={17} isi={isFavorite} />
+          </button>
+        )}
       </div>
 
       {/* Zona tengah: kontrol transport + seek bar. */}
@@ -124,6 +167,17 @@ export function PlayerBar({
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: "var(--s-2)" }}>
+          {onToggleShuffle && (
+            <TombolAksiIkon
+              label={shufflePintar ? T.acakPintar : T.acak}
+              aktif={shuffle}
+              onClick={onToggleShuffle}
+              title={shuffle && shufflePintar ? T.acakPintarHint : T.acak}
+            >
+              {shuffle && shufflePintar ? <IkonAcakPintar size={16} /> : <IkonAcak size={16} />}
+            </TombolAksiIkon>
+          )}
+
           <TombolIkon label={T.laguSebelumnya} onClick={onPrevious} disabled={!ada || !onPrevious}>
             <IkonPrev size={16} />
           </TombolIkon>
@@ -150,6 +204,17 @@ export function PlayerBar({
           <TombolIkon label={T.laguBerikutnya} onClick={onNext} disabled={!ada || !onNext}>
             <IkonNext size={16} />
           </TombolIkon>
+
+          {onCycleRepeat && (
+            <TombolAksiIkon
+              label={labelRepeat}
+              aktif={repeat !== "off"}
+              onClick={onCycleRepeat}
+              title={labelRepeat}
+            >
+              <IkonRepeat size={16} satu={repeat === "one"} />
+            </TombolAksiIkon>
+          )}
         </div>
 
         <SeekBar
@@ -220,10 +285,10 @@ export function PlayerBar({
         {/* 4. Fullscreen / Expand */}
         {onOpenFullscreen && (
           <TombolAksiIkon
-            label="Layar Penuh"
+            label={T.layarPenuh}
             aktif={false}
             onClick={onOpenFullscreen}
-            title="Layar Penuh (Fullscreen)"
+            title={T.layarPenuh}
           >
             <IkonExpandDiagonal size={18} />
           </TombolAksiIkon>

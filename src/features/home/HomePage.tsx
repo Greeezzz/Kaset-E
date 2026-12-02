@@ -4,11 +4,8 @@ import type { Playlist } from "../../hooks/useLibrary";
 import { CoverArt } from "../../components/CoverArt";
 import { PlaylistCover } from "../../components/PlaylistCover";
 import { IkonAcak, IkonPlay } from "../../components/icons";
-import {
-  buildRecommendations,
-  getRecentPlaylists,
-  getTopPlaylists,
-} from "../../lib/homeSignals";
+import { T } from "../../lib/strings";
+import { buildRecommendations, getRecentPlaylists, getTopPlaylists } from "../../lib/homeSignals";
 
 interface HomePageProps {
   playlists: Playlist[];
@@ -83,7 +80,7 @@ export function HomePage({
           }}
         >
           <div className="mono muted" style={{ fontSize: 10, letterSpacing: "0.08em" }}>
-            PLAYLIST
+            {T.playlist}
           </div>
           <div
             style={{
@@ -103,13 +100,14 @@ export function HomePage({
             textAlign: "left",
             padding: "var(--s-3)",
             border: "1px solid var(--line)",
+            borderLeft: "3px solid var(--accent)",
             background: "var(--panel)",
             color: "var(--ink)",
             cursor: "pointer",
           }}
         >
           <div className="mono muted" style={{ fontSize: 10, letterSpacing: "0.08em" }}>
-            FAVORIT
+            {T.favorit}
           </div>
           <div
             style={{
@@ -117,7 +115,7 @@ export function HomePage({
               fontSize: 22,
               fontWeight: 700,
               marginTop: 2,
-              color: "var(--accent)",
+              color: "var(--accent-fg)",
             }}
           >
             {favorites.length}
@@ -131,7 +129,7 @@ export function HomePage({
           }}
         >
           <div className="mono muted" style={{ fontSize: 10, letterSpacing: "0.08em" }}>
-            TERSIMPAN
+            {T.homeTersimpan}
           </div>
           <div
             style={{
@@ -148,15 +146,39 @@ export function HomePage({
 
       {/* 01 // TOP 3 PLAYLIST */}
       <section style={{ display: "flex", flexDirection: "column", gap: "var(--s-2)" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "var(--s-2)",
+          }}
+        >
           <h2
             className="mono"
-            style={{ fontSize: 11, letterSpacing: "0.1em", color: "var(--accent)" }}
+            style={{
+              fontSize: 11,
+              letterSpacing: "0.1em",
+              color: "var(--accent-fg)",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+            }}
           >
-            01 // TOP 3 PLAYLIST
+            <span
+              aria-hidden="true"
+              style={{
+                width: 7,
+                height: 7,
+                background: "var(--accent)",
+                border: "1px solid var(--accent-ink)",
+                flex: "0 0 auto",
+              }}
+            />
+            <span>{T.homeTopPlaylist}</span>
           </h2>
           <button type="button" className="k-btn k-btn-xs" onClick={onOpenFavorites}>
-            LAGU DISUKAI ({favorites.length})
+            {T.laguDisukai} ({favorites.length})
           </button>
         </div>
 
@@ -173,10 +195,10 @@ export function HomePage({
             }}
           >
             <span className="muted" style={{ fontSize: 13 }}>
-              Belum ada playlist. Mulai cari lagu atau impor playlist YouTube.
+              {T.homePlaylistKosong}
             </span>
             <button type="button" className="k-btn k-btn-accent k-btn-xs" onClick={onGoSearch}>
-              CARI LAGU
+              {T.cariLagu}
             </button>
           </div>
         ) : (
@@ -190,74 +212,87 @@ export function HomePage({
             {topPlaylists.map((pl, idx) => (
               <div
                 key={pl.id}
-                onClick={() => onOpenPlaylist(pl.id)}
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: "var(--s-3)",
-                  padding: "var(--s-2)",
                   border: "1px solid var(--line)",
                   background: "var(--panel)",
-                  cursor: "pointer",
                 }}
               >
-                <div style={{ position: "relative", flex: "0 0 auto" }}>
-                  <PlaylistCover coverKeys={pl.coverKeys} title={pl.name} size={52} />
-                  <span
-                    className="mono"
-                    style={{
-                      position: "absolute",
-                      top: 0,
-                      left: 0,
-                      padding: "1px 4px",
-                      fontSize: 9,
-                      fontWeight: 700,
-                      background: "var(--accent)",
-                      color: "var(--accent-ink)",
-                    }}
-                  >
-                    #{idx + 1}
-                  </span>
-                </div>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div
-                    style={{
-                      fontFamily: "var(--font-display)",
-                      fontSize: 14,
-                      fontWeight: 700,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {pl.name}
-                  </div>
-                  <div
-                    className="mono muted"
-                    style={{
-                      fontSize: 10,
-                      marginTop: 2,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {pl.trackCount} TRACKS
-                    {pl.description ? ` · ${pl.description}` : ""}
-                  </div>
-                </div>
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onPlayPlaylist(pl.id);
+                  onClick={() => onOpenPlaylist(pl.id)}
+                  aria-label={T.homeBukaPlaylist(pl.name)}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "var(--s-3)",
+                    padding: "var(--s-2)",
+                    flex: 1,
+                    minWidth: 0,
+                    textAlign: "left",
+                    color: "var(--ink)",
+                    cursor: "pointer",
                   }}
-                  aria-label={`Putar ${pl.name}`}
+                >
+                  <div style={{ position: "relative", flex: "0 0 auto" }}>
+                    <PlaylistCover coverKeys={pl.coverKeys} title={pl.name} size={52} />
+                    <span
+                      className="mono"
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        padding: "1px 4px",
+                        fontSize: 9,
+                        fontWeight: 700,
+                        background: "var(--accent)",
+                        color: "var(--accent-ink)",
+                      }}
+                    >
+                      #{idx + 1}
+                    </span>
+                  </div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        fontFamily: "var(--font-display)",
+                        fontSize: 14,
+                        fontWeight: 700,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {pl.name}
+                    </div>
+                    <div
+                      className="mono muted"
+                      style={{
+                        fontSize: 10,
+                        marginTop: 2,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {pl.trackCount} {T.lagu}
+                      {pl.description ? ` · ${pl.description}` : ""}
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPlayPlaylist(pl.id)}
+                  aria-label={T.homePutarPlaylist(pl.name)}
+                  title={T.homePutarPlaylist(pl.name)}
                   style={{
                     width: 38,
                     height: 38,
+                    marginRight: "var(--s-2)",
                     background: "var(--accent)",
                     color: "var(--accent-ink)",
+                    border: "1px solid var(--accent-ink)",
                     display: "grid",
                     placeItems: "center",
                     flex: "0 0 auto",
@@ -277,9 +312,26 @@ export function HomePage({
         <section style={{ display: "flex", flexDirection: "column", gap: "var(--s-2)" }}>
           <h2
             className="mono"
-            style={{ fontSize: 11, letterSpacing: "0.1em", color: "var(--accent)" }}
+            style={{
+              fontSize: 11,
+              letterSpacing: "0.1em",
+              color: "var(--accent-fg)",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+            }}
           >
-            02 // BARU DIPUTAR (PLAYLIST)
+            <span
+              aria-hidden="true"
+              style={{
+                width: 7,
+                height: 7,
+                background: "var(--accent)",
+                border: "1px solid var(--accent-ink)",
+                flex: "0 0 auto",
+              }}
+            />
+            <span>{T.homeBaruDiputarPlaylist}</span>
           </h2>
           <div
             style={{
@@ -292,59 +344,67 @@ export function HomePage({
             {recentPlaylists.map((pl) => (
               <div
                 key={pl.id}
-                onClick={() => onOpenPlaylist(pl.id)}
                 style={{
+                  position: "relative",
                   width: 132,
                   flex: "0 0 auto",
-                  padding: "var(--s-2)",
                   border: "1px solid var(--line)",
                   background: "var(--panel)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 6,
-                  cursor: "pointer",
                 }}
               >
-                <div style={{ position: "relative" }}>
-                  <PlaylistCover coverKeys={pl.coverKeys} title={pl.name} size={114} />
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onPlayPlaylist(pl.id);
-                    }}
-                    aria-label={`Putar ${pl.name}`}
-                    style={{
-                      position: "absolute",
-                      right: 6,
-                      bottom: 6,
-                      width: 32,
-                      height: 32,
-                      background: "var(--accent)",
-                      color: "var(--accent-ink)",
-                      display: "grid",
-                      placeItems: "center",
-                      cursor: "pointer",
-                      boxShadow: "0 2px 8px rgba(0,0,0,0.45)",
-                    }}
-                  >
-                    <IkonPlay size={13} />
-                  </button>
-                </div>
-                <div
+                <button
+                  type="button"
+                  onClick={() => onOpenPlaylist(pl.id)}
+                  aria-label={T.homeBukaPlaylist(pl.name)}
                   style={{
-                    fontSize: 12,
-                    fontWeight: 700,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
+                    width: "100%",
+                    padding: "var(--s-2)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 6,
+                    textAlign: "left",
+                    color: "var(--ink)",
+                    cursor: "pointer",
                   }}
                 >
-                  {pl.name}
-                </div>
-                <div className="mono muted" style={{ fontSize: 10 }}>
-                  {pl.trackCount} TRACKS
-                </div>
+                  <PlaylistCover coverKeys={pl.coverKeys} title={pl.name} size={114} />
+                  <div
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 700,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {pl.name}
+                  </div>
+                  <div className="mono muted" style={{ fontSize: 10 }}>
+                    {pl.trackCount} {T.lagu}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPlayPlaylist(pl.id)}
+                  aria-label={T.homePutarPlaylist(pl.name)}
+                  title={T.homePutarPlaylist(pl.name)}
+                  style={{
+                    position: "absolute",
+                    right: 14,
+                    top: 84,
+                    width: 32,
+                    height: 32,
+                    background: "var(--accent)",
+                    color: "var(--accent-ink)",
+                    border: "1px solid var(--accent-ink)",
+                    display: "grid",
+                    placeItems: "center",
+                    cursor: "pointer",
+                    boxShadow: "0 2px 8px rgba(0,0,0,0.45)",
+                  }}
+                >
+                  <IkonPlay size={13} />
+                </button>
               </div>
             ))}
           </div>
@@ -365,13 +425,30 @@ export function HomePage({
           <div>
             <h2
               className="mono"
-              style={{ fontSize: 11, letterSpacing: "0.1em", color: "var(--accent)" }}
+              style={{
+                fontSize: 11,
+                letterSpacing: "0.1em",
+                color: "var(--accent-fg)",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+              }}
             >
-              03 // REKOMENDASI UNTUKMU
+              <span
+                aria-hidden="true"
+                style={{
+                  width: 7,
+                  height: 7,
+                  background: "var(--accent)",
+                  border: "1px solid var(--accent-ink)",
+                  flex: "0 0 auto",
+                }}
+              />
+              <span>{T.homeRekomendasi}</span>
             </h2>
             {topArtists.length > 0 && (
               <div className="mono muted" style={{ fontSize: 10, marginTop: 2 }}>
-                BERDASARKAN: {topArtists.slice(0, 3).join(" · ").toUpperCase()}
+                {T.homeBerdasarkan}: {topArtists.slice(0, 3).join(" · ").toUpperCase()}
               </div>
             )}
           </div>
@@ -383,14 +460,14 @@ export function HomePage({
               style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
             >
               <IkonAcak size={12} />
-              <span>PUTAR MIX</span>
+              <span>{T.homePutarMix}</span>
             </button>
           )}
         </div>
 
         {recommendations.length === 0 ? (
           <p className="muted" style={{ fontSize: 13 }}>
-            Putar beberapa lagu dulu supaya Kaset bisa meracik rekomendasi sesuai seleramu.
+            {T.homeRekomendasiKosong}
           </p>
         ) : (
           <div
@@ -410,8 +487,9 @@ export function HomePage({
                   style={{
                     textAlign: "left",
                     padding: "var(--s-2)",
-                    border: aktif ? "1px solid var(--accent)" : "1px solid var(--line)",
-                    background: aktif ? "rgba(245, 223, 0, 0.08)" : "var(--panel)",
+                    border: "1px solid var(--line)",
+                    boxShadow: aktif ? "inset 3px 0 0 var(--accent)" : "none",
+                    background: aktif ? "var(--accent-soft)" : "var(--panel)",
                     display: "flex",
                     alignItems: "center",
                     gap: "var(--s-2)",
@@ -428,7 +506,7 @@ export function HomePage({
                         overflow: "hidden",
                         textOverflow: "ellipsis",
                         whiteSpace: "nowrap",
-                        color: aktif ? "var(--accent)" : "var(--ink)",
+                        color: aktif ? "var(--accent-fg)" : "var(--ink)",
                       }}
                     >
                       {t.title}
@@ -458,9 +536,26 @@ export function HomePage({
         <section style={{ display: "flex", flexDirection: "column", gap: "var(--s-2)" }}>
           <h2
             className="mono"
-            style={{ fontSize: 11, letterSpacing: "0.1em", color: "var(--accent)" }}
+            style={{
+              fontSize: 11,
+              letterSpacing: "0.1em",
+              color: "var(--accent-fg)",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+            }}
           >
-            04 // TERAKHIR DIPUTAR
+            <span
+              aria-hidden="true"
+              style={{
+                width: 7,
+                height: 7,
+                background: "var(--accent)",
+                border: "1px solid var(--accent-ink)",
+                flex: "0 0 auto",
+              }}
+            />
+            <span>{T.homeTerakhirDiputar}</span>
           </h2>
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             {recentTracks.map((t) => {
@@ -474,7 +569,8 @@ export function HomePage({
                     textAlign: "left",
                     padding: "6px 8px",
                     border: "1px solid var(--line)",
-                    background: "var(--panel)",
+                    boxShadow: aktif ? "inset 3px 0 0 var(--accent)" : "none",
+                    background: aktif ? "var(--accent-soft)" : "var(--panel)",
                     display: "flex",
                     alignItems: "center",
                     gap: "var(--s-3)",
@@ -487,7 +583,7 @@ export function HomePage({
                       style={{
                         fontSize: 13,
                         fontWeight: 600,
-                        color: aktif ? "var(--accent)" : "var(--ink)",
+                        color: aktif ? "var(--accent-fg)" : "var(--ink)",
                         overflow: "hidden",
                         textOverflow: "ellipsis",
                         whiteSpace: "nowrap",

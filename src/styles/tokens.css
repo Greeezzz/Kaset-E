@@ -28,9 +28,11 @@
   --grid: rgba(17, 17, 17, 0.05);
 
   /* Aksen redup: penanda pasif. Kuning penuh hanya untuk keadaan benar-benar
-   * aktif — kuning murni di elemen yang selalu terlihat cepat melelahkan mata. */
+   * aktif — kuning murni di atas kertas gagal kontras. */
   --accent-dim: rgba(17, 17, 17, 0.1);
   --accent-edge: rgba(255, 230, 0, 0.55);
+  --accent-fg: #6b5300;
+  --accent-soft: rgba(255, 230, 0, 0.22);
 
   /* Segmen (VU meter, progress bersegmen). Di tema terang isi segmen memakai
    * tinta, bukan kuning: kuning di atas kertas gagal kontras (DESIGN-ENDFIELD
@@ -74,6 +76,8 @@
 
   --accent-dim: rgba(255, 230, 0, 0.14);
   --accent-edge: rgba(255, 230, 0, 0.7);
+  --accent-fg: #ffe600;
+  --accent-soft: rgba(255, 230, 0, 0.12);
 
   --seg-fill: #ffe600;
   --seg-empty: rgba(238, 238, 232, 0.16);
