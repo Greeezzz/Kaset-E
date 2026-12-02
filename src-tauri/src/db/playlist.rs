@@ -65,6 +65,58 @@ pub fn create(db: &crate::db::Db, name: &str) -> AppResult<Playlist> {
     })
 }
 
+/// Buat playlist baru dengan UUID spesifik dari cloud sync (atau kembalikan yang
+/// sudah ada jika UUID-nya sudah terdaftar), mencegah duplikasi lintas perangkat.
+pub fn create_with_uuid(
+    db: &crate::db::Db,
+    name: &str,
+    pl_uuid: &str,
+    description: Option<&str>,
+) -> AppResult<Playlist> {
+    let trimmed_uuid = pl_uuid.trim();
+    if trimmed_uuid.is_empty() {
+        return create(db, name);
+    }
+    let existing_id: Option<i64> = db.with(|c| {
+        let mut stmt = c.prepare("SELECT id FROM playlists WHERE uuid = ?1 LIMIT 1")?;
+        let mut rows = stmt.query([trimmed_uuid])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(row.get(0)?))
+        } else {
+            Ok(None)
+        }
+    })?;
+    if let Some(id) = existing_id {
+        return get(db, id);
+    }
+
+    let now = now_ms();
+    let desc = description
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    db.with(|c| {
+        c.execute(
+            "INSERT INTO playlists (name, description, created_at, updated_at, uuid)
+             VALUES (?1, ?2, ?3, ?3, ?4)",
+            params![name, desc, now, trimmed_uuid],
+        )?;
+        let id = c.last_insert_rowid();
+        Ok(Playlist {
+            id,
+            uuid: Some(trimmed_uuid.to_string()),
+            name: name.to_string(),
+            track_count: 0,
+            created_at: now,
+            updated_at: now,
+            cover_keys: Vec::new(),
+            description: desc,
+            cover_mode: "auto".to_string(),
+            cover_path: None,
+        })
+    })
+}
+
 pub fn rename(db: &crate::db::Db, id: i64, name: &str) -> AppResult<Playlist> {
     let now = now_ms();
     let berubah = db.with(|c| {

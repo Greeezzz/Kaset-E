@@ -3,7 +3,8 @@ import type { RefObject } from "react";
 import { EmptyState } from "../../components/EmptyState";
 import { PageHead } from "../../components/PageHead";
 import { PlaylistArt } from "../../components/PlaylistArt";
-import { IkonHati, IkonRiwayat } from "../../components/icons";
+import { IkonHati, IkonMenu, IkonRiwayat } from "../../components/icons";
+import { AksiMenu } from "../../components/AksiMenu";
 import { triggerHaptic } from "../../lib/mobileSensors";
 import { PlaylistPage } from "./PlaylistPage";
 import { PlaylistTable } from "./PlaylistTable";
@@ -143,6 +144,9 @@ export function Library({
           onSelectPlaylist(id);
           setTab("Playlist");
         }}
+        onEditPlaylist={onEditPlaylist}
+        onRenamePlaylist={onRenamePlaylist}
+        onDeletePlaylist={onDeletePlaylist}
         onOpenMix={onOpenMix}
         onGoSearch={onGoSearch}
       />
@@ -333,6 +337,9 @@ function MobileKoleksiHub({
   onOpenFavorites,
   onOpenHistory,
   onOpenPlaylist,
+  onEditPlaylist,
+  onRenamePlaylist,
+  onDeletePlaylist,
   onOpenMix,
   onGoSearch,
 }: {
@@ -343,13 +350,19 @@ function MobileKoleksiHub({
   onOpenFavorites: () => void;
   onOpenHistory: () => void;
   onOpenPlaylist: (id: number) => void;
+  onEditPlaylist?: (id: number) => void;
+  onRenamePlaylist: (id: number, name: string) => Promise<void>;
+  onDeletePlaylist: (id: number) => Promise<void>;
   onOpenMix?: () => void;
   onGoSearch: () => void;
 }) {
+  const [menuId, setMenuId] = useState<number | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
+
   return (
     <section
       style={{
-        padding: "var(--s-6) var(--s-5) 140px",
+        padding: "var(--s-5) var(--s-5) 140px",
         display: "flex",
         flexDirection: "column",
         gap: "var(--s-4)",
@@ -511,58 +524,136 @@ function MobileKoleksiHub({
         ) : (
           playlists.map((pl) => {
             const aktif = playingSourceId === pl.id;
+            const menuBuka = menuId === pl.id;
             return (
-              <button
+              <div
                 key={pl.id}
-                type="button"
-                onClick={() => onOpenPlaylist(pl.id)}
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: "var(--s-3)",
-                  padding: "8px 10px",
+                  gap: "var(--s-2)",
+                  padding: "6px 6px 6px 10px",
                   border: aktif ? "1px solid var(--accent)" : "1px solid var(--line)",
                   background: "var(--panel)",
-                  color: "var(--ink)",
-                  textAlign: "left",
-                  cursor: "pointer",
+                  minWidth: 0,
                 }}
               >
-                <div style={{ flex: "0 0 auto" }}>
-                  <PlaylistArt playlist={pl} size={44} />
-                </div>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div
-                    style={{
-                      fontFamily: "var(--font-display)",
-                      fontSize: 14,
-                      fontWeight: 700,
-                      color: aktif ? "var(--accent)" : "var(--ink)",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {pl.name}
+                <button
+                  type="button"
+                  onClick={() => onOpenPlaylist(pl.id)}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "var(--s-3)",
+                    padding: "2px 0",
+                    background: "transparent",
+                    border: "none",
+                    color: "var(--ink)",
+                    textAlign: "left",
+                    cursor: "pointer",
+                  }}
+                >
+                  <div style={{ flex: "0 0 auto" }}>
+                    <PlaylistArt playlist={pl} size={44} />
                   </div>
-                  <div
-                    className="mono muted"
-                    style={{
-                      fontSize: 10,
-                      marginTop: 2,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {pl.trackCount} LAGU
-                    {pl.description ? ` · ${pl.description}` : ""}
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        fontFamily: "var(--font-display)",
+                        fontSize: 14,
+                        fontWeight: 700,
+                        color: aktif ? "var(--accent-fg)" : "var(--ink)",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {pl.name}
+                    </div>
+                    <div
+                      className="mono muted"
+                      style={{
+                        fontSize: 10,
+                        marginTop: 2,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {pl.trackCount} LAGU
+                      {pl.description ? ` · ${pl.description}` : ""}
+                    </div>
                   </div>
-                </div>
-                <span className="mono muted" style={{ fontSize: 14, paddingRight: 4 }}>
-                  ›
-                </span>
-              </button>
+                </button>
+
+                <button
+                  type="button"
+                  aria-label={T.menuPlaylist(pl.name)}
+                  aria-haspopup="menu"
+                  aria-expanded={menuBuka}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    triggerHaptic(8);
+                    setMenuAnchor(e.currentTarget);
+                    setMenuId(menuBuka ? null : pl.id);
+                  }}
+                  style={{
+                    width: 40,
+                    height: 40,
+                    display: "grid",
+                    placeItems: "center",
+                    background: "transparent",
+                    border: "none",
+                    color: "var(--ink-muted)",
+                    cursor: "pointer",
+                    flexShrink: 0,
+                  }}
+                >
+                  <IkonMenu size={18} />
+                </button>
+
+                {menuBuka && (
+                  <AksiMenu
+                    anchor={menuAnchor}
+                    onClose={() => setMenuId(null)}
+                    aksi={[
+                      ...(onEditPlaylist
+                        ? [
+                            {
+                              label: T.detailCover,
+                              onClick: () => {
+                                setMenuId(null);
+                                onEditPlaylist(pl.id);
+                              },
+                            },
+                          ]
+                        : []),
+                      {
+                        label: T.gantiNama,
+                        onClick: () => {
+                          setMenuId(null);
+                          const baru = window.prompt(T.namaBaruUntuk(pl.name), pl.name);
+                          if (baru && baru.trim() && baru.trim() !== pl.name) {
+                            void onRenamePlaylist(pl.id, baru.trim());
+                          }
+                        },
+                      },
+                      {
+                        label: T.hapusPlaylist,
+                        bahaya: true,
+                        onClick: () => {
+                          setMenuId(null);
+                          if (confirm(T.konfirmasiHapusPlaylist(pl.name))) {
+                            void onDeletePlaylist(pl.id);
+                          }
+                        },
+                      },
+                    ]}
+                  />
+                )}
+              </div>
             );
           })
         )}

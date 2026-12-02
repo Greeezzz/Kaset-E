@@ -280,61 +280,68 @@ export async function performFullSync(): Promise<FullSyncResult> {
   let statsSynced = 0;
   let preferencesSynced = false;
 
-  // 1. Sinkronisasi PLAYLISTS & TRACKS (Batch)
+  // 1. Sinkronisasi PLAYLISTS & TRACKS (Batch + Anti-Duplikasi lintas perangkat)
   const localPlaylists = await invoke<LocalPlaylist[]>("list_playlists");
 
-  if (localPlaylists.length > 0) {
-    const validPlaylists = localPlaylists.filter((p) => !!p.uuid);
-    if (validPlaylists.length > 0) {
-      // 1a. Batch upsert playlists
-      const playlistPayloads = validPlaylists.map((pl) => ({
-        user_id: userId,
-        client_uuid: pl.uuid!,
-        name: pl.name,
-        description: pl.description || null,
-        cover_mode: pl.coverMode,
-        updated_at: nowIso,
-      }));
+  // Deduplikasi lokal berdasarkan nama (ambil playlist pertama per nama agar duplikat lama tidak ikut di-push)
+  const seenLocalNames = new Set<string>();
+  const uniqueLocalPlaylists: LocalPlaylist[] = [];
+  for (const pl of localPlaylists) {
+    const key = pl.name.trim().toLowerCase();
+    if (!pl.uuid || seenLocalNames.has(key)) continue;
+    seenLocalNames.add(key);
+    uniqueLocalPlaylists.push(pl);
+  }
 
-      const { error: plBatchErr } = await supabase
-        .from("cloud_playlists")
-        .upsert(playlistPayloads, { onConflict: "user_id,client_uuid" });
+  if (uniqueLocalPlaylists.length > 0) {
+    // 1a. Batch upsert playlists
+    const playlistPayloads = uniqueLocalPlaylists.map((pl) => ({
+      user_id: userId,
+      client_uuid: pl.uuid!,
+      name: pl.name,
+      description: pl.description || null,
+      cover_mode: pl.coverMode,
+      updated_at: nowIso,
+    }));
 
-      if (!plBatchErr) {
-        playlistsSynced += validPlaylists.length;
+    const { error: plBatchErr } = await supabase
+      .from("cloud_playlists")
+      .upsert(playlistPayloads, { onConflict: "user_id,client_uuid" });
+
+    if (!plBatchErr) {
+      playlistsSynced += uniqueLocalPlaylists.length;
+    }
+
+    // 1b. Kumpulkan seluruh track dari semua playlist lalu batch upsert sekaligus
+    const allTrackPayloads = [];
+    for (const pl of uniqueLocalPlaylists) {
+      const localTracks = await invoke<Track[]>("playlist_tracks", { id: pl.id });
+      for (let i = 0; i < localTracks.length; i++) {
+        const t = localTracks[i];
+        allTrackPayloads.push({
+          user_id: userId,
+          playlist_client_uuid: pl.uuid!,
+          video_id: t.videoId,
+          title: t.title,
+          artist: t.artist,
+          album: t.album || null,
+          duration_ms: t.durationMs || 0,
+          position: i,
+          updated_at: nowIso,
+        });
       }
+    }
 
-      // 1b. Kumpulkan seluruh track dari semua playlist lalu batch upsert sekaligus
-      const allTrackPayloads = [];
-      for (const pl of validPlaylists) {
-        const localTracks = await invoke<Track[]>("playlist_tracks", { id: pl.id });
-        for (let i = 0; i < localTracks.length; i++) {
-          const t = localTracks[i];
-          allTrackPayloads.push({
-            user_id: userId,
-            playlist_client_uuid: pl.uuid!,
-            video_id: t.videoId,
-            title: t.title,
-            artist: t.artist,
-            album: t.album || null,
-            duration_ms: t.durationMs || 0,
-            position: i,
-            updated_at: nowIso,
-          });
-        }
-      }
-
-      // Kirim dalam chunk 200 items per request agar aman & super cepat
-      for (let i = 0; i < allTrackPayloads.length; i += 200) {
-        const chunk = allTrackPayloads.slice(i, i + 200);
-        await supabase
-          .from("cloud_playlist_tracks")
-          .upsert(chunk, { onConflict: "user_id,playlist_client_uuid,video_id" });
-      }
+    // Kirim dalam chunk 200 items per request agar aman & super cepat
+    for (let i = 0; i < allTrackPayloads.length; i += 200) {
+      const chunk = allTrackPayloads.slice(i, i + 200);
+      await supabase
+        .from("cloud_playlist_tracks")
+        .upsert(chunk, { onConflict: "user_id,playlist_client_uuid,video_id" });
     }
   }
 
-  // 1c. Pull cloud playlists & merge lagu yang belum ada di lokal
+  // 1c. Pull cloud playlists, bersihkan duplikat lama di cloud, & merge lagu yang belum ada di lokal
   const { data: cloudPlaylists } = await supabase
     .from("cloud_playlists")
     .select("*")
@@ -342,19 +349,53 @@ export async function performFullSync(): Promise<FullSyncResult> {
     .is("deleted_at", null);
 
   if (cloudPlaylists && cloudPlaylists.length > 0) {
+    // Kelompokkan berdasarkan nama (case-insensitive) untuk mendeteksi duplikat cloud lama
+    const byName = new Map<string, typeof cloudPlaylists>();
     for (const cp of cloudPlaylists) {
+      const k = String(cp.name || "").trim().toLowerCase();
+      if (!k) continue;
+      const list = byName.get(k) ?? [];
+      list.push(cp);
+      byName.set(k, list);
+    }
+
+    const dupCloudUuids: string[] = [];
+    const canonicalCloud: typeof cloudPlaylists = [];
+    for (const group of byName.values()) {
+      // Pilih 1 canonical: utamakan yang UUID-nya cocok dengan lokal
+      const matched = group.find((cp) => localPlaylists.some((lp) => lp.uuid === cp.client_uuid));
+      const keeper = matched ?? group[0];
+      canonicalCloud.push(keeper);
+      for (const cp of group) {
+        if (cp.client_uuid !== keeper.client_uuid) {
+          dupCloudUuids.push(cp.client_uuid);
+        }
+      }
+    }
+
+    // Soft-delete duplikat cloud lama agar tidak muncul lagi di perangkat lain
+    if (dupCloudUuids.length > 0) {
+      await supabase
+        .from("cloud_playlists")
+        .update({ deleted_at: nowIso })
+        .eq("user_id", userId)
+        .in("client_uuid", dupCloudUuids);
+    }
+
+    for (const cp of canonicalCloud) {
       let targetLocal =
         localPlaylists.find((p) => p.uuid === cp.client_uuid) ??
         localPlaylists.find((p) => p.name.trim().toLowerCase() === String(cp.name).trim().toLowerCase());
 
       if (!targetLocal) {
-        targetLocal = await invoke<LocalPlaylist>("create_playlist", { name: cp.name });
-        if (targetLocal?.id && cp.description) {
-          await invoke("playlist_update_details", {
-            id: targetLocal.id,
-            name: cp.name,
-            description: cp.description,
-          }).catch(() => {});
+        // WAJIB pakai client_uuid yang sama dari cloud agar sync berikutnya tidak membuat duplikat!
+        targetLocal = await invoke<LocalPlaylist>("create_playlist_with_uuid", {
+          name: cp.name,
+          uuid: cp.client_uuid,
+          description: cp.description || null,
+        });
+        if (targetLocal) {
+          localPlaylists.push(targetLocal);
         }
         playlistsSynced++;
       }

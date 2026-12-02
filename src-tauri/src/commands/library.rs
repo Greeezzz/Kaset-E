@@ -147,6 +147,21 @@ pub async fn create_playlist(
 }
 
 #[tauri::command]
+pub async fn create_playlist_with_uuid(
+    state: State<'_, AppState>,
+    name: String,
+    uuid: String,
+    description: Option<String>,
+) -> AppResult<crate::db::playlist::Playlist> {
+    crate::db::playlist::create_with_uuid(
+        &state.db,
+        validate_name(&name)?,
+        &uuid,
+        description.as_deref(),
+    )
+}
+
+#[tauri::command]
 pub async fn rename_playlist(
     state: State<'_, AppState>,
     id: i64,

@@ -1130,6 +1130,10 @@ export function App() {
                   }
                   onQueue={(t) => void queue.add(t)}
                   onPickPlaylist={(t) => setPickTarget(t)}
+                  onEditPlaylist={(id) => {
+                    setDetailBaru(false);
+                    setDetailId(id);
+                  }}
                   onRenamePlaylist={handleRenamePlaylist}
                   onDeletePlaylist={handleDeletePlaylist}
                   onGoSearch={() => setRoute("search")}

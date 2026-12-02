@@ -275,6 +275,7 @@ pub fn run() {
             commands::clear_history,
             commands::history_count,
             commands::create_playlist,
+            commands::create_playlist_with_uuid,
             commands::rename_playlist,
             commands::delete_playlist,
             commands::playlist_update_details,
