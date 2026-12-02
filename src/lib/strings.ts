@@ -392,6 +392,9 @@ export const ID_STRINGS = {
   lirikResetOffsetTip: "Klik untuk reset offset ke 0ms",
   lirikCariManualTip: "Cari lirik manual di LRCLIB",
   lirikTutupCari: "Tutup pencarian lirik",
+  lirikPilihBahasa: "Pilih bahasa terjemahan",
+  lirikMencariOtomatis: "MENCARI LIRIK OTOMATIS…",
+  lirikKosongSub: "Lirik otomatis belum ditemukan untuk lagu ini.",
 
   // Lirik layar penuh
   fsUkuranAria: "Ukuran huruf lirik",
@@ -535,7 +538,6 @@ export const ID_STRINGS = {
   homeBukaPlaylist: (nama: string) => `Buka ${nama}`,
   setTabSemua: "SEMUA",
   setTabTampilan: "TAMPILAN",
-  setTabPemutar: "PEMUTAR & LIRIK",
   setTabData: "DATA & SISTEM",
   setTabSync: "AKUN & SYNC",
   layarPenuh: "Layar Penuh",
@@ -936,6 +938,9 @@ export const EN_STRINGS: typeof ID_STRINGS = {
   lirikResetOffsetTip: "Click to reset offset to 0ms",
   lirikCariManualTip: "Search lyrics manually on LRCLIB",
   lirikTutupCari: "Close lyrics search",
+  lirikPilihBahasa: "Select translation language",
+  lirikMencariOtomatis: "AUTO-FETCHING LYRICS…",
+  lirikKosongSub: "No lyrics were found automatically for this track.",
 
   // Fullscreen lyrics
   fsUkuranAria: "Lyrics text size",
@@ -1078,7 +1083,6 @@ export const EN_STRINGS: typeof ID_STRINGS = {
   homeBukaPlaylist: (nama: string) => `Open ${nama}`,
   setTabSemua: "ALL",
   setTabTampilan: "APPEARANCE",
-  setTabPemutar: "PLAYER & LYRICS",
   setTabData: "DATA & SYSTEM",
   setTabSync: "ACCOUNT & SYNC",
   layarPenuh: "Fullscreen",

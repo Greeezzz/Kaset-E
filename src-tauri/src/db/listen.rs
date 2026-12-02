@@ -162,13 +162,9 @@ pub fn catat_delta(
     )
 }
 
-/// Apakah pencatatan diaktifkan pengguna (Fase 4b mengekspos toggle ini).
-pub fn aktif(db: &crate::db::Db) -> bool {
-    crate::db::get_setting(db, "listen_stats")
-        .ok()
-        .flatten()
-        .map(|v| v != "0")
-        .unwrap_or(true)
+/// Pencatatan statistik mendengar aktif otomatis di perangkat.
+pub fn aktif(_db: &crate::db::Db) -> bool {
+    true
 }
 
 /// Hapus seluruh data statistik.

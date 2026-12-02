@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type { LyricsResponse, Track, TranslationResult } from "../../types";
 import { audioEngine } from "../../lib/audio";
@@ -58,13 +58,14 @@ export function FullscreenLyrics({
   const [tampilTerjemah, setTampilTerjemah] = useState(false);
   const [translating, setTranslating] = useState(false);
   const [translation, setTranslation] = useState<TranslationResult | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; kind: "info" | "error" } | null>(null);
   const [targetLang, setTargetLang] = useState<"id" | "en">("id");
   const [activeIndex, setActiveIndex] = useState(-1);
   const [userScrolled, setUserScrolled] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const toastTimerRef = useRef<number | null>(null);
   const userScrolledRef = useRef(userScrolled);
   userScrolledRef.current = userScrolled;
 
@@ -107,6 +108,15 @@ export function FullscreenLyrics({
     if (localShow === "1") setTampilTerjemah(true);
   }, []);
 
+  const showFsToast = useCallback((text: string, kind: "info" | "error", durationMs = 3500) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setToast({ text, kind });
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
+    }, durationMs);
+  }, []);
+
   const terjemahkanLirik = useCallback(
     async (currentData: LyricsResponse, lang: string) => {
       if (!currentData.parsed.lines.length || !track?.videoId) return;
@@ -120,20 +130,20 @@ export function FullscreenLyrics({
         });
         setTranslation(res);
         if (res.same_language) {
-          setToastMsg(
+          showFsToast(
             T.lirikSudahBahasa(lang === "id" ? T.lirikBahasaIndonesia : T.lirikBahasaInggris),
+            "info",
+            3500,
           );
-          setTimeout(() => setToastMsg(null), 3500);
         }
       } catch (e) {
         console.error("Gagal terjemahkan lirik:", e);
-        setToastMsg(T.lirikTerjemahGagal);
-        setTimeout(() => setToastMsg(null), 4000);
+        showFsToast(T.lirikTerjemahGagal, "error", 4000);
       } finally {
         setTranslating(false);
       }
     },
-    [track?.videoId],
+    [track?.videoId, showFsToast],
   );
 
   useEffect(() => {
@@ -150,6 +160,26 @@ export function FullscreenLyrics({
       return next;
     });
   };
+
+  const pilihBahasaTerjemah = (lang: "id" | "en") => {
+    setTargetLang(lang);
+    localStorage.setItem("kaset.lirik.target_lang", lang);
+    if (adaTauri()) {
+      void invoke("setting_set", { key: "lirik.target_lang", value: lang }).catch(() => {});
+    }
+    if (!tampilTerjemah) {
+      setTampilTerjemah(true);
+      localStorage.setItem("kaset.lirik.show_translate", "1");
+    }
+  };
+
+  const hasMixedScript = useMemo(() => {
+    if (!lyricsData?.parsed.lines.length) return false;
+    return lyricsData.parsed.lines.some((line) => {
+      const b = teksBaris(line, { tampilAksara: true, tampilLatin: true });
+      return b.asli !== null && b.latin !== null;
+    });
+  }, [lyricsData]);
 
   // Keyboard shortcut Esc & Space
   useEffect(() => {
@@ -290,9 +320,13 @@ export function FullscreenLyrics({
 
       <div aria-hidden="true" className="fs-grid-layar" />
 
-      {toastMsg && (
-        <div role="status" className="fs-toast">
-          {toastMsg}
+      {toast && (
+        <div
+          role="status"
+          className="fs-toast"
+          style={toast.kind === "info" ? { borderLeftColor: "var(--accent)" } : undefined}
+        >
+          {toast.text}
         </div>
       )}
 
@@ -311,41 +345,60 @@ export function FullscreenLyrics({
         </div>
 
         <div className="fs-kontrol">
-          {/* Dua bentuk teks lirik: aksara asli dan latin (romanisasi).
-              AKSARA di kiri LATIN, searah dengan urutan barisnya. */}
-          <button
-            type="button"
-            onClick={() => setTampilAksara((a) => !a)}
-            aria-pressed={tampilAksara}
-            className={`k-btn fs-tombol${tampilAksara ? " k-btn-accent" : ""}`}
-            title={T.lirikAksaraTip}
-          >
-            {T.lirikAksara}
-          </button>
+          {/* Dua bentuk teks lirik: aksara asli dan latin (hanya muncul bila ada baris campuran). */}
+          {hasMixedScript && (
+            <>
+              <button
+                type="button"
+                onClick={() => setTampilAksara((a) => !a)}
+                aria-pressed={tampilAksara}
+                className={`k-btn fs-tombol${tampilAksara ? " k-btn-accent" : ""}`}
+                title={T.lirikAksaraTip}
+              >
+                {T.lirikAksara}
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setTampilLatin((r) => !r)}
-            aria-pressed={tampilLatin}
-            className={`k-btn fs-tombol${tampilLatin ? " k-btn-accent" : ""}`}
-            title={T.lirikLatinTip}
-          >
-            {T.lirikLatin}
-          </button>
+              <button
+                type="button"
+                onClick={() => setTampilLatin((r) => !r)}
+                aria-pressed={tampilLatin}
+                className={`k-btn fs-tombol${tampilLatin ? " k-btn-accent" : ""}`}
+                title={T.lirikLatinTip}
+              >
+                {T.lirikLatin}
+              </button>
+            </>
+          )}
 
-          {/* Toggle terjemahan */}
-          <button
-            type="button"
-            onClick={toggleTranslate}
-            aria-pressed={tampilTerjemah}
-            className={`k-btn fs-tombol${tampilTerjemah ? " k-btn-accent" : ""}`}
-            style={{ opacity: translating ? 0.7 : 1 }}
-            title={T.lirikTerjemahTip(
-              targetLang === "id" ? T.lirikBahasaIndonesia : T.lirikBahasaInggris,
-            )}
-          >
-            {translating ? T.lirikMenerjemahkan : T.lirikTerjemah}
-          </button>
+          {/* Toggle terjemahan + pemilih bahasa ID / EN */}
+          <div className="lirik-translate-group" role="group" aria-label={T.lirikPilihBahasa}>
+            <button
+              type="button"
+              onClick={toggleTranslate}
+              aria-pressed={tampilTerjemah}
+              className={`k-btn fs-tombol${tampilTerjemah ? " k-btn-accent" : ""}`}
+              style={{ opacity: translating ? 0.7 : 1 }}
+              title={T.lirikTerjemahTip(
+                targetLang === "id" ? T.lirikBahasaIndonesia : T.lirikBahasaInggris,
+              )}
+            >
+              {translating ? T.lirikMenerjemahkan : T.lirikTerjemah}
+            </button>
+            {(["id", "en"] as const).map((lang) => (
+              <button
+                key={lang}
+                type="button"
+                onClick={() => pilihBahasaTerjemah(lang)}
+                aria-pressed={targetLang === lang}
+                className={`k-btn fs-tombol lirik-lang-btn${targetLang === lang ? " k-btn-accent" : ""}`}
+                title={T.lirikTerjemahTip(
+                  lang === "id" ? T.lirikBahasaIndonesia : T.lirikBahasaInggris,
+                )}
+              >
+                {lang.toUpperCase()}
+              </button>
+            ))}
+          </div>
 
           {/* Ukuran huruf: satu bingkai, tiga sel. */}
           <div className="fs-ukuran" role="group" aria-label={T.fsUkuranAria}>
