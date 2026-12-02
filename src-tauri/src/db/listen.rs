@@ -175,6 +175,95 @@ pub fn hapus_semua(db: &crate::db::Db) -> AppResult<usize> {
     })
 }
 
+/// Satu baris peristiwa mendengar lengkap dengan metadata lagu untuk sinkronisasi cloud.
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListenEventSync {
+    pub video_id: String,
+    pub started_at: i64,
+    pub delta_ms: i64,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration_ms: i64,
+}
+
+/// Ekspor peristiwa mendengar terbaru untuk dikirim ke cloud Supabase.
+pub fn ekspor_event(db: &crate::db::Db, limit: usize) -> AppResult<Vec<ListenEventSync>> {
+    let lim = limit.clamp(1, 2000) as i64;
+    db.with(|c| {
+        let mut stmt = c.prepare(
+            "SELECT le.video_id, le.started_at, le.delta_ms,
+                    t.title, t.artist, t.album, COALESCE(t.duration_ms, 0)
+             FROM listen_events le
+             JOIN tracks t ON t.video_id = le.video_id
+             ORDER BY le.started_at DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([lim], |r| {
+            Ok(ListenEventSync {
+                video_id: r.get(0)?,
+                started_at: r.get(1)?,
+                delta_ms: r.get(2)?,
+                title: r.get(3)?,
+                artist: r.get(4)?,
+                album: r.get(5)?,
+                duration_ms: r.get(6)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    })
+}
+
+/// Impor peristiwa mendengar dari cloud secara idempoten (tidak menggandakan pasangan video_id + started_at).
+pub fn impor_event(db: &crate::db::Db, events: &[ListenEventSync]) -> AppResult<usize> {
+    if events.is_empty() {
+        return Ok(0);
+    }
+    let now = sekarang_ms();
+    db.with(|c| {
+        let tx = c.unchecked_transaction()?;
+        let mut inserted = 0usize;
+        for ev in events.iter().take(2000) {
+            if ev.video_id.trim().is_empty() || ev.delta_ms <= 0 || ev.started_at <= 0 {
+                continue;
+            }
+            tx.execute(
+                "INSERT INTO tracks (video_id, title, artist, album, duration_ms, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(video_id) DO NOTHING",
+                rusqlite::params![
+                    ev.video_id,
+                    ev.title,
+                    ev.artist,
+                    ev.album,
+                    ev.duration_ms,
+                    now
+                ],
+            )?;
+            let exists: i64 = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM listen_events WHERE video_id = ?1 AND started_at = ?2)",
+                rusqlite::params![ev.video_id, ev.started_at],
+                |r| r.get(0),
+            )?;
+            if exists == 0 {
+                tx.execute(
+                    "INSERT INTO listen_events (video_id, started_at, delta_ms)
+                     VALUES (?1, ?2, ?3)",
+                    rusqlite::params![ev.video_id, ev.started_at, ev.delta_ms],
+                )?;
+                inserted += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(inserted)
+    })
+}
+
 /// Ringkasan yang dikirim ke UI (dipakai Fase 4b).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

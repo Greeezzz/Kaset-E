@@ -93,6 +93,22 @@ pub async fn listen_clear(state: State<'_, AppState>) -> AppResult<usize> {
 }
 
 #[tauri::command]
+pub async fn listen_export_events(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> AppResult<Vec<crate::db::listen::ListenEventSync>> {
+    crate::db::listen::ekspor_event(&state.db, limit.unwrap_or(500))
+}
+
+#[tauri::command]
+pub async fn listen_import_events(
+    state: State<'_, AppState>,
+    events: Vec<crate::db::listen::ListenEventSync>,
+) -> AppResult<usize> {
+    crate::db::listen::impor_event(&state.db, &events)
+}
+
+#[tauri::command]
 pub async fn list_history(
     state: State<'_, AppState>,
     limit: Option<usize>,

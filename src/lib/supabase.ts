@@ -89,11 +89,162 @@ interface LocalPlaylist {
   coverMode: string;
 }
 
+export interface UserProfile {
+  email: string | null;
+  displayName: string;
+  avatarUrl: string | null;
+}
+
+const PROFILE_CACHE_KEY = "kaset.user.profile";
+
+/** Kompres & crop gambar profil lokal ke 256x256 JPEG (~15-25 KB) agar ringan di cloud & offline. */
+export async function compressAvatarFile(file: File): Promise<string> {
+  if (!file.type.startsWith("image/")) {
+    throw new Error("Berkas harus berupa gambar");
+  }
+  const bitmap = await createImageBitmap(file);
+  try {
+    const size = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas tidak tersedia");
+
+    const minSide = Math.min(bitmap.width, bitmap.height);
+    const sx = (bitmap.width - minSide) / 2;
+    const sy = (bitmap.height - minSide) / 2;
+    ctx.drawImage(bitmap, sx, sy, minSide, minSide, 0, 0, size, size);
+    return canvas.toDataURL("image/jpeg", 0.82);
+  } finally {
+    bitmap.close();
+  }
+}
+
+export async function fetchUserProfile(): Promise<UserProfile | null> {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session?.user) return null;
+
+  const user = session.user;
+  const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+  const googleName =
+    (typeof meta.full_name === "string" && meta.full_name.trim()) ||
+    (typeof meta.name === "string" && meta.name.trim()) ||
+    user.email?.split("@")[0] ||
+    "Kaset User";
+  const googleAvatar =
+    (typeof meta.avatar_url === "string" && meta.avatar_url.trim()) ||
+    (typeof meta.picture === "string" && meta.picture.trim()) ||
+    null;
+
+  let displayName = googleName;
+  let avatarUrl: string | null = googleAvatar;
+
+  try {
+    const { data } = await supabase
+      .from("cloud_user_preferences")
+      .select("display_name, avatar_url")
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (data?.display_name && typeof data.display_name === "string" && data.display_name.trim()) {
+      displayName = data.display_name.trim();
+    }
+    if (data?.avatar_url && typeof data.avatar_url === "string" && data.avatar_url.trim()) {
+      avatarUrl = data.avatar_url.trim();
+    }
+  } catch {
+    // Fallback ke cache lokal jika offline / kolom belum dimigrasi
+    try {
+      const cached = localStorage.getItem(PROFILE_CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached) as Partial<UserProfile>;
+        if (parsed.displayName) displayName = parsed.displayName;
+        if (parsed.avatarUrl) avatarUrl = parsed.avatarUrl;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const profile: UserProfile = {
+    email: user.email ?? null,
+    displayName,
+    avatarUrl,
+  };
+  try {
+    localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(profile));
+  } catch {
+    // ignore
+  }
+  return profile;
+}
+
+export async function saveUserProfile(patch: {
+  displayName?: string;
+  avatarUrl?: string | null;
+}): Promise<UserProfile> {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session?.user) {
+    throw new Error(T.errPenggunaBelumMasuk);
+  }
+
+  const current = (await fetchUserProfile()) ?? {
+    email: session.user.email ?? null,
+    displayName: session.user.email?.split("@")[0] || "Kaset User",
+    avatarUrl: null,
+  };
+
+  const next: UserProfile = {
+    email: session.user.email ?? null,
+    displayName:
+      patch.displayName !== undefined && patch.displayName.trim()
+        ? patch.displayName.trim().slice(0, 60)
+        : current.displayName,
+    avatarUrl: patch.avatarUrl !== undefined ? patch.avatarUrl : current.avatarUrl,
+  };
+
+  const { error } = await supabase.from("cloud_user_preferences").upsert(
+    {
+      user_id: session.user.id,
+      display_name: next.displayName,
+      avatar_url: next.avatarUrl,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "user_id" },
+  );
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  try {
+    localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
 export interface FullSyncResult {
   playlistsSynced: number;
   favoritesSynced: number;
   historySynced: number;
+  statsSynced: number;
   preferencesSynced: boolean;
+}
+
+interface ListenEventSync {
+  videoId: string;
+  startedAt: number;
+  deltaMs: number;
+  title: string;
+  artist: string;
+  album?: string | null;
+  durationMs: number;
 }
 
 interface LocalHistoryItem {
@@ -126,6 +277,7 @@ export async function performFullSync(): Promise<FullSyncResult> {
   let playlistsSynced = 0;
   let favoritesSynced = 0;
   let historySynced = 0;
+  let statsSynced = 0;
   let preferencesSynced = false;
 
   // 1. Sinkronisasi PLAYLISTS & TRACKS (Batch)
@@ -344,7 +496,57 @@ export async function performFullSync(): Promise<FullSyncResult> {
     // Tabel cloud_play_history opsional: jangan gagalkan sync utama jika belum dimigrasi.
   }
 
-  // 4. Sinkronisasi PREFERENCES & LISTENING SNAPSHOT (last-write-wins berbasis updated_at)
+  // 4. Sinkronisasi LISTENING STATS (`listen_events` dua arah, idempoten)
+  try {
+    const localEvents = await invoke<ListenEventSync[]>("listen_export_events", { limit: 500 });
+    if (localEvents.length > 0) {
+      const eventPayloads = localEvents.map((ev) => ({
+        user_id: userId,
+        video_id: ev.videoId,
+        started_at: ev.startedAt,
+        delta_ms: ev.deltaMs,
+        title: ev.title,
+        artist: ev.artist,
+        album: ev.album || null,
+        duration_ms: ev.durationMs || 0,
+        updated_at: nowIso,
+      }));
+      for (let i = 0; i < eventPayloads.length; i += 200) {
+        const chunk = eventPayloads.slice(i, i + 200);
+        const { error: evErr } = await supabase
+          .from("cloud_listen_events")
+          .upsert(chunk, { onConflict: "user_id,video_id,started_at" });
+        if (!evErr) {
+          statsSynced += chunk.length;
+        }
+      }
+    }
+
+    const { data: cloudEvents, error: pullEvErr } = await supabase
+      .from("cloud_listen_events")
+      .select("*")
+      .eq("user_id", userId)
+      .order("started_at", { ascending: false })
+      .limit(500);
+
+    if (!pullEvErr && cloudEvents && cloudEvents.length > 0) {
+      const mapped: ListenEventSync[] = cloudEvents.map((ce) => ({
+        videoId: ce.video_id,
+        startedAt: Number(ce.started_at),
+        deltaMs: Number(ce.delta_ms),
+        title: ce.title,
+        artist: ce.artist,
+        album: ce.album ?? null,
+        durationMs: Number(ce.duration_ms || 0),
+      }));
+      const imported = await invoke<number>("listen_import_events", { events: mapped });
+      statsSynced += imported;
+    }
+  } catch {
+    // Tabel cloud_listen_events opsional: jangan gagalkan sync utama jika belum dimigrasi.
+  }
+
+  // 5. Sinkronisasi PREFERENCES & LISTENING SNAPSHOT (last-write-wins berbasis updated_at)
   try {
     const [theme, accent, lang, quality, summary] = await Promise.all([
       invoke<string | null>("setting_get", { key: "theme" }).catch(() => null),
@@ -377,5 +579,5 @@ export async function performFullSync(): Promise<FullSyncResult> {
   const now = Date.now();
   await invoke("setting_set", { key: "last_sync_at", value: String(now) }).catch(() => {});
 
-  return { playlistsSynced, favoritesSynced, historySynced, preferencesSynced };
+  return { playlistsSynced, favoritesSynced, historySynced, statsSynced, preferencesSynced };
 }

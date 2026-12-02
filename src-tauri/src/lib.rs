@@ -266,6 +266,8 @@ pub fn run() {
             commands::listen_record,
             commands::listen_summary,
             commands::listen_clear,
+            commands::listen_export_events,
+            commands::listen_import_events,
             commands::listen_stats,
             commands::set_shuffle_pintar,
             commands::list_history,

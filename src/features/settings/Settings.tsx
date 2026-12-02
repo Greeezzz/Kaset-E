@@ -16,8 +16,10 @@ import {
   supabase,
   performFullSync,
   signInWithGoogleOAuth,
+  compressAvatarFile,
   type SyncStatus,
 } from "../../lib/supabase";
+import { useSyncStore } from "../../stores/syncStore";
 import { useUpdateStore } from "../../stores/updateStore";
 
 interface ImportReport {
@@ -35,6 +37,11 @@ type SettingsTab = "appearance" | "data" | "sync" | "all";
  */
 export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }) {
   const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
+  const syncProfile = useSyncStore((s) => s.profile);
+  const updateSyncProfile = useSyncStore((s) => s.updateProfile);
+  const [profileNameInput, setProfileNameInput] = useState("");
+  const [profileSaving, setProfileSaving] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const updateCurrentVersion = useUpdateStore((s) => s.currentVersion);
   const updateAvailable = useUpdateStore((s) => s.available);
   const updateChecking = useUpdateStore((s) => s.checking);
@@ -727,14 +734,53 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                 >
                   <div>
                     <div className="tele-label">{T.akunMasukSebagai}</div>
-                    <div style={{ fontSize: 14, fontWeight: 600 }}>{syncStatus.userEmail}</div>
-                    {syncStatus.lastSyncAt && (
-                      <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>
-                        {T.akunTerakhirSinkron(formatDateTime(syncStatus.lastSyncAt, appLang))}
+                    <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                      <div
+                        style={{
+                          width: 48,
+                          height: 48,
+                          borderRadius: 0,
+                          border: "1px solid var(--line-strong)",
+                          background: "var(--surface-2, var(--bg))",
+                          overflow: "hidden",
+                          display: "grid",
+                          placeItems: "center",
+                          flexShrink: 0,
+                          fontFamily: "var(--font-mono)",
+                          fontWeight: 700,
+                          fontSize: 18,
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        {syncProfile?.avatarUrl ? (
+                          <img
+                            src={syncProfile.avatarUrl}
+                            alt={syncProfile.displayName}
+                            style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                          />
+                        ) : (
+                          (syncProfile?.displayName || syncStatus.userEmail || "K")
+                            .charAt(0)
+                            .toUpperCase()
+                        )}
                       </div>
-                    )}
+                      <div>
+                        <div style={{ fontSize: 14, fontWeight: 700 }}>
+                          {syncProfile?.displayName || syncStatus.userEmail}
+                        </div>
+                        <div className="muted" style={{ fontSize: 11.5 }}>
+                          {syncStatus.userEmail}
+                        </div>
+                        {syncStatus.lastSyncAt && (
+                          <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+                            {T.akunTerakhirSinkron(formatDateTime(syncStatus.lastSyncAt, appLang))}{" "}
+                            · Auto-Sync aktif
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                  <div style={{ display: "flex", gap: "var(--s-2)" }}>
+                  <div style={{ display: "flex", gap: "var(--s-2)", flexWrap: "wrap" }}>
                     <button
                       type="button"
                       onClick={() => void handleSync()}
@@ -753,6 +799,83 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                       {T.akunKeluar}
                     </button>
                   </div>
+                </div>
+
+                {/* Customize Nama & Foto Profil */}
+                <div
+                  style={{
+                    marginTop: "var(--s-3)",
+                    paddingTop: "var(--s-3)",
+                    borderTop: "1px solid var(--line)",
+                    display: "flex",
+                    gap: "var(--s-2)",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                  }}
+                >
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: "none" }}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      setProfileSaving(true);
+                      void compressAvatarFile(file)
+                        .then((dataUrl) => updateSyncProfile({ avatarUrl: dataUrl }))
+                        .then(() => setAuthMsg({ text: "Foto profil diperbarui.", error: false }))
+                        .catch((err) =>
+                          setAuthMsg({
+                            text: err instanceof Error ? err.message : "Gagal unggah foto profil",
+                            error: true,
+                          }),
+                        )
+                        .finally(() => setProfileSaving(false));
+                    }}
+                  />
+                  <input
+                    type="text"
+                    className="k-input"
+                    maxLength={60}
+                    placeholder={syncProfile?.displayName || "Nama tampilan"}
+                    value={profileNameInput}
+                    onChange={(e) => setProfileNameInput(e.target.value)}
+                    style={{ flex: "1 1 180px", minWidth: 0 }}
+                  />
+                  <button
+                    type="button"
+                    className="k-btn k-btn-xs"
+                    disabled={profileSaving}
+                    onClick={() => avatarInputRef.current?.click()}
+                  >
+                    GANTI FOTO
+                  </button>
+                  <button
+                    type="button"
+                    className="k-btn k-btn-accent k-btn-xs"
+                    disabled={profileSaving || !profileNameInput.trim()}
+                    onClick={() => {
+                      const nama = profileNameInput.trim();
+                      if (!nama) return;
+                      setProfileSaving(true);
+                      void updateSyncProfile({ displayName: nama })
+                        .then(() => {
+                          setProfileNameInput("");
+                          setAuthMsg({ text: "Nama profil disimpan.", error: false });
+                        })
+                        .catch((err) =>
+                          setAuthMsg({
+                            text: err instanceof Error ? err.message : "Gagal simpan profil",
+                            error: true,
+                          }),
+                        )
+                        .finally(() => setProfileSaving(false));
+                    }}
+                  >
+                    {profileSaving ? "MENYIMPAN..." : "SIMPAN NAMA"}
+                  </button>
                 </div>
               </div>
             ) : (

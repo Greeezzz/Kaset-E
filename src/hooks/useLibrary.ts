@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "../lib/tauri";
 import type { Track } from "../types";
+import { useSyncStore } from "../stores/syncStore";
 
 /** Playlist dari Rust. `trackCount` dihitung di server, bukan dihitung ulang
  *  di UI — supaya angka tetap benar walau daftar lagunya belum dimuat. */
@@ -73,6 +74,7 @@ export function useLibrary() {
     async (track: Track) => {
       const now = await invoke<boolean>("toggle_favorite", { track });
       await refreshFavorites();
+      useSyncStore.getState().scheduleAutoSync();
       return now;
     },
     [refreshFavorites],
@@ -101,6 +103,7 @@ export function useLibrary() {
     async (name: string) => {
       const p = await invoke<Playlist>("create_playlist", { name });
       await refreshPlaylists();
+      useSyncStore.getState().scheduleAutoSync();
       return p;
     },
     [refreshPlaylists],
@@ -110,6 +113,7 @@ export function useLibrary() {
     async (id: number, name: string) => {
       await invoke("rename_playlist", { id, name });
       await refreshPlaylists();
+      useSyncStore.getState().scheduleAutoSync();
     },
     [refreshPlaylists],
   );
@@ -118,6 +122,7 @@ export function useLibrary() {
     async (id: number) => {
       await invoke("delete_playlist", { id });
       await refreshPlaylists();
+      useSyncStore.getState().scheduleAutoSync();
     },
     [refreshPlaylists],
   );
@@ -126,6 +131,7 @@ export function useLibrary() {
     async (id: number, track: Track) => {
       await invoke("add_to_playlist", { id, track });
       await refreshPlaylists();
+      useSyncStore.getState().scheduleAutoSync();
     },
     [refreshPlaylists],
   );
@@ -134,6 +140,7 @@ export function useLibrary() {
     async (id: number, videoId: string) => {
       await invoke("remove_from_playlist", { id, videoId });
       await refreshPlaylists();
+      useSyncStore.getState().scheduleAutoSync();
     },
     [refreshPlaylists],
   );
