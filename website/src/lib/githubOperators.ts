@@ -1,20 +1,24 @@
 export interface OperatorProfile {
-  readonly code: "OP-01" | "OP-02";
+  readonly code: "OP-01" | "OP-02" | "OP-03";
   readonly username: string;
   readonly displayName: string;
   readonly role: string;
   readonly bio: string;
   readonly avatarUrl: string;
+  readonly artUrl?: string;
+  readonly artClassName?: string;
   readonly profileUrl: string;
   readonly commitCount: number | null;
 }
 
 interface OperatorSeed {
-  readonly code: "OP-01" | "OP-02";
+  readonly code: "OP-01" | "OP-02" | "OP-03";
   readonly username: string;
   readonly fallbackName: string;
   readonly role: string;
   readonly fallbackBio: string;
+  readonly artUrl?: string;
+  readonly artClassName?: string;
 }
 
 type CommitMap = Map<string, number>;
@@ -29,6 +33,8 @@ const OPERATOR_SEEDS: readonly OperatorSeed[] = [
     fallbackName: "Chelo",
     role: "CREATOR // CORE ARCHITECTURE",
     fallbackBio: "Rust core, Tauri shell, local SQLite caching, and systems-level playback tooling.",
+    artUrl: "/operators/chelo.jpg",
+    artClassName: "object-[center_18%] scale-[1.18] group-hover:scale-[1.23]",
   },
   {
     code: "OP-02",
@@ -36,6 +42,15 @@ const OPERATOR_SEEDS: readonly OperatorSeed[] = [
     fallbackName: "Arima Nara",
     role: "CO-CREATOR // CONTRIBUTOR",
     fallbackBio: "Co-building Kaset experience, interface direction, and collaborative testing.",
+    artUrl: "/operators/arima.jpg",
+    artClassName: "object-[center_10%] scale-[1.06] group-hover:scale-[1.11]",
+  },
+  {
+    code: "OP-03",
+    username: "kabayy-sys",
+    fallbackName: "raebn",
+    role: "CONTRIBUTOR // DEVELOPMENT",
+    fallbackBio: "Contributing to Kaset development, feature builds, and cross-device testing.",
   },
 ];
 
@@ -105,6 +120,8 @@ async function fetchSingleOperator(
         role: seed.role,
         bio: seed.fallbackBio,
         avatarUrl: fallbackAvatar,
+        artUrl: seed.artUrl,
+        artClassName: seed.artClassName,
         profileUrl: fallbackProfile,
         commitCount,
       };
@@ -118,6 +135,8 @@ async function fetchSingleOperator(
       role: seed.role,
       bio: user.bio?.trim() || seed.fallbackBio,
       avatarUrl: user.avatar_url || fallbackAvatar,
+      artUrl: seed.artUrl,
+      artClassName: seed.artClassName,
       profileUrl: user.html_url || fallbackProfile,
       commitCount,
     };
@@ -129,6 +148,8 @@ async function fetchSingleOperator(
       role: seed.role,
       bio: seed.fallbackBio,
       avatarUrl: fallbackAvatar,
+      artUrl: seed.artUrl,
+      artClassName: seed.artClassName,
       profileUrl: fallbackProfile,
       commitCount,
     };

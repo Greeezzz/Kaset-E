@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import { DURATION, EASE_TACTICAL } from "@/lib/motionTokens";
 import { playLatch, playTick, useSfxEnabled } from "@/lib/tacticalSfx";
 import type { BandSurface } from "@/types/kaset";
+import Image from "next/image";
 
 const NAV_ITEMS = [
   { id: "signal", index: "01", label: "SIGNAL" },
@@ -17,13 +18,14 @@ const NAV_ITEMS = [
 
 function KasetMonogram() {
   return (
-    <svg aria-hidden="true" focusable="false" viewBox="0 0 32 32" className="h-7 w-7" fill="none">
-      <path d="M4 0 H32 V28 L28 32 H0 V4 Z" fill="#FFE600" />
-      <path d="M7 7 H25 V18 H7 Z" fill="#111111" />
-      <path d="M12 10.5 L19 12.5 L12 14.5 Z" fill="#FFE600" />
-      <rect x="7" y="22" width="18" height="2" fill="#111111" />
-      <rect x="7" y="26" width="11" height="1.5" fill="#111111" opacity="0.65" />
-    </svg>
+    <Image
+      src="/kaset-icon.png"
+      alt=""
+      width={28}
+      height={28}
+      priority
+      className="h-7 w-7 shrink-0 object-contain"
+    />
   );
 }
 

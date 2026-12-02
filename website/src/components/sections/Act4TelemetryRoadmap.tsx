@@ -1,6 +1,7 @@
 import { BandWrapper } from "@/components/layout/BandWrapper";
 import { AstroidStar } from "@/components/graphics/AstroidStar";
 import { ChamferPanel } from "@/components/ui/ChamferPanel";
+import { HologramSeal } from "@/components/ui/HologramSeal";
 import { PanelHeader } from "@/components/ui/PanelHeader";
 import { TelemetryPreview } from "@/components/interactive/TelemetryPreview";
 import { HudReveal } from "@/components/motion/HudReveal";
@@ -15,10 +16,10 @@ const STATE_CLASS = {
   PLANNED: "border border-line text-ink-muted",
 } as const;
 
+const SIDE_TAG = ["SIDE A // 00-30", "SPINE // 30-60", "SIDE B // 60-90"] as const;
+
 /**
- * ACT IV — telemetri lokal dan peta jalan yang jujur.
- * Semua angka di panel kiri adalah contoh; label SAMPLE DATA dipasang supaya
- * tidak ada yang mengira ini statistik pengguna sungguhan.
+ * ACT IV — telemetri lokal dan peta jalan bergaya Cassette J-Card 3 panel + Obi Strip.
  */
 export function Act4TelemetryRoadmap() {
   return (
@@ -55,65 +56,178 @@ export function Act4TelemetryRoadmap() {
             </ChamferPanel>
           </HudReveal>
 
-          {/* Peta jalan */}
-          <div className="mt-12">
-            <PanelHeader index="04.B" title="ROADMAP" meta="HONEST PHASE STATUS" />
+          {/* Peta jalan bergaya Cassette J-Card 3 Panel + Obi Strip */}
+          <div className="mt-14">
+            <PanelHeader
+              index="04.B"
+              title="ROADMAP // J-CARD"
+              meta="3-PANEL FOLDOUT · TYPE II CHROME"
+            />
 
-            <ol className="mt-4 grid gap-4 md:grid-cols-3">
-              {ROADMAP_PHASES.map((phase, index) => (
-                <li key={phase.code} className="h-full">
-                  <HudReveal delay={index * 0.08} scanline className="h-full">
-                    <div data-reticle="lock" className="h-full">
-                      <ChamferPanel
-                        cut="md"
-                        tone="panel"
+            <HudReveal delay={0.08} scanline className="mt-5">
+              <div className="relative border border-line-strong bg-[#0B0C0D] shadow-[0_28px_80px_-42px_rgba(0,0,0,0.95)]">
+                {/* Bar spesifikasi atas J-Card */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2 text-[10px]">
+                  <span className="mono-label text-ink-muted">
+                    CAT. NO. KST-001 // 60 MIN · NOISE REDUCTION OFF
+                  </span>
+                  <span className="mono-label text-accent">
+                    FOLD ALONG DASHED LINES · HONEST PHASE STATUS
+                  </span>
+                </div>
+
+                {/* Badan utama: 3 panel lipatan + Obi Strip kuning kanan */}
+                <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_68px]">
+                  {ROADMAP_PHASES.map((phase, index) => {
+                    const isActive = phase.state === "ACTIVE";
+                    return (
+                      <article
+                        key={phase.code}
+                        data-reticle="lock"
                         className={cn(
-                          phase.state === "ACTIVE" ? "bg-accent" : "bg-line hover:bg-line-strong",
-                          "h-full transition-[background-color,transform] duration-[160ms] ease-[var(--ease-tactical)] hover:-translate-y-0.5",
+                          "group relative flex flex-col justify-between p-5 transition-colors duration-[160ms] hover:bg-panel/80 sm:p-6",
+                          index > 0 && "border-t border-dashed border-line-strong lg:border-l lg:border-t-0",
+                          isActive && "bg-panel/55",
                         )}
-                        innerClassName="flex h-full flex-col p-4"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="mono-label text-ink-muted">{phase.code}</span>
-                          <span
-                            className={cn(
-                              "mono-label inline-flex items-center gap-1.5 px-2 py-1 text-[9px]",
-                              STATE_CLASS[phase.state],
-                            )}
-                          >
-                            {phase.state === "ACTIVE" ? (
-                              <span
-                                aria-hidden="true"
-                                className="inline-block h-1.5 w-1.5 animate-pulse bg-accent-ink"
-                              />
-                            ) : null}
-                            {phase.state}
-                          </span>
+                        {/* Tanda lipatan (+) di puncak garis crease */}
+                        {index > 0 ? (
+                          <>
+                            <span
+                              aria-hidden="true"
+                              className="mono-label pointer-events-none absolute -left-[6px] -top-[9px] hidden text-[11px] text-accent/80 lg:block"
+                            >
+                              +
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className="mono-label pointer-events-none absolute -bottom-[9px] -left-[6px] hidden text-[11px] text-accent/80 lg:block"
+                            >
+                              +
+                            </span>
+                          </>
+                        ) : null}
+
+                        {/* Garis indikator kuning tipis di puncak panel aktif */}
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "pointer-events-none absolute inset-x-0 top-0 h-[2px] transition-opacity duration-[160ms]",
+                            isActive
+                              ? "bg-accent opacity-100"
+                              : "bg-accent opacity-0 group-hover:opacity-60",
+                          )}
+                        />
+
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="mono-label text-[10px] text-ink-muted">
+                              {SIDE_TAG[index] ?? phase.code}
+                            </span>
+                            <span
+                              className={cn(
+                                "mono-label inline-flex items-center gap-1.5 px-2 py-0.5 text-[9px]",
+                                STATE_CLASS[phase.state],
+                              )}
+                            >
+                              {isActive ? (
+                                <span
+                                  aria-hidden="true"
+                                  className="inline-block h-1.5 w-1.5 animate-pulse bg-accent-ink"
+                                />
+                              ) : null}
+                              {phase.state}
+                            </span>
+                          </div>
+
+                          <div className="mt-4 flex items-baseline justify-between gap-2 border-b border-line pb-3">
+                            <h3 className="font-display text-[22px] font-bold uppercase leading-tight text-ink">
+                              {phase.label}
+                            </h3>
+                            <span className="mono-label shrink-0 text-[10px] text-ink-muted">
+                              {phase.code}
+                            </span>
+                          </div>
+
+                          <p className="mt-3 font-sans text-[13px] leading-[1.6] text-ink-muted">
+                            {phase.summary}
+                          </p>
+
+                          {/* Tabel spesifikasi bergaya tracklist Side A / Side B */}
+                          <ul className="mt-4 divide-y divide-line/60 border-y border-line">
+                            {phase.items.map((item, itemIdx) => (
+                              <li
+                                key={item}
+                                className="mono-label flex items-start gap-2.5 py-2 text-[10px] text-ink-muted"
+                              >
+                                <span className="shrink-0 tabular-nums text-accent">
+                                  {String(itemIdx + 1).padStart(2, "0")}
+                                </span>
+                                <span className="min-w-0 flex-1 text-ink/90">{item}</span>
+                              </li>
+                            ))}
+                          </ul>
                         </div>
 
-                        <h3 className="font-display mt-2 text-[20px] font-semibold uppercase leading-tight text-ink">
-                          {phase.label}
-                        </h3>
-                        <p className="mt-2 font-sans text-[13px] leading-[1.6] text-ink-muted">
-                          {phase.summary}
-                        </p>
+                        {/* Footer mini tiap panel + segel hologram di panel ke-3 */}
+                        <div className="mt-5 flex items-end justify-between gap-2 pt-2">
+                          <span className="mono-label text-[9px] text-ink-muted">
+                            {isActive ? "PLAYING HEAD ENGAGED" : "QUEUED ON MASTER TAPE"}
+                          </span>
+                          {index === ROADMAP_PHASES.length - 1 ? (
+                            <HologramSeal id="seal-jcard" size={52} />
+                          ) : (
+                            <span className="mono-label text-[9px] text-ink-muted/60">
+                              KST // 0{index + 1}
+                            </span>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
 
-                        <ul className="mono-label mt-3 space-y-1 text-[10px] text-ink-muted">
-                          {phase.items.map((item) => (
-                            <li key={item} className="flex items-start gap-1.5">
-                              <span aria-hidden="true" className="text-accent">
-                                ▪
-                              </span>
-                              {item}
-                            </li>
-                          ))}
-                        </ul>
-                      </ChamferPanel>
+                  {/* Obi Strip kuning vertikal (desktop) / strip bawah (mobile) */}
+                  <aside
+                    aria-label="Kaset J-Card Obi Strip"
+                    className="flex items-center justify-between gap-4 border-t border-line-strong bg-accent px-4 py-3 text-accent-ink lg:flex-col lg:border-l lg:border-t-0 lg:px-2 lg:py-5"
+                  >
+                    <div className="flex items-center gap-2 lg:flex-col">
+                      <span className="font-display text-[17px] font-bold leading-none tracking-[0.06em]">
+                        LP
+                      </span>
+                      <span className="mono-label text-[9px] font-semibold">KST01</span>
                     </div>
-                  </HudReveal>
-                </li>
-              ))}
-            </ol>
+
+                    <p
+                      className="font-sans text-[13px] font-bold tracking-[0.28em] text-[#111111] lg:my-auto"
+                      style={{ writingMode: "horizontal-tb" }}
+                    >
+                      <span className="lg:hidden">「カセット」 · LOCAL AUDIO</span>
+                      <span
+                        className="hidden lg:inline-block"
+                        style={{ writingMode: "vertical-rl" }}
+                      >
+                        「カセット」 · PHASE 0 · KASET
+                      </span>
+                    </p>
+
+                    {/* Ikon gulungan kaset mini di dasar Obi Strip */}
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 28 28"
+                      className="h-6 w-6 shrink-0"
+                      fill="none"
+                      stroke="#111111"
+                      strokeWidth="2"
+                    >
+                      <circle cx="14" cy="14" r="10" />
+                      <circle cx="14" cy="14" r="3.5" fill="#111111" />
+                      <path d="M14 4 V8 M14 20 V24 M4 14 H8 M20 14 H24" />
+                    </svg>
+                  </aside>
+                </div>
+              </div>
+            </HudReveal>
           </div>
         </div>
       </div>
