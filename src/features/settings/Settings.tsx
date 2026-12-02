@@ -25,12 +25,15 @@ interface ImportReport {
   tracksAdded: number;
 }
 
+type SettingsTab = "appearance" | "player" | "data" | "sync" | "all";
+
 /**
  * Settings. Fase 1: menampilkan status katalog (nyata vs mock) supaya user tahu
  * apakah pencarian sudah mengambil data sungguhan atau masih contoh, serta
  * ekspor/impor JSON library.
  */
 export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }) {
+  const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
   const [catalogLive, setCatalogLive] = useState<boolean | null>(null);
   const [trackCount, setTrackCount] = useState<number | null>(null);
   const [theme, setThemeState] = useState<Theme>(() => currentTheme());
@@ -494,535 +497,588 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
     >
       <PageHead title={T.pengaturan} meta="SYS//CONFIG" />
 
+      <div
+        className="seg-tabs"
+        role="tablist"
+        aria-label={T.pengaturan}
+        style={{ marginBottom: "var(--s-4)" }}
+      >
+        {(
+          [
+            { id: "appearance", label: T.setTabTampilan },
+            { id: "player", label: T.setTabPemutar },
+            { id: "data", label: T.setTabData },
+            { id: "sync", label: T.setTabSync },
+            { id: "all", label: T.setTabSemua },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            aria-pressed={activeTab === tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className="seg-tab"
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       <div className="settings-grid">
         {/* 01 / TAMPILAN — kartu pratinjau tema, grid latar, mode now playing, bahasa aplikasi. */}
-        <Kartu no="01" judul={`${T.pengaturanTampilan} & ${T.pengaturanTema}`}>
-          <div
-            className="theme-grid"
-            role="radiogroup"
-            aria-label={T.pengaturanTema}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-                e.preventDefault();
-                const nextTheme = theme === "light" ? "dark" : "light";
-                setTheme(nextTheme);
-                setThemeState(nextTheme);
-              }
-            }}
+        {(activeTab === "all" || activeTab === "appearance") && (
+          <Kartu
+            no="01"
+            judul={`${T.pengaturanTampilan} & ${T.pengaturanTema}`}
+            lebar={activeTab !== "all"}
           >
-            {(["light", "dark"] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                role="radio"
-                tabIndex={theme === t ? 0 : -1}
-                aria-checked={theme === t}
-                data-preview={t}
-                className="theme-card"
-                onClick={() => {
-                  setTheme(t);
-                  setThemeState(t);
-                }}
-              >
-                <span className="theme-mini" aria-hidden="true">
-                  <span className="theme-mini-accent" />
-                  <span className="theme-mini-line" />
-                </span>
-                <span className="theme-name">{t === "light" ? T.temaTerang : T.temaGelap}</span>
-                <span className="theme-sub">{t === "light" ? T.modeTerang : T.modeGelap}</span>
-              </button>
-            ))}
-          </div>
+            <div
+              className="theme-grid"
+              role="radiogroup"
+              aria-label={T.pengaturanTema}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                  e.preventDefault();
+                  const nextTheme = theme === "light" ? "dark" : "light";
+                  setTheme(nextTheme);
+                  setThemeState(nextTheme);
+                }
+              }}
+            >
+              {(["light", "dark"] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="radio"
+                  tabIndex={theme === t ? 0 : -1}
+                  aria-checked={theme === t}
+                  data-preview={t}
+                  className="theme-card"
+                  onClick={() => {
+                    setTheme(t);
+                    setThemeState(t);
+                  }}
+                >
+                  <span className="theme-mini" aria-hidden="true">
+                    <span className="theme-mini-accent" />
+                    <span className="theme-mini-line" />
+                  </span>
+                  <span className="theme-name">{t === "light" ? T.temaTerang : T.temaGelap}</span>
+                  <span className="theme-sub">{t === "light" ? T.modeTerang : T.modeGelap}</span>
+                </button>
+              ))}
+            </div>
 
-          <Baris
-            label={T.pengaturanBahasa}
-            hint={T.pengaturanBahasaHint}
-            tumpuk
-            kontrol={
-              <div
-                className="seg-tabs"
-                role="radiogroup"
-                aria-label={T.pengaturanBahasa}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-                    e.preventDefault();
-                    setAppLanguage(appLang === "en" ? "id" : "en");
-                  }
-                }}
-              >
-                {(["en", "id"] as const).map((l) => (
-                  <button
-                    key={l}
-                    type="button"
-                    role="radio"
-                    tabIndex={appLang === l ? 0 : -1}
-                    aria-checked={appLang === l}
-                    aria-pressed={appLang === l}
-                    onClick={() => setAppLanguage(l)}
-                    className="seg-tab"
-                  >
-                    {l === "en" ? "ENGLISH" : "INDONESIA"}
-                  </button>
-                ))}
-              </div>
-            }
-          />
+            <Baris
+              label={T.pengaturanBahasa}
+              hint={T.pengaturanBahasaHint}
+              tumpuk
+              kontrol={
+                <div
+                  className="seg-tabs"
+                  role="radiogroup"
+                  aria-label={T.pengaturanBahasa}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                      e.preventDefault();
+                      setAppLanguage(appLang === "en" ? "id" : "en");
+                    }
+                  }}
+                >
+                  {(["en", "id"] as const).map((l) => (
+                    <button
+                      key={l}
+                      type="button"
+                      role="radio"
+                      tabIndex={appLang === l ? 0 : -1}
+                      aria-checked={appLang === l}
+                      aria-pressed={appLang === l}
+                      onClick={() => setAppLanguage(l)}
+                      className="seg-tab"
+                    >
+                      {l === "en" ? "ENGLISH" : "INDONESIA"}
+                    </button>
+                  ))}
+                </div>
+              }
+            />
 
-          <Baris
-            label={T.gridLatar}
-            hint={T.gridLatarHint}
-            kontrol={
-              <Saklar
-                aktif={gridOn}
-                label={T.gridLatar}
-                onChange={(v) => {
-                  setGridOn(v);
-                  setGridAktif(v);
-                }}
-              />
-            }
-          />
+            <Baris
+              label={T.gridLatar}
+              hint={T.gridLatarHint}
+              kontrol={
+                <Saklar
+                  aktif={gridOn}
+                  label={T.gridLatar}
+                  onChange={(v) => {
+                    setGridOn(v);
+                    setGridAktif(v);
+                  }}
+                />
+              }
+            />
 
-          <Baris
-            label={T.pengaturanModeNowPlaying}
-            hint={T.pengaturanModeHint}
-            tumpuk
-            kontrol={
-              <div
-                className="seg-tabs"
-                role="radiogroup"
-                aria-label={T.pengaturanModeNowPlaying}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-                    e.preventDefault();
-                    setModeNp(modeNp === "standar" ? "kaset" : "standar");
-                  }
-                }}
-              >
-                {(["standar", "kaset"] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    role="radio"
-                    tabIndex={modeNp === m ? 0 : -1}
-                    aria-checked={modeNp === m}
-                    aria-pressed={modeNp === m}
-                    onClick={() => setModeNp(m)}
-                    className="seg-tab"
-                  >
-                    {m === "standar" ? T.modeStandar : T.modeKaset}
-                  </button>
-                ))}
-              </div>
-            }
-          />
-        </Kartu>
+            <Baris
+              label={T.pengaturanModeNowPlaying}
+              hint={T.pengaturanModeHint}
+              tumpuk
+              kontrol={
+                <div
+                  className="seg-tabs"
+                  role="radiogroup"
+                  aria-label={T.pengaturanModeNowPlaying}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                      e.preventDefault();
+                      setModeNp(modeNp === "standar" ? "kaset" : "standar");
+                    }
+                  }}
+                >
+                  {(["standar", "kaset"] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      role="radio"
+                      tabIndex={modeNp === m ? 0 : -1}
+                      aria-checked={modeNp === m}
+                      aria-pressed={modeNp === m}
+                      onClick={() => setModeNp(m)}
+                      className="seg-tab"
+                    >
+                      {m === "standar" ? T.modeStandar : T.modeKaset}
+                    </button>
+                  ))}
+                </div>
+              }
+            />
+          </Kartu>
+        )}
 
         {/* 02 / LIRIK — LRCLIB otomatis + bahasa terjemahan. */}
-        <Kartu no="02" judul={T.pengaturanLirik}>
-          <Baris
-            label={T.lrclibAktif}
-            hint={T.lrclibKet}
-            kontrol={
-              <Saklar
-                aktif={lrclibAktif}
-                label={T.lrclibAktif}
-                onChange={(v) => setLrclibAktif(v)}
-              />
-            }
-          />
+        {(activeTab === "all" || activeTab === "player") && (
+          <Kartu no="02" judul={T.pengaturanLirik}>
+            <Baris
+              label={T.lrclibAktif}
+              hint={T.lrclibKet}
+              kontrol={
+                <Saklar
+                  aktif={lrclibAktif}
+                  label={T.lrclibAktif}
+                  onChange={(v) => setLrclibAktif(v)}
+                />
+              }
+            />
 
-          <Baris
-            label={T.lirikBahasaTerjemahan}
-            hint={T.lirikBahasaTerjemahanHint}
-            tumpuk
-            kontrol={
-              <div
-                className="seg-tabs"
-                role="radiogroup"
-                aria-label={T.lirikBahasaTerjemahan}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-                    e.preventDefault();
-                    const next = targetLang === "id" ? "en" : "id";
-                    setTargetLang(next);
-                    localStorage.setItem("kaset.lirik.target_lang", next);
-                  }
-                }}
-              >
-                {(["id", "en"] as const).map((lang) => (
-                  <button
-                    key={lang}
-                    type="button"
-                    role="radio"
-                    tabIndex={targetLang === lang ? 0 : -1}
-                    aria-checked={targetLang === lang}
-                    aria-pressed={targetLang === lang}
-                    onClick={() => {
-                      setTargetLang(lang);
-                      localStorage.setItem("kaset.lirik.target_lang", lang);
-                    }}
-                    className="seg-tab"
-                  >
-                    {lang === "id" ? "INDONESIA" : "ENGLISH"}
-                  </button>
-                ))}
-              </div>
-            }
-          />
-        </Kartu>
+            <Baris
+              label={T.lirikBahasaTerjemahan}
+              hint={T.lirikBahasaTerjemahanHint}
+              tumpuk
+              kontrol={
+                <div
+                  className="seg-tabs"
+                  role="radiogroup"
+                  aria-label={T.lirikBahasaTerjemahan}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                      e.preventDefault();
+                      const next = targetLang === "id" ? "en" : "id";
+                      setTargetLang(next);
+                      localStorage.setItem("kaset.lirik.target_lang", next);
+                    }
+                  }}
+                >
+                  {(["id", "en"] as const).map((lang) => (
+                    <button
+                      key={lang}
+                      type="button"
+                      role="radio"
+                      tabIndex={targetLang === lang ? 0 : -1}
+                      aria-checked={targetLang === lang}
+                      aria-pressed={targetLang === lang}
+                      onClick={() => {
+                        setTargetLang(lang);
+                        localStorage.setItem("kaset.lirik.target_lang", lang);
+                      }}
+                      className="seg-tab"
+                    >
+                      {lang === "id" ? "INDONESIA" : "ENGLISH"}
+                    </button>
+                  ))}
+                </div>
+              }
+            />
+          </Kartu>
+        )}
 
         {/* 03 / STATISTIK — pencatatan + hapus data. */}
-        <Kartu no="03" judul={T.statsPengaturan}>
-          <Baris
-            label={T.statsCatat}
-            hint={T.statsCatatHint}
-            kontrol={
-              <Saklar aktif={statsAktif} label={T.statsCatat} onChange={(v) => setStatsAktif(v)} />
-            }
-          />
+        {(activeTab === "all" || activeTab === "player") && (
+          <Kartu no="03" judul={T.statsPengaturan}>
+            <Baris
+              label={T.statsCatat}
+              hint={T.statsCatatHint}
+              kontrol={
+                <Saklar
+                  aktif={statsAktif}
+                  label={T.statsCatat}
+                  onChange={(v) => setStatsAktif(v)}
+                />
+              }
+            />
 
-          <Baris
-            label={T.statsHapusLabel}
-            hint={T.statsHapusHint}
-            kontrol={
-              <div style={{ display: "flex", alignItems: "center", gap: "var(--s-2)" }}>
-                {statsMsg && (
-                  <span className="muted" style={{ fontSize: 11.5 }} role="status">
-                    {statsMsg}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={handleHapusDuaKetukan}
-                  className={`k-btn k-btn-xs btn-bahaya${statsSiapHapus ? " is-siap" : ""}`}
-                >
-                  {statsSiapHapus ? T.statsHapusYakin : T.statsHapus}
-                </button>
-              </div>
-            }
-          />
-        </Kartu>
+            <Baris
+              label={T.statsHapusLabel}
+              hint={T.statsHapusHint}
+              kontrol={
+                <div style={{ display: "flex", alignItems: "center", gap: "var(--s-2)" }}>
+                  {statsMsg && (
+                    <span className="muted" style={{ fontSize: 11.5 }} role="status">
+                      {statsMsg}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleHapusDuaKetukan}
+                    className={`k-btn k-btn-xs btn-bahaya${statsSiapHapus ? " is-siap" : ""}`}
+                  >
+                    {statsSiapHapus ? T.statsHapusYakin : T.statsHapus}
+                  </button>
+                </div>
+              }
+            />
+          </Kartu>
+        )}
 
         {/* 04 / CADANGAN & DIAGNOSTIK — status sistem + ekspor/impor. */}
-        <Kartu no="04" judul={T.pengaturanDiagnostik}>
-          <div className="tele-grid">
-            <Sel label={T.pengaturanShell} nilai={adaTauri() ? T.shellDesktop : T.shellBrowser} />
-            <Sel
-              label={T.pengaturanKatalog}
-              nilai={statusText}
-              nada={catalogLive === null ? undefined : catalogLive ? "ok" : "warn"}
-            />
-            <Sel
-              label={T.pengaturanLaguTersimpan}
-              nilai={trackCount === null ? "—" : `${trackCount} ${T.lagu.toLowerCase()}`}
-            />
-            <Sel
-              label={T.pengaturanPemutaran}
-              nilai={
-                resolverLive === null
-                  ? T.memeriksa
-                  : resolverLive
-                    ? T.pemutaranAktif
-                    : T.pemutaranBelumTersedia
-              }
-              nada={resolverLive === null ? undefined : resolverLive ? "ok" : "warn"}
-            />
-          </div>
+        {(activeTab === "all" || activeTab === "data") && (
+          <Kartu no="04" judul={T.pengaturanDiagnostik}>
+            <div className="tele-grid">
+              <Sel label={T.pengaturanShell} nilai={adaTauri() ? T.shellDesktop : T.shellBrowser} />
+              <Sel
+                label={T.pengaturanKatalog}
+                nilai={statusText}
+                nada={catalogLive === null ? undefined : catalogLive ? "ok" : "warn"}
+              />
+              <Sel
+                label={T.pengaturanLaguTersimpan}
+                nilai={trackCount === null ? "—" : `${trackCount} ${T.lagu.toLowerCase()}`}
+              />
+              <Sel
+                label={T.pengaturanPemutaran}
+                nilai={
+                  resolverLive === null
+                    ? T.memeriksa
+                    : resolverLive
+                      ? T.pemutaranAktif
+                      : T.pemutaranBelumTersedia
+                }
+                nada={resolverLive === null ? undefined : resolverLive ? "ok" : "warn"}
+              />
+            </div>
 
-          <p className="set-hint">{T.laguTersimpanHint}</p>
-          {catalogLive === false && <p className="set-hint">{T.katalogMockHint}</p>}
-          {resolverLive === false && <p className="set-hint">{T.pemutaranHint}</p>}
-          <p className="set-hint">{T.dataLokal}</p>
+            <p className="set-hint">{T.laguTersimpanHint}</p>
+            {catalogLive === false && <p className="set-hint">{T.katalogMockHint}</p>}
+            {resolverLive === false && <p className="set-hint">{T.pemutaranHint}</p>}
+            <p className="set-hint">{T.dataLokal}</p>
 
-          <div style={{ display: "flex", gap: "var(--s-2)", flexWrap: "wrap" }}>
-            <button
-              type="button"
-              disabled={backupBusy}
-              onClick={() => void ekspor()}
-              className="k-btn"
-            >
-              {T.eksporJson}
-            </button>
-            <button
-              type="button"
-              disabled={backupBusy}
-              onClick={() => importInputRef.current?.click()}
-              className="k-btn"
-            >
-              {T.imporJson}
-            </button>
-            <input
-              ref={importInputRef}
-              type="file"
-              accept="application/json,.json"
-              style={{ display: "none" }}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                e.target.value = "";
-                if (f) void impor(f);
-              }}
-            />
-          </div>
-          <p className="set-hint">{T.cadanganHint}</p>
-          {backupMsg && (
-            <p
-              role={backupMsg.error ? "alert" : "status"}
-              style={{
-                margin: 0,
-                fontSize: 12.5,
-                color: backupMsg.error ? "var(--danger)" : "var(--ok)",
-              }}
-            >
-              {backupMsg.text}
-            </p>
-          )}
-        </Kartu>
-
-        {/* 05 / AKUN & SINKRON — lebar penuh, di bawah setelan lokal. */}
-        <Kartu
-          no="05"
-          judul={T.pengaturanAkun}
-          lebar
-          lencana={
-            <span
-              className="badge-synced"
-              style={
-                syncStatus.isLoggedIn
-                  ? undefined
-                  : { borderColor: "var(--line-strong)", color: "var(--ink-muted)" }
-              }
-            >
-              {syncStatus.isLoggedIn ? T.statusTerhubung : T.statusLokal}
-            </span>
-          }
-        >
-          {syncStatus.isLoggedIn ? (
-            <div>
-              <div
+            <div style={{ display: "flex", gap: "var(--s-2)", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                disabled={backupBusy}
+                onClick={() => void ekspor()}
+                className="k-btn"
+              >
+                {T.eksporJson}
+              </button>
+              <button
+                type="button"
+                disabled={backupBusy}
+                onClick={() => importInputRef.current?.click()}
+                className="k-btn"
+              >
+                {T.imporJson}
+              </button>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept="application/json,.json"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (f) void impor(f);
+                }}
+              />
+            </div>
+            <p className="set-hint">{T.cadanganHint}</p>
+            {backupMsg && (
+              <p
+                role={backupMsg.error ? "alert" : "status"}
                 style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  flexWrap: "wrap",
-                  gap: "var(--s-3)",
+                  margin: 0,
+                  fontSize: 12.5,
+                  color: backupMsg.error ? "var(--danger)" : "var(--ok)",
                 }}
               >
-                <div>
-                  <div className="tele-label">{T.akunMasukSebagai}</div>
-                  <div style={{ fontSize: 14, fontWeight: 600 }}>{syncStatus.userEmail}</div>
-                  {syncStatus.lastSyncAt && (
-                    <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>
-                      {T.akunTerakhirSinkron(formatDateTime(syncStatus.lastSyncAt, appLang))}
-                    </div>
-                  )}
-                </div>
-                <div style={{ display: "flex", gap: "var(--s-2)" }}>
-                  <button
-                    type="button"
-                    onClick={() => void handleSync()}
-                    disabled={syncStatus.isSyncing}
-                    className="k-btn k-btn-accent"
-                  >
-                    {syncStatus.isSyncing ? T.akunMenyinkronkan : T.akunSinkronSekarang}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleLogout()}
-                    disabled={authBusy}
-                    className="k-btn"
-                    style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
-                  >
-                    {T.akunKeluar}
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div>
-              <p className="set-hint" style={{ marginTop: 0 }}>
-                {T.akunLoginHint}
+                {backupMsg.text}
               </p>
+            )}
+          </Kartu>
+        )}
 
-              <button
-                type="button"
-                onClick={() => void handleGoogleLogin()}
-                disabled={authBusy}
-                className="k-btn"
-                style={{ width: "100%", gap: 10 }}
+        {/* 05 / AKUN & SINKRON — lebar penuh, di bawah setelan lokal. */}
+        {(activeTab === "all" || activeTab === "sync") && (
+          <Kartu
+            no="05"
+            judul={T.pengaturanAkun}
+            lebar
+            lencana={
+              <span
+                className="badge-synced"
+                style={
+                  syncStatus.isLoggedIn
+                    ? undefined
+                    : { borderColor: "var(--line-strong)", color: "var(--ink-muted)" }
+                }
               >
-                <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="#4285F4"
-                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                  />
-                </svg>
-                {T.akunMasukGoogle}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowManualToken((s) => !s)}
-                className="link-quiet"
-                style={{ marginTop: "var(--s-2)", textTransform: "none", letterSpacing: 0 }}
-              >
-                {showManualToken ? T.akunManualShow : T.akunManualHide}
-              </button>
-
-              {showManualToken && (
-                <div style={{ marginTop: "var(--s-2)" }}>
-                  <p className="set-hint">{T.akunManualHint}</p>
-                  <div style={{ display: "flex", gap: "var(--s-2)", marginTop: 6 }}>
-                    <input
-                      type="text"
-                      placeholder={T.akunManualPlaceholder}
-                      value={manualTokenInput}
-                      onChange={(e) => setManualTokenInput(e.target.value)}
-                      aria-label={T.akunManualAria}
-                      className="k-input"
-                      style={{ flex: 1, minWidth: 0 }}
-                    />
+                {syncStatus.isLoggedIn ? T.statusTerhubung : T.statusLokal}
+              </span>
+            }
+          >
+            {syncStatus.isLoggedIn ? (
+              <div>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "var(--s-3)",
+                  }}
+                >
+                  <div>
+                    <div className="tele-label">{T.akunMasukSebagai}</div>
+                    <div style={{ fontSize: 14, fontWeight: 600 }}>{syncStatus.userEmail}</div>
+                    {syncStatus.lastSyncAt && (
+                      <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>
+                        {T.akunTerakhirSinkron(formatDateTime(syncStatus.lastSyncAt, appLang))}
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ display: "flex", gap: "var(--s-2)" }}>
                     <button
                       type="button"
-                      onClick={() => void processAuthHash(manualTokenInput)}
-                      disabled={!manualTokenInput.trim() || authBusy}
+                      onClick={() => void handleSync()}
+                      disabled={syncStatus.isSyncing}
                       className="k-btn k-btn-accent"
                     >
-                      {T.akunMasuk}
+                      {syncStatus.isSyncing ? T.akunMenyinkronkan : T.akunSinkronSekarang}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleLogout()}
+                      disabled={authBusy}
+                      className="k-btn"
+                      style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
+                    >
+                      {T.akunKeluar}
                     </button>
                   </div>
                 </div>
-              )}
-
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "var(--s-3)",
-                  margin: "var(--s-4) 0",
-                }}
-              >
-                <span className="sys-head-line" aria-hidden="true" />
-                <span className="tele-label" style={{ flex: "0 0 auto" }}>
-                  {T.akunAtauEmail}
-                </span>
-                <span className="sys-head-line" aria-hidden="true" />
               </div>
+            ) : (
+              <div>
+                <p className="set-hint" style={{ marginTop: 0 }}>
+                  {T.akunLoginHint}
+                </p>
 
-              <form
-                onSubmit={(e) => void handleAuthSubmit(e)}
-                style={{ display: "flex", flexDirection: "column", gap: "var(--s-2)" }}
-              >
-                <div style={{ display: "flex", gap: "var(--s-2)", flexWrap: "wrap" }}>
-                  <input
-                    type="email"
-                    name="email"
-                    autoComplete="email"
-                    inputMode="email"
-                    enterKeyHint="next"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    placeholder={T.akunEmail}
-                    aria-label={T.akunEmail}
-                    value={authEmail}
-                    onChange={(e) => setAuthEmail(e.target.value)}
-                    required
-                    className="k-input"
-                    style={{ flex: "1 1 200px", minWidth: 0 }}
-                  />
-                  <input
-                    type="password"
-                    name="password"
-                    autoComplete={authMode === "login" ? "current-password" : "new-password"}
-                    enterKeyHint="done"
-                    placeholder={T.akunSandi}
-                    aria-label={T.akunSandiAria}
-                    value={authPassword}
-                    onChange={(e) => setAuthPassword(e.target.value)}
-                    required
-                    minLength={6}
-                    className="k-input"
-                    style={{ flex: "1 1 200px", minWidth: 0 }}
-                  />
-                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleGoogleLogin()}
+                  disabled={authBusy}
+                  className="k-btn"
+                  style={{ width: "100%", gap: 10 }}
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                    />
+                  </svg>
+                  {T.akunMasukGoogle}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowManualToken((s) => !s)}
+                  className="link-quiet"
+                  style={{ marginTop: "var(--s-2)", textTransform: "none", letterSpacing: 0 }}
+                >
+                  {showManualToken ? T.akunManualShow : T.akunManualHide}
+                </button>
+
+                {showManualToken && (
+                  <div style={{ marginTop: "var(--s-2)" }}>
+                    <p className="set-hint">{T.akunManualHint}</p>
+                    <div style={{ display: "flex", gap: "var(--s-2)", marginTop: 6 }}>
+                      <input
+                        type="text"
+                        placeholder={T.akunManualPlaceholder}
+                        value={manualTokenInput}
+                        onChange={(e) => setManualTokenInput(e.target.value)}
+                        aria-label={T.akunManualAria}
+                        className="k-input"
+                        style={{ flex: 1, minWidth: 0 }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void processAuthHash(manualTokenInput)}
+                        disabled={!manualTokenInput.trim() || authBusy}
+                        className="k-btn k-btn-accent"
+                      >
+                        {T.akunMasuk}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div
                   style={{
                     display: "flex",
                     alignItems: "center",
                     gap: "var(--s-3)",
-                    flexWrap: "wrap",
+                    margin: "var(--s-4) 0",
                   }}
                 >
-                  <button type="submit" disabled={authBusy} className="k-btn k-btn-accent">
-                    {authBusy ? T.akunMemproses : authMode === "login" ? T.akunMasuk : T.akunDaftar}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode((m) => (m === "login" ? "register" : "login"));
-                      setAuthMsg(null);
-                    }}
-                    className="link-quiet"
-                    style={{ textTransform: "none", letterSpacing: 0 }}
-                  >
-                    {authMode === "login" ? T.akunBelumPunya : T.akunSudahPunya}
-                  </button>
+                  <span className="sys-head-line" aria-hidden="true" />
+                  <span className="tele-label" style={{ flex: "0 0 auto" }}>
+                    {T.akunAtauEmail}
+                  </span>
+                  <span className="sys-head-line" aria-hidden="true" />
                 </div>
-              </form>
-            </div>
-          )}
 
-          {authMsg && (
-            <p
-              role={authMsg.error ? "alert" : "status"}
-              style={{
-                margin: 0,
-                fontSize: 12.5,
-                color: authMsg.error ? "var(--danger)" : "var(--ok)",
-              }}
-            >
-              {authMsg.text}
-            </p>
-          )}
-        </Kartu>
+                <form
+                  onSubmit={(e) => void handleAuthSubmit(e)}
+                  style={{ display: "flex", flexDirection: "column", gap: "var(--s-2)" }}
+                >
+                  <div style={{ display: "flex", gap: "var(--s-2)", flexWrap: "wrap" }}>
+                    <input
+                      type="email"
+                      name="email"
+                      autoComplete="email"
+                      inputMode="email"
+                      enterKeyHint="next"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder={T.akunEmail}
+                      aria-label={T.akunEmail}
+                      value={authEmail}
+                      onChange={(e) => setAuthEmail(e.target.value)}
+                      required
+                      className="k-input"
+                      style={{ flex: "1 1 200px", minWidth: 0 }}
+                    />
+                    <input
+                      type="password"
+                      name="password"
+                      autoComplete={authMode === "login" ? "current-password" : "new-password"}
+                      enterKeyHint="done"
+                      placeholder={T.akunSandi}
+                      aria-label={T.akunSandiAria}
+                      value={authPassword}
+                      onChange={(e) => setAuthPassword(e.target.value)}
+                      required
+                      minLength={6}
+                      className="k-input"
+                      style={{ flex: "1 1 200px", minWidth: 0 }}
+                    />
+                  </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "var(--s-3)",
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <button type="submit" disabled={authBusy} className="k-btn k-btn-accent">
+                      {authBusy
+                        ? T.akunMemproses
+                        : authMode === "login"
+                          ? T.akunMasuk
+                          : T.akunDaftar}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode((m) => (m === "login" ? "register" : "login"));
+                        setAuthMsg(null);
+                      }}
+                      className="link-quiet"
+                      style={{ textTransform: "none", letterSpacing: 0 }}
+                    >
+                      {authMode === "login" ? T.akunBelumPunya : T.akunSudahPunya}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
 
-        {/* 06 / SARAN & MASUKAN — Tautan langsung ke pengembang di Telegram @grreeedd1 */}
-        <Kartu no="06" judul={T.saranMasukanJudul} lebar>
-          <Baris
-            label={T.saranMasukanLabel}
-            hint={T.saranMasukanHint}
-            kontrol={
-              <button
-                type="button"
-                className="k-btn k-btn-accent"
-                onClick={() => {
-                  const url = "https://t.me/grreeedd1";
-                  if (adaTauri()) {
-                    void invoke("plugin:opener|open_url", { url }).catch(() => {
-                      window.open(url, "_blank");
-                    });
-                  } else {
-                    window.open(url, "_blank");
-                  }
+            {authMsg && (
+              <p
+                role={authMsg.error ? "alert" : "status"}
+                style={{
+                  margin: 0,
+                  fontSize: 12.5,
+                  color: authMsg.error ? "var(--danger)" : "var(--ok)",
                 }}
               >
-                {T.bukaTelegram}
-              </button>
-            }
-          />
-        </Kartu>
+                {authMsg.text}
+              </p>
+            )}
+          </Kartu>
+        )}
+
+        {/* 06 / SARAN & MASUKAN — Tautan langsung ke pengembang di Telegram @grreeedd1 */}
+        {(activeTab === "all" || activeTab === "data") && (
+          <Kartu no="06" judul={T.saranMasukanJudul} lebar={activeTab === "all"}>
+            <Baris
+              label={T.saranMasukanLabel}
+              hint={T.saranMasukanHint}
+              kontrol={
+                <button
+                  type="button"
+                  className="k-btn k-btn-accent"
+                  onClick={() => {
+                    const url = "https://t.me/grreeedd1";
+                    if (adaTauri()) {
+                      void invoke("plugin:opener|open_url", { url }).catch(() => {
+                        window.open(url, "_blank");
+                      });
+                    } else {
+                      window.open(url, "_blank");
+                    }
+                  }}
+                >
+                  {T.bukaTelegram}
+                </button>
+              }
+            />
+          </Kartu>
+        )}
       </div>
 
       <p className="muted" style={{ marginTop: "var(--s-6)", fontSize: 12 }}>

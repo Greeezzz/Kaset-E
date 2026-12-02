@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { Route } from "./routes";
 import { invoke, listen } from "../lib/tauri";
 import type { LyricsResponse, PlayerState, Track } from "../types";
@@ -92,7 +92,9 @@ export function App() {
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<number | null>(null);
   // Sumber pemutaran aktif: ID playlist atau "favorites" (untuk tombol play/pause & equalizer).
   const [playingSourceId, setPlayingSourceId] = useState<number | "favorites" | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; kind: "error" | "ok" } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const preMuteVolumeRef = useRef(0.8);
   const mainRef = useRef<HTMLElement | null>(null);
 
   // `T` dibaca saat render, jadi mengganti bahasa harus memaksa App (akar
@@ -160,9 +162,24 @@ export function App() {
   const overlayPanel = panelOverlay(bp);
   const sheetPanel = panelSheet(bp);
 
-  function notifyError(message: string) {
-    setToast(message);
-    setTimeout(() => setToast(null), 4000);
+  const showToast = useCallback((message: string, kind: "error" | "ok", durationMs = 4000) => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setToast({ message, kind });
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
+    }, durationMs);
+  }, []);
+
+  const notifyError = useCallback(
+    (message: string) => {
+      showToast(message, "error", 4000);
+    },
+    [showToast],
+  );
+
+  function notifyInfo(message: string, durationMs = 2800) {
+    showToast(message, "ok", durationMs);
   }
 
   // Tangkap event toast custom (misal dari useSetting bila penyimpanan gagal)
@@ -175,7 +192,7 @@ export function App() {
     }
     window.addEventListener("kaset:toast", onCustomToast);
     return () => window.removeEventListener("kaset:toast", onCustomToast);
-  }, []);
+  }, [notifyError]);
 
   // Sambungkan engine audio ke store. Engine hanya aktuator; UI tetap cerminan
   // dari apa yang benar-benar terjadi pada audio.
@@ -419,18 +436,96 @@ export function App() {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, [walkmanMobileBuka, fullscreenOpen, importBuka, mixBuka, pickTarget, detailId]);
+  const keyHandlersRef = useRef<{
+    toggleQueue: () => void;
+    togglePlay: () => void;
+    seekDelta: (deltaMs: number) => void;
+    toggleMute: () => void;
+    focusSearch: () => void;
+    handleEscape: () => void;
+  }>({
+    toggleQueue: () => {},
+    togglePlay: () => {},
+    seekDelta: () => {},
+    toggleMute: () => {},
+    focusSearch: () => {},
+    handleEscape: () => {},
+  });
+
+  keyHandlersRef.current = {
+    toggleQueue,
+    togglePlay,
+    seekDelta: (deltaMs: number) => {
+      const s = usePlayerStore.getState().state;
+      if (!s.track) return;
+      const maxMs = s.durationMs > 0 ? s.durationMs : s.positionMs + Math.max(0, deltaMs);
+      const nextMs = Math.max(0, Math.min(maxMs, s.positionMs + deltaMs));
+      handleSeek(nextMs);
+    },
+    toggleMute: () => {
+      const vol = usePlayerStore.getState().state.volume;
+      if (vol > 0) {
+        preMuteVolumeRef.current = vol;
+        handleVolume(0);
+      } else {
+        handleVolume(preMuteVolumeRef.current > 0 ? preMuteVolumeRef.current : 0.8);
+      }
+    },
+    focusSearch: () => {
+      setCenterMode(null);
+      setRoute("search");
+      window.requestAnimationFrame(() => {
+        document.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+      });
+    },
+    handleEscape: () => {
+      if (fullscreenOpen) {
+        setFullscreenOpen(false);
+      } else if (centerMode) {
+        setCenterMode(null);
+      }
+    },
+  };
+
   useEffect(() => {
     if (!isWide) return;
+    function isEditableTarget(target: EventTarget | null): boolean {
+      const el = target as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+    }
+    function isInteractiveControl(target: EventTarget | null): boolean {
+      const el = target as HTMLElement | null;
+      if (!el) return false;
+      return Boolean(el.closest('button, a, [role="button"], [role="slider"], [role="menuitem"]'));
+    }
     function onKey(e: KeyboardEvent) {
-      if (!(e.ctrlKey || e.metaKey)) return;
-      if (e.key.toLowerCase() === "q") {
-        e.preventDefault();
-        toggleQueue();
+      if (e.ctrlKey || e.metaKey) {
+        if (e.key.toLowerCase() === "q") {
+          e.preventDefault();
+          keyHandlersRef.current.toggleQueue();
+        } else if (e.key.toLowerCase() === "k") {
+          e.preventDefault();
+          keyHandlersRef.current.focusSearch();
+        }
+        return;
       }
-      if (e.key.toLowerCase() === "k") {
+      if (e.altKey || isEditableTarget(e.target)) return;
+      if (e.key === " " && !isInteractiveControl(e.target)) {
         e.preventDefault();
-        setRoute("search");
-        document.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+        keyHandlersRef.current.togglePlay();
+      } else if (e.key === "ArrowLeft" && !isInteractiveControl(e.target)) {
+        e.preventDefault();
+        keyHandlersRef.current.seekDelta(-5000);
+      } else if (e.key === "ArrowRight" && !isInteractiveControl(e.target)) {
+        e.preventDefault();
+        keyHandlersRef.current.seekDelta(5000);
+      } else if (e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        keyHandlersRef.current.toggleMute();
+      } else if (e.key === "Escape") {
+        keyHandlersRef.current.handleEscape();
       }
     }
     window.addEventListener("keydown", onKey);
@@ -809,15 +904,15 @@ export function App() {
 
   const mobileHeaderTitle =
     route === "home"
-      ? "HOME"
+      ? T.navHome
       : route === "search"
-        ? "SEARCH"
+        ? T.navCari
         : route === "library"
-          ? "KOLEKSI"
+          ? T.navLibrary
           : route === "stats"
-            ? "STATS"
+            ? T.navStats
             : route === "settings"
-              ? "SETTINGS"
+              ? T.navPengaturan
               : "KASET";
 
   return (
@@ -866,11 +961,11 @@ export function App() {
             onSelectFavorites={handleSelectFavorites}
             onCreatePlaylist={handleCreatePlaylist}
             onImportPlaylist={() => setImportBuka(true)}
-            onOpenMix={() => setMixBuka(true)}            
+            onOpenMix={() => setMixBuka(true)}
             onRenamePlaylist={handleRenamePlaylist}
             onEditPlaylist={(id) => {
-                    setDetailBaru(false);
-                    setDetailId(id);
+              setDetailBaru(false);
+              setDetailId(id);
             }}
             onDeletePlaylist={handleDeletePlaylist}
           />
@@ -1114,9 +1209,20 @@ export function App() {
             onPrevious={() => void playPreviousInQueue()}
             onSeek={handleSeek}
             onVolume={handleVolume}
+            onToggleFavorite={() => {
+              if (state.track) void lib.toggleFavorite(state.track);
+            }}
+            onToggleShuffle={() => void queue.setShuffle(!queue.view.shuffle)}
+            onCycleRepeat={cycleRepeat}
+            isFavorite={Boolean(
+              state.track && lib.favorites.some((f) => f.videoId === state.track?.videoId),
+            )}
+            shuffle={queue.view.shuffle}
+            shufflePintar={queue.view.shufflePintar}
+            repeat={queue.view.repeat}
             onToggleKaset={() => setCenterMode((prev) => (prev === "kaset" ? null : "kaset"))}
             onToggleLyrics={() => setCenterMode((prev) => (prev === "lyrics" ? null : "lyrics"))}
-            onToggleQueue={() => setQueueOpen((prev) => !prev)}
+            onToggleQueue={toggleQueue}
             onOpenFullscreen={() => setFullscreenOpen(true)}
             kasetActive={centerMode === "kaset"}
             lyricsActive={centerMode === "lyrics"}
@@ -1311,8 +1417,7 @@ export function App() {
           onPlayMix={(tracks) => {
             if (tracks.length > 0) {
               void playTrackList(tracks, 0, null);
-              setToast(T.toastMemutarMix(tracks.length));
-              setTimeout(() => setToast(null), 3000);
+              notifyInfo(T.toastMemutarMix(tracks.length), 3000);
             }
           }}
           onCreatePlaylistWithTracks={async (name, tracks) => {
@@ -1333,13 +1438,13 @@ export function App() {
           onPick={async (id) => {
             await lib.addToPlaylist(id, pickTarget);
             setPickTarget(null);
-            setToast(T.toastDitambahkanKePlaylist);
-            setTimeout(() => setToast(null), 2500);
+            notifyInfo(T.toastDitambahkanKePlaylist, 2500);
           }}
           onCreate={async (name) => {
             const p = await lib.createPlaylist(name);
             await lib.addToPlaylist(p.id, pickTarget);
             setPickTarget(null);
+            notifyInfo(T.toastDitambahkanKePlaylist, 2500);
           }}
         />
       )}
@@ -1357,11 +1462,10 @@ export function App() {
             pointerEvents: "none",
           }}
         >
-          {/* Bentuk strip: kotak status + teks mono. Warna border tetap merah
-              karena semua toast saat ini dipakai untuk peringatan. */}
-          <div className="toast-box is-error">
+          {/* Bentuk strip: kotak status + teks mono (hijau/kuning untuk sukses, merah untuk galat). */}
+          <div className={`toast-box ${toast.kind === "error" ? "is-error" : "is-ok"}`}>
             <span className="toast-sq" aria-hidden="true" />
-            <span>{toast}</span>
+            <span>{toast.message}</span>
           </div>
         </div>
       )}

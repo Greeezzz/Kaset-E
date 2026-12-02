@@ -160,16 +160,15 @@ export function TrackRow({
         </span>
       </button>
 
-      {/* Aksi: hanya saat hover/fokus/menu terbuka. */}
+      {/* Aksi: lebih redup saat idle agar tetap terlihat dan bisa diketuk di layar sentuh. */}
       <span
         style={{
           display: "flex",
           alignItems: "center",
           flex: "0 0 auto",
-          opacity: tampilAksi ? 1 : 0,
-          // Tetap ada di layout supaya lebar kolom tidak melompat saat hover,
-          // tapi tidak bisa diklik saat tak terlihat.
-          pointerEvents: tampilAksi ? "auto" : "none",
+          opacity: tampilAksi || favorite ? 1 : 0.45,
+          // Tetap ada di layout supaya lebar kolom tidak melompat saat hover.
+          pointerEvents: "auto",
           transition: "opacity 100ms ease",
         }}
       >
@@ -188,8 +187,8 @@ export function TrackRow({
               background: "transparent",
               border: "none",
               cursor: "pointer",
-              // Hati terisi = kuning penuh (kuning hanya untuk keadaan aktif).
-              color: favorite ? "var(--accent)" : "var(--ink-muted)",
+              // Hati terisi memakai token kontras-aman di kedua tema.
+              color: favorite ? "var(--accent-fg)" : "var(--ink-muted)",
               fontSize: 15,
             }}
           >
