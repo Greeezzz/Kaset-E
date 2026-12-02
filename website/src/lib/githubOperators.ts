@@ -21,17 +21,16 @@ interface OperatorSeed {
   readonly artClassName?: string;
 }
 
-type CommitMap = Map<string, number>;
-
 const REPO_OWNER = "Greeezzz";
 const REPO_NAME = "Kaset-E";
+const REVALIDATE_SEC = 600; // 10 menit
 
 const OPERATOR_SEEDS: readonly OperatorSeed[] = [
   {
     code: "OP-01",
     username: "Greeezzz",
     fallbackName: "Chelo",
-    role: "CREATOR // CORE ARCHITECTURE",
+    role: "CREATOR // CORE ARCH",
     fallbackBio: "Rust core, Tauri shell, local SQLite caching, and systems-level playback tooling.",
     artUrl: "/operators/chelo.jpg",
     artClassName: "object-[center_18%] scale-[1.18] group-hover:scale-[1.23]",
@@ -49,8 +48,8 @@ const OPERATOR_SEEDS: readonly OperatorSeed[] = [
     code: "OP-03",
     username: "kabayy-sys",
     fallbackName: "raebn",
-    role: "CONTRIBUTOR // DEVELOPMENT",
-    fallbackBio: "Contributing to Kaset development, feature builds, and cross-device testing.",
+    role: "CONTRIBUTOR // SECURITY",
+    fallbackBio: "Security auditing, Tauri permission hardening, and local-first threat review.",
   },
 ];
 
@@ -72,75 +71,56 @@ interface GitHubUserResponse {
   readonly html_url?: string | null;
 }
 
-interface GitHubContributorItem {
-  readonly login?: string;
-  readonly contributions?: number;
-}
-
-async function fetchRepoCommitMap(headers: HeadersInit): Promise<CommitMap> {
-  const map: CommitMap = new Map();
+/**
+ * Ambil jumlah commit real-time per author langsung dari Commits API
+ * dengan trik per_page=1 + header Link rel="last".
+ */
+async function fetchAuthorCommitCount(
+  username: string,
+  headers: HeadersInit,
+): Promise<number | null> {
   try {
     const res = await fetch(
-      `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/contributors?per_page=30`,
-      { headers, next: { revalidate: 3600 } },
+      `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/commits?author=${encodeURIComponent(username)}&per_page=1`,
+      { headers, next: { revalidate: REVALIDATE_SEC } },
     );
-    if (!res.ok) return map;
-    const data = (await res.json()) as unknown;
-    if (!Array.isArray(data)) return map;
-    for (const item of data as GitHubContributorItem[]) {
-      if (typeof item.login === "string" && typeof item.contributions === "number") {
-        map.set(item.login.toLowerCase(), item.contributions);
+    if (!res.ok) return null;
+
+    const linkHeader = res.headers.get("link");
+    if (linkHeader) {
+      const match = linkHeader.match(/[?&]page=(\d+)>;\s*rel="last"/);
+      if (match?.[1]) {
+        const parsed = Number.parseInt(match[1], 10);
+        if (Number.isFinite(parsed) && parsed > 0) return parsed;
       }
     }
+
+    const data = (await res.json()) as unknown;
+    if (Array.isArray(data)) {
+      return data.length > 0 ? data.length : null;
+    }
+    return null;
   } catch {
-    // Fallback diam-diam jika repo privat atau rate-limit.
+    return null;
   }
-  return map;
 }
 
 async function fetchSingleOperator(
   seed: OperatorSeed,
   headers: HeadersInit,
-  commitMap: CommitMap,
 ): Promise<OperatorProfile> {
   const fallbackAvatar = `https://github.com/${seed.username}.png?size=240`;
   const fallbackProfile = `https://github.com/${seed.username}`;
-  const commitCount = commitMap.get(seed.username.toLowerCase()) ?? null;
 
-  try {
-    const res = await fetch(`https://api.github.com/users/${seed.username}`, {
+  const [userRes, commitCount] = await Promise.all([
+    fetch(`https://api.github.com/users/${seed.username}`, {
       headers,
-      next: { revalidate: 3600 },
-    });
-    if (!res.ok) {
-      return {
-        code: seed.code,
-        username: seed.username,
-        displayName: seed.fallbackName,
-        role: seed.role,
-        bio: seed.fallbackBio,
-        avatarUrl: fallbackAvatar,
-        artUrl: seed.artUrl,
-        artClassName: seed.artClassName,
-        profileUrl: fallbackProfile,
-        commitCount,
-      };
-    }
+      next: { revalidate: REVALIDATE_SEC },
+    }).catch(() => null),
+    fetchAuthorCommitCount(seed.username, headers),
+  ]);
 
-    const user = (await res.json()) as GitHubUserResponse;
-    return {
-      code: seed.code,
-      username: seed.username,
-      displayName: user.name?.trim() || seed.fallbackName,
-      role: seed.role,
-      bio: user.bio?.trim() || seed.fallbackBio,
-      avatarUrl: user.avatar_url || fallbackAvatar,
-      artUrl: seed.artUrl,
-      artClassName: seed.artClassName,
-      profileUrl: user.html_url || fallbackProfile,
-      commitCount,
-    };
-  } catch {
+  if (!userRes || !userRes.ok) {
     return {
       code: seed.code,
       username: seed.username,
@@ -154,12 +134,23 @@ async function fetchSingleOperator(
       commitCount,
     };
   }
+
+  const user = (await userRes.json()) as GitHubUserResponse;
+  return {
+    code: seed.code,
+    username: seed.username,
+    displayName: user.name?.trim() || seed.fallbackName,
+    role: seed.role,
+    bio: user.bio?.trim() || seed.fallbackBio,
+    avatarUrl: user.avatar_url || fallbackAvatar,
+    artUrl: seed.artUrl,
+    artClassName: seed.artClassName,
+    profileUrl: user.html_url || fallbackProfile,
+    commitCount,
+  };
 }
 
 export async function fetchCoreOperators(): Promise<readonly OperatorProfile[]> {
   const headers = buildGitHubHeaders();
-  const commitMap = await fetchRepoCommitMap(headers);
-  return Promise.all(
-    OPERATOR_SEEDS.map((seed) => fetchSingleOperator(seed, headers, commitMap)),
-  );
+  return Promise.all(OPERATOR_SEEDS.map((seed) => fetchSingleOperator(seed, headers)));
 }
