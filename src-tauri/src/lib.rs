@@ -218,6 +218,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::search,
+            commands::fetch_related_tracks,
             commands::search_suggestions,
             commands::search_history_list,
             commands::search_history_remove,

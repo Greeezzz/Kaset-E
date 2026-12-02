@@ -95,6 +95,14 @@ export function App() {
   // Sumber pemutaran aktif: ID playlist atau "favorites" (untuk tombol play/pause & equalizer).
   const [playingSourceId, setPlayingSourceId] = useState<number | "favorites" | null>(null);
   const [toast, setToast] = useState<{ message: string; kind: "error" | "ok" } | null>(null);
+  const [autoplay, setAutoplay] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("kaset.autoplay") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const radioReqIdRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
   const preMuteVolumeRef = useRef(0.8);
   const mainRef = useRef<HTMLElement | null>(null);
@@ -685,6 +693,44 @@ export function App() {
     notifyError(msg);
   };
 
+  function toggleAutoplay() {
+    setAutoplay((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("kaset.autoplay", next ? "1" : "0");
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }
+
+  /** Putar lagu dari halaman Search secara instan, lalu isi radio queue di background bila Autoplay aktif. */
+  async function handlePlayFromSearch(track: Track) {
+    await handlePlay(track);
+    if (!autoplay) return;
+    const reqId = ++radioReqIdRef.current;
+    void invoke<Track[]>("fetch_related_tracks", {
+      videoId: track.videoId,
+      title: track.title,
+      artist: track.artist,
+    })
+      .then(async (related) => {
+        if (radioReqIdRef.current !== reqId || !related.length) return;
+        const existingIds = new Set(queue.view.items.map((it) => it.track.videoId));
+        existingIds.add(track.videoId);
+        for (const t of related) {
+          if (radioReqIdRef.current !== reqId) break;
+          if (existingIds.has(t.videoId)) continue;
+          existingIds.add(t.videoId);
+          await queue.add(t);
+        }
+      })
+      .catch(() => {
+        // Silent: gagal ambil rekomendasi tidak boleh mengganggu pemutaran lagu utama.
+      });
+  }
+
   /** Ganti antrean dengan isi playlist / koleksi lalu putar mulai dari `startIndex`. */
   async function playTrackList(
     tracks: Track[],
@@ -1054,7 +1100,7 @@ export function App() {
               )}
               {route === "search" && (
                 <Search
-                  onPlay={handlePlay}
+                  onPlay={(t) => void handlePlayFromSearch(t)}
                   onQueue={(t) => void queue.add(t)}
                   onFavorite={(t) => void lib.toggleFavorite(t)}
                   favoriteIds={new Set(lib.favorites.map((f) => f.videoId))}
@@ -1162,6 +1208,8 @@ export function App() {
                 onClose={() => setQueueOpen(false)}
                 playerState={state}
                 view={queue.view}
+                autoplay={autoplay}
+                onToggleAutoplay={toggleAutoplay}
                 onPlayIndex={(pos) => void playQueueIndex(pos)}
                 onRemove={(pos) => void queue.remove(pos)}
                 onMove={(from, to) => void queue.move(from, to)}

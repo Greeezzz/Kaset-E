@@ -18,6 +18,8 @@ interface Props {
   onCycleRepeat: () => void;
   onFavorite?: (track: Track) => void;
   isFavorite?: boolean;
+  autoplay?: boolean;
+  onToggleAutoplay?: () => void;
 }
 
 /**
@@ -38,6 +40,8 @@ export function RightPanel({
   onCycleRepeat,
   onFavorite,
   isFavorite = false,
+  autoplay = true,
+  onToggleAutoplay,
 }: Props) {
   const isPlaying = playerState.status === "playing";
   const activeTrack = playerState.track ?? view.current;
@@ -76,16 +80,34 @@ export function RightPanel({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label={T.tutup}
-          title={`${T.tutup} (Ctrl+Q)`}
-          className="icon-btn"
-          style={{ width: 32, height: 32, minWidth: 32 }}
-        >
-          <IkonTutup size={16} />
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          {onToggleAutoplay && (
+            <button
+              type="button"
+              onClick={onToggleAutoplay}
+              aria-pressed={autoplay}
+              title={
+                autoplay
+                  ? "Autoplay aktif: otomatis isi antrean lagu terkait dari Search"
+                  : "Autoplay nonaktif"
+              }
+              className={`k-btn k-btn-xs${autoplay ? " k-btn-accent" : ""}`}
+              style={{ fontSize: 10, padding: "2px 7px", minHeight: 24 }}
+            >
+              AUTOPLAY
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={T.tutup}
+            title={`${T.tutup} (Ctrl+Q)`}
+            className="icon-btn"
+            style={{ width: 32, height: 32, minWidth: 32 }}
+          >
+            <IkonTutup size={16} />
+          </button>
+        </div>
       </header>
 
       {/* Bagian Atas (Sticky): Kartu Sedang Diputar (Cover 1:1, Judul, Artis, Favorit) */}

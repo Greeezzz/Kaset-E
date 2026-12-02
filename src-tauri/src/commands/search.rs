@@ -58,6 +58,189 @@ pub async fn track(state: State<'_, AppState>, video_id: String) -> AppResult<Tr
     state.catalog().track(&video_id).await
 }
 
+/// Parse durasi teks seperti "3:45" atau "1:02:10" menjadi milidetik.
+fn parse_durasi_ms(teks: &str) -> Option<u64> {
+    let parts: Vec<u64> = teks
+        .trim()
+        .split(':')
+        .map(|p| p.trim().parse::<u64>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    let secs = match parts.as_slice() {
+        [m, s] => m * 60 + s,
+        [h, m, s] => h * 3600 + m * 60 + s,
+        _ => return None,
+    };
+    Some(secs * 1000)
+}
+
+/// Ambil teks dari objek InnerTube `{ runs: [{ text: "..." }] }` atau `{ simpleText: "..." }`.
+fn ambil_teks_innertube(v: &serde_json::Value) -> String {
+    if let Some(s) = v.get("simpleText").and_then(|x| x.as_str()) {
+        return s.trim().to_string();
+    }
+    if let Some(runs) = v.get("runs").and_then(|x| x.as_array()) {
+        let mut out = String::new();
+        for r in runs {
+            if let Some(t) = r.get("text").and_then(|x| x.as_str()) {
+                out.push_str(t);
+            }
+        }
+        return out.trim().to_string();
+    }
+    String::new()
+}
+
+/// Ekstrak seluruh `playlistPanelVideoRenderer` dari respons JSON InnerTube `/next`.
+fn kumpulkan_radio_tracks(node: &serde_json::Value, out: &mut Vec<Track>) {
+    match node {
+        serde_json::Value::Object(map) => {
+            if let Some(renderer) = map.get("playlistPanelVideoRenderer") {
+                let vid = renderer
+                    .get("videoId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                let title = renderer
+                    .get("title")
+                    .map(ambil_teks_innertube)
+                    .unwrap_or_default();
+                let byline = renderer
+                    .get("shortBylineText")
+                    .or_else(|| renderer.get("longBylineText"))
+                    .map(ambil_teks_innertube)
+                    .unwrap_or_default();
+                let artist = byline
+                    .split('•')
+                    .next()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Unknown")
+                    .to_string();
+                let duration_ms = renderer
+                    .get("lengthText")
+                    .map(ambil_teks_innertube)
+                    .and_then(|s| parse_durasi_ms(&s));
+
+                if !vid.is_empty() && !title.is_empty() {
+                    out.push(Track {
+                        video_id: vid.to_string(),
+                        title,
+                        artist,
+                        album: None,
+                        duration_ms,
+                        cover_key: format!("v:{vid}"),
+                    });
+                }
+            }
+            for val in map.values() {
+                kumpulkan_radio_tracks(val, out);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                kumpulkan_radio_tracks(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+async fn fetch_ytm_radio(video_id: &str, playlist_id: &str) -> Option<Vec<Track>> {
+    let client = crate::http_client::new_client_builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .ok()?;
+    let body = serde_json::json!({
+        "videoId": video_id,
+        "playlistId": playlist_id,
+        "isAudioOnly": true,
+        "context": {
+            "client": {
+                "clientName": "WEB_REMIX",
+                "clientVersion": "1.20241120.01.00",
+                "hl": "en",
+                "gl": "US"
+            }
+        }
+    });
+    let resp = client
+        .post("https://music.youtube.com/youtubei/v1/next?prettyPrint=false")
+        .header("Origin", "https://music.youtube.com")
+        .header("Referer", "https://music.youtube.com/")
+        .json(&body)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let json: serde_json::Value = resp.json().await.ok()?;
+    let mut tracks = Vec::new();
+    kumpulkan_radio_tracks(&json, &mut tracks);
+    Some(tracks)
+}
+
+/// Ambil daftar lagu terkait (Autoplay / Radio Queue) untuk sebuah lagu.
+/// Memprioritaskan radio YouTube Music (`RDAMVM{video_id}` → `RD{video_id}`),
+/// lalu fallback ke pencarian katalog berdasarkan `{artist}`.
+#[tauri::command]
+pub async fn fetch_related_tracks(
+    state: State<'_, AppState>,
+    video_id: String,
+    title: String,
+    artist: String,
+) -> Result<Vec<Track>, String> {
+    let vid = video_id.trim();
+    if vid.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut raw: Vec<Track> = Vec::new();
+    for prefix in ["RDAMVM", "RD"] {
+        let pl_id = format!("{prefix}{vid}");
+        if let Some(found) = fetch_ytm_radio(vid, &pl_id).await {
+            if found.iter().any(|t| t.video_id != vid) {
+                raw = found;
+                break;
+            }
+        }
+    }
+
+    // Fallback ke pencarian berdasarkan artist (atau title jika artist kosong)
+    if raw.iter().all(|t| t.video_id == vid) {
+        let q = if !artist.trim().is_empty() {
+            artist.trim().to_string()
+        } else {
+            title.trim().to_string()
+        };
+        if !q.is_empty() {
+            if let Ok(res) = state.catalog().search(&q).await {
+                raw = res.tracks;
+            }
+        }
+    }
+
+    // Filter lagu yang sedang diputar, hapus duplikat, batasi maksimal 15 lagu.
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(vid.to_string());
+    let mut out = Vec::with_capacity(15);
+    for t in raw {
+        if seen.insert(t.video_id.clone()) {
+            out.push(t);
+            if out.len() >= 15 {
+                break;
+            }
+        }
+    }
+
+    // Simpan ke tabel `tracks` agar FK `queue_items` tidak gagal saat diantrekan.
+    if !out.is_empty() {
+        let _ = tracks::ensure_tracks(&state.db, &out);
+    }
+
+    Ok(out)
+}
+
 /// Status katalog: apakah sudah memakai YouTube Music atau masih mock.
 /// Dipakai UI supaya user tahu kalau pencarian belum nyata.
 #[tauri::command]
