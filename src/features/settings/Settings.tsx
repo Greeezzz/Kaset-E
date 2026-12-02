@@ -18,6 +18,7 @@ import {
   signInWithGoogleOAuth,
   type SyncStatus,
 } from "../../lib/supabase";
+import { useUpdateStore } from "../../stores/updateStore";
 
 interface ImportReport {
   favoritesAdded: number;
@@ -34,6 +35,12 @@ type SettingsTab = "appearance" | "data" | "sync" | "all";
  */
 export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }) {
   const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
+  const updateCurrentVersion = useUpdateStore((s) => s.currentVersion);
+  const updateAvailable = useUpdateStore((s) => s.available);
+  const updateChecking = useUpdateStore((s) => s.checking);
+  const updateStatusText = useUpdateStore((s) => s.statusText);
+  const checkUpdate = useUpdateStore((s) => s.checkUpdate);
+  const openUpdateDownload = useUpdateStore((s) => s.openUpdateDownload);
   const [catalogLive, setCatalogLive] = useState<boolean | null>(null);
   const [trackCount, setTrackCount] = useState<number | null>(null);
   const [theme, setThemeState] = useState<Theme>(() => currentTheme());
@@ -913,9 +920,37 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
           </Kartu>
         )}
 
-        {/* 04 / SARAN & MASUKAN — Tautan langsung ke pengembang di Telegram @grreeedd1 */}
+        {/* 04 / SARAN & MASUKAN + PEMBARUAN APLIKASI */}
         {(activeTab === "all" || activeTab === "data") && (
           <Kartu no="04" judul={T.saranMasukanJudul} lebar={activeTab === "all"}>
+            <Baris
+              label={`Pembaruan Aplikasi (v${updateCurrentVersion})`}
+              hint={
+                updateStatusText ??
+                "Cek rilis terbaru Kaset dari GitHub Releases (Desktop & Android)."
+              }
+              kontrol={
+                <div style={{ display: "flex", gap: "var(--s-2)", flexWrap: "wrap" }}>
+                  {updateAvailable && (
+                    <button
+                      type="button"
+                      className="k-btn k-btn-accent"
+                      onClick={() => void openUpdateDownload()}
+                    >
+                      UNDUH v{updateAvailable.latestVersion}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="k-btn"
+                    disabled={updateChecking}
+                    onClick={() => void checkUpdate({ manual: true })}
+                  >
+                    {updateChecking ? "MEMERIKSA..." : "CEK PEMBARUAN"}
+                  </button>
+                </div>
+              }
+            />
             <Baris
               label={T.saranMasukanLabel}
               hint={T.saranMasukanHint}

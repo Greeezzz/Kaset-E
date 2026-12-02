@@ -39,6 +39,8 @@ import { HomePage } from "../features/home/HomePage";
 import { MediaSessionBridge } from "../lib/mediaSession";
 import { recordPlaylistPlay } from "../lib/homeSignals";
 import { useSyncStore } from "../stores/syncStore";
+import { useUpdateStore } from "../stores/updateStore";
+import { UpdateBanner } from "../components/UpdateBanner";
 
 const KasetMode = lazy(() =>
   import("../features/player/KasetMode").then((m) => ({ default: m.KasetMode })),
@@ -830,6 +832,10 @@ export function App() {
 
   useEffect(() => {
     useSyncStore.getState().init();
+    const t = window.setTimeout(() => {
+      void useUpdateStore.getState().checkUpdate();
+    }, 3000);
+    return () => window.clearTimeout(t);
   }, []);
 
   useEffect(() => {
@@ -924,6 +930,7 @@ export function App() {
         overflow: "hidden",
       }}
     >
+      <UpdateBanner />
       {/* Tiga area scroll independen: sidebar, tengah, panel kanan. Halaman
           secara keseluruhan TIDAK scroll — kalau iya, player bar ikut tergeser
           dan sidebar kehilangan posisinya (DESIGN-LAYOUT bagian 1). */}
