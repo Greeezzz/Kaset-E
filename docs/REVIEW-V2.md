@@ -232,7 +232,7 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 - `npm ci --ignore-scripts` di kedua workflow.
 - Semua `uses:` dipin ke commit SHA (komentar menyebut tag mayor; SHA diambil 2026-12-03). Tag mayor seperti `@v4` bisa dipindahkan pemilik action, SHA tidak.
 - Job `audit` di `ci.yml`: `npm audit --omit=dev` (wajib bersih), `npm audit` penuh dan `cargo audit` masih `continue-on-error` untuk commit pertama.
-- Job `frontend` kini menjalankan `npm test` (138+ tes), dan job `rust` menjalankan `cargo test -p kaset-core -p kaset` serta clippy kedua crate. Sebelumnya hanya 27 tes `kaset` yang jalan; 296 tes `kaset-core` (termasuk `pembaruan`) tidak pernah dieksekusi di CI.
+- Job `frontend` kini menjalankan `npm test` (146 tes), dan job `rust` menjalankan `cargo test -p kaset-core -p kaset` serta clippy kedua crate. Sebelumnya hanya 27 tes `kaset` yang jalan; 299 tes `kaset-core` (termasuk 10 tes `pembaruan`) tidak pernah dieksekusi di CI.
 - `cargo fmt --check` mencakup `src-tauri` dan `crates/kaset-core`. `kaset-desktop` (GPUI) belum dibangun di Linux, jadi `--workspace` sengaja tidak dipakai.
 - `cargo audit` hanya memeriksa `Cargo.lock` di root. `src-tauri/Cargo.lock` lama dihapus: `src-tauri` adalah member workspace, jadi Cargo memakai lock root dan berkas itu hanya data basi yang menghasilkan temuan palsu.
 - **Manual:** kalau nanti menambah action baru, pin SHA-nya, jangan pakai tag.
