@@ -2,6 +2,7 @@ import { create } from "zustand";
 import {
   checkForAppUpdate,
   FALLBACK_APP_VERSION,
+  safeExternalUrl,
   sha256Hex,
   type UpdateInfo,
 } from "../lib/updater";
@@ -109,7 +110,11 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
       }
     }
 
-    const url = avail.downloadUrl || avail.releaseUrl;
+    const url = safeExternalUrl(avail.downloadUrl) ?? safeExternalUrl(avail.releaseUrl);
+    if (!url) {
+      set({ statusText: "URL unduhan tidak valid; pembaruan dibatalkan." });
+      return;
+    }
     if (adaTauri()) {
       try {
         await invoke("plugin:opener|open_url", { url });

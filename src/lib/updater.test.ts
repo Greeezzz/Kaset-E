@@ -4,6 +4,7 @@ import {
   parseSha256File,
   pickPlatformAsset,
   safeAssetUrl,
+  safeExternalUrl,
   safeReleaseUrl,
   sha256Hex,
   type ReleaseAsset,
@@ -66,6 +67,29 @@ describe("safeReleaseUrl", () => {
     expect(safeReleaseUrl("https://github.com/Greeezzz/Kaset-E/issues/1")).toBeNull();
     expect(safeReleaseUrl("https://evil.com/Greeezzz/Kaset-E/releases/tag/v0.2.0")).toBeNull();
     expect(safeReleaseUrl("javascript:alert(1)")).toBeNull();
+  });
+});
+
+describe("safeExternalUrl", () => {
+  it("menerima tautan rilis GitHub", () => {
+    expect(
+      safeExternalUrl("https://github.com/Greeezzz/Kaset-E/releases/download/v1/Kaset.apk"),
+    ).toContain("github.com/");
+    expect(safeExternalUrl("https://gist.github.com/Greeezzz/abc")).toContain("gist.github.com");
+  });
+
+  it("menolak skema dan host berbahaya", () => {
+    expect(safeExternalUrl("\\\\evil\\share\\x")).toBeNull();
+    expect(safeExternalUrl("file:///C:/Windows/System32/calc.exe")).toBeNull();
+    expect(safeExternalUrl("smb://evil/share/x")).toBeNull();
+    expect(safeExternalUrl("javascript:alert(1)")).toBeNull();
+    expect(safeExternalUrl("data:text/html,<script>alert(1)</script>")).toBeNull();
+    expect(safeExternalUrl("https://evil.com/x")).toBeNull();
+    expect(safeExternalUrl("https://github.com.evil.com/x")).toBeNull();
+  });
+
+  it("menolak path dengan garis miring terbalik", () => {
+    expect(safeExternalUrl("https://github.com/a\\b")).toBeNull();
   });
 });
 

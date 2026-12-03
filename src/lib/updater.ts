@@ -104,6 +104,29 @@ export async function sha256Hex(data: ArrayBuffer | Uint8Array): Promise<string>
     .join("");
 }
 
+/**
+ * Validasi URL sebelum diserahkan ke `open_url` / `window.open`.
+ *
+ * `open_url` meneruskan URL ke shell sistem. Skema seperti `file:`, `smb:`,
+ * `javascript:`, `data:`, atau path UNC bisa membuka berkas lokal atau
+ * menjalankan sesuatu di luar aplikasi. Hanya halaman GitHub (https) yang
+ * boleh dibuka dari alur pembaruan.
+ */
+export function safeExternalUrl(raw: string): string | null {
+  try {
+    // `new URL()` menormalkan `\` menjadi `/`, jadi periksa string mentahnya
+    // dulu. Path UNC dan trik `https://github.com/a\b` tertangkap di sini.
+    if (raw.includes("\\")) return null;
+    const u = new URL(raw);
+    if (u.protocol !== "https:") return null;
+    if (u.hostname !== "github.com" && !u.hostname.endsWith(".github.com")) return null;
+    if (u.pathname.includes("\\")) return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
 /** Normalisasi tag seperti "v0.1.2-beta.1" → [0, 1, 2]. */function parseCoreVersion(raw: string): [number, number, number] {
   const cleaned = raw.trim().replace(/^v/i, "").split("-")[0] ?? "";
   const parts = cleaned.split(".").map((p) => {

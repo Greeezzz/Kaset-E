@@ -221,5 +221,11 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 - Job `audit` di `ci.yml`: `npm audit --omit=dev` (wajib bersih), `npm audit` penuh dan `cargo audit` masih `continue-on-error` untuk commit pertama.
 - **Manual:** kalau nanti menambah action baru, pin SHA-nya, jangan pakai tag.
 
+### #9 Validasi URL sebelum `open_url`
+
+- `safeExternalUrl()` hanya meloloskan `https:` ke `github.com` / `*.github.com`, dan menolak string yang memuat `\` (path UNC, trik `https://github.com/a\b`).
+- `openUpdateDownload()` memakai helper ini untuk `downloadUrl` dan `releaseUrl`. Kalau keduanya tidak valid, unduhan dibatalkan dengan pesan galat — tidak ada fallback ke `window.open` mentah.
+- `file:`, `smb:`, `javascript:`, `data:` tertolak karena skemanya bukan `https:`.
+
 
 
