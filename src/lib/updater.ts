@@ -27,6 +27,8 @@ export interface UpdateInfo {
   assetName: string | null;
   notes: string;
   publishedAt: string | null;
+  /** SHA-256 yang diharapkan, dibaca dari asset `*.sha256` di rilis yang sama. */
+  expectedSha256?: string | null;
 }
 
 export type UpdateCheckResult =
@@ -47,8 +49,62 @@ export function detectPlatform(): PlatformKind {
   return "unknown";
 }
 
-/** Normalisasi tag seperti "v0.1.2-beta.1" → [0, 1, 2]. */
-function parseCoreVersion(raw: string): [number, number, number] {
+/**
+ * Validasi URL aset rilis.
+ *
+ * Data rilis datang dari GitHub API, tapi API itu hanya memberi URL yang
+ * ditulis pemilik rilis. Tanpa validasi di sisi klien, satu field yang salah
+ * (atau rilis yang di-hijack) bisa mengarahkan pengguna ke installer di host
+ * lain. Aturannya: https, host persis `github.com`, dan path di repo ini.
+ */
+export function safeAssetUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:") return null;
+    if (u.hostname !== "github.com") return null;
+    // Unduhan rilis tidak pernah butuh query/fragment; menolaknya menutup trik
+    // `?redirect=` yang dibaca halaman perantara.
+    if (u.search || u.hash) return null;
+    const awalan = `/${REPO_OWNER}/${REPO_NAME}/releases/download/`;
+    if (!u.pathname.startsWith(awalan)) return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
+/** Validasi `html_url` rilis: https dan host `github.com`. */
+export function safeReleaseUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:") return null;
+    if (u.hostname !== "github.com") return null;
+    if (!u.pathname.startsWith(`/${REPO_OWNER}/${REPO_NAME}/releases`)) return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
+/** Ambil hash SHA-256 dari isi berkas `*.sha256` (`<hex>  nama-berkas`). */
+export function parseSha256File(isi: string): string | null {
+  for (const baris of isi.split(/\r?\n/)) {
+    const cocok = /^([0-9a-f]{64})\b/i.exec(baris.trim());
+    if (cocok) return cocok[1].toLowerCase();
+  }
+  return null;
+}
+
+/** Hitung SHA-256 hex dari byte apa pun. */
+export async function sha256Hex(data: ArrayBuffer | Uint8Array): Promise<string> {
+  const buf = new Uint8Array(data);
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/** Normalisasi tag seperti "v0.1.2-beta.1" → [0, 1, 2]. */function parseCoreVersion(raw: string): [number, number, number] {
   const cleaned = raw.trim().replace(/^v/i, "").split("-")[0] ?? "";
   const parts = cleaned.split(".").map((p) => {
     const n = Number.parseInt(p, 10);
@@ -126,6 +182,31 @@ export async function getCurrentAppVersion(): Promise<string> {
   return FALLBACK_APP_VERSION;
 }
 
+/** Ambil SHA-256 dari asset `*.sha256` pasangan berkas rilis, bila ada. */
+async function ambilSha256Rilis(
+  assets: ReleaseAsset[] | undefined,
+  namaAset: string,
+  signal: AbortSignal,
+): Promise<string | null> {
+  if (!assets?.length) return null;
+  const kandidat =
+    assets.find((a) => a.name.toLowerCase() === `${namaAset.toLowerCase()}.sha256`) ??
+    assets.find((a) => a.name.toLowerCase().endsWith(".sha256"));
+  if (!kandidat) return null;
+
+  const url = safeAssetUrl(kandidat.browser_download_url);
+  if (!url) return null;
+
+  try {
+    const res = await fetch(url, { signal });
+    if (!res.ok) return null;
+    return parseSha256File(await res.text());
+  } catch {
+    // Tanpa hash, unduhan tetap boleh, tapi tidak diverifikasi.
+    return null;
+  }
+}
+
 /** Cek rilis terbaru di GitHub Releases. Aman saat offline / belum ada rilis. */
 export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
   const currentVersion = await getCurrentAppVersion();
@@ -162,6 +243,28 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
     if (compareSemver(latestVersion, currentVersion) > 0) {
       const platform = detectPlatform();
       const asset = pickPlatformAsset(release.assets, platform);
+      const rilis = safeReleaseUrl(release.html_url);
+      const unduhan = asset ? safeAssetUrl(asset.browser_download_url) : null;
+
+      // Aset yang dipilih tapi URL-nya tidak sah: jangan jatuh ke
+      // `release.html_url` tanpa validasi, dan jangan tawarkan unduhan.
+      if (asset && !unduhan) {
+        return {
+          status: "error",
+          currentVersion,
+          message: "URL unduhan rilis tidak valid",
+        };
+      }
+
+      const downloadUrl = unduhan ?? rilis;
+      if (!downloadUrl) {
+        return {
+          status: "error",
+          currentVersion,
+          message: "URL rilis tidak valid",
+        };
+      }
+
       const notes = (release.body || "")
         .replace(/[#*_`]/g, "")
         .split("\n")
@@ -170,16 +273,20 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
         .slice(0, 2)
         .join(" · ");
 
+      const expectedSha256 =
+        asset && unduhan ? await ambilSha256Rilis(release.assets, asset.name, controller.signal) : null;
+
       return {
         status: "available",
         info: {
           currentVersion,
           latestVersion,
-          releaseUrl: release.html_url,
-          downloadUrl: asset?.browser_download_url || release.html_url,
+          releaseUrl: rilis ?? downloadUrl,
+          downloadUrl,
           assetName: asset?.name ?? null,
           notes,
           publishedAt: release.published_at ?? null,
+          expectedSha256,
         },
       };
     }

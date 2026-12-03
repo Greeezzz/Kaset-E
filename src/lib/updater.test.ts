@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { compareSemver, pickPlatformAsset, type ReleaseAsset } from "./updater";
+import {
+  compareSemver,
+  parseSha256File,
+  pickPlatformAsset,
+  safeAssetUrl,
+  safeReleaseUrl,
+  sha256Hex,
+  type ReleaseAsset,
+} from "./updater";
 
 describe("compareSemver", () => {
   it("membandingkan versi mayor, minor, dan patch dengan benar", () => {
@@ -29,5 +37,63 @@ describe("pickPlatformAsset", () => {
     expect(pickPlatformAsset(assets, "windows")?.name).toBe("Kaset_0.2.0_x64-setup.exe");
     expect(pickPlatformAsset(assets, "macos")?.name).toBe("Kaset_0.2.0.dmg");
     expect(pickPlatformAsset([], "android")).toBeNull();
+  });
+});
+
+describe("safeAssetUrl", () => {
+  it("menerima aset rilis repo ini", () => {
+    expect(
+      safeAssetUrl(
+        "https://github.com/Greeezzz/Kaset-E/releases/download/v0.2.0/Kaset-android-aarch64-release.apk",
+      ),
+    ).toContain("releases/download");
+  });
+
+  it("menolak host, skema, dan path lain", () => {
+    expect(safeAssetUrl("https://evil.com/Greeezzz/Kaset-E/releases/download/v1/x.apk")).toBeNull();
+    expect(safeAssetUrl("http://github.com/Greeezzz/Kaset-E/releases/download/v1/x.apk")).toBeNull();
+    expect(
+      safeAssetUrl("https://github.com/Greeezzz/Kaset-E/releases/download/v1/x.apk?redirect=evil"),
+    ).toBeNull();
+    expect(safeAssetUrl("file:///C:/Windows/System32/calc.exe")).toBeNull();
+    expect(safeAssetUrl("https://github.com/someone/else/releases/download/v1/x.apk")).toBeNull();
+  });
+});
+
+describe("safeReleaseUrl", () => {
+  it("hanya menerima halaman rilis repo ini", () => {
+    expect(safeReleaseUrl("https://github.com/Greeezzz/Kaset-E/releases/tag/v0.2.0")).not.toBeNull();
+    expect(safeReleaseUrl("https://github.com/Greeezzz/Kaset-E/issues/1")).toBeNull();
+    expect(safeReleaseUrl("https://evil.com/Greeezzz/Kaset-E/releases/tag/v0.2.0")).toBeNull();
+    expect(safeReleaseUrl("javascript:alert(1)")).toBeNull();
+  });
+});
+
+describe("parseSha256File", () => {
+  it("membaca hash dari format sha256sum", () => {
+    const hex = "a".repeat(64);
+    expect(parseSha256File(`${hex}  Kaset-android-aarch64-release.apk`)).toBe(hex);
+    expect(parseSha256File(`${hex.toUpperCase()}\n`)).toBe(hex);
+  });
+
+  it("menolak berkas tanpa hash valid", () => {
+    expect(parseSha256File("")).toBeNull();
+    expect(parseSha256File("bukan hash")).toBeNull();
+    expect(parseSha256File("abc123  file.apk")).toBeNull();
+  });
+});
+
+describe("sha256Hex", () => {
+  it("menghitung digest SHA-256 dari byte", async () => {
+    // Digest SHA-256 dari string kosong (nilai baku, mudah diverifikasi).
+    expect(await sha256Hex(new Uint8Array())).toBe(
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    );
+    const a = await sha256Hex(new TextEncoder().encode("kaset"));
+    const b = await sha256Hex(new TextEncoder().encode("kaset"));
+    const c = await sha256Hex(new TextEncoder().encode("kaset-e"));
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(a).toBe(b);
+    expect(a).not.toBe(c);
   });
 });

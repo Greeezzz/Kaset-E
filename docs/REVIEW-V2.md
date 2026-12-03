@@ -196,5 +196,14 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 - **Catatan deviasi dari spesifikasi audit:** proxy audio Kaset berjalan di loopback **http** (`http://127.0.0.1:<port>/stream/<id>`), jadi aturan "wajib https" akan mematikan pemutaran Android. Aturannya: loopback boleh `http`/`https`, host lain wajib `https` + berakhiran `.googlevideo.com`. Panjang URL dibatasi 4096 karakter.
 - `dispatchAudioEvent` sekarang meng-quote payload (`JSONObject.quote`) lalu JS mem-parse-nya (`JSON.parse`), bukan menempelkan JSON mentah ke source JavaScript. Frontend (`src/lib/nativeAudioEvent.ts`) menerima objek maupun string JSON, dan menolak string yang bukan JSON.
 
+### #6 Integritas unduhan updater
+
+- `browser_download_url` divalidasi: harus `https:`, host persis `github.com`, path di `releases/download/` repo ini, tanpa query/fragment. Kalau aset yang dipilih gagal validasi, hasilnya error — bukan fallback diam-diam ke `html_url`.
+- `html_url` juga lewat `safeReleaseUrl()`.
+- `UpdateInfo.expectedSha256` diisi dari asset `<nama-aset>.sha256` (fallback: asset `.sha256` mana pun) di rilis yang sama.
+- `openUpdateDownload()` mengunduh aset lebih dulu, menghitung SHA-256 (`crypto.subtle`), dan **membatalkan** pembukaan kalau hash tidak cocok.
+- `build-android.yml` menghasilkan `Kaset-android-<target>-<type>.apk.sha256` dan mengunggahnya bersama APK.
+- **Residual risk:** hash masih datang dari rilis GitHub yang sama, jadi penyerang yang bisa mengubah rilis juga bisa mengubah hash-nya. Ini bukan pengganti tanda tangan kode. Migrasi yang disarankan: `tauri-plugin-updater` dengan minisign, plus Authenticode untuk `.exe`/`.msi`. Selama belum ada, hash hanya menangkap unduhan yang rusak/di-mirror, bukan rilis yang dirusak di sumbernya.
+
 
 

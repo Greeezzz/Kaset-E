@@ -2,6 +2,7 @@ import { create } from "zustand";
 import {
   checkForAppUpdate,
   FALLBACK_APP_VERSION,
+  sha256Hex,
   type UpdateInfo,
 } from "../lib/updater";
 import { adaTauri, invoke } from "../lib/tauri";
@@ -84,6 +85,30 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
   openUpdateDownload: async () => {
     const avail = get().available;
     if (!avail) return;
+
+    // Verifikasi integritas bila rilis menyediakan hash. Hash dibaca dari
+    // asset `.sha256` yang diunggah bersamaan; tanpa hash, unduhan tetap
+    // ditawarkan tapi tidak bisa diverifikasi (lihat catatan residual risk).
+    if (avail.expectedSha256) {
+      set({ statusText: "Memverifikasi unduhan pembaruan..." });
+      try {
+        const res = await fetch(avail.downloadUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const bytes = await res.arrayBuffer();
+        const nyata = await sha256Hex(bytes);
+        if (nyata !== avail.expectedSha256.toLowerCase()) {
+          set({
+            statusText: "Verifikasi gagal: hash unduhan tidak cocok. Unduhan dibatalkan.",
+          });
+          return;
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        set({ statusText: `Gagal mengunduh pembaruan untuk verifikasi (${msg}).` });
+        return;
+      }
+    }
+
     const url = avail.downloadUrl || avail.releaseUrl;
     if (adaTauri()) {
       try {

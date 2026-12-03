@@ -193,7 +193,11 @@ jobs:
           if [ -f "$CHOSEN_APK" ]; then
             FINAL_NAME="Kaset-android-${TARGET_MODE}-${BUILD_TYPE}.apk"
             cp "$CHOSEN_APK" "output-apk/$FINAL_NAME"
+            # Hash menyertai APK supaya updater di aplikasi bisa memverifikasi
+            # sebelum menawarkan unduhan. Nama berkas harus `<apk>.sha256`.
+            (cd output-apk && sha256sum "$FINAL_NAME" > "$FINAL_NAME.sha256")
             echo "APK siap: output-apk/$FINAL_NAME"
+            cat "output-apk/$FINAL_NAME.sha256"
             ls -lh output-apk/
           else
             echo "::error ::Tidak ada file APK yang berhasil ditemukan di $APK_DIR!"
@@ -204,13 +208,15 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Kaset-android-${{ github.event.inputs.targets || 'aarch64' }}-${{ github.event.inputs.build_type || 'apk' }}
-          path: output-apk/*.apk
+          path: output-apk/*
           retention-days: 14
 
       - name: Release to GitHub (on tag push)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: output-apk/*.apk
+          files: |
+            output-apk/*.apk
+            output-apk/*.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
