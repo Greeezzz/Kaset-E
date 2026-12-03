@@ -208,7 +208,7 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 - Klien unduhan punya `connect_timeout` 15 detik dan `read_timeout` 60 detik (jeda antar-byte, bukan total) supaya server yang berhenti mengirim byte tidak menggantung unduhan 300 MB selamanya.
 - Unduhan dijaga in-flight di dua lapis: `downloading` di `updateStore` dan `AtomicBool` di command Rust. Klik ganda tidak boleh menulis dua kali ke `.part` yang sama.
 - `safeReleaseUrl()` memakai awalan `/releases/`, bukan `/releases`, supaya `/releasesX` tidak lolos.
-- `UpdateInfo.checksumUrl` hanya membawa URL asset `<nama-aset>.sha256` (atau `SHA256SUMS` tunggal) yang sudah lolos `safeAssetUrl`; WebView tidak membaca isinya.
+- `UpdateInfo.checksumUrl` hanya membawa URL asset `<nama-aset>.sha256` atau berkas daftar `SHA256SUMS` / `SHA256SUMS.txt` / `SHA256SUMS.sha256` / `checksums.txt` yang sudah lolos `safeAssetUrl`; WebView tidak membaca isinya.
 - `openUpdateDownload()` di desktop memanggil `unduh_dan_buka_pembaruan`. Kalau rilis tidak menyertakan checksum, installer **tidak** diunduh dan tidak ada fallback `open_url`; UI membuka halaman rilis untuk unduh manual.
 - Android tetap membuka URL (memasang APK dari cache butuh FileProvider, di luar cakupan patch ini).
 - `build-android.yml` menghasilkan `Kaset-android-<target>-<type>.apk.sha256` dan mengunggahnya bersama APK.

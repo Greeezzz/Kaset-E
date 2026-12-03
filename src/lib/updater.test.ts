@@ -167,19 +167,24 @@ describe("cariChecksumUrl", () => {
     ).toBeNull();
   });
 
-  it("memakai daftar SHA256SUMS tunggal dan mengembalikan null tanpa asset", () => {
+  it("mendeteksi berkas daftar checksum yang didukung", () => {
+    for (const nama of ["SHA256SUMS", "SHA256SUMS.txt", "SHA256SUMS.sha256", "checksums.txt"]) {
+      expect(
+        cariChecksumUrl([{ name: nama, browser_download_url: `${dasar}/${nama}` }], "Kaset.apk"),
+      ).toBe(`${dasar}/${nama}`);
+    }
+  });
+
+  it("mengabaikan berkas yang namanya mirip daftar checksum", () => {
     expect(
       cariChecksumUrl(
-        [
-          {
-            name: "SHA256SUMS.sha256",
-            browser_download_url: `${dasar}/SHA256SUMS.sha256`,
-          },
-        ],
+        [{ name: "sha256-notes.md", browser_download_url: `${dasar}/sha256-notes.md` }],
         "Kaset.apk",
       ),
-    ).toBe(`${dasar}/SHA256SUMS.sha256`);
+    ).toBeNull();
+  });
 
+  it("mengembalikan null tanpa asset", () => {
     expect(cariChecksumUrl(undefined, "Kaset.apk")).toBeNull();
     expect(cariChecksumUrl([], "Kaset.apk")).toBeNull();
     expect(

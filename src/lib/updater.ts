@@ -86,6 +86,9 @@ export function safeReleaseUrl(raw: string): string | null {
   }
 }
 
+/** Nama berkas daftar checksum yang diterima selain `<aset>.sha256`. */
+const NAMA_DAFTAR = /^(?:sha256sums(?:\.txt|\.sha256)?|checksums\.txt)$/i;
+
 /**
  * Pilih asset checksum pasangan `namaAset` dan validasi URL-nya.
  *
@@ -100,18 +103,21 @@ export function cariChecksumUrl(
 ): string | null {
   if (!assets?.length) return null;
   const dasar = namaAset.toLowerCase();
-  const berkasSha = assets.filter((a) => a.name.toLowerCase().endsWith(".sha256"));
+  const berkasSha = assets.filter((a) => {
+    const nama = a.name.toLowerCase();
+    return nama.endsWith(".sha256") || NAMA_DAFTAR.test(nama);
+  });
 
   const persis = berkasSha.find((a) => a.name.toLowerCase() === `${dasar}.sha256`);
   // Fallback aman hanya untuk satu berkas checksum milik aset ini (nama berawalan
-  // nama aset), atau berkas daftar umum (`SHA256SUMS`) yang memang memuat banyak
-  // entri; sisi Rust mencocokkan nama berkas, jadi entri milik platform lain
-  // tidak akan dipakai.
+  // nama aset), atau berkas daftar umum (`SHA256SUMS`, `checksums.txt`) yang
+  // memang memuat banyak entri; sisi Rust mencocokkan nama berkas, jadi entri
+  // milik platform lain tidak akan dipakai.
   const tunggal =
     berkasSha.length === 1 && berkasSha[0].name.toLowerCase().startsWith(`${dasar}.`)
       ? berkasSha[0]
       : undefined;
-  const umum = berkasSha.find((a) => /^sha256sums?\.sha256$/i.test(a.name));
+  const umum = berkasSha.find((a) => NAMA_DAFTAR.test(a.name));
   const kandidat = persis ?? tunggal ?? umum;
   if (!kandidat) return null;
 
