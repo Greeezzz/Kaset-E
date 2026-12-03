@@ -234,5 +234,18 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 - Tidak ada `--force` dan tidak ada penurunan versi mayor.
 - `npm audit --omit=dev` di CI wajib bersih; audit penuh masih `continue-on-error` sampai kebijakan dev-deps diputuskan.
 
+### #11 Anon key & dashboard Supabase
+
+- Anon key di `src/lib/supabase.ts` **memang publik** (by design, dikirim ke setiap klien). Menghapusnya tidak menambah keamanan; yang melindungi data adalah **RLS** di Postgres. Pastikan setiap tabel yang diekspos lewat PostgREST punya `ENABLE ROW LEVEL SECURITY` + policy yang membatasi `auth.uid()`.
+- Komentar peringatan ditambahkan di atas konstanta: jangan pernah menaruh `service_role` key di file ini — key itu melewati RLS sepenuhnya.
+- **Checklist dashboard (manual, tidak bisa dilakukan dari kode):**
+  - Authentication → URL Configuration: `Site URL` eksplisit (`https://kaset.app` atau URL yang benar), bukan wildcard.
+  - Redirect URLs: daftar eksplisit (`kaset://auth/callback`, `http://127.0.0.1:3000`). Jangan pakai `https://*` / `**`.
+  - Rate limit auth aktif (default Supabase sudah membatasi; jangan dimatikan).
+  - Email confirmation sesuai kebijakan; kalau dimatikan, pendaftaran anonim lebih mudah.
+  - Rotasi anon key berkala: buat key baru, pasang sebagai `VITE_SUPABASE_ANON_KEY` di build, lalu cabut yang lama. Anon key lama yang beredar di APK tidak bisa ditarik kembali, jadi rotasi hanya membantu setelah build baru tersebar.
+  - Periksa `exp` pada JWT anon key. Token dengan masa berlaku sangat panjang memperbesar jendela penyalahgunaan kalau nanti ada regresi RLS; rotasi lebih sering.
+- **Residual risk:** token sesi Supabase tersimpan di `localStorage` WebView. XSS di WebView = pencurian sesi. Mitigasinya ada di #4 (CSP ketat, `freezePrototype`) dan #5 (bridge Android), tapi bukan jaminan penuh.
+
 
 

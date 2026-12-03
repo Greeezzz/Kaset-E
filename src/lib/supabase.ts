@@ -3,6 +3,8 @@ import { invoke } from "./tauri";
 import { T } from "./strings";
 import type { Track } from "../types";
 
+// Anon key Supabase bersifat publik; keamanan bergantung pada RLS di server.
+// Jangan pernah menaruh service_role key di file ini.
 const DEFAULT_SUPABASE_URL = "https://itqcjpunnnqsnudgbpli.supabase.co";
 const DEFAULT_SUPABASE_ANON_KEY =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Iml0cWNqcHVubm5xc251ZGdicGxpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU3OTA1ODYsImV4cCI6MjExMTM2NjU4Nn0.eMipMryNEhrBZP8XD0b3WXXPKrjxjqbGMhy3istV2Ow";
