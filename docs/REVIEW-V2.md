@@ -212,5 +212,14 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 - Kalau `HASH_ZIP_DIHARAPKAN` diisi, hash itu **menggantikan** daftar hash — bukan tambahan. Artinya penyerang yang bisa mengubah `SHA2-256SUMS` di rilis yt-dlp tidak lagi cukup.
 - **Residual risk:** selama pin belum diisi dan upstream yt-dlp belum memakai signing yang bisa diverifikasi terpisah, supply chain yt-dlp tetap di luar kendali aplikasi.
 
+### #8 Izin CI & pin aksi
+
+- `permissions` di level workflow turun ke `contents: read`.
+- `build-android.yml` dipecah: `build-apk` (read-only) dan `release` (`needs: build-apk`, hanya job ini yang memegang `contents: write`, dan hanya mengunggah artifact).
+- `npm ci --ignore-scripts` di kedua workflow.
+- Semua `uses:` dipin ke commit SHA (komentar menyebut tag mayor; SHA diambil 2026-12-03). Tag mayor seperti `@v4` bisa dipindahkan pemilik action, SHA tidak.
+- Job `audit` di `ci.yml`: `npm audit --omit=dev` (wajib bersih), `npm audit` penuh dan `cargo audit` masih `continue-on-error` untuk commit pertama.
+- **Manual:** kalau nanti menambah action baru, pin SHA-nya, jangan pakai tag.
+
 
 
