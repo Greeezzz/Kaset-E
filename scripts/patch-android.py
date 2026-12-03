@@ -332,11 +332,10 @@ class KasetPlaybackService : Service() {{
     val mp = mediaPlayer ?: return
     if (!isPrepared) return
     try {{
-      // Clamp atas ke durasi: posisi di luar durasi membuat MediaPlayer
-      // melompat ke akhir (atau melempar), dan itu terlihat seperti lagu
-      // tiba-tiba selesai.
+      // Clamp atas ke durasi dikurangi satu milidetik: seek tepat ke
+      // `duration` membuat MediaPlayer menganggap lagu sudah selesai.
       val dur = mp.duration
-      val batas = if (dur > 0) dur else posMs.coerceAtLeast(0)
+      val batas = if (dur > 0) (dur - 1).coerceAtLeast(0) else Int.MAX_VALUE
       mp.seekTo(posMs.coerceIn(0, batas))
       emitAudioEvent("time", mp.currentPosition, mp.duration.coerceAtLeast(0), null)
       updateSessionAndNotification()

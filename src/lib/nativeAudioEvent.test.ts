@@ -48,6 +48,11 @@ describe("patch Android: jembatan JS", () => {
   it("memvalidasi URL media sebelum loadUrl", () => {
     expect(skrip).toContain("private fun isAllowedMediaUrl");
     expect(skrip).toContain("if (!isAllowedMediaUrl(url))");
+    // Durasi dikurangi satu milidetik: seek tepat ke `duration` membuat
+    // MediaPlayer menganggap lagu selesai.
+    expect(skrip).toContain(
+      "val batas = if (dur > 0) (dur - 1).coerceAtLeast(0) else Int.MAX_VALUE",
+    );
     expect(skrip).toContain("posMs.coerceIn(0, batas)");
     // Proxy audio Kaset di Android adalah loopback http, bukan https.
     expect(skrip).toContain('if (u.scheme != "http") return false');
