@@ -364,6 +364,8 @@ pub fn run() {
             commands::listen_stats,
             commands::set_shuffle_pintar,
             commands::list_history,
+            commands::history_entries,
+            commands::import_history,
             commands::clear_history,
             commands::history_count,
             commands::sync_tombstones,

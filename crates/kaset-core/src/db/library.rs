@@ -8,7 +8,7 @@ use rusqlite::params;
 
 use crate::db::now_ms;
 use crate::error::AppResult;
-use crate::models::Track;
+use crate::models::{HistoryEntry, Track};
 
 /// Tambahkan lagu ke favorit. Idempoten: memfavoritkan dua kali bukan error.
 ///
@@ -179,6 +179,54 @@ pub fn list_history(db: &crate::db::Db, limit: usize) -> AppResult<Vec<Track>> {
     })
 }
 
+/// Daftar setiap pemutaran dengan `played_at` eksplisit untuk sinkronisasi.
+/// UI memakai `list_history` yang sudah digabung per lagu; fungsi ini tidak.
+pub fn history_entries(db: &crate::db::Db, limit: usize) -> AppResult<Vec<HistoryEntry>> {
+    let limit = limit.clamp(1, 5000) as i64;
+    db.with(|c| {
+        let mut stmt = c.prepare(
+            "SELECT h.video_id, t.title, t.artist, t.album, t.duration_ms, h.played_at
+             FROM history h
+             JOIN tracks t ON t.video_id = h.video_id
+             ORDER BY h.played_at DESC, h.id DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit], |r| {
+            Ok(HistoryEntry {
+                video_id: r.get(0)?,
+                title: r.get(1)?,
+                artist: r.get(2)?,
+                album: r.get(3)?,
+                duration_ms: r.get::<_, Option<i64>>(4)?.map(|d| d as u64),
+                played_at: r.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    })
+}
+
+/// Impor satu pemutaran dari cloud tanpa `record_play` (played_at asli).
+/// Idempoten berdasarkan pasangan `(video_id, played_at)`: impor ulang tidak
+/// menambah baris. Mengembalikan `true` kalau baris baru ditulis.
+pub fn import_history(db: &crate::db::Db, entry: &HistoryEntry) -> AppResult<bool> {
+    crate::db::ensure_track(db, &entry.as_track())?;
+    db.with(|c| {
+        let inserted = c.execute(
+            "INSERT INTO history (video_id, played_at)
+             SELECT ?1, ?2
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM history WHERE video_id = ?1 AND played_at = ?2
+             )",
+            params![entry.video_id, entry.played_at],
+        )?;
+        Ok(inserted > 0)
+    })
+}
+
 /// Hapus seluruh riwayat. Disediakan untuk pengaturan privasi.
 pub fn clear_history(db: &crate::db::Db) -> AppResult<usize> {
     db.with(|c| Ok(c.execute("DELETE FROM history", [])?))
@@ -330,5 +378,48 @@ mod tests {
         assert_eq!(clear_history(&db).unwrap(), 1);
         assert_eq!(history_count(&db).unwrap(), 0);
         assert!(list_history(&db, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn import_history_mempertahankan_played_at_dan_idempoten() {
+        let db = Db::open_in_memory().unwrap();
+        let entry = HistoryEntry {
+            video_id: "imp".into(),
+            title: "Impor".into(),
+            artist: "Artis".into(),
+            album: Some("Album".into()),
+            duration_ms: Some(123_000),
+            played_at: 1_700_000_000_123,
+        };
+
+        assert!(import_history(&db, &entry).unwrap());
+        assert!(
+            !import_history(&db, &entry).unwrap(),
+            "impor ulang idempoten"
+        );
+        assert_eq!(history_count(&db).unwrap(), 1);
+
+        let rows = history_entries(&db, 10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].played_at, entry.played_at);
+        assert_eq!(rows[0].title, "Impor");
+    }
+
+    #[test]
+    fn import_history_menerima_dua_putar_dengan_played_at_berbeda() {
+        let db = Db::open_in_memory().unwrap();
+        let mut a = HistoryEntry {
+            video_id: "multi".into(),
+            title: "Multi".into(),
+            artist: "Artis".into(),
+            album: None,
+            duration_ms: None,
+            played_at: 100,
+        };
+        assert!(import_history(&db, &a).unwrap());
+        a.played_at = 200;
+        assert!(import_history(&db, &a).unwrap());
+        assert_eq!(history_count(&db).unwrap(), 2);
+        assert_eq!(history_entries(&db, 10).unwrap().len(), 2);
     }
 }

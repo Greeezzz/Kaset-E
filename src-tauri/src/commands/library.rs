@@ -2,7 +2,7 @@ use tauri::State;
 
 use crate::db::library;
 use crate::error::{AppError, AppResult};
-use crate::models::Track;
+use crate::models::{HistoryEntry, Track};
 use crate::state::AppState;
 
 /// Favorit: tambah kalau belum ada, hapus kalau sudah ada.
@@ -114,6 +114,21 @@ pub async fn list_history(
     limit: Option<usize>,
 ) -> AppResult<Vec<Track>> {
     library::list_history(&state.db, limit.unwrap_or(100))
+}
+
+/// Setiap pemutaran (tidak digabung) dengan `played_at` asli, untuk push sync.
+#[tauri::command]
+pub async fn history_entries(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> AppResult<Vec<HistoryEntry>> {
+    library::history_entries(&state.db, limit.unwrap_or(1000))
+}
+
+/// Impor satu pemutaran dari cloud tanpa mengubah `played_at`.
+#[tauri::command]
+pub async fn import_history(state: State<'_, AppState>, entry: HistoryEntry) -> AppResult<bool> {
+    library::import_history(&state.db, &entry)
 }
 
 #[tauri::command]
