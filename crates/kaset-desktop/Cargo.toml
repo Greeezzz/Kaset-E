@@ -30,6 +30,17 @@ tempfile = "3"
 # Sudah ada di Cargo.lock (transitif); dipakai ekspor/impor statistik & backfill.
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Integrasi OS Windows (Tahap 5E). Semua kode pemakaian di-gate
+# `#[cfg(target_os = "windows")]`; di OS lain crate ini tidak dipakai.
+tray-icon = "0.27"
+souvlaki = "0.8"
+image = { version = "0.25", default-features = false, features = ["png"] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_LibraryLoader",
+    "Win32_Graphics_Gdi",
+] }
 # Dekode MP4/AAC langsung (melewati bug `byte_len()` di rodio::Decoder).
 # Fitur dipilih secukupnya agar tidak menarik codec/container yang tak dipakai;
 # crate ini sudah ada di Cargo.lock lewat rodio.

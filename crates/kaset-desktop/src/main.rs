@@ -8,8 +8,10 @@ mod kaset_mode;
 mod lyrics;
 mod lyrics_fullscreen;
 mod mix_dialog;
+mod os_integration;
 mod overlay;
 mod queue_panel;
+mod search_dropdown;
 mod settings_view;
 mod stats_view;
 mod theme;
@@ -320,6 +322,19 @@ struct Root {
     mix: Option<mix_dialog::MixState>,
     /// View sebelum DEK KASET (untuk Esc/TUTUP).
     kaset_prev: ActiveView,
+    /// Bridge tray/SMTC (None di OS non-Windows atau saat inisialisasi gagal).
+    os: Option<os_integration::OsBridge>,
+    /// Snapshot terakhir yang dikirim ke OS, supaya tidak spam update.
+    os_last: Option<(String, String, os_integration::OsPlayback)>,
+    /// Riwayat pencarian (DB) untuk dropdown.
+    search_hist: Vec<String>,
+    hist_loaded: bool,
+    /// Saran katalog untuk query yang sedang diketik.
+    suggest_items: Vec<String>,
+    suggest_gen: Arc<AtomicU64>,
+    suggest_slot: Arc<Mutex<Option<(u64, Result<Vec<String>, String>)>>>,
+    suggest_due: Option<Instant>,
+    suggest_mark: String,
     /// Akumulator delta mendengar yang belum dicatat ke DB.
     listen_ms: i64,
     listen_id: Option<String>,
@@ -396,6 +411,81 @@ impl Root {
                 }
                 if root.listen_ms >= 15_000 {
                     flush_listen(root);
+                }
+
+                if !root.hist_loaded {
+                    root.hist_loaded = true;
+                    root.muat_riwayat_cari();
+                }
+
+                // Integrasi OS: perintah tray/SMTC.
+                let mut perintah = Vec::new();
+                if let Some(os) = &root.os {
+                    perintah = os.poll();
+                }
+                for ev in perintah {
+                    root.tangani_os_event(ev, cx);
+                }
+
+                // Sinkron metadata ke tray/SMTC hanya saat berubah.
+                let playback = match root.audio_snap.status {
+                    PlaybackStatus::Playing => os_integration::OsPlayback::Playing,
+                    PlaybackStatus::Paused => os_integration::OsPlayback::Paused,
+                    _ => os_integration::OsPlayback::Stopped,
+                };
+                let (judul, artis) = root
+                    .selected_track
+                    .as_ref()
+                    .map(|t| (t.title.clone(), t.artist.clone()))
+                    .unwrap_or_else(|| ("Standby".into(), "Kaset".into()));
+                let tooltip = match playback {
+                    os_integration::OsPlayback::Stopped => "Kaset — Standby".to_string(),
+                    _ => format!("Kaset — {judul} - {artis}"),
+                };
+                let kunci = (judul.clone(), artis.clone(), playback);
+                if root.os_last.as_ref() != Some(&kunci) {
+                    if let Some(os) = &root.os {
+                        let cover = root.selected_track.as_ref().and_then(|t| {
+                            let dir = kaset_core::paths::covers_dir()?;
+                            let p = dir.join(format!("{}.jpg", t.video_id));
+                            p.exists()
+                                .then(|| format!("file:///{}", p.display()).replace('\\', "/"))
+                        });
+                        os.send(os_integration::OsUpdate {
+                            title: judul,
+                            artist: artis,
+                            cover_path: cover,
+                            duration_ms: root.selected_track.as_ref().and_then(|t| t.duration_ms),
+                            playback,
+                            position_ms: root.audio_snap.position_ms,
+                            tooltip,
+                        });
+                    }
+                    root.os_last = Some(kunci);
+                }
+
+                // Saran pencarian: debounce 250-300 ms lewat generasi counter.
+                if root.search_query != root.suggest_mark {
+                    root.suggest_mark = root.search_query.clone();
+                    root.suggest_items.clear();
+                    root.suggest_due = Some(Instant::now());
+                } else if let Some(due) = root.suggest_due {
+                    if due.elapsed() >= Duration::from_millis(280) {
+                        root.suggest_due = None;
+                        root.mulai_saran_cari();
+                    }
+                }
+                let saran = root.suggest_slot.lock().ok().and_then(|mut g| g.take());
+                if let Some((gen, hasil)) = saran {
+                    if gen == root.suggest_gen.load(Ordering::SeqCst) {
+                        match hasil {
+                            Ok(v) => {
+                                root.suggest_items = v.into_iter().take(8).collect();
+                                cx.notify();
+                            }
+                            Err(e) => tracing::warn!(error = %e, "saran pencarian gagal"),
+                        }
+                    }
                 }
 
                 let next_snap = root.audio.snapshot();
@@ -684,6 +774,15 @@ impl Root {
             listen_ms: 0,
             listen_id: None,
             listen_last: Instant::now(),
+            os: os_integration::start(),
+            os_last: None,
+            search_hist: Vec::new(),
+            hist_loaded: false,
+            suggest_items: Vec::new(),
+            suggest_gen: Arc::new(AtomicU64::new(0)),
+            suggest_slot: Arc::new(Mutex::new(None)),
+            suggest_due: None,
+            suggest_mark: String::new(),
             import: None,
             import_focus: cx.focus_handle(),
             shuffle_pintar,
@@ -703,6 +802,12 @@ impl Root {
             cx.notify();
             return;
         }
+
+        if let Err(e) = db::search_history::catat(&self.state.db, &query) {
+            tracing::warn!(error = %e, "gagal menyimpan riwayat pencarian");
+        }
+        let _ = db::search_history::pangkas(&self.state.db, 200);
+        self.muat_riwayat_cari();
 
         let gen = self.search_gen.fetch_add(1, Ordering::SeqCst) + 1;
         self.search_state = SearchState::Loading;
@@ -852,7 +957,7 @@ impl Root {
             theme::ink()
         };
 
-        div()
+        let bar = div()
             .w_full()
             .flex()
             .flex_row()
@@ -967,7 +1072,13 @@ impl Root {
             .child(
                 ui::primary("search-submit", "CARI")
                     .on_click(cx.listener(|this, _, _window, cx| this.run_search(cx))),
-            )
+            );
+
+        let mut wrap = div().w_full().relative().child(bar);
+        if let Some(drop) = search_dropdown::render(self, window, cx) {
+            wrap = wrap.child(drop);
+        }
+        wrap
     }
 
     fn render_search_results(&self, cx: &mut Context<Self>) -> Div {
@@ -1771,6 +1882,68 @@ impl Root {
                 self.state.with_queue(|q| q.set_riwayat(map));
             }
             Err(e) => tracing::warn!(error = %e, "gagal memuat riwayat shuffle"),
+        }
+    }
+
+    fn muat_riwayat_cari(&mut self) {
+        match db::search_history::daftar(&self.state.db, 8) {
+            Ok(items) => self.search_hist = items.into_iter().map(|i| i.query).collect(),
+            Err(e) => tracing::warn!(error = %e, "gagal membaca riwayat pencarian"),
+        }
+    }
+
+    /// Ambil saran katalog di background untuk query saat ini (debounce sudah
+    /// dilakukan pemanggil lewat `suggest_due`).
+    fn mulai_saran_cari(&mut self) {
+        let query = self.search_query.trim().to_string();
+        if query.is_empty() {
+            return;
+        }
+        let gen = self.suggest_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let state = Arc::clone(&self.state);
+        let slot = Arc::clone(&self.suggest_slot);
+        self.rt.spawn(async move {
+            if !state.catalog_is_live() {
+                state.upgrade_catalog().await;
+            }
+            let res = state
+                .catalog()
+                .suggestions(&query)
+                .await
+                .map_err(|e| e.to_string());
+            if let Ok(mut g) = slot.lock() {
+                *g = Some((gen, res));
+            }
+        });
+    }
+
+    fn tangani_os_event(&mut self, ev: os_integration::OsEvent, cx: &mut Context<Self>) {
+        use os_integration::OsEvent as E;
+        match ev {
+            E::PlayPause => self.toggle_pause(cx),
+            E::Play => {
+                if !matches!(self.audio_snap.status, PlaybackStatus::Playing) {
+                    self.toggle_pause(cx);
+                }
+            }
+            E::Pause => {
+                if matches!(self.audio_snap.status, PlaybackStatus::Playing) {
+                    self.toggle_pause(cx);
+                }
+            }
+            E::Next => self.play_next(cx),
+            E::Previous => self.play_prev(cx),
+            E::Stop => {
+                self.audio.stop();
+                self.audio_snap = self.audio.snapshot();
+                cx.notify();
+            }
+            E::ShowWindow => os_integration::bring_to_front(),
+            E::Quit => {
+                self.audio.stop();
+                tracing::info!("keluar dari tray — aplikasi ditutup");
+                cx.quit();
+            }
         }
     }
 
