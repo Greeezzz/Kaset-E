@@ -4,16 +4,16 @@ mod audio;
 mod theme;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, size, uniform_list, App, Application, Bounds, Context, Div, SharedString,
-    Window, WindowBounds, WindowOptions,
+    div, prelude::*, px, size, uniform_list, App, Application, Bounds, Context, Div, KeyDownEvent,
+    MouseButton, SharedString, Window, WindowBounds, WindowOptions,
 };
 
 use kaset_core::db;
-use kaset_core::models::{Quality, RepeatMode, Track};
+use kaset_core::models::{Quality, RepeatMode, SearchResults, Track};
 use kaset_core::state::AppState;
 
 use crate::audio::{AudioEngine, AudioSnapshot, PlaybackStatus};
@@ -42,6 +42,26 @@ impl TrackRow {
             duration_ms: t.duration_ms,
         }
     }
+
+    /// Bentuk `Track` utuh untuk masuk QueueManager/DB (cover diturunkan dari video_id).
+    fn to_track(&self) -> Track {
+        Track {
+            video_id: self.video_id.clone(),
+            title: self.title.clone(),
+            artist: self.artist.clone(),
+            album: None,
+            duration_ms: self.duration_ms,
+            cover_key: Track::cover_key_for(&self.video_id),
+        }
+    }
+}
+
+/// Status pencarian katalog. `Ready(vec![])` = pencarian selesai tanpa hasil.
+enum SearchState {
+    Idle,
+    Loading,
+    Ready(Vec<TrackRow>),
+    Error(String),
 }
 
 struct LoadResult {
@@ -117,6 +137,14 @@ struct Root {
     /// tidak perlu meng-clone seluruh antrean tiap frame).
     shuffle_on: bool,
     repeat_mode: RepeatMode,
+    /// Fokus keyboard untuk bar pencarian (GPUI 0.2.2 belum punya widget teks).
+    search_focus: gpui::FocusHandle,
+    search_query: String,
+    search_state: SearchState,
+    /// Hasil dari thread tokio; diambil (poll) oleh loop UI di `new`.
+    search_result: Arc<Mutex<Option<(u64, Result<SearchResults, String>)>>>,
+    search_gen: Arc<AtomicU64>,
+    search_note: Option<String>,
 }
 
 impl Root {
@@ -151,6 +179,23 @@ impl Root {
                 if finished {
                     root.play_next(cx);
                 }
+
+                // Hasil pencarian datang dari thread tokio; buang yang sudah usang.
+                let outcome = root.search_result.lock().ok().and_then(|mut g| g.take());
+                if let Some((gen, res)) = outcome {
+                    if gen == root.search_gen.load(Ordering::SeqCst) {
+                        root.search_state = match res {
+                            Ok(s) => SearchState::Ready(
+                                s.tracks.iter().map(TrackRow::from_track).collect(),
+                            ),
+                            Err(e) => {
+                                tracing::warn!(error = %e, "pencarian katalog gagal");
+                                SearchState::Error(e)
+                            }
+                        };
+                        cx.notify();
+                    }
+                }
             });
 
             if alive.is_err() {
@@ -179,9 +224,318 @@ impl Root {
             audio_snap: AudioSnapshot::default(),
             shuffle_on,
             repeat_mode,
+            search_focus: cx.focus_handle(),
+            search_query: String::new(),
+            search_state: SearchState::Idle,
+            search_result: Arc::new(Mutex::new(None)),
+            search_gen: Arc::new(AtomicU64::new(0)),
+            search_note: None,
         }
     }
 
+    /// Jalankan pencarian katalog di runtime tokio; hasilnya di-poll loop UI.
+    fn run_search(&mut self, cx: &mut Context<Self>) {
+        let query = self.search_query.trim().to_string();
+        self.search_note = None;
+        if query.is_empty() {
+            self.search_state = SearchState::Idle;
+            cx.notify();
+            return;
+        }
+
+        let gen = self.search_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.search_state = SearchState::Loading;
+        cx.notify();
+
+        let state = Arc::clone(&self.state);
+        let slot = Arc::clone(&self.search_result);
+        self.rt.spawn(async move {
+            // Katalog live biasanya sudah siap dari startup; jaga kalau user
+            // mengetik lebih cepat dari upgrade_catalog selesai.
+            if !state.catalog_is_live() {
+                state.upgrade_catalog().await;
+            }
+            let res = state
+                .catalog()
+                .search(&query)
+                .await
+                .map_err(|e| e.to_string());
+            tracing::info!(query = %query, ok = res.is_ok(), "pencarian katalog selesai");
+            if let Ok(mut g) = slot.lock() {
+                *g = Some((gen, res));
+            }
+        });
+    }
+
+    /// Putar hasil pencarian: masukkan ke antrean (add_and_play) lalu mulai audio.
+    fn play_search_track(&mut self, trk: TrackRow, cx: &mut Context<Self>) {
+        let track = trk.to_track();
+        self.state.with_queue(|q| q.add_and_play(track));
+        self.start_playback(trk, cx);
+    }
+
+    /// Tambah hasil pencarian ke playlist yang sedang dipilih.
+    fn add_search_track(&mut self, trk: &TrackRow, cx: &mut Context<Self>) {
+        let Some(pl) = self.selected_playlist.clone() else {
+            self.search_note = Some("Pilih playlist di sidebar dulu.".into());
+            cx.notify();
+            return;
+        };
+
+        let track = trk.to_track();
+        match db::playlist::add_track(&self.state.db, pl.id, &track) {
+            Ok(()) => {
+                tracing::info!(playlist = %pl.name, video_id = %track.video_id, "lagu ditambahkan");
+                self.search_note = Some(format!("Ditambahkan ke {}", pl.name));
+                self.load = muat_playlist(&self.state);
+                // Segarkan daftar lagu kalau playlist itu sedang terbuka.
+                if let Ok(items) = db::playlist::tracks(&self.state.db, pl.id) {
+                    self.tracks = items.iter().map(TrackRow::from_track).collect();
+                }
+                if let Some(sel) = self.selected_playlist.as_mut() {
+                    sel.track_count = self.tracks.len() as i64;
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "gagal menambahkan lagu ke playlist");
+                self.search_note = Some(format!("Gagal menambahkan: {e}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn render_search(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let focused = self.search_focus.is_focused(window);
+        let shown = if self.search_query.is_empty() && !focused {
+            "Cari lagu di YouTube Music… (klik lalu Enter)".to_string()
+        } else {
+            format!("{}{}", self.search_query, if focused { "|" } else { "" })
+        };
+        let text_color = if self.search_query.is_empty() {
+            theme::muted()
+        } else {
+            theme::ink()
+        };
+
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .w_full()
+            .child(
+                div()
+                    .id("search-input")
+                    .track_focus(&self.search_focus)
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h(px(36.0))
+                    .flex()
+                    .items_center()
+                    .px_3()
+                    .text_sm()
+                    .cursor_text()
+                    .bg(theme::panel())
+                    .border_1()
+                    .border_color(if focused {
+                        theme::accent()
+                    } else {
+                        theme::line()
+                    })
+                    .text_color(text_color)
+                    .overflow_hidden()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            tracing::debug!("search bar diklik; fokus dipindah");
+                            this.search_focus.focus(window);
+                            cx.notify();
+                        }),
+                    )
+                    .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
+                        let ks = &ev.keystroke;
+                        tracing::debug!(
+                            key = %ks.key,
+                            key_char = ?ks.key_char,
+                            "keystroke search bar"
+                        );
+                        match ks.key.as_str() {
+                            "enter" => this.run_search(cx),
+                            "backspace" => {
+                                this.search_query.pop();
+                                cx.notify();
+                            }
+                            "escape" => {
+                                this.search_query.clear();
+                                this.search_state = SearchState::Idle;
+                                this.search_note = None;
+                                cx.notify();
+                            }
+                            _ => {
+                                if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform
+                                {
+                                    return;
+                                }
+                                // Windows kadang mengirim key_char kosong; fallback ke key
+                                // untuk karakter ASCII cetak / "space".
+                                let ch = match ks.key_char.as_deref() {
+                                    Some(c) if !c.is_empty() => Some(c.to_string()),
+                                    _ if ks.key == "space" => Some(" ".to_string()),
+                                    _ if ks.key.len() == 1
+                                        && ks.key.chars().all(|c| c.is_ascii_graphic()) =>
+                                    {
+                                        Some(ks.key.clone())
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(ch) = ch {
+                                    if !ch.chars().any(char::is_control) {
+                                        this.search_query.push_str(&ch);
+                                        cx.notify();
+                                    }
+                                }
+                            }
+                        }
+                    }))
+                    .child(SharedString::from(shown)),
+            )
+            .child(
+                div()
+                    .id("search-submit")
+                    .cursor_pointer()
+                    .px_4()
+                    .py_2()
+                    .text_sm()
+                    .bg(theme::accent())
+                    .text_color(theme::accent_ink())
+                    .hover(|s| s.opacity(0.85))
+                    .on_click(cx.listener(|this, _, _window, cx| this.run_search(cx)))
+                    .child("CARI"),
+            )
+    }
+
+    fn render_search_results(&self, cx: &mut Context<Self>) -> Div {
+        let mut list = div().w_full().flex().flex_col().gap_1();
+
+        match &self.search_state {
+            SearchState::Idle => {
+                return list.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::muted())
+                        .child("Ketik judul/artis lalu tekan Enter untuk mencari."),
+                );
+            }
+            SearchState::Loading => {
+                return list.child(
+                    div()
+                        .text_sm()
+                        .text_color(theme::accent())
+                        .child("Mencari di katalog…"),
+                );
+            }
+            SearchState::Error(err) => {
+                return list.child(
+                    div()
+                        .text_sm()
+                        .text_color(theme::accent())
+                        .child(SharedString::from(format!("Pencarian gagal: {err}"))),
+                );
+            }
+            SearchState::Ready(items) if items.is_empty() => {
+                return list.child(
+                    div()
+                        .text_sm()
+                        .text_color(theme::muted())
+                        .child("Tidak ada hasil."),
+                );
+            }
+            SearchState::Ready(items) => {
+                if let Some(note) = &self.search_note {
+                    list = list.child(
+                        div()
+                            .text_xs()
+                            .text_color(theme::accent())
+                            .child(SharedString::from(note.clone())),
+                    );
+                }
+                for trk in items {
+                    let play_row = trk.clone();
+                    let add_row = trk.clone();
+                    list = list.child(
+                        div()
+                            .id(SharedString::from(format!("res-{}", trk.video_id)))
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_3()
+                            .px_2()
+                            .py_1()
+                            .border_b_1()
+                            .border_color(theme::line())
+                            .hover(|s| s.bg(theme::panel_2()))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("res-body-{}", trk.video_id)))
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex()
+                                    .flex_col()
+                                    .overflow_hidden()
+                                    .cursor_pointer()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .whitespace_nowrap()
+                                            .overflow_hidden()
+                                            .text_color(theme::ink())
+                                            .child(SharedString::from(trk.title.clone())),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .whitespace_nowrap()
+                                            .overflow_hidden()
+                                            .text_color(theme::muted())
+                                            .child(SharedString::from(trk.artist.clone())),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _window, cx| {
+                                        this.play_search_track(play_row.clone(), cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .w(px(56.0))
+                                    .text_xs()
+                                    .text_color(theme::muted())
+                                    .child(SharedString::from(format_duration(trk.duration_ms))),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("add-{}", trk.video_id)))
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py_1()
+                                    .text_xs()
+                                    .border_1()
+                                    .border_color(theme::line())
+                                    .text_color(theme::ink())
+                                    .hover(|s| {
+                                        s.bg(theme::accent()).text_color(theme::accent_ink())
+                                    })
+                                    .on_click(cx.listener(move |this, _, _window, cx| {
+                                        this.add_search_track(&add_row, cx);
+                                    }))
+                                    .child("+PL"),
+                            ),
+                    );
+                }
+            }
+        }
+
+        list
+    }
     fn select_playlist(&mut self, pl: PlaylistRow, cx: &mut Context<Self>) {
         match db::playlist::tracks(&self.state.db, pl.id) {
             Ok(items) => {
@@ -599,7 +953,32 @@ impl Root {
         }
     }
 
-    fn render_main(&self, cx: &mut Context<Self>) -> Div {
+    fn render_main(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let container = div()
+            .flex_1()
+            .h_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .p_4()
+            .gap_3()
+            .child(self.render_search(window, cx));
+
+        if matches!(self.search_state, SearchState::Idle) {
+            container.child(self.render_library(cx))
+        } else {
+            container.child(
+                div()
+                    .id("search-results-scroll")
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_y_scroll()
+                    .child(self.render_search_results(cx)),
+            )
+        }
+    }
+
+    fn render_library(&self, cx: &mut Context<Self>) -> Div {
         let Some(pl) = &self.selected_playlist else {
             return div()
                 .flex_1()
@@ -1126,7 +1505,7 @@ impl Root {
 }
 
 impl Render for Root {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .flex()
@@ -1140,7 +1519,7 @@ impl Render for Root {
                     .flex_row()
                     .min_h(px(0.0))
                     .child(self.render_sidebar(cx))
-                    .child(self.render_main(cx)),
+                    .child(self.render_main(window, cx)),
             )
             .child(self.render_player_bar(cx))
     }
@@ -1187,6 +1566,16 @@ fn main() {
         });
     }
 
+    // Katalog YouTube Music live juga di-upgrade di background (Tahap 3).
+    // Tidak memblokir UI; pencarian akan menunggu kalau masih mock.
+    {
+        let state_bg = Arc::clone(&state);
+        rt.spawn(async move {
+            let live = state_bg.upgrade_catalog().await;
+            tracing::info!(live, "katalog YouTube Music siap");
+        });
+    }
+
     let audio = Arc::new(AudioEngine::new());
 
     Application::new().run(move |cx: &mut App| {
@@ -1196,7 +1585,10 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |_, cx| {
+            |window, cx| {
+                // Judul window = nama app di taskbar + target yang bisa dikenali
+                // alat otomasi (window gpui default-nya tanpa judul).
+                window.set_window_title("Kaset");
                 cx.new(|cx| {
                     Root::new(
                         Arc::clone(&rt),
