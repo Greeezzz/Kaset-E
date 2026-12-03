@@ -36,6 +36,20 @@ export function pisahkanTombstone<T extends { deleted_at?: string | null }>(
   return { hidup, terhapus };
 }
 
+/** Timestamp ISO dari waktu lokal; fallback bila kosong/rusak. */
+export function waktuIso(ms: number, fallback: string): string {
+  if (!Number.isFinite(ms) || ms <= 0) return fallback;
+  return new Date(ms).toISOString();
+}
+
+/** Apakah updated_at cloud lebih baru dari updated_at lokal (ms)? */
+export function cloudLebihBaru(lokalMs: number, cloudIso: string | null | undefined): boolean {
+  if (!cloudIso) return false;
+  const cloud = Date.parse(cloudIso);
+  if (!Number.isFinite(cloud)) return false;
+  return cloud > lokalMs;
+}
+
 /** Cocokkan hanya lewat UUID; nama tidak pernah menjadi identitas. */
 export function cocokkanPlaylist(lokal: PlaylistLokal, cloud: PlaylistCloud): boolean {
   const uuid = lokal.uuid?.trim();

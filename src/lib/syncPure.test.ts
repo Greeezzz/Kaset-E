@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   cocokkanPlaylist,
+  cloudLebihBaru,
   kelompokPlaylistSenama,
   pilihKeeper,
   pisahkanTombstone,
   tombstoneMasihBerlaku,
   uuidLokal,
+  waktuIso,
   type PlaylistCloud,
 } from "./syncPure";
 
@@ -91,5 +93,22 @@ describe("pisahkanTombstone", () => {
     ]);
     expect(hasil.hidup.map((r) => r.id)).toEqual([1, 3]);
     expect(hasil.terhapus.map((r) => r.id)).toEqual([2]);
+  });
+});
+
+describe("waktuIso dan cloudLebihBaru", () => {
+  it("memakai timestamp lokal dan fallback yang diberikan", () => {
+    expect(waktuIso(Date.parse("2026-02-01T00:00:00Z"), "fallback")).toBe(
+      "2026-02-01T00:00:00.000Z",
+    );
+    expect(waktuIso(0, "fallback")).toBe("fallback");
+  });
+
+  it("hanya cloud yang lebih baru yang menang", () => {
+    const lokal = Date.parse("2026-02-01T00:00:00Z");
+    expect(cloudLebihBaru(lokal, "2026-03-01T00:00:00Z")).toBe(true);
+    expect(cloudLebihBaru(lokal, "2026-01-01T00:00:00Z")).toBe(false);
+    expect(cloudLebihBaru(lokal, null)).toBe(false);
+    expect(cloudLebihBaru(lokal, "bukan-tanggal")).toBe(false);
   });
 });

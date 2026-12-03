@@ -2,11 +2,13 @@ import { createClient } from "@supabase/supabase-js";
 import { invoke } from "./tauri";
 import { T } from "./strings";
 import {
+  cloudLebihBaru,
   cocokkanPlaylist,
   kelompokPlaylistSenama,
   pilihKeeper,
   tombstoneMasihBerlaku,
   uuidLokal,
+  waktuIso,
 } from "./syncPure";
 import type { Track } from "../types";
 
@@ -443,7 +445,7 @@ export async function performFullSync(): Promise<FullSyncResult> {
       description: pl.description || null,
       cover_mode: pl.coverMode,
       deleted_at: null,
-      updated_at: nowIso,
+      updated_at: waktuIso(pl.updatedAt, nowIso),
     }));
 
     const { error: plBatchErr } = await supabase
@@ -470,7 +472,7 @@ export async function performFullSync(): Promise<FullSyncResult> {
           duration_ms: t.durationMs || 0,
           position: i,
           deleted_at: null,
-          updated_at: nowIso,
+          updated_at: waktuIso(pl.updatedAt, nowIso),
         });
       }
     }
@@ -552,6 +554,7 @@ export async function performFullSync(): Promise<FullSyncResult> {
       // Tombstone sudah diterapkan sebelum push; jangan buat ulang playlist.
       if (cp.deleted_at) continue;
       let targetLocal = localPlaylists.find((p) => cocokkanPlaylist(p, cp));
+      let baru = false;
 
       if (!targetLocal) {
         // WAJIB pakai client_uuid yang sama dari cloud agar sync berikutnya
@@ -563,11 +566,26 @@ export async function performFullSync(): Promise<FullSyncResult> {
         });
         if (targetLocal) {
           localPlaylists.push(targetLocal);
+          baru = true;
         }
         playlistsSynced++;
       }
 
       if (targetLocal?.id) {
+        // Cloud menang hanya kalau updated_at-nya lebih baru. Playlist yang
+        // baru dibuat dari cloud perlu menerima cover_mode yang tidak ikut
+        // parameter create.
+        if (baru || cloudLebihBaru(targetLocal.updatedAt, cp.updated_at)) {
+          await invoke("playlist_update_details", {
+            id: targetLocal.id,
+            name: cp.name,
+            description: cp.description ?? null,
+            coverMode: cp.cover_mode || "auto",
+          });
+          const ms = cp.updated_at ? Date.parse(cp.updated_at) : NaN;
+          if (!baru && Number.isFinite(ms)) targetLocal.updatedAt = ms;
+        }
+
         const { data: cloudTracks } = await supabase
           .from("cloud_playlist_tracks")
           .select("*")
