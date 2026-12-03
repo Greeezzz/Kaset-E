@@ -379,12 +379,14 @@ export const ID_STRINGS = {
   // Toolbar lirik & menu "…"
   lirikPanelJudul: "02 / LYRICS",
   lirikTerjemah: "TERJEMAH",
+  lirikTerjemahCatatan: "Terjemahan mengirim teks lirik ke Google Translate.",
   lirikMenerjemahkan: "MENERJEMAHKAN…",
   lirikTerjemahTip: (bahasa: string) => `Terjemahkan lirik ke bahasa ${bahasa}`,
   lirikBahasaIndonesia: "Indonesia",
   lirikBahasaInggris: "Inggris",
   lirikSudahBahasa: (bahasa: string) => `Lirik sudah berbahasa ${bahasa}`,
-  lirikTerjemahGagal: "GAGAL MENERJEMAHKAN — KONEKSI TERBATAS / COBA LAGI NANTI",
+  lirikTerjemahGagal:
+    "GAGAL MENERJEMAHKAN — LAYANAN TERJEMAHAN TIDAK RESMI & BISA BERUBAH, COBA LAGI NANTI",
   lirikSyncTools: "ALAT SINKRON",
   lirikMenuAria: "Menu opsi lirik lainnya",
   lirikResetOffset: "RESET OFFSET",
@@ -927,12 +929,14 @@ export const EN_STRINGS: typeof ID_STRINGS = {
   // Lyrics toolbar & "…" menu
   lirikPanelJudul: "02 / LYRICS",
   lirikTerjemah: "TRANSLATE",
+  lirikTerjemahCatatan: "Translation sends the lyrics text to Google Translate.",
   lirikMenerjemahkan: "TRANSLATING…",
   lirikTerjemahTip: (bahasa: string) => `Translate lyrics to ${bahasa}`,
   lirikBahasaIndonesia: "Indonesian",
   lirikBahasaInggris: "English",
   lirikSudahBahasa: (bahasa: string) => `Lyrics are already in ${bahasa}`,
-  lirikTerjemahGagal: "TRANSLATION FAILED — LIMITED CONNECTION / TRY AGAIN LATER",
+  lirikTerjemahGagal:
+    "TRANSLATION FAILED — UNOFFICIAL SERVICE THAT CAN CHANGE, TRY AGAIN LATER",
   lirikSyncTools: "SYNC TOOLS",
   lirikMenuAria: "More lyrics options",
   lirikResetOffset: "RESET OFFSET",

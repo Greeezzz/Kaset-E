@@ -39,3 +39,18 @@ describe("supabase.ts", () => {
     expect(supabaseTs).toContain("service_role");
   });
 });
+
+describe("transparansi terjemahan", () => {
+  const strings = readFileSync(resolve(__dirname, "./strings.ts"), "utf8");
+
+  it("menyebut pengiriman lirik ke Google di UI", () => {
+    const jumlah = strings.split("lirikTerjemahCatatan:").length - 1;
+    expect(jumlah).toBeGreaterThanOrEqual(2); // id + en
+    expect(strings).toContain("mengirim teks lirik ke Google Translate");
+  });
+
+  it("pesan gagal tidak menyalahkan koneksi pengguna", () => {
+    expect(strings).not.toContain("KONEKSI TERBATAS");
+    expect(strings).toContain("TIDAK RESMI");
+  });
+});

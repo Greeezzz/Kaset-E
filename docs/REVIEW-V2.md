@@ -247,5 +247,12 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
   - Periksa `exp` pada JWT anon key. Token dengan masa berlaku sangat panjang memperbesar jendela penyalahgunaan kalau nanti ada regresi RLS; rotasi lebih sering.
 - **Residual risk:** token sesi Supabase tersimpan di `localStorage` WebView. XSS di WebView = pencurian sesi. Mitigasinya ada di #4 (CSP ketat, `freezePrototype`) dan #5 (bridge Android), tapi bukan jaminan penuh.
 
+### #12 Transparansi terjemahan
+
+- Blok komentar di `crates/kaset-core/src/lyrics/translate.rs` menyatakan `translate.googleapis.com/translate_a/single?client=gtx` **tidak resmi**, bisa berubah sewaktu-waktu, dan mengirim teks lirik ke Google.
+- String baru `lirikTerjemahCatatan` (id + en) ditampilkan sebagai baris kecil di toolbar terjemahan lirik (`LyricsView`), tepat di sebelah tombol TERJEMAH.
+- **Deviasi kecil dari spesifikasi audit:** tidak ada "kartu terjemahan" di halaman Settings — pengaturan bahasa terjemahan tinggal di toolbar lirik, jadi catatan itu ditempatkan di sana (dekat kontrol yang dimaksud), bukan membuat kartu baru.
+- Pesan gagal (`lirikTerjemahGagal` dan `pesan_endpoint_gagal()` di Rust) tidak lagi menyalahkan koneksi pengguna; keduanya menyebut layanan tidak resmi yang bisa berubah.
+
 
 

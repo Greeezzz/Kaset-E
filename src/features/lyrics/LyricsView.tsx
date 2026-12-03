@@ -734,6 +734,8 @@ export function LyricsView({
                 ))}
               </div>
 
+              <span className="lirik-translate-note">{T.lirikTerjemahCatatan}</span>
+
               <button
                 type="button"
                 onClick={() => setSyncToolsOpen((o) => !o)}
