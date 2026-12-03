@@ -25,6 +25,7 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run format
+      - run: npm test
       - run: npm run build
 
   rust:
@@ -45,10 +46,14 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
             librsvg2-dev patchelf libasound2-dev
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+      - run: cargo fmt --manifest-path crates/kaset-core/Cargo.toml --check
       - name: Ensure frontendDist directory exists for tauri::generate_context!
         run: mkdir -p dist
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      # `--workspace` sengaja tidak dipakai: `kaset-desktop` (GPUI) belum
+      # dibangun di Linux. Dua crate yang relevan dicek eksplisit.
+      - run: cargo clippy -p kaset-core -p kaset --all-targets -- -D warnings
+      # Menjalankan 296 test kaset-core (termasuk `pembaruan`) + 27 test kaset.
+      - run: cargo test -p kaset-core -p kaset
 
   audit:
     name: Dependency audit

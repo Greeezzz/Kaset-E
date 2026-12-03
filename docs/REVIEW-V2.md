@@ -160,6 +160,7 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 
 - Intent-filter Android kini hanya menerima `kaset://auth/callback` (`android:host="auth"`, `android:pathPrefix="/callback"`). Url lain diabaikan sebelum masuk WebView.
 - Callback dari deep link/event native **hanya** menerima `?code=` lalu menukarnya lewat `exchangeCodeForSession`. Token mentah (`#access_token=`) dari jalur ini ditolak; jalur token mentah hanya tersisa untuk input manual user.
+- Validasi di Rust (`is_valid_oauth_deep_link`) menolak `access_token`, `refresh_token`, dan `provider_token` **walaupun** ada `code` di tautan yang sama. Frontend memang sudah menolak, tapi URL ini masuk lewat intent Android, jadi validasi Rust adalah lapisan yang tidak bisa dilewati WebView.
 - **Manual di dashboard Supabase:** Redirect URL harus `kaset://auth/callback` (bukan `kaset://` saja). Kalau entri lama `kaset://` masih ada, hapus supaya tidak jadi jalur longgar.
 - **Manual di Android:** perubahan manifest & MainActivity ada di `scripts/patch-android.py`, jadi APK harus dibangun ulang. APK lama tetap membawa intent-filter lebar.
 
@@ -172,7 +173,9 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 ### #3 OAuth loopback + PKCE
 
 - Semua platform memakai `flowType: "pkce"`. Tidak ada lagi jalur implicit yang memproses `access_token` dari URL fragment; `detectSessionInUrl` hanya aktif di mobile.
-- Listener loopback tidak lagi standby sejak aplikasi dibuka. Ia dinyalakan oleh `start_oauth_server` saat user menekan login, mengembalikan `{ port, nonce }`, lalu mati setelah callback sukses, 10 koneksi, atau 120 detik.
+- Listener loopback tidak lagi standby sejak aplikasi dibuka. Ia dinyalakan oleh `start_oauth_server` saat user menekan login, mengembalikan `{ port, nonce }`, lalu mati setelah callback sukses, 20 koneksi, atau 5 menit. Batas lama (10 koneksi / 120 detik) terlalu pendek: pemilih akun + 2FA Google bisa lebih dari dua menit, dan listener mati sebelum callback datang.
+- `InfoOAuth` tinggal di `src-tauri/src/oauth_types.rs`, bukan di `auth_server` yang di-gate `#[cfg(desktop)]`. Sebelumnya return type command menyebut module desktop itu dan build Android gagal E0433.
+- Kalau listener gagal menyala (mis. port 3000 dipakai proses lain), frontend **menampilkan** pesannya dan tidak membuka browser. Sebelumnya error ditelan `.catch(() => null)` sehingga browser tetap terbuka tanpa callback.
 - `POST /callback` sekarang **wajib** membawa `Host`, `Origin`, dan `Sec-Fetch-Site: same-origin`, dan `nonce` tidak boleh dipakai dua kali. Request tanpa header tersebut (mis. `curl`) ditolak 403.
 - **Soal port:** tetap `3000`, bukan port acak. Supabase hanya menerima redirect URL yang terdaftar dan tidak mendukung wildcard port, jadi port acak akan memaksa pendaftaran ulang tiap kali port berubah. Risiko port tetap ditutup dengan masa hidup listener yang pendek + validasi Host.
 - **Manual di dashboard Supabase:** Redirect URL desktop harus `http://127.0.0.1:3000` dan mobile `kaset://auth/callback`. Tambahkan keduanya di daftar Redirect URLs. Tanpa ini login desktop ditolak Supabase.
@@ -192,8 +195,8 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 ### #5 Jembatan JS Android
 
 - `onWebViewCreate` mematikan `allowFileAccess`, `allowContentAccess`, popup, dan multi-window.
-- `AndroidMediaBridge.loadUrl` menolak URL yang bukan stream sah (`isAllowedMediaUrl`), `seek` men-clamp posisi ke `>= 0`, `startMs` juga di-clamp.
-- **Catatan deviasi dari spesifikasi audit:** proxy audio Kaset berjalan di loopback **http** (`http://127.0.0.1:<port>/stream/<id>`), jadi aturan "wajib https" akan mematikan pemutaran Android. Aturannya: loopback boleh `http`/`https`, host lain wajib `https` + berakhiran `.googlevideo.com`. Panjang URL dibatasi 4096 karakter.
+- `AndroidMediaBridge.loadUrl` menolak URL yang bukan stream sah (`isAllowedMediaUrl`), `seek` men-clamp posisi ke rentang `[0, durasi]`, `startMs` di-clamp `>= 0`.
+- **Catatan deviasi dari spesifikasi audit:** proxy audio Kaset berjalan di loopback **http** (`http://127.0.0.1:<port>/stream/<id>`), jadi aturan "wajib https" akan mematikan pemutaran Android. Port proxy acak (tidak bisa dipatok di Kotlin), jadi yang dipatok adalah skema `http` + path `/stream/<id>` dengan id alfanumerik maksimal 64 karakter; host lain wajib `https` + berakhiran `.googlevideo.com`. Ini menolak loopback ke endpoint lokal lain (devtools, API aplikasi lain). Panjang URL dibatasi 4096 karakter.
 - `dispatchAudioEvent` sekarang meng-quote payload (`JSONObject.quote`) lalu JS mem-parse-nya (`JSON.parse`), bukan menempelkan JSON mentah ke source JavaScript. Frontend (`src/lib/nativeAudioEvent.ts`) menerima objek maupun string JSON, dan menolak string yang bukan JSON.
 
 ### #6 Integritas unduhan updater
@@ -202,6 +205,9 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 - `html_url` juga lewat `safeReleaseUrl()`.
 - **Verifikasi dipindah ke Rust.** Fetch `.sha256` dari WebView tidak pernah bisa jalan: `connect-src` CSP hanya mengizinkan `api.github.com`, dan kalaupun host ditambahkan, GitHub membalas `302` ke `release-assets.githubusercontent.com` yang tidak mengirim `Access-Control-Allow-Origin`. Karena itu `connect-src` **sengaja tidak dilonggarkan**; checksum dan aset diunduh oleh `kaset_core::pembaruan::unduh_terverifikasi` lewat `reqwest`, di-hash dengan `sha2`, lalu installer lokal dibuka lewat opener plugin.
 - URL aset/checksum divalidasi ulang di command (`url_aset_sah`), nama berkas diekstrak dengan `nama_berkas_aman` (menolak `..`, `%2F`, backslash, `:`), redirect dibatasi ke `github.com` + dua host CDN GitHub, dan unduhan dibatasi `MAKS_UNDUHAN` sambil menulis ke `.part` lalu `rename`.
+- Klien unduhan punya `connect_timeout` 15 detik dan `read_timeout` 60 detik (jeda antar-byte, bukan total) supaya server yang berhenti mengirim byte tidak menggantung unduhan 300 MB selamanya.
+- Unduhan dijaga in-flight di dua lapis: `downloading` di `updateStore` dan `AtomicBool` di command Rust. Klik ganda tidak boleh menulis dua kali ke `.part` yang sama.
+- `safeReleaseUrl()` memakai awalan `/releases/`, bukan `/releases`, supaya `/releasesX` tidak lolos.
 - `UpdateInfo.checksumUrl` hanya membawa URL asset `<nama-aset>.sha256` (atau `SHA256SUMS` tunggal) yang sudah lolos `safeAssetUrl`; WebView tidak membaca isinya.
 - `openUpdateDownload()` di desktop memanggil `unduh_dan_buka_pembaruan`. Kalau rilis tidak menyertakan checksum, installer **tidak** diunduh dan tidak ada fallback `open_url`; UI membuka halaman rilis untuk unduh manual.
 - Android tetap membuka URL (memasang APK dari cache butuh FileProvider, di luar cakupan patch ini).
@@ -226,6 +232,8 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 - `npm ci --ignore-scripts` di kedua workflow.
 - Semua `uses:` dipin ke commit SHA (komentar menyebut tag mayor; SHA diambil 2026-12-03). Tag mayor seperti `@v4` bisa dipindahkan pemilik action, SHA tidak.
 - Job `audit` di `ci.yml`: `npm audit --omit=dev` (wajib bersih), `npm audit` penuh dan `cargo audit` masih `continue-on-error` untuk commit pertama.
+- Job `frontend` kini menjalankan `npm test` (138+ tes), dan job `rust` menjalankan `cargo test -p kaset-core -p kaset` serta clippy kedua crate. Sebelumnya hanya 27 tes `kaset` yang jalan; 296 tes `kaset-core` (termasuk `pembaruan`) tidak pernah dieksekusi di CI.
+- `cargo fmt --check` mencakup `src-tauri` dan `crates/kaset-core`. `kaset-desktop` (GPUI) belum dibangun di Linux, jadi `--workspace` sengaja tidak dipakai.
 - `cargo audit` hanya memeriksa `Cargo.lock` di root. `src-tauri/Cargo.lock` lama dihapus: `src-tauri` adalah member workspace, jadi Cargo memakai lock root dan berkas itu hanya data basi yang menghasilkan temuan palsu.
 - **Manual:** kalau nanti menambah action baru, pin SHA-nya, jangan pakai tag.
 
