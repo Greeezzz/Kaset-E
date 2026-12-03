@@ -1,6 +1,7 @@
 //! Kaset Desktop — UI native GPUI (Tahap 1B: Playlist, uniform_list & Audio Native).
 mod appdata;
 mod audio;
+mod lyrics;
 mod theme;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,7 +10,8 @@ use std::time::Duration;
 
 use gpui::{
     div, prelude::*, px, size, uniform_list, App, Application, Bounds, Context, Div, KeyDownEvent,
-    MouseButton, SharedString, Window, WindowBounds, WindowOptions,
+    MouseButton, ScrollStrategy, SharedString, UniformListScrollHandle, Window, WindowBounds,
+    WindowOptions,
 };
 
 use kaset_core::db;
@@ -172,6 +174,13 @@ struct Root {
     form_ok: bool,
     form_loading: bool,
     form_result: Arc<Mutex<Option<FormOutcome>>>,
+    // Panel lirik (Tahap 4).
+    lyrics_visible: bool,
+    lyrics_state: lyrics::LyricsState,
+    lyrics_gen: Arc<AtomicU64>,
+    lyrics_result: Arc<Mutex<Option<(u64, lyrics::LyricsState)>>>,
+    lyrics_active: Option<usize>,
+    lyrics_scroll: UniformListScrollHandle,
     /// Progres pencocokan CSV (selesai, total) — dipoll loop UI.
     form_progress: Arc<Mutex<(usize, usize)>>,
 }
@@ -240,6 +249,35 @@ impl Root {
                     }
                 }
 
+                // Hasil lirik dari thread tokio (generation lama dibuang),
+                // lalu baris aktif dari posisi audio yang sudah dipoll.
+                let lyr = root.lyrics_result.lock().ok().and_then(|mut g| g.take());
+                if let Some((gen, state)) = lyr {
+                    if gen == root.lyrics_gen.load(Ordering::SeqCst) {
+                        root.lyrics_active = None;
+                        root.lyrics_state = state;
+                        if let lyrics::LyricsState::Ready(p) = &root.lyrics_state {
+                            if let Some(i) = lyrics::baris_aktif(p, root.audio_snap.position_ms, 0)
+                            {
+                                root.lyrics_active = Some(i);
+                                root.lyrics_scroll.scroll_to_item(i, ScrollStrategy::Center);
+                            }
+                        }
+                        cx.notify();
+                    }
+                }
+
+                if let lyrics::LyricsState::Ready(p) = &root.lyrics_state {
+                    let idx = lyrics::baris_aktif(p, root.audio_snap.position_ms, 0);
+                    if idx != root.lyrics_active {
+                        root.lyrics_active = idx;
+                        if let Some(i) = idx {
+                            root.lyrics_scroll.scroll_to_item(i, ScrollStrategy::Center);
+                        }
+                        cx.notify();
+                    }
+                }
+
                 // Hasil form sidebar (buat/impor playlist).
                 let form_done = root.form_result.lock().ok().and_then(|mut g| g.take());
                 if let Some(o) = form_done {
@@ -301,6 +339,12 @@ impl Root {
             form_loading: false,
             form_result: Arc::new(Mutex::new(None)),
             form_progress: Arc::new(Mutex::new((0, 0))),
+            lyrics_visible: false,
+            lyrics_state: lyrics::LyricsState::Idle,
+            lyrics_gen: Arc::new(AtomicU64::new(0)),
+            lyrics_result: Arc::new(Mutex::new(None)),
+            lyrics_active: None,
+            lyrics_scroll: UniformListScrollHandle::new(),
         }
     }
 
@@ -372,6 +416,48 @@ impl Root {
                 self.search_note = Some(format!("Gagal menambahkan: {e}"));
             }
         }
+        cx.notify();
+    }
+
+    /// Toggle panel lirik; saat dinyalakan, muat lirik lagu yang sedang aktif.
+    fn toggle_lyrics(&mut self, cx: &mut Context<Self>) {
+        self.lyrics_visible = !self.lyrics_visible;
+        tracing::info!(visible = self.lyrics_visible, "toggle panel lirik");
+        if self.lyrics_visible {
+            if matches!(self.lyrics_state, lyrics::LyricsState::Idle) {
+                if let Some(track) = self.selected_track.clone() {
+                    self.muat_lirik(&track, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Muat lirik di background; hasil dibaca loop poll lewat `lyrics_result`.
+    fn muat_lirik(&mut self, track: &TrackRow, cx: &mut Context<Self>) {
+        let gen = lyrics::gen_naik(&self.lyrics_gen);
+        self.lyrics_state = lyrics::LyricsState::Loading;
+        self.lyrics_active = None;
+        cx.notify();
+
+        let state = Arc::clone(&self.state);
+        let slot = Arc::clone(&self.lyrics_result);
+        let video_id = track.video_id.clone();
+        let title = track.title.clone();
+        let artist = track.artist.clone();
+        let durasi = track.duration_ms.map(|d| d as f64 / 1000.0);
+        self.rt.spawn(async move {
+            let hasil = lyrics::muat(&state, &video_id, &title, &artist, durasi).await;
+            if let Ok(mut g) = slot.lock() {
+                *g = Some((gen, hasil));
+            }
+        });
+    }
+
+    /// Seek dari klik baris lirik (milidetik).
+    fn seek_to_ms(&mut self, ms: i64, cx: &mut Context<Self>) {
+        self.audio.seek_ms(ms.max(0));
+        self.audio_snap = self.audio.snapshot();
         cx.notify();
     }
 
@@ -1005,6 +1091,12 @@ impl Root {
             .iter()
             .position(|t| t.video_id == track.video_id);
         self.selected_track = Some(track.clone());
+        // Ganti lagu = lirik lama tidak berlaku.
+        self.lyrics_state = lyrics::LyricsState::Idle;
+        self.lyrics_active = None;
+        if self.lyrics_visible {
+            self.muat_lirik(&track, cx);
+        }
         self.audio.set_loading(gen);
         self.audio_snap = self.audio.snapshot();
         cx.notify();
@@ -1957,6 +2049,30 @@ impl Root {
                                         cx.listener(|this, _, _window, cx| this.cycle_repeat(cx)),
                                     )
                                     .child(repeat_label),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-lyrics")
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py_1()
+                                    .text_xs()
+                                    .border_1()
+                                    .border_color(theme::line())
+                                    .bg(if self.lyrics_visible {
+                                        theme::accent()
+                                    } else {
+                                        theme::panel()
+                                    })
+                                    .text_color(if self.lyrics_visible {
+                                        theme::accent_ink()
+                                    } else {
+                                        theme::muted()
+                                    })
+                                    .on_click(
+                                        cx.listener(|this, _, _window, cx| this.toggle_lyrics(cx)),
+                                    )
+                                    .child("LIRIK"),
                             ),
                     )
                     // Kanan: volume + waktu
@@ -2029,6 +2145,12 @@ impl Render for Root {
             .flex_col()
             .bg(theme::bg())
             .text_color(theme::ink())
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
+                // Ctrl+L = buka/tutup panel lirik, biar bisa dipakai tanpa mouse.
+                if ev.keystroke.modifiers.control && ev.keystroke.key == "l" {
+                    this.toggle_lyrics(cx);
+                }
+            }))
             .child(
                 div()
                     .flex_1()
@@ -2036,7 +2158,10 @@ impl Render for Root {
                     .flex_row()
                     .min_h(px(0.0))
                     .child(self.render_sidebar(window, cx))
-                    .child(self.render_main(window, cx)),
+                    .child(self.render_main(window, cx))
+                    .when(self.lyrics_visible, |el| {
+                        el.child(lyrics::render_panel(self, cx))
+                    }),
             )
             .child(self.render_player_bar(cx))
     }
@@ -2199,6 +2324,36 @@ fn main() {
             let live = state_bg.upgrade_catalog().await;
             tracing::info!(live, "katalog YouTube Music siap");
         });
+    }
+
+    // Jalur CLI untuk menguji pipeline lirik tanpa GUI:
+    // `kaset-desktop --lyrics <video_id> <judul> <artis>`.
+    if let Some(pos) = std::env::args().position(|a| a == "--lyrics") {
+        let args: Vec<String> = std::env::args().collect();
+        let video_id = args.get(pos + 1).expect("butuh video_id").clone();
+        let judul = args.get(pos + 2).expect("butuh judul").clone();
+        let artis = args.get(pos + 3).expect("butuh artis").clone();
+        if !state.catalog_is_live() {
+            rt.block_on(state.upgrade_catalog());
+        }
+        match rt.block_on(lyrics::muat(&state, &video_id, &judul, &artis, None)) {
+            lyrics::LyricsState::Ready(p) => {
+                println!(
+                    "siap synced={} baris={} offset={}",
+                    p.is_synced,
+                    p.lines.len(),
+                    p.file_offset_ms
+                );
+                let idx = p.active_index(30_000, 0);
+                println!(
+                    "contoh baris aktif @30s: {:?}",
+                    idx.map(|i| p.lines[i].text.clone())
+                );
+            }
+            lyrics::LyricsState::Empty(m) => println!("kosong: {m}"),
+            _ => println!("state tak terduga"),
+        }
+        return;
     }
 
     // Jalur CLI untuk impor CSV tanpa GUI (dipakai untuk uji cepat / otomasi):
