@@ -4,13 +4,12 @@
 //! klik atau `Esc` (handler root), jadi tidak ada dua overlay terbuka sekaligus
 //! dan tidak perlu state boolean per dialog.
 //!
-//! Catatan GPUI 0.2.2: tidak ada portal/context-menu native. Menu ditampilkan
-//! sebagai kartu terpusat di atas backdrop — lebih mudah diprediksi daripada
-//! memposisikan di koordinat tetikus, dan tetap satu lapisan.
+//! Menu klik kanan tampil di koordinat kursor dengan clamping viewport; modal
+//! (picker/edit/konfirmasi) tetap di tengah karena butuh fokus keyboard.
 
 use gpui::{
     div, prelude::*, px, Context, Div, FocusHandle, KeyDownEvent, MouseButton, SharedString,
-    Stateful,
+    Stateful, Window,
 };
 
 use kaset_core::db;
@@ -29,11 +28,14 @@ pub enum Overlay {
     PlaylistMenu {
         id: i64,
         name: String,
+        /// Koordinat klik (px jendela); di-clamp saat render.
+        pos: Option<(f32, f32)>,
     },
     TrackMenu {
         track: TrackRow,
         /// `Some(id)` kalau baris berasal dari tampilan playlist (boleh hapus).
         playlist_id: Option<i64>,
+        pos: Option<(f32, f32)>,
     },
     Picker {
         track: TrackRow,
@@ -93,6 +95,41 @@ pub fn card() -> Stateful<Div> {
         })
 }
 
+/// Lapisan menu ter-anchor di koordinat klik, dengan clamping ke viewport.
+fn menu_layer(
+    konten: Stateful<Div>,
+    pos: (f32, f32),
+    window: &Window,
+    cx: &mut Context<Root>,
+) -> Stateful<Div> {
+    const LEBAR: f32 = 236.0;
+    const TINGGI: f32 = 190.0;
+    let vp = window.viewport_size();
+    let max_x = (f32::from(vp.width) - LEBAR - 8.0).max(8.0);
+    let max_y = (f32::from(vp.height) - TINGGI - 8.0).max(8.0);
+    let x = pos.0.min(max_x).max(8.0);
+    let y = pos.1.min(max_y).max(8.0);
+
+    div()
+        .id("overlay-dismiss")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _w, cx| this.close_overlay(cx)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(LEBAR))
+                .child(konten.w(px(LEBAR))),
+        )
+}
+
 /// Satu baris aksi di menu. `danger` memakai warna bahaya.
 pub fn menu_item(id: impl Into<SharedString>, label: &str, danger: bool) -> Stateful<Div> {
     div()
@@ -111,14 +148,33 @@ pub fn menu_item(id: impl Into<SharedString>, label: &str, danger: bool) -> Stat
         .child(SharedString::from(label.to_string()))
 }
 
-pub fn render(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
+pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<Div> {
     let Some(active) = &root.overlay else {
         return div().id("overlay-empty");
     };
 
+    // Menu klik kanan tampil di posisi kursor, bukan di tengah layar.
+    if let Overlay::PlaylistMenu { id, name, pos } = active {
+        if let Some(p) = pos {
+            return menu_layer(render_playlist_menu(*id, name, cx), *p, window, cx);
+        }
+    }
+    if let Overlay::TrackMenu {
+        track,
+        playlist_id,
+        pos,
+    } = active
+    {
+        if let Some(p) = pos {
+            return menu_layer(render_track_menu(track, *playlist_id, cx), *p, window, cx);
+        }
+    }
+
     let content = match active {
-        Overlay::PlaylistMenu { id, name } => render_playlist_menu(*id, name, cx),
-        Overlay::TrackMenu { track, playlist_id } => render_track_menu(track, *playlist_id, cx),
+        Overlay::PlaylistMenu { id, name, .. } => render_playlist_menu(*id, name, cx),
+        Overlay::TrackMenu {
+            track, playlist_id, ..
+        } => render_track_menu(track, *playlist_id, cx),
         Overlay::Picker {
             track,
             new_name,

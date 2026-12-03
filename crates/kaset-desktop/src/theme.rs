@@ -31,13 +31,6 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Mode::Dark => "GELAP",
-            Mode::Light => "TERANG",
-        }
-    }
-
     pub fn toggle(self) -> Self {
         match self {
             Mode::Dark => Mode::Light,

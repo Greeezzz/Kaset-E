@@ -1,0 +1,518 @@
+//! Bottom bar 3 zona: kiri info lagu, tengah transport + seek kontinu,
+//! kanan timer/lirik/queue/volume.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{div, prelude::*, px, Bounds, Context, Div, MouseButton, Pixels, SharedString};
+use kaset_core::models::RepeatMode;
+
+use crate::audio::PlaybackStatus;
+use crate::{assets, covers, theme, PanelTab, Root};
+
+pub fn bounds_slot() -> Rc<Cell<Bounds<Pixels>>> {
+    Rc::new(Cell::new(Bounds::default()))
+}
+
+/// Fraksi horizontal 0..1 dari posisi kursor terhadap batas elemen.
+pub fn frac_di(bounds: Bounds<Pixels>, pos: gpui::Point<Pixels>) -> f64 {
+    let w = f32::from(bounds.size.width);
+    if w <= 1.0 {
+        return 0.0;
+    }
+    let x = f32::from(pos.x) - f32::from(bounds.origin.x);
+    ((x / w) as f64).clamp(0.0, 1.0)
+}
+
+fn fmt(ms: u64) -> String {
+    let s = ms / 1000;
+    format!("{:02}:{:02}", s / 60, s % 60)
+}
+
+fn round_btn(
+    id: &'static str,
+    nama: &'static str,
+    aktif: bool,
+    warna: gpui::Hsla,
+    cx: &mut Context<Root>,
+    aksi: fn(&mut Root, &mut Context<Root>),
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .w(px(32.0))
+        .h(px(32.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .cursor_pointer()
+        .when(aktif, |el| el.bg(theme::panel_2()))
+        .hover(|s| s.bg(theme::panel_2()))
+        .on_click(cx.listener(move |this, _, _w, cx| aksi(this, cx)))
+        .child(assets::icon(
+            nama,
+            17.0,
+            if aktif { theme::accent_text() } else { warna },
+        ))
+}
+
+pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
+    let playing = matches!(root.audio_snap.status, PlaybackStatus::Playing);
+    let muted = root.audio_snap.volume <= 0.001;
+    let total_ms = root
+        .selected_track
+        .as_ref()
+        .and_then(|t| t.duration_ms)
+        .unwrap_or(0);
+    let pos_ms = root.audio_snap.position_ms.min(total_ms.max(1));
+    let frac = if total_ms > 0 {
+        (pos_ms as f64 / total_ms as f64).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (judul, artis) = root
+        .selected_track
+        .as_ref()
+        .map(|t| (t.title.clone(), t.artist.clone()))
+        .unwrap_or_else(|| ("Belum ada lagu".into(), "Pilih lagu untuk mulai".into()));
+
+    // ---------- ZONA KIRI ----------
+    let fav = root
+        .selected_track
+        .as_ref()
+        .map(|t| root.fav_ids.contains(&t.video_id))
+        .unwrap_or(false);
+    let tersimpan = root
+        .selected_track
+        .as_ref()
+        .map(|t| root.saved_track_ids.contains(&t.video_id))
+        .unwrap_or(false);
+
+    let mut kiri = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .overflow_hidden();
+    if let Some(trk) = &root.selected_track {
+        kiri = kiri.child(covers::art(52.0, &trk.video_id, &trk.title, &root.covers));
+    }
+    kiri = kiri
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_family(theme::font_body())
+                        .text_color(theme::ink())
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .child(SharedString::from(judul)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family(theme::font_body())
+                        .text_color(theme::muted())
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .child(SharedString::from(artis)),
+                ),
+        )
+        .child(
+            div()
+                .id("pb-fav")
+                .flex_none()
+                .w(px(28.0))
+                .h(px(28.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::panel_2()))
+                .on_click(cx.listener(|this, _, _w, cx| {
+                    if let Some(t) = this.selected_track.clone() {
+                        this.toggle_favorite(&t, cx);
+                    }
+                }))
+                .child(assets::icon(
+                    if fav { "heart-filled" } else { "heart" },
+                    16.0,
+                    if fav { theme::heart() } else { theme::muted() },
+                )),
+        )
+        .child(
+            div()
+                .id("pb-saved")
+                .flex_none()
+                .w(px(28.0))
+                .h(px(28.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::panel_2()))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if let Some(t) = this.selected_track.clone() {
+                        this.open_picker(t, window, cx);
+                    }
+                }))
+                .child(assets::icon(
+                    if tersimpan { "check" } else { "plus" },
+                    16.0,
+                    if tersimpan {
+                        theme::ok()
+                    } else {
+                        theme::muted()
+                    },
+                )),
+        );
+
+    // ---------- ZONA TENGAH ----------
+    let bounds = root.seek_bounds.clone();
+    let hover_frac = root.seek_hover;
+    let preview = root.seek_preview.unwrap_or(frac);
+    let lebar = f32::from(bounds.get().size.width).max(1.0);
+
+    let track = div()
+        .relative()
+        .w_full()
+        .h(px(16.0))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .on_children_prepainted({
+            let slot = bounds.clone();
+            move |b, _w, _cx| {
+                if let Some(first) = b.first() {
+                    slot.set(*first);
+                }
+            }
+        })
+        .id("pb-seek")
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener({
+                let slot = bounds.clone();
+                move |this, ev: &gpui::MouseDownEvent, _w, cx| {
+                    let f = frac_di(slot.get(), ev.position);
+                    this.seek_preview = Some(f);
+                    this.seek_drag = true;
+                    cx.notify();
+                }
+            }),
+        )
+        .on_mouse_move(cx.listener({
+            let slot = bounds.clone();
+            move |this, ev: &gpui::MouseMoveEvent, _w, cx| {
+                let f = frac_di(slot.get(), ev.position);
+                this.seek_hover = Some(f);
+                if this.seek_drag {
+                    this.seek_preview = Some(f);
+                }
+                cx.notify();
+            }
+        }))
+        .child(
+            div()
+                .w_full()
+                .h(px(if root.seek_drag { 6.0 } else { 4.0 }))
+                .bg(theme::seg_empty())
+                .child(
+                    div()
+                        .h_full()
+                        .w(gpui::relative(preview as f32))
+                        .bg(theme::accent()),
+                ),
+        )
+        .child(
+            div()
+                .absolute()
+                .top(px(0.0))
+                .left(px((preview as f32 * lebar - 5.0).max(0.0)))
+                .w(px(10.0))
+                .h(px(16.0))
+                .rounded_full()
+                .bg(theme::accent()),
+        );
+
+    let tooltip = hover_frac.map(|f| {
+        div()
+            .absolute()
+            .bottom(px(18.0))
+            .left(px((f as f32 * lebar - 20.0).max(0.0)))
+            .px_1()
+            .bg(theme::panel_2())
+            .border_1()
+            .border_color(theme::line())
+            .text_xs()
+            .font_family(theme::font_mono())
+            .text_color(theme::accent_text())
+            .child(SharedString::from(fmt((f * total_ms as f64) as u64)))
+    });
+
+    let shuf_label = if root.shuffle_pintar {
+        "SMART"
+    } else if root.shuffle_on {
+        "SHUF"
+    } else {
+        ""
+    };
+    let rep_nama = match root.repeat_mode {
+        RepeatMode::Off => "repeat",
+        RepeatMode::All => "repeat",
+        RepeatMode::One => "repeat-one",
+    };
+    let rep_aktif = root.repeat_mode != RepeatMode::Off;
+
+    let tengah = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .max_w(px(560.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_1()
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(round_btn(
+                    "pb-shuffle",
+                    "shuffle",
+                    root.shuffle_on,
+                    theme::muted(),
+                    cx,
+                    |this, cx| this.toggle_shuffle(cx),
+                ))
+                .when(!shuf_label.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .text_xs()
+                            .font_family(theme::font_mono())
+                            .text_color(theme::accent_text())
+                            .child(shuf_label),
+                    )
+                })
+                .child(round_btn(
+                    "pb-prev",
+                    "prev",
+                    false,
+                    theme::ink(),
+                    cx,
+                    |this, cx| this.play_prev(cx),
+                ))
+                .child(
+                    div()
+                        .id("pb-play")
+                        .flex_none()
+                        .w(px(42.0))
+                        .h(px(42.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(theme::accent())
+                        .cursor_pointer()
+                        .hover(|s| s.opacity(0.9))
+                        .on_click(cx.listener(|this, _, _w, cx| this.toggle_pause(cx)))
+                        .child(assets::icon(
+                            if playing { "pause" } else { "play" },
+                            19.0,
+                            theme::accent_ink(),
+                        )),
+                )
+                .child(round_btn(
+                    "pb-next",
+                    "next",
+                    false,
+                    theme::ink(),
+                    cx,
+                    |this, cx| this.play_next(cx),
+                ))
+                .child(round_btn(
+                    "pb-repeat",
+                    rep_nama,
+                    rep_aktif,
+                    theme::muted(),
+                    cx,
+                    |this, cx| this.cycle_repeat(cx),
+                )),
+        )
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(42.0))
+                        .text_right()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::muted())
+                        .child(SharedString::from(fmt((preview * total_ms as f64) as u64))),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(track)
+                        .when_some(tooltip, |el, t| el.child(t)),
+                )
+                .child(
+                    div()
+                        .w(px(42.0))
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::muted())
+                        .child(SharedString::from(fmt(total_ms))),
+                ),
+        );
+
+    // ---------- ZONA KANAN ----------
+    let vol = root.audio_snap.volume.clamp(0.0, 1.0);
+    let vbounds = root.vol_bounds.clone();
+    let slider = div()
+        .w(px(86.0))
+        .h(px(16.0))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .on_children_prepainted({
+            let slot = vbounds.clone();
+            move |b, _w, _cx| {
+                if let Some(first) = b.first() {
+                    slot.set(*first);
+                }
+            }
+        })
+        .id("pb-vol")
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener({
+                let slot = vbounds.clone();
+                move |this, ev: &gpui::MouseDownEvent, _w, cx| {
+                    let f = frac_di(slot.get(), ev.position) as f32;
+                    this.audio.set_volume(f);
+                    this.audio_snap = this.audio.snapshot();
+                    cx.notify();
+                }
+            }),
+        )
+        .on_mouse_move(cx.listener({
+            let slot = vbounds.clone();
+            move |this, ev: &gpui::MouseMoveEvent, _w, cx| {
+                if ev.pressed_button == Some(MouseButton::Left) {
+                    let f = frac_di(slot.get(), ev.position) as f32;
+                    this.audio.set_volume(f);
+                    this.audio_snap = this.audio.snapshot();
+                    cx.notify();
+                }
+            }
+        }))
+        .child(
+            div()
+                .w_full()
+                .h(px(4.0))
+                .bg(theme::seg_empty())
+                .child(div().h_full().w(gpui::relative(vol)).bg(theme::accent())),
+        );
+
+    let timer_aktif = root.sleep_deadline.is_some() || root.sleep_end_of_track;
+    let mut kanan = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap_1()
+        .child(round_btn(
+            "pb-timer",
+            "timer",
+            timer_aktif,
+            theme::muted(),
+            cx,
+            |this, cx| {
+                this.sleep_menu_open = !this.sleep_menu_open;
+                cx.notify();
+            },
+        ));
+    if let Some(sisa) = root.sleep_label() {
+        kanan = kanan.child(
+            div()
+                .text_xs()
+                .font_family(theme::font_mono())
+                .text_color(theme::accent_text())
+                .child(SharedString::from(sisa)),
+        );
+    }
+    kanan = kanan
+        .child(round_btn(
+            "pb-lyrics",
+            "lyrics",
+            root.panel_open && root.panel_tab == PanelTab::Lyrics && !root.right_now_playing,
+            theme::muted(),
+            cx,
+            |this, cx| this.toggle_lyrics(cx),
+        ))
+        .child(round_btn(
+            "pb-queue",
+            "queue",
+            root.panel_open && root.panel_tab == PanelTab::Queue && !root.right_now_playing,
+            theme::muted(),
+            cx,
+            |this, cx| this.toggle_queue_panel(cx),
+        ))
+        .child(round_btn(
+            "pb-mute",
+            if muted { "volume-mute" } else { "volume" },
+            false,
+            theme::muted(),
+            cx,
+            |this, cx| this.toggle_mute(cx),
+        ))
+        .child(slider);
+
+    div()
+        .w_full()
+        .h(px(88.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_4()
+        .px_4()
+        .bg(theme::bg())
+        .border_t_1()
+        .border_color(theme::line())
+        .child(kiri)
+        .child(tengah)
+        .child(kanan)
+}
+
+/// Dipakai root handler mouse_up untuk menyelesaikan drag seek.
+pub fn selesaikan_seek(root: &mut Root, cx: &mut Context<Root>) {
+    if root.seek_drag {
+        if let Some(f) = root.seek_preview.take() {
+            root.seek_frac_commit(f, cx);
+        }
+        root.seek_drag = false;
+    }
+}

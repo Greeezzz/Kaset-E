@@ -1,0 +1,133 @@
+//! Panel kanan serbaguna: `NOW PLAYING` (default) atau Antrean/Lirik.
+
+use gpui::{div, prelude::*, px, Context, Div, SharedString, Window};
+
+use crate::audio::PlaybackStatus;
+use crate::{assets, covers, theme, ui, Root};
+
+pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
+    if !root.panel_open {
+        return div().w(px(0.0)).h_full();
+    }
+    if root.right_now_playing {
+        now_playing(root, cx)
+    } else {
+        crate::queue_panel::render_panel(root, window, cx)
+    }
+}
+
+fn now_playing(root: &Root, cx: &mut Context<Root>) -> Div {
+    let (judul, artis) = root
+        .selected_track
+        .as_ref()
+        .map(|t| (t.title.clone(), t.artist.clone()))
+        .unwrap_or_else(|| ("STANDBY".into(), "Belum ada lagu diputar".into()));
+    let status = match root.audio_snap.status {
+        PlaybackStatus::Playing => "PLAYING",
+        PlaybackStatus::Paused => "PAUSED",
+        PlaybackStatus::Loading => "LOADING",
+        PlaybackStatus::Error(_) => "ERROR",
+        PlaybackStatus::Idle => "STANDBY",
+    };
+
+    let mut cover = div()
+        .w_full()
+        .h(px(288.0))
+        .bg(theme::panel_2())
+        .border_1()
+        .border_color(theme::line());
+    if let Some(trk) = &root.selected_track {
+        cover = cover.child(div().size_full().child(covers::art(
+            288.0,
+            &trk.video_id,
+            &trk.title,
+            &root.covers,
+        )));
+    }
+
+    div()
+        .w(px(336.0))
+        .h_full()
+        .flex()
+        .flex_col()
+        .bg(theme::panel())
+        .border_l_1()
+        .border_color(theme::line())
+        .child(
+            div()
+                .px_3()
+                .py_3()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .border_b_1()
+                .border_color(theme::line())
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::accent_text())
+                        .child("NOW PLAYING"),
+                )
+                .child(
+                    div()
+                        .id("np-close")
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme::panel_2()))
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            this.panel_open = false;
+                            cx.notify();
+                        }))
+                        .child(assets::icon("close", 14.0, theme::muted())),
+                ),
+        )
+        .child(
+            div()
+                .p_4()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(cover)
+                .child(
+                    div()
+                        .text_sm()
+                        .font_family(theme::font_display())
+                        .text_color(theme::ink())
+                        .child(SharedString::from(judul)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family(theme::font_body())
+                        .text_color(theme::muted())
+                        .child(SharedString::from(artis)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_family(theme::font_mono())
+                                .text_color(theme::accent_text())
+                                .child(status),
+                        )
+                        .when(root.selected_track.is_some(), |el| {
+                            el.child(
+                                ui::ghost("np-kaset", "DEK KASET")
+                                    .on_click(cx.listener(|this, _, _w, cx| this.buka_kaset(cx))),
+                            )
+                        }),
+                ),
+        )
+}
