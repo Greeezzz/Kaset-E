@@ -3,7 +3,7 @@
 use gpui::{div, prelude::*, px, Context, Div, SharedString, Window};
 
 use crate::audio::PlaybackStatus;
-use crate::{assets, covers, theme, ui, Root};
+use crate::{assets, covers, theme, Root};
 
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     if !root.panel_open {
@@ -29,20 +29,83 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> Div {
         PlaybackStatus::Error(_) => "ERROR",
         PlaybackStatus::Idle => "STANDBY",
     };
+    let aktif = root.audio_snap.status == PlaybackStatus::Playing;
+    let is_fav = root
+        .selected_track
+        .as_ref()
+        .map(|t| root.fav_ids.contains(&t.video_id))
+        .unwrap_or(false);
+    let sudah = root
+        .selected_track
+        .as_ref()
+        .map(|t| root.saved_track_ids.contains(&t.video_id))
+        .unwrap_or(false);
 
-    let mut cover = div()
-        .w_full()
-        .h(px(288.0))
-        .bg(theme::panel_2())
-        .border_1()
-        .border_color(theme::line());
+    let mut cover = div().relative().w_full().h(px(272.0)).bg(theme::panel_2());
     if let Some(trk) = &root.selected_track {
-        cover = cover.child(div().size_full().child(covers::art(
-            288.0,
-            &trk.video_id,
-            &trk.title,
-            &root.covers,
-        )));
+        cover = cover.child(covers::bracket(
+            272.0,
+            div()
+                .size_full()
+                .child(covers::art(272.0, &trk.video_id, &trk.title, &root.covers))
+                .into_any_element(),
+        ));
+    }
+
+    let mut aksi = div().w_full().flex().flex_row().items_center().gap_2();
+    if let Some(trk) = root.selected_track.clone() {
+        let t_fav = trk.clone();
+        let t_add = trk.clone();
+        aksi = aksi
+            .child(
+                div()
+                    .id("np-fav")
+                    .cursor_pointer()
+                    .p_1()
+                    .child(assets::icon(
+                        if is_fav { "heart-filled" } else { "heart" },
+                        16.0,
+                        if is_fav {
+                            theme::accent_text()
+                        } else {
+                            theme::muted()
+                        },
+                    ))
+                    .on_click(cx.listener(move |this, _, _w, cx| {
+                        this.toggle_favorite(&t_fav, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .id("np-add")
+                    .cursor_pointer()
+                    .p_1()
+                    .child(assets::icon(
+                        if sudah { "check" } else { "plus" },
+                        16.0,
+                        if sudah {
+                            theme::accent_text()
+                        } else {
+                            theme::muted()
+                        },
+                    ))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.open_picker(t_add.clone(), w, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .id("np-lyrics")
+                    .cursor_pointer()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .font_family(theme::font_mono())
+                    .text_color(theme::accent_text())
+                    .hover(|s| s.text_color(theme::ink()))
+                    .on_click(cx.listener(|this, _, _w, cx| this.buka_lirik_lebar(cx)))
+                    .child("LIRIK"),
+            );
     }
 
     div()
@@ -72,20 +135,43 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> Div {
                 )
                 .child(
                     div()
-                        .id("np-close")
-                        .w(px(26.0))
-                        .h(px(26.0))
                         .flex()
+                        .flex_row()
                         .items_center()
-                        .justify_center()
-                        .rounded_md()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme::panel_2()))
-                        .on_click(cx.listener(|this, _, _w, cx| {
-                            this.panel_open = false;
-                            cx.notify();
-                        }))
-                        .child(assets::icon("close", 14.0, theme::muted())),
+                        .gap_1()
+                        .when(root.selected_track.is_some(), |el| {
+                            el.child(
+                                div()
+                                    .id("np-kaset")
+                                    .w(px(26.0))
+                                    .h(px(26.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(theme::panel_2()))
+                                    .on_click(cx.listener(|this, _, _w, cx| this.buka_kaset(cx)))
+                                    .child(assets::icon("cassette", 15.0, theme::accent_text())),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id("np-close")
+                                .w(px(26.0))
+                                .h(px(26.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(theme::panel_2()))
+                                .on_click(cx.listener(|this, _, _w, cx| {
+                                    this.panel_open = false;
+                                    cx.notify();
+                                }))
+                                .child(assets::icon("close", 14.0, theme::muted())),
+                        ),
                 ),
         )
         .child(
@@ -97,7 +183,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> Div {
                 .child(cover)
                 .child(
                     div()
-                        .text_sm()
+                        .text_lg()
                         .font_family(theme::font_display())
                         .text_color(theme::ink())
                         .child(SharedString::from(judul)),
@@ -115,19 +201,23 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> Div {
                         .flex_row()
                         .items_center()
                         .gap_2()
+                        .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(if aktif {
+                            theme::accent()
+                        } else {
+                            theme::muted()
+                        }))
                         .child(
                             div()
                                 .text_xs()
                                 .font_family(theme::font_mono())
-                                .text_color(theme::accent_text())
+                                .text_color(if aktif {
+                                    theme::accent_text()
+                                } else {
+                                    theme::muted()
+                                })
                                 .child(status),
-                        )
-                        .when(root.selected_track.is_some(), |el| {
-                            el.child(
-                                ui::ghost("np-kaset", "DEK KASET")
-                                    .on_click(cx.listener(|this, _, _w, cx| this.buka_kaset(cx))),
-                            )
-                        }),
-                ),
+                        ),
+                )
+                .child(aksi),
         )
 }

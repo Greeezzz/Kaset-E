@@ -184,18 +184,7 @@ pub fn heart() -> Hsla {
     current().heart
 }
 /// Latar tab aktif: Light = pill kuning penuh, Dark = transparan (teks kuning).
-pub fn tab_active_bg() -> Hsla {
-    match mode() {
-        Mode::Dark => current().panel,
-        Mode::Light => current().accent,
-    }
-}
-pub fn tab_active_text() -> Hsla {
-    match mode() {
-        Mode::Dark => current().accent,
-        Mode::Light => current().accent_ink,
-    }
-}
+
 pub fn danger() -> Hsla {
     current().danger
 }

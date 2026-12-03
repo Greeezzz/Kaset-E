@@ -6,8 +6,9 @@ use crate::{assets, theme, ui, ActiveView, Root, SidebarForm};
 
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     let gelap = theme::mode() == theme::Mode::Dark;
+    let _ = gelap;
 
-    let mut kiri = div().flex().flex_row().items_center().gap_1().child(
+    let kiri = div().flex().flex_row().items_center().gap_1().child(
         div()
             .id("profile-btn")
             .flex()
@@ -43,61 +44,6 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 },
             )),
     );
-
-    if root.profile_menu {
-        let mut menu = div()
-            .id("profile-menu")
-            .absolute()
-            .top(px(52.0))
-            .left(px(12.0))
-            .w(px(240.0))
-            .flex()
-            .flex_col()
-            .p_1()
-            .bg(theme::panel())
-            .border_1()
-            .border_color(theme::line())
-            .shadow_lg()
-            .child(baris(
-                "pm-akun",
-                "settings",
-                "AKUN & SYNC",
-                cx,
-                |this, cx| {
-                    this.profile_menu = false;
-                    this.set_view(ActiveView::Settings, cx);
-                },
-            ))
-            .child(baris("pm-stats", "stats", "STATISTIK", cx, |this, cx| {
-                this.profile_menu = false;
-                this.set_view(ActiveView::Stats, cx);
-            }))
-            .child(baris(
-                "pm-hist",
-                "history",
-                "RIWAYAT PUTAR",
-                cx,
-                |this, cx| {
-                    this.profile_menu = false;
-                    this.set_view(ActiveView::History, cx);
-                },
-            ))
-            .child(baris("pm-set", "settings", "PENGATURAN", cx, |this, cx| {
-                this.profile_menu = false;
-                this.set_view(ActiveView::Settings, cx);
-            }))
-            .child(ui::divider())
-            .child(baris(
-                "pm-tema",
-                if gelap { "sun" } else { "moon" },
-                if gelap { "TEMA: TERANG" } else { "TEMA: GELAP" },
-                cx,
-                |this, cx| this.toggle_theme(cx),
-            ));
-        // Lebar menu penuh tetap, baris atas tidak memanjang.
-        menu = menu.w(px(240.0));
-        kiri = kiri.child(menu);
-    }
 
     let tengah = div()
         .flex_1()
@@ -182,13 +128,79 @@ fn baris(
 }
 
 /// Tombol create popover di header sidebar (dipakai sidebar).
+/// Isi dropdown profil; diposisikan oleh layer overlay di `Root::render`.
+pub fn profile_menu(_root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
+    let gelap = theme::mode() == theme::Mode::Dark;
+    div()
+        .id("profile-menu")
+        .w(px(240.0))
+        .flex()
+        .flex_col()
+        .p_1()
+        .bg(theme::panel())
+        .border_1()
+        .border_color(theme::line())
+        .shadow_lg()
+        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+        .child(
+            div()
+                .px_2()
+                .py_2()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::accent_text())
+                        .child("PROFIL // KASET"),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_family(theme::font_body())
+                        .text_color(theme::ink())
+                        .child("Pemilik Lokal"),
+                ),
+        )
+        .child(ui::divider())
+        .child(baris("pm-stats", "stats", "STATISTIK", cx, |this, cx| {
+            this.profile_menu = false;
+            this.set_view(ActiveView::Stats, cx);
+        }))
+        .child(baris(
+            "pm-hist",
+            "history",
+            "RIWAYAT PUTAR",
+            cx,
+            |this, cx| {
+                this.profile_menu = false;
+                this.set_view(ActiveView::History, cx);
+            },
+        ))
+        .child(baris("pm-set", "settings", "PENGATURAN", cx, |this, cx| {
+            this.profile_menu = false;
+            this.set_view(ActiveView::Settings, cx);
+        }))
+        .child(ui::divider())
+        .child(baris(
+            "pm-tema",
+            if gelap { "sun" } else { "moon" },
+            if gelap {
+                "TEMA: TERMINAL KERTAS"
+            } else {
+                "TEMA: TERMINAL MALAM"
+            },
+            cx,
+            |this, cx| this.toggle_theme(cx),
+        ))
+}
+
 pub fn menu_buat(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     let _ = root;
     div()
         .id("pl-create-menu")
-        .absolute()
-        .top(px(36.0))
-        .right_0()
         .w(px(220.0))
         .flex()
         .flex_col()

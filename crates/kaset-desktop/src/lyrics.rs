@@ -101,18 +101,6 @@ pub fn label_offset(ms: i64) -> String {
     format!("{ms:+} ms")
 }
 
-/// Isi tab lirik (header tab ditangani `queue_panel.rs`).
-pub fn render_body(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
-    div()
-        .flex_1()
-        .min_h(px(0.0))
-        .w_full()
-        .flex()
-        .flex_col()
-        .child(render_tools(root, cx))
-        .child(render_lines(root, window, cx))
-}
-
 /// Isi lirik saja (tanpa strip alat) — dipakai Mode Lirik Lebar.
 pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     let mut body = div().flex_1().min_h(px(0.0)).w_full().flex().flex_col();
@@ -307,8 +295,8 @@ fn render_line(
 }
 
 /// Strip kontrol lirik yang bisa dilipat (`ALAT`).
-pub fn render_tools(root: &Root, cx: &mut Context<Root>) -> Div {
-    if !root.lyrics_tools {
+pub fn render_tools(root: &Root, cx: &mut Context<Root>, selalu: bool) -> Div {
+    if !selalu && !root.lyrics_tools {
         return div().h(px(0.0));
     }
 

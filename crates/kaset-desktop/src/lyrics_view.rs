@@ -108,7 +108,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
         .flex_col()
         .bg(theme::bg())
         .child(head)
-        .child(lyrics::render_tools(root, cx))
+        .child(lyrics::render_tools(root, cx, true))
         .child(
             div()
                 .flex_1()

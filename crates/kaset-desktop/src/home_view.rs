@@ -257,7 +257,15 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_picker(t_add.clone(), window, cx)
                         }))
-                        .child(assets::icon("plus", 14.0, theme::accent_text())),
+                        .child(assets::icon(
+                            if root.saved_track_ids.contains(&trk.video_id) {
+                                "check"
+                            } else {
+                                "plus"
+                            },
+                            14.0,
+                            theme::accent_text(),
+                        )),
                 ),
         );
     }

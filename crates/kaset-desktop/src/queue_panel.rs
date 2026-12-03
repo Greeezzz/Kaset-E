@@ -11,7 +11,7 @@ use kaset_core::models::Track;
 
 use crate::theme;
 use crate::ui;
-use crate::{lyrics, Root, TrackRow};
+use crate::{Root, TrackRow};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PanelTab {
@@ -19,9 +19,8 @@ pub enum PanelTab {
     Lyrics,
 }
 
-pub fn render_panel(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
-    let queue_tab = root.panel_tab == PanelTab::Queue;
-    let lyrics_tab = root.panel_tab == PanelTab::Lyrics;
+pub fn render_panel(root: &Root, _window: &Window, cx: &mut Context<Root>) -> Div {
+    let count = root.queue_items.len();
 
     div()
         .w(px(336.0))
@@ -31,7 +30,6 @@ pub fn render_panel(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
         .bg(theme::panel())
         .border_l_1()
         .border_color(theme::line())
-        // Header: dua tab + tutup.
         .child(
             div()
                 .px_3()
@@ -44,134 +42,50 @@ pub fn render_panel(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                 .gap_2()
                 .child(
                     div()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::accent_text())
+                        .child("02 // QUEUE"),
+                )
+                .child(
+                    div()
                         .flex()
                         .flex_row()
-                        .gap_1()
+                        .items_center()
+                        .gap_2()
                         .child(
                             div()
-                                .id("tab-queue")
-                                .cursor_pointer()
-                                .px_3()
-                                .py_2()
                                 .text_xs()
                                 .font_family(theme::font_mono())
-                                .border_b_2()
-                                .border_color(if queue_tab {
-                                    theme::accent()
-                                } else {
-                                    theme::panel()
-                                })
-                                .when(queue_tab, |el| el.bg(theme::tab_active_bg()))
-                                .text_color(if queue_tab {
-                                    theme::tab_active_text()
-                                } else {
-                                    theme::muted()
-                                })
-                                .hover(|s| s.text_color(theme::ink()))
-                                .on_click(cx.listener(|this, _, _window, cx| {
-                                    this.panel_tab = PanelTab::Queue;
-                                    cx.notify();
-                                }))
-                                .child("02 // QUEUE"),
+                                .text_color(theme::muted())
+                                .child(SharedString::from(format!("{count} ITEMS"))),
+                        )
+                        .child(
+                            ui::ghost("queue-clear-h", "BERSIHKAN")
+                                .on_click(cx.listener(|this, _, _w, cx| this.queue_clear(cx))),
                         )
                         .child(
                             div()
-                                .id("tab-lyrics")
+                                .id("panel-close")
                                 .cursor_pointer()
-                                .px_3()
-                                .py_2()
-                                .text_xs()
+                                .px_2()
+                                .py_1()
+                                .text_sm()
                                 .font_family(theme::font_mono())
-                                .border_b_2()
-                                .border_color(if lyrics_tab {
-                                    theme::accent()
-                                } else {
-                                    theme::panel()
-                                })
-                                .when(lyrics_tab, |el| el.bg(theme::tab_active_bg()))
-                                .text_color(if lyrics_tab {
-                                    theme::tab_active_text()
-                                } else {
-                                    theme::muted()
-                                })
+                                .text_color(theme::muted())
                                 .hover(|s| s.text_color(theme::ink()))
-                                .on_click(cx.listener(|this, _, _window, cx| {
-                                    this.panel_tab = PanelTab::Lyrics;
-                                    if matches!(this.lyrics_state, lyrics::LyricsState::Idle) {
-                                        if let Some(t) = this.selected_track.clone() {
-                                            this.muat_lirik(&t, cx);
-                                        }
-                                    }
+                                .on_click(cx.listener(|this, _, _w, cx| {
+                                    this.panel_tab = PanelTab::Queue;
+                                    this.right_now_playing = true;
+                                    this.panel_open = false;
                                     cx.notify();
                                 }))
-                                .child("02 // LYRICS"),
+                                .child("×"),
                         ),
-                )
-                .when(lyrics_tab, |el| {
-                    el.child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .id("lyr-tools")
-                                    .cursor_pointer()
-                                    .px_1()
-                                    .py_1()
-                                    .text_xs()
-                                    .font_family(theme::font_mono())
-                                    .text_color(if root.lyrics_tools {
-                                        theme::accent_text()
-                                    } else {
-                                        theme::muted()
-                                    })
-                                    .hover(|s| s.text_color(theme::ink()))
-                                    .on_click(cx.listener(|this, _, _window, cx| {
-                                        this.toggle_lyrics_tools(cx)
-                                    }))
-                                    .child("ALAT"),
-                            )
-                            .child(
-                                div()
-                                    .id("lyr-full")
-                                    .cursor_pointer()
-                                    .px_1()
-                                    .py_1()
-                                    .text_xs()
-                                    .font_family(theme::font_mono())
-                                    .text_color(theme::muted())
-                                    .hover(|s| s.text_color(theme::accent_text()))
-                                    .on_click(cx.listener(|this, _, _window, cx| {
-                                        this.toggle_fullscreen_lyrics(cx)
-                                    }))
-                                    .child("FULL"),
-                            ),
-                    )
-                })
-                .child(
-                    div()
-                        .id("panel-close")
-                        .cursor_pointer()
-                        .px_2()
-                        .py_1()
-                        .text_sm()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::muted())
-                        .hover(|s| s.text_color(theme::ink()))
-                        .on_click(cx.listener(|this, _, _window, cx| {
-                            this.panel_open = false;
-                            cx.notify();
-                        }))
-                        .child("×"),
                 ),
         )
         .child(ui::divider())
-        .child(match root.panel_tab {
-            PanelTab::Queue => render_queue(root, cx),
-            PanelTab::Lyrics => lyrics::render_body(root, window, cx),
-        })
+        .child(render_queue(root, cx))
 }
 
 fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
@@ -185,25 +99,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
         .flex()
         .flex_col()
         .p_3()
-        .gap_2()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::muted())
-                        .child(SharedString::from(format!("{count} ITEMS"))),
-                )
-                .child(
-                    ui::ghost("queue-clear", "BERSIHKAN")
-                        .on_click(cx.listener(|this, _, _window, cx| this.queue_clear(cx))),
-                ),
-        );
+        .gap_2();
 
     // NOW PLAYING ringkas.
     if let Some(trk) = &root.selected_track {

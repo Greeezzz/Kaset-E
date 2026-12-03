@@ -51,6 +51,8 @@ struct PlaylistRow {
     description: Option<String>,
     /// Nama file cover kustom di `playlist_covers/`, kalau ada.
     cover_path: Option<String>,
+    /// `video_id` lagu pertama (untuk cover mini bila tak ada cover kustom).
+    first_video: Option<String>,
 }
 
 /// Satu-satunya sumber kebenaran navigasi area utama.
@@ -217,6 +219,9 @@ fn muat_playlist(state: &AppState) -> LoadResult {
             let playlists = items
                 .into_iter()
                 .map(|p| PlaylistRow {
+                    first_video: db::playlist::tracks(&state.db, p.id)
+                        .ok()
+                        .and_then(|t| t.first().map(|t| t.video_id.clone())),
                     id: p.id,
                     name: p.name,
                     track_count: p.track_count,
@@ -331,6 +336,8 @@ struct Root {
     /// Riwayat pencarian (DB) untuk dropdown.
     /// Dropdown profil di top bar.
     profile_menu: bool,
+    /// Backdrop popover ditutup paksa (dropdown cari disembunyikan).
+    search_force_closed: bool,
     /// Popover create di header sidebar.
     create_menu: bool,
     /// Mode Lirik Lebar mengambil alih sidebar + area tengah.
@@ -349,6 +356,9 @@ struct Root {
     /// Filter nama playlist (sidebar).
     pl_filter: String,
     pl_filter_open: bool,
+    /// Filter judul/artis di dalam halaman playlist.
+    track_filter: String,
+    track_filter_open: bool,
     /// Urutkan playlist: true = terbaru diputar dulu.
     sort_recent: bool,
     /// Timestamp putar terakhir per playlist (persist di settings JSON).
@@ -829,6 +839,7 @@ impl Root {
             os: os_integration::start(),
             os_last: None,
             profile_menu: false,
+            search_force_closed: false,
             create_menu: false,
             lyrics_open: false,
             vol_drag: false,
@@ -839,6 +850,8 @@ impl Root {
             right_now_playing: true,
             pl_filter: String::new(),
             pl_filter_open: false,
+            track_filter: String::new(),
+            track_filter_open: false,
             sort_recent: false,
             last_played: std::collections::HashMap::new(),
             saved_track_ids: std::collections::HashSet::new(),
@@ -1214,7 +1227,7 @@ impl Root {
             );
 
         let slot = self.search_bounds.clone();
-        let mut wrap = div()
+        let wrap = div()
             .w_full()
             .relative()
             .on_children_prepainted(move |b, _w, _cx| {
@@ -1223,9 +1236,6 @@ impl Root {
                 }
             })
             .child(bar);
-        if let Some(drop) = search_dropdown::render(self, window, cx) {
-            wrap = wrap.child(drop);
-        }
         wrap
     }
 
@@ -2446,10 +2456,7 @@ impl Root {
                                             cx.notify();
                                         }))
                                         .child(assets::icon("plus", 15.0, theme::accent_text())),
-                                )
-                                .when(self.create_menu, |el| {
-                                    el.child(top_bar::menu_buat(self, cx))
-                                }),
+                                ),
                         ),
                 )
                 .when(self.pl_filter_open, |el| {
@@ -2480,7 +2487,6 @@ impl Root {
         panel = panel.child(ui::divider());
 
         // Koleksi: favorit + riwayat.
-        panel = panel.child(div().px_4().pt_3().pb_1().child(ui::label("KOLEKSI")));
         let fav_active = self.view.is_favorites();
         panel = panel.child(
             div()
@@ -2658,10 +2664,11 @@ impl Root {
                                         .on_click(cx.listener(move |this, _, _window, cx| {
                                             this.select_playlist(pl_clone.clone(), cx);
                                         }))
-                                        .child(covers::art(
+                                        .child(covers::playlist_art(
                                             32.0,
-                                            &format!("pl-{}", pl.id),
                                             &pl.name,
+                                            pl.cover_path.as_deref(),
+                                            pl.first_video.as_deref(),
                                             &self.covers,
                                         ))
                                         .child(
@@ -2897,6 +2904,90 @@ impl Root {
                 .child(div().flex_1().min_w(px(0.0)).child(head)),
         );
 
+        if matches!(
+            self.view,
+            ActiveView::Playlist(_) | ActiveView::Favorites | ActiveView::History
+        ) && !self.tracks.is_empty()
+            && matches!(self.view, ActiveView::Playlist(_) | ActiveView::Favorites)
+        {
+            let baris_aksi = div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    ui::primary("pl-play-all", "PLAY  PUTAR").on_click(cx.listener(
+                        |this, _, _w, cx| {
+                            if let Some(first) = this.tracks.first().cloned() {
+                                this.start_playback(first, cx);
+                            }
+                        },
+                    )),
+                )
+                .child(ui::ghost("pl-shuffle-all", "ACAK").on_click(cx.listener(
+                    |this, _, _w, cx| {
+                        if !this.shuffle_on {
+                            this.toggle_shuffle(cx);
+                        }
+                        let n = this.tracks.len();
+                        if n > 0 {
+                            let jitter = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.subsec_nanos() as usize)
+                                .unwrap_or(0);
+                            if let Some(t) = this.tracks.get(jitter % n).cloned() {
+                                this.start_playback(t, cx);
+                            }
+                        }
+                    },
+                )))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .when(self.track_filter_open, |el| el.bg(theme::panel_2()))
+                        .child(assets::icon("search", 14.0, theme::accent_text())),
+                )
+                .child(
+                    div()
+                        .id("track-filter")
+                        .w(px(240.0))
+                        .cursor_pointer()
+                        .text_sm()
+                        .font_family(theme::font_body())
+                        .text_color(if self.track_filter.is_empty() {
+                            theme::muted()
+                        } else {
+                            theme::ink()
+                        })
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            this.track_filter_open = true;
+                            cx.notify();
+                        }))
+                        .child(SharedString::from(if self.track_filter.is_empty() {
+                            "Cari di playlist ini...".to_string()
+                        } else {
+                            format!("{}|", self.track_filter)
+                        })),
+                )
+                .child(
+                    div()
+                        .id("track-filter-clear")
+                        .cursor_pointer()
+                        .px_1()
+                        .text_sm()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::muted())
+                        .hover(|s| s.text_color(theme::ink()))
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            this.track_filter.clear();
+                            cx.notify();
+                        }))
+                        .child("×"),
+                );
+            container = container.child(baris_aksi);
+        }
+
         if let Some(err) = &self.tracks_error {
             return container.child(
                 div()
@@ -2945,7 +3036,19 @@ impl Root {
             self.selected_playlist.as_ref().map(|p| p.id).unwrap_or(0),
             self.view.list_key()
         ));
-        let item_count = self.tracks.len();
+        let filter = self.track_filter.to_lowercase();
+        let tampil: Vec<usize> = self
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| {
+                filter.is_empty()
+                    || t.title.to_lowercase().contains(&filter)
+                    || t.artist.to_lowercase().contains(&filter)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let item_count = tampil.len();
         let playlist_id = if self.view.is_playlist() {
             self.selected_playlist.as_ref().map(|p| p.id)
         } else {
@@ -2959,7 +3062,10 @@ impl Root {
                 let active_vid = this.selected_track.as_ref().map(|t| t.video_id.clone());
                 let mut items = Vec::with_capacity(range.len());
 
-                for idx in range {
+                for slot in range {
+                    let Some(&idx) = tampil.get(slot) else {
+                        continue;
+                    };
                     let Some(trk) = this.tracks.get(idx) else {
                         continue;
                     };
@@ -3242,11 +3348,6 @@ impl Root {
                 }
             }
         }
-        cx.notify();
-    }
-
-    fn toggle_lyrics_tools(&mut self, cx: &mut Context<Self>) {
-        self.lyrics_tools = !self.lyrics_tools;
         cx.notify();
     }
 }
@@ -3730,6 +3831,28 @@ impl Render for Root {
                     }
                 }
 
+                if this.track_filter_open {
+                    match ks.key.as_str() {
+                        "escape" => {
+                            this.track_filter_open = false;
+                            this.track_filter.clear();
+                        }
+                        "backspace" => {
+                            this.track_filter.pop();
+                        }
+                        _ => {
+                            if let Some(ch) = ks.key_char.as_deref().and_then(|t| t.chars().next())
+                            {
+                                if !ks.modifiers.control && !ks.modifiers.alt {
+                                    this.track_filter.push(ch);
+                                }
+                            }
+                        }
+                    }
+                    cx.notify();
+                    return;
+                }
+
                 if this.pl_filter_open {
                     match ks.key.as_str() {
                         "escape" => {
@@ -3831,6 +3954,12 @@ impl Render for Root {
                 }
                 if ks.modifiers.control && ks.key == "l" {
                     this.toggle_lyrics(cx);
+                    return;
+                }
+                if ks.key == "escape" && (this.profile_menu || this.create_menu) {
+                    this.profile_menu = false;
+                    this.create_menu = false;
+                    cx.notify();
                     return;
                 }
                 if ks.key == "escape" && this.lyrics_open {
@@ -3938,6 +4067,63 @@ impl Render for Root {
                     }),
             )
             .child(player_bar::render(self, cx));
+
+        // Layer popover teratas: backdrop + dropdown, di atas body & player bar.
+        if self.profile_menu
+            || self.create_menu
+            || search_dropdown::render(self, window, cx).is_some()
+        {
+            let mut layer = div()
+                .absolute()
+                .top(px(0.0))
+                .left(px(0.0))
+                .w_full()
+                .h_full()
+                .child(
+                    div()
+                        .id("popover-backdrop")
+                        .absolute()
+                        .top(px(0.0))
+                        .left(px(0.0))
+                        .w_full()
+                        .h_full()
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            this.profile_menu = false;
+                            this.create_menu = false;
+                            cx.notify();
+                        })),
+                );
+            if self.profile_menu {
+                layer = layer.child(
+                    div()
+                        .absolute()
+                        .top(px(54.0))
+                        .left(px(12.0))
+                        .child(top_bar::profile_menu(self, cx)),
+                );
+            }
+            if self.create_menu {
+                layer = layer.child(
+                    div()
+                        .absolute()
+                        .top(px(150.0))
+                        .left(px(16.0))
+                        .child(top_bar::menu_buat(self, cx)),
+                );
+            }
+            if let Some(drop) = search_dropdown::render(self, window, cx) {
+                let b = self.search_bounds.get();
+                layer = layer.child(
+                    div()
+                        .absolute()
+                        .top(b.origin.y + b.size.height + px(6.0))
+                        .left(b.origin.x)
+                        .w(b.size.width)
+                        .child(drop),
+                );
+            }
+            root = root.child(layer);
+        }
 
         if self.lyrics_fullscreen {
             root = root.child(lyrics_fullscreen::render(self, cx));

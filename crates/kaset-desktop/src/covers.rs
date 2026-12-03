@@ -214,6 +214,42 @@ pub fn placeholder(size: f32, label: &str) -> Div {
         .child(SharedString::from(inisial(label)))
 }
 
+/// Cover mini playlist dengan prioritas: cover kustom → cover lagu pertama →
+/// inisial. `first_video` hanya dipakai kalau filenya sudah ada di cache.
+pub fn playlist_art(
+    size: f32,
+    name: &str,
+    custom_file: Option<&str>,
+    first_video: Option<&str>,
+    cache: &CoverCache,
+) -> Div {
+    let custom = custom_file.and_then(|f| {
+        let dir = kaset_core::paths::playlist_covers_dir()?;
+        let path = dir.join(f);
+        path.is_file().then_some(path)
+    });
+    let gambar = custom.or_else(|| {
+        first_video
+            .and_then(|v| cache.path(v))
+            .map(|p| p.to_path_buf())
+    });
+    let inner = match gambar {
+        Some(path) => div()
+            .size(px(size))
+            .flex_none()
+            .overflow_hidden()
+            .child(
+                gpui::img(path.to_path_buf())
+                    .w_full()
+                    .h_full()
+                    .object_fit(gpui::ObjectFit::Cover),
+            )
+            .into_any_element(),
+        None => placeholder(size, name).into_any_element(),
+    };
+    bracket(size, inner)
+}
+
 /// Kotak cover lagu dengan corner brackets Endfield. `cache` hanya dibaca.
 pub fn art(size: f32, video_id: &str, label: &str, cache: &CoverCache) -> Div {
     let inner = match cache.path(video_id) {
@@ -234,7 +270,7 @@ pub fn art(size: f32, video_id: &str, label: &str, cache: &CoverCache) -> Div {
 }
 
 /// Bingkai + dua potongan garis aksen (corner brackets) khas Endfield.
-fn bracket(size: f32, inner: gpui::AnyElement) -> Div {
+pub fn bracket(size: f32, inner: gpui::AnyElement) -> Div {
     let tick = |top: bool, left: bool| {
         div()
             .absolute()

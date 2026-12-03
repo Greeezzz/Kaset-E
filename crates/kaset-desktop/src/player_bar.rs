@@ -211,6 +211,12 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                 }
             }),
         )
+        .on_hover(cx.listener(|this, hovered: &bool, _w, cx| {
+            if !*hovered && !this.seek_drag && this.seek_hover.is_some() {
+                this.seek_hover = None;
+                cx.notify();
+            }
+        }))
         .on_mouse_move(cx.listener({
             let slot = bounds.clone();
             move |this, ev: &gpui::MouseMoveEvent, _w, cx| {
@@ -237,10 +243,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
         .child(
             div()
                 .absolute()
-                .top(px(0.0))
-                .left(px((preview as f32 * lebar - 5.0).max(0.0)))
-                .w(px(10.0))
-                .h(px(16.0))
+                .top(px(2.0))
+                .left(px((preview as f32 * lebar - 6.0).max(0.0)))
+                .w(px(12.0))
+                .h(px(12.0))
+                .flex_shrink_0()
                 .rounded_full()
                 .bg(theme::accent()),
         );
@@ -260,13 +267,6 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
             .child(SharedString::from(fmt((f * total_ms as f64) as u64)))
     });
 
-    let shuf_label = if root.shuffle_pintar {
-        "SMART"
-    } else if root.shuffle_on {
-        "SHUF"
-    } else {
-        ""
-    };
     let rep_nama = match root.repeat_mode {
         RepeatMode::Off => "repeat",
         RepeatMode::All => "repeat",
@@ -290,23 +290,48 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .child(round_btn(
-                    "pb-shuffle",
-                    "shuffle",
-                    root.shuffle_on,
-                    theme::muted(),
-                    cx,
-                    |this, cx| this.toggle_shuffle(cx),
-                ))
-                .when(!shuf_label.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .font_family(theme::font_mono())
-                            .text_color(theme::accent_text())
-                            .child(shuf_label),
-                    )
-                })
+                .child(
+                    div()
+                        .relative()
+                        .child(round_btn(
+                            "pb-shuffle",
+                            "shuffle",
+                            root.shuffle_on,
+                            theme::muted(),
+                            cx,
+                            |this, cx| this.toggle_shuffle(cx),
+                        ))
+                        .when(root.shuffle_on, |el| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(0.0))
+                                    .left(px(0.0))
+                                    .right(px(0.0))
+                                    .flex()
+                                    .justify_center()
+                                    .child(
+                                        div()
+                                            .w(px(4.0))
+                                            .h(px(4.0))
+                                            .rounded_full()
+                                            .bg(theme::accent()),
+                                    ),
+                            )
+                        })
+                        .when(root.shuffle_pintar, |el| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .top(px(0.0))
+                                    .right(px(1.0))
+                                    .text_xs()
+                                    .font_family(theme::font_mono())
+                                    .text_color(theme::accent_text())
+                                    .child("S"),
+                            )
+                        }),
+                )
                 .child(round_btn(
                     "pb-prev",
                     "prev",
@@ -343,14 +368,36 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     cx,
                     |this, cx| this.play_next(cx),
                 ))
-                .child(round_btn(
-                    "pb-repeat",
-                    rep_nama,
-                    rep_aktif,
-                    theme::muted(),
-                    cx,
-                    |this, cx| this.cycle_repeat(cx),
-                )),
+                .child(
+                    div()
+                        .relative()
+                        .child(round_btn(
+                            "pb-repeat",
+                            rep_nama,
+                            rep_aktif,
+                            theme::muted(),
+                            cx,
+                            |this, cx| this.cycle_repeat(cx),
+                        ))
+                        .when(rep_aktif, |el| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(0.0))
+                                    .left(px(0.0))
+                                    .right(px(0.0))
+                                    .flex()
+                                    .justify_center()
+                                    .child(
+                                        div()
+                                            .w(px(4.0))
+                                            .h(px(4.0))
+                                            .rounded_full()
+                                            .bg(theme::accent()),
+                                    ),
+                            )
+                        }),
+                ),
         )
         .child(
             div()

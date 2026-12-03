@@ -1,23 +1,20 @@
 //! Dropdown di bawah Search Bar: riwayat pencarian saat kosong, saran katalog
 //! saat mengetik. Klik baris = langsung cari.
 
-use gpui::{div, prelude::*, px, Context, Div, SharedString, Stateful, Window};
+use gpui::{div, prelude::*, Context, Div, SharedString, Stateful, Window};
 use kaset_core::db;
 
 use crate::{theme, Root};
 
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Option<Stateful<Div>> {
-    if !root.search_focus.is_focused(window) {
+    if !root.search_focus.is_focused(window) || root.search_force_closed {
         return None;
     }
 
     let kosong = root.search_query.trim().is_empty();
     let mut card = div()
         .id("search-dropdown")
-        .absolute()
-        .top(px(44.0))
-        .left_0()
-        .right_0()
+        .w_full()
         .flex()
         .flex_col()
         .bg(theme::panel())
