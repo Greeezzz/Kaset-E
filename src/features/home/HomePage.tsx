@@ -204,11 +204,7 @@ export function HomePage({
                     <IkonPlay size={14} />
                   </button>
                 </div>
-                <button
-                  type="button"
-                  className="home-pl-meta"
-                  onClick={() => onOpenPlaylist(p.id)}
-                >
+                <button type="button" className="home-pl-meta" onClick={() => onOpenPlaylist(p.id)}>
                   <span className="home-pl-name">{p.name}</span>
                   <span className="home-pl-count mono muted">
                     {p.trackCount ?? 0} {T.lagu.toUpperCase()}

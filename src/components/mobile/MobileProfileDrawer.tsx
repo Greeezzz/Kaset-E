@@ -163,7 +163,10 @@ export function MobileProfileDrawer({
           </button>
         </nav>
 
-        <div className="mono muted" style={{ marginTop: "auto", fontSize: 10, letterSpacing: "0.08em" }}>
+        <div
+          className="mono muted"
+          style={{ marginTop: "auto", fontSize: 10, letterSpacing: "0.08em" }}
+        >
           KASET AUDIO TERMINAL · v2.0
         </div>
       </aside>

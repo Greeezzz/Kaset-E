@@ -358,7 +358,9 @@ export async function performFullSync(): Promise<FullSyncResult> {
     // Kelompokkan berdasarkan nama (case-insensitive) untuk mendeteksi duplikat cloud lama
     const byName = new Map<string, typeof cloudPlaylists>();
     for (const cp of cloudPlaylists) {
-      const k = String(cp.name || "").trim().toLowerCase();
+      const k = String(cp.name || "")
+        .trim()
+        .toLowerCase();
       if (!k) continue;
       const list = byName.get(k) ?? [];
       list.push(cp);
@@ -391,7 +393,9 @@ export async function performFullSync(): Promise<FullSyncResult> {
     for (const cp of canonicalCloud) {
       let targetLocal =
         localPlaylists.find((p) => p.uuid === cp.client_uuid) ??
-        localPlaylists.find((p) => p.name.trim().toLowerCase() === String(cp.name).trim().toLowerCase());
+        localPlaylists.find(
+          (p) => p.name.trim().toLowerCase() === String(cp.name).trim().toLowerCase(),
+        );
 
       if (!targetLocal) {
         // WAJIB pakai client_uuid yang sama dari cloud agar sync berikutnya tidak membuat duplikat!

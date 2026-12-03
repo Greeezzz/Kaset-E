@@ -935,8 +935,7 @@ export const EN_STRINGS: typeof ID_STRINGS = {
   lirikBahasaIndonesia: "Indonesian",
   lirikBahasaInggris: "English",
   lirikSudahBahasa: (bahasa: string) => `Lyrics are already in ${bahasa}`,
-  lirikTerjemahGagal:
-    "TRANSLATION FAILED — UNOFFICIAL SERVICE THAT CAN CHANGE, TRY AGAIN LATER",
+  lirikTerjemahGagal: "TRANSLATION FAILED — UNOFFICIAL SERVICE THAT CAN CHANGE, TRY AGAIN LATER",
   lirikSyncTools: "SYNC TOOLS",
   lirikMenuAria: "More lyrics options",
   lirikResetOffset: "RESET OFFSET",

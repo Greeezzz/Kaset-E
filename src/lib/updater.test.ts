@@ -52,7 +52,9 @@ describe("safeAssetUrl", () => {
 
   it("menolak host, skema, dan path lain", () => {
     expect(safeAssetUrl("https://evil.com/Greeezzz/Kaset-E/releases/download/v1/x.apk")).toBeNull();
-    expect(safeAssetUrl("http://github.com/Greeezzz/Kaset-E/releases/download/v1/x.apk")).toBeNull();
+    expect(
+      safeAssetUrl("http://github.com/Greeezzz/Kaset-E/releases/download/v1/x.apk"),
+    ).toBeNull();
     expect(
       safeAssetUrl("https://github.com/Greeezzz/Kaset-E/releases/download/v1/x.apk?redirect=evil"),
     ).toBeNull();
@@ -63,7 +65,9 @@ describe("safeAssetUrl", () => {
 
 describe("safeReleaseUrl", () => {
   it("hanya menerima halaman rilis repo ini", () => {
-    expect(safeReleaseUrl("https://github.com/Greeezzz/Kaset-E/releases/tag/v0.2.0")).not.toBeNull();
+    expect(
+      safeReleaseUrl("https://github.com/Greeezzz/Kaset-E/releases/tag/v0.2.0"),
+    ).not.toBeNull();
     expect(safeReleaseUrl("https://github.com/Greeezzz/Kaset-E/issues/1")).toBeNull();
     expect(safeReleaseUrl("https://evil.com/Greeezzz/Kaset-E/releases/tag/v0.2.0")).toBeNull();
     expect(safeReleaseUrl("javascript:alert(1)")).toBeNull();

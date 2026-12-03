@@ -127,7 +127,9 @@ export function safeExternalUrl(raw: string): string | null {
   }
 }
 
-/** Normalisasi tag seperti "v0.1.2-beta.1" → [0, 1, 2]. */function parseCoreVersion(raw: string): [number, number, number] {
+/** Normalisasi tag seperti "v0.1.2-beta.1" → [0, 1, 2]. */ function parseCoreVersion(
+  raw: string,
+): [number, number, number] {
   const cleaned = raw.trim().replace(/^v/i, "").split("-")[0] ?? "";
   const parts = cleaned.split(".").map((p) => {
     const n = Number.parseInt(p, 10);
@@ -297,7 +299,9 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
         .join(" · ");
 
       const expectedSha256 =
-        asset && unduhan ? await ambilSha256Rilis(release.assets, asset.name, controller.signal) : null;
+        asset && unduhan
+          ? await ambilSha256Rilis(release.assets, asset.name, controller.signal)
+          : null;
 
       return {
         status: "available",

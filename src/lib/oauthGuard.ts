@@ -105,7 +105,9 @@ export function kodeDariCallback(raw: string): string | null {
   return kode || null;
 }
 
-/** Pesan kesalahan OAuth yang dibawa URL (`error_description` atau `error`). */export function galatDariCallback(raw: string): string | null {
+/** Pesan kesalahan OAuth yang dibawa URL (`error_description` atau `error`). */ export function galatDariCallback(
+  raw: string,
+): string | null {
   const { query, hash } = pecahBagianUrl(raw);
   const pesan =
     query.get("error_description") ??

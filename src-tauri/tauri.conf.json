@@ -27,10 +27,7 @@
       "csp": "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; img-src 'self' asset: http://asset.localhost data: blob: https://*.ytimg.com https://yt3.googleusercontent.com; media-src 'self' blob: data: http://127.0.0.1:* http://localhost:* https://*.googlevideo.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* http://localhost:* https://*.supabase.co wss://*.supabase.co https://api.github.com https://lrclib.net https://translate.googleapis.com",
       "assetProtocol": {
         "enable": true,
-        "scope": [
-          "$APPDATA/covers/**",
-          "$APPDATA/playlist_covers/**"
-        ]
+        "scope": ["$APPDATA/covers/**", "$APPDATA/playlist_covers/**"]
       }
     },
     "trayIcon": {

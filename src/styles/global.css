@@ -4507,7 +4507,9 @@ body.no-grid .fs-grid-layar {
   flex-direction: column;
   background: var(--panel);
   border: 1px solid var(--line);
-  transition: border-color 120ms ease, transform 120ms ease;
+  transition:
+    border-color 120ms ease,
+    transform 120ms ease;
   overflow: hidden;
 }
 
@@ -4672,7 +4674,9 @@ body.no-grid .fs-grid-layar {
   text-align: left;
   cursor: pointer;
   min-width: 0;
-  transition: border-color 100ms ease, background 100ms ease;
+  transition:
+    border-color 100ms ease,
+    background 100ms ease;
 }
 
 .home-rec-card:hover {

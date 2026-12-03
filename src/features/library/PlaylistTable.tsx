@@ -122,7 +122,12 @@ export function PlaylistTable({
 
   return (
     <>
-      <div ref={rootRef} role="table" aria-label={T.playlist} style={{ width: "100%", minWidth: 0 }}>
+      <div
+        ref={rootRef}
+        role="table"
+        aria-label={T.playlist}
+        style={{ width: "100%", minWidth: 0 }}
+      >
         {/* Header kolom */}
         <div
           role="row"
