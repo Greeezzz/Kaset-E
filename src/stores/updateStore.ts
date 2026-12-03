@@ -1,9 +1,10 @@
 import { create } from "zustand";
+import { formatError } from "../lib/formatError";
 import {
   checkForAppUpdate,
+  detectPlatform,
   FALLBACK_APP_VERSION,
   safeExternalUrl,
-  sha256Hex,
   type UpdateInfo,
 } from "../lib/updater";
 import { adaTauri, invoke } from "../lib/tauri";
@@ -87,29 +88,47 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
     const avail = get().available;
     if (!avail) return;
 
-    // Verifikasi integritas bila rilis menyediakan hash. Hash dibaca dari
-    // asset `.sha256` yang diunggah bersamaan; tanpa hash, unduhan tetap
-    // ditawarkan tapi tidak bisa diverifikasi (lihat catatan residual risk).
-    if (avail.expectedSha256) {
-      set({ statusText: "Memverifikasi unduhan pembaruan..." });
-      try {
-        const res = await fetch(avail.downloadUrl);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const bytes = await res.arrayBuffer();
-        const nyata = await sha256Hex(bytes);
-        if (nyata !== avail.expectedSha256.toLowerCase()) {
-          set({
-            statusText: "Verifikasi gagal: hash unduhan tidak cocok. Unduhan dibatalkan.",
-          });
+    // Desktop: unduh + verifikasi di Rust. WebView tidak bisa fetch `.sha256`
+    // dari GitHub (CSP `connect-src` + tidak ada CORS di CDN), jadi hash tidak
+    // pernah bisa diverifikasi di sini.
+    if (adaTauri() && detectPlatform() !== "android") {
+      if (!avail.checksumUrl) {
+        // Jangan kembali ke perilaku lama (unduh tanpa verifikasi). Rilis yang
+        // tidak menyertakan `.sha256` hanya boleh dibuka halaman rilisnya.
+        const rilis = safeExternalUrl(avail.releaseUrl);
+        if (!rilis) {
+          set({ statusText: "Rilis tidak menyediakan checksum dan URL rilis tidak valid." });
           return;
         }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        set({ statusText: `Gagal mengunduh pembaruan untuk verifikasi (${msg}).` });
+        set({
+          statusText:
+            "Rilis ini tidak menyertakan checksum; membuka halaman rilis untuk unduh manual.",
+        });
+        try {
+          await invoke("plugin:opener|open_url", { url: rilis });
+        } catch (err) {
+          set({ statusText: `Gagal membuka halaman rilis (${formatError(err)}).` });
+        }
         return;
       }
+
+      set({ statusText: "Mengunduh dan memverifikasi pembaruan..." });
+      try {
+        const lokasi = await invoke<string>("unduh_dan_buka_pembaruan", {
+          url: avail.downloadUrl,
+          checksumUrl: avail.checksumUrl,
+        });
+        set({ statusText: `Pembaruan terverifikasi: ${lokasi}` });
+      } catch (err) {
+        // Tidak ada fallback ke open_url: installer yang tidak lolos verifikasi
+        // tidak boleh dibuka.
+        set({ statusText: `Pembaruan gagal diverifikasi atau dibuka: ${formatError(err)}` });
+      }
+      return;
     }
 
+    // Android dan browser: tetap buka URL. Memasang APK dari cache butuh
+    // FileProvider, di luar cakupan patch ini.
     const url = safeExternalUrl(avail.downloadUrl) ?? safeExternalUrl(avail.releaseUrl);
     if (!url) {
       set({ statusText: "URL unduhan tidak valid; pembaruan dibatalkan." });

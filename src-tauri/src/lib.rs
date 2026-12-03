@@ -385,6 +385,8 @@ pub fn run() {
             commands::lyrics_metadata_lirik,
             commands::lyrics_search_lrclib,
             commands::translate_lyrics,
+            #[cfg(desktop)]
+            commands::unduh_dan_buka_pembaruan,
         ])
         .run(tauri::generate_context!())
         .expect("gagal menjalankan Kaset");

@@ -27,8 +27,8 @@ export interface UpdateInfo {
   assetName: string | null;
   notes: string;
   publishedAt: string | null;
-  /** SHA-256 yang diharapkan, dibaca dari asset `*.sha256` di rilis yang sama. */
-  expectedSha256?: string | null;
+  /** URL asset `<nama>.sha256` di rilis yang sama; null kalau rilis tidak menyediakannya. */
+  checksumUrl: string | null;
 }
 
 export type UpdateCheckResult =
@@ -86,26 +86,34 @@ export function safeReleaseUrl(raw: string): string | null {
   }
 }
 
-/** Ambil hash SHA-256 dari isi berkas `*.sha256` (`<hex>  nama-berkas`). */
-export function parseSha256File(isi: string): string | null {
-  for (const baris of isi.split(/\r?\n/)) {
-    const cocok = /^([0-9a-f]{64})\b/i.exec(baris.trim());
-    if (cocok) return cocok[1].toLowerCase();
-  }
-  return null;
-}
-
-/** Hitung SHA-256 hex dari byte apa pun. */
-export async function sha256Hex(data: ArrayBuffer | Uint8Array): Promise<string> {
-  const buf = new Uint8Array(data);
-  const digest = await crypto.subtle.digest("SHA-256", buf);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
 /**
- * Validasi URL sebelum diserahkan ke `open_url` / `window.open`.
+ * Pilih asset checksum pasangan `namaAset` dan validasi URL-nya.
+ *
+ * Kenapa tidak membaca isi `.sha256` di sini: CSP sengaja tidak mengizinkan
+ * `github.com` di `connect-src`, dan CDN GitHub tidak mengirim header CORS.
+ * Verifikasi dilakukan di Rust; fungsi ini hanya memilih URL yang akan
+ * dikirim ke command.
+ */
+export function cariChecksumUrl(
+  assets: ReleaseAsset[] | undefined,
+  namaAset: string,
+): string | null {
+  if (!assets?.length) return null;
+  const target = `${namaAset.toLowerCase()}.sha256`;
+  const berkasSha = assets.filter((a) => a.name.toLowerCase().endsWith(".sha256"));
+
+  const persis = berkasSha.find((a) => a.name.toLowerCase() === target);
+  // Fallback aman hanya untuk satu berkas checksum, atau berkas daftar umum
+  // (`SHA256SUMS`) yang memang memuat banyak entri; sisi Rust mencocokkan nama
+  // berkas, jadi entri milik platform lain tidak akan dipakai.
+  const umum = berkasSha.find((a) => /^sha256sums?\.sha256$/i.test(a.name));
+  const kandidat = persis ?? (berkasSha.length === 1 ? berkasSha[0] : umum);
+  if (!kandidat) return null;
+
+  return safeAssetUrl(kandidat.browser_download_url);
+}
+
+/** Validasi URL sebelum diserahkan ke `open_url` / `window.open`.
  *
  * `open_url` meneruskan URL ke shell sistem. Skema seperti `file:`, `smb:`,
  * `javascript:`, `data:`, atau path UNC bisa membuka berkas lokal atau
@@ -207,31 +215,6 @@ export async function getCurrentAppVersion(): Promise<string> {
   return FALLBACK_APP_VERSION;
 }
 
-/** Ambil SHA-256 dari asset `*.sha256` pasangan berkas rilis, bila ada. */
-async function ambilSha256Rilis(
-  assets: ReleaseAsset[] | undefined,
-  namaAset: string,
-  signal: AbortSignal,
-): Promise<string | null> {
-  if (!assets?.length) return null;
-  const kandidat =
-    assets.find((a) => a.name.toLowerCase() === `${namaAset.toLowerCase()}.sha256`) ??
-    assets.find((a) => a.name.toLowerCase().endsWith(".sha256"));
-  if (!kandidat) return null;
-
-  const url = safeAssetUrl(kandidat.browser_download_url);
-  if (!url) return null;
-
-  try {
-    const res = await fetch(url, { signal });
-    if (!res.ok) return null;
-    return parseSha256File(await res.text());
-  } catch {
-    // Tanpa hash, unduhan tetap boleh, tapi tidak diverifikasi.
-    return null;
-  }
-}
-
 /** Cek rilis terbaru di GitHub Releases. Aman saat offline / belum ada rilis. */
 export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
   const currentVersion = await getCurrentAppVersion();
@@ -298,10 +281,7 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
         .slice(0, 2)
         .join(" · ");
 
-      const expectedSha256 =
-        asset && unduhan
-          ? await ambilSha256Rilis(release.assets, asset.name, controller.signal)
-          : null;
+      const checksumUrl = asset ? cariChecksumUrl(release.assets, asset.name) : null;
 
       return {
         status: "available",
@@ -313,7 +293,7 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
           assetName: asset?.name ?? null,
           notes,
           publishedAt: release.published_at ?? null,
-          expectedSha256,
+          checksumUrl,
         },
       };
     }

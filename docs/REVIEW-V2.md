@@ -200,10 +200,17 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 
 - `browser_download_url` divalidasi: harus `https:`, host persis `github.com`, path di `releases/download/` repo ini, tanpa query/fragment. Kalau aset yang dipilih gagal validasi, hasilnya error — bukan fallback diam-diam ke `html_url`.
 - `html_url` juga lewat `safeReleaseUrl()`.
-- `UpdateInfo.expectedSha256` diisi dari asset `<nama-aset>.sha256` (fallback: asset `.sha256` mana pun) di rilis yang sama.
-- `openUpdateDownload()` mengunduh aset lebih dulu, menghitung SHA-256 (`crypto.subtle`), dan **membatalkan** pembukaan kalau hash tidak cocok.
+- **Verifikasi dipindah ke Rust.** Fetch `.sha256` dari WebView tidak pernah bisa jalan: `connect-src` CSP hanya mengizinkan `api.github.com`, dan kalaupun host ditambahkan, GitHub membalas `302` ke `release-assets.githubusercontent.com` yang tidak mengirim `Access-Control-Allow-Origin`. Karena itu `connect-src` **sengaja tidak dilonggarkan**; checksum dan aset diunduh oleh `kaset_core::pembaruan::unduh_terverifikasi` lewat `reqwest`, di-hash dengan `sha2`, lalu installer lokal dibuka lewat opener plugin.
+- URL aset/checksum divalidasi ulang di command (`url_aset_sah`), nama berkas diekstrak dengan `nama_berkas_aman` (menolak `..`, `%2F`, backslash, `:`), redirect dibatasi ke `github.com` + dua host CDN GitHub, dan unduhan dibatasi `MAKS_UNDUHAN` sambil menulis ke `.part` lalu `rename`.
+- `UpdateInfo.checksumUrl` hanya membawa URL asset `<nama-aset>.sha256` (atau `SHA256SUMS` tunggal) yang sudah lolos `safeAssetUrl`; WebView tidak membaca isinya.
+- `openUpdateDownload()` di desktop memanggil `unduh_dan_buka_pembaruan`. Kalau rilis tidak menyertakan checksum, installer **tidak** diunduh dan tidak ada fallback `open_url`; UI membuka halaman rilis untuk unduh manual.
+- Android tetap membuka URL (memasang APK dari cache butuh FileProvider, di luar cakupan patch ini).
 - `build-android.yml` menghasilkan `Kaset-android-<target>-<type>.apk.sha256` dan mengunggahnya bersama APK.
-- **Residual risk:** hash masih datang dari rilis GitHub yang sama, jadi penyerang yang bisa mengubah rilis juga bisa mengubah hash-nya. Ini bukan pengganti tanda tangan kode. Migrasi yang disarankan: `tauri-plugin-updater` dengan minisign, plus Authenticode untuk `.exe`/`.msi`. Selama belum ada, hash hanya menangkap unduhan yang rusak/di-mirror, bukan rilis yang dirusak di sumbernya.
+- **Konsekuensi rilis desktop:** rilis wajib mengunggah `<asset>.sha256` (format `sha256sum`) untuk setiap installer. Tanpa itu, desktop hanya menawarkan halaman rilis.
+  ```bash
+  sha256sum Kaset_0.2.0_x64-setup.exe > Kaset_0.2.0_x64-setup.exe.sha256
+  ```
+- **Residual risk:** selama belum ada tanda tangan rilis (minisign / Authenticode), hash hanya membuktikan integritas transfer, bukan keaslian sumber. Penyerang yang bisa mengubah rilis juga bisa mengubah `.sha256`-nya. Migrasi yang disarankan tetap `tauri-plugin-updater` dengan minisign, plus Authenticode untuk `.exe`/`.msi`.
 
 ### #7 Permukaan yt-dlp
 

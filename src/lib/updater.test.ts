@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  cariChecksumUrl,
   compareSemver,
-  parseSha256File,
   pickPlatformAsset,
   safeAssetUrl,
   safeExternalUrl,
   safeReleaseUrl,
-  sha256Hex,
   type ReleaseAsset,
 } from "./updater";
 
@@ -74,6 +73,75 @@ describe("safeReleaseUrl", () => {
   });
 });
 
+describe("cariChecksumUrl", () => {
+  const dasar = "https://github.com/Greeezzz/Kaset-E/releases/download/v0.2.0";
+
+  it("memilih asset <nama>.sha256 yang cocok", () => {
+    const assets: ReleaseAsset[] = [
+      { name: "Kaset_0.2.0_x64_en-US.msi.sha256", browser_download_url: `${dasar}/x.msi.sha256` },
+      {
+        name: "Kaset_0.2.0_x64-setup.exe.sha256",
+        browser_download_url: `${dasar}/x-setup.exe.sha256`,
+      },
+    ];
+    expect(cariChecksumUrl(assets, "Kaset_0.2.0_x64-setup.exe")).toBe(
+      `${dasar}/x-setup.exe.sha256`,
+    );
+    // Nama berkas dicocokkan case-insensitive.
+    expect(cariChecksumUrl(assets, "kaset_0.2.0_x64-setup.exe")).toBe(
+      `${dasar}/x-setup.exe.sha256`,
+    );
+  });
+
+  it("menolak checksum yang URL-nya bukan aset rilis repo ini", () => {
+    expect(
+      cariChecksumUrl(
+        [
+          {
+            name: "Kaset.exe.sha256",
+            browser_download_url: "https://evil.com/Greeezzz/Kaset-E/releases/download/v1/x.sha256",
+          },
+        ],
+        "Kaset.exe",
+      ),
+    ).toBeNull();
+    expect(
+      cariChecksumUrl(
+        [
+          {
+            name: "Kaset.exe.sha256",
+            browser_download_url: "https://github.com/Greeezzz/Kaset-E/releases/tag/v1/x.sha256",
+          },
+        ],
+        "Kaset.exe",
+      ),
+    ).toBeNull();
+  });
+
+  it("memakai daftar SHA256SUMS tunggal dan mengembalikan null tanpa asset", () => {
+    expect(
+      cariChecksumUrl(
+        [
+          {
+            name: "SHA256SUMS.sha256",
+            browser_download_url: `${dasar}/SHA256SUMS.sha256`,
+          },
+        ],
+        "Kaset.apk",
+      ),
+    ).toBe(`${dasar}/SHA256SUMS.sha256`);
+
+    expect(cariChecksumUrl(undefined, "Kaset.apk")).toBeNull();
+    expect(cariChecksumUrl([], "Kaset.apk")).toBeNull();
+    expect(
+      cariChecksumUrl(
+        [{ name: "Kaset.apk", browser_download_url: `${dasar}/Kaset.apk` }],
+        "Kaset.apk",
+      ),
+    ).toBeNull();
+  });
+});
+
 describe("safeExternalUrl", () => {
   it("menerima tautan rilis GitHub", () => {
     expect(
@@ -94,34 +162,5 @@ describe("safeExternalUrl", () => {
 
   it("menolak path dengan garis miring terbalik", () => {
     expect(safeExternalUrl("https://github.com/a\\b")).toBeNull();
-  });
-});
-
-describe("parseSha256File", () => {
-  it("membaca hash dari format sha256sum", () => {
-    const hex = "a".repeat(64);
-    expect(parseSha256File(`${hex}  Kaset-android-aarch64-release.apk`)).toBe(hex);
-    expect(parseSha256File(`${hex.toUpperCase()}\n`)).toBe(hex);
-  });
-
-  it("menolak berkas tanpa hash valid", () => {
-    expect(parseSha256File("")).toBeNull();
-    expect(parseSha256File("bukan hash")).toBeNull();
-    expect(parseSha256File("abc123  file.apk")).toBeNull();
-  });
-});
-
-describe("sha256Hex", () => {
-  it("menghitung digest SHA-256 dari byte", async () => {
-    // Digest SHA-256 dari string kosong (nilai baku, mudah diverifikasi).
-    expect(await sha256Hex(new Uint8Array())).toBe(
-      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    );
-    const a = await sha256Hex(new TextEncoder().encode("kaset"));
-    const b = await sha256Hex(new TextEncoder().encode("kaset"));
-    const c = await sha256Hex(new TextEncoder().encode("kaset-e"));
-    expect(a).toMatch(/^[0-9a-f]{64}$/);
-    expect(a).toBe(b);
-    expect(a).not.toBe(c);
   });
 });
