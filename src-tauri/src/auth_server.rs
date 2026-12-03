@@ -337,8 +337,13 @@ pub async fn start_oauth_listener(app: AppHandle) -> Result<InfoOAuth, String> {
                     };
                     jumlah_koneksi += 1;
 
+                    // Listener ini memproses koneksi satu per satu (tanpa
+                    // spawn), jadi satu klien yang connect lalu diam akan
+                    // menahan loop. Batas 2 detik cukup untuk browser lokal
+                    // mengirim header request, dan memperpendek waktu tunggu
+                    // terburuk sebelum koneksi berikutnya diterima.
                     let req = match tokio::time::timeout(
-                        std::time::Duration::from_secs(5),
+                        std::time::Duration::from_secs(2),
                         read_http_request(&mut stream),
                     ).await {
                         Ok(Ok(r)) => r,
