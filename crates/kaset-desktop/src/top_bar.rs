@@ -55,7 +55,22 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 } else {
                     theme::muted()
                 },
-            )),
+            ))
+            .when(root.auth.syncing, |el| {
+                let frame = match ((root.anim_phase * 8.0) as usize) % 4 {
+                    0 => "◐",
+                    1 => "◓",
+                    2 => "◑",
+                    _ => "◒",
+                };
+                el.child(
+                    div()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::accent_text())
+                        .child(SharedString::from(frame)),
+                )
+            }),
     );
 
     let tengah = div()

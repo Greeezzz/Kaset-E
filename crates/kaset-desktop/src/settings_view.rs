@@ -29,6 +29,7 @@ pub struct Diag {
 
 pub const KEY_TEMA: &str = "tema";
 pub const KEY_AKSEN: &str = "aksen_visual";
+pub const KEY_ANIM: &str = "animasi_ui";
 
 fn mode_key(m: theme::Mode) -> &'static str {
     match m {
@@ -135,6 +136,25 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
                         .child("Corner brackets pada cover & penanda aktif."),
+                ),
+        ),
+    );
+    page = page.child(
+        row("ANIMASI UI").child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    ui::toggle("set-anim", "ANIMASI TAKTIS", root.animations_enabled)
+                        .on_click(cx.listener(|this, _, _window, cx| this.toggle_animations(cx))),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::muted())
+                        .child("Equalizer, scanner, dan transisi halus. Matikan untuk UI statis."),
                 ),
         ),
     );
@@ -299,6 +319,16 @@ impl Root {
         crate::covers::set_ticks(self.accent_visual);
         let v = if self.accent_visual { "1" } else { "0" };
         self.simpan_pref(KEY_AKSEN, v);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_animations(&mut self, cx: &mut Context<Self>) {
+        self.animations_enabled = !self.animations_enabled;
+        let v = if self.animations_enabled { "1" } else { "0" };
+        self.simpan_pref(KEY_ANIM, v);
+        if self.animations_enabled {
+            self.ensure_anim_loop(cx);
+        }
         cx.notify();
     }
 

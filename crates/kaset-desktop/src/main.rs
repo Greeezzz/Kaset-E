@@ -1,4 +1,5 @@
 //! Kaset Desktop — UI native GPUI (Tahap 1B: Playlist, uniform_list & Audio Native).
+mod anim;
 mod appdata;
 mod assets;
 mod audio;
@@ -365,10 +366,16 @@ struct Root {
     home_recs_slot: Arc<Mutex<Option<(u64, Vec<Track>)>>>,
     /// Lagu yang sedang di-resolve (klik putar → audio Playing/gagal).
     resolving_track_id: Option<String>,
+    /// Playlist sumber lagu aktif (untuk penanda equalizer di sidebar).
+    playing_source: Option<i64>,
     /// Baris track yang sedang di-hover (indikator play di cover/nomor).
     hover_track: Option<String>,
     /// Fase denyut skeleton; naik tiap tick poll 250 ms.
     pulse_tick: u64,
+    /// Animasi taktis Endfield (Tahap 7C).
+    animations_enabled: bool,
+    anim_phase: f32,
+    anim_loop_alive: bool,
     /// Panel kanan menampilkan NOW PLAYING (bukan antrean/lirik).
     right_now_playing: bool,
     /// Cache `saved_track_ids` perlu dihitung ulang.
@@ -792,6 +799,12 @@ impl Root {
                         cx.notify();
                     }
                 }
+
+                // Bar toast menyusut mengikuti sisa durasi (tick 250 ms yang ada).
+                if root.toast.is_some() {
+                    cx.notify();
+                }
+                root.ensure_anim_loop(cx);
             });
 
             if alive.is_err() {
@@ -813,6 +826,7 @@ impl Root {
         // Preferensi tersimpan (tema, aksen visual) dipulihkan sebelum render.
         let mut tema_awal = theme::mode();
         let mut aksen = true;
+        let mut anim_awal = true;
         if let Ok(Some(t)) = db::get_setting(&state.db, settings_view::KEY_TEMA) {
             match t.trim().to_ascii_lowercase().as_str() {
                 "light" | "terang" => tema_awal = theme::Mode::Light,
@@ -822,6 +836,9 @@ impl Root {
         }
         if let Ok(Some(v)) = db::get_setting(&state.db, settings_view::KEY_AKSEN) {
             aksen = !matches!(v.trim(), "0" | "false" | "off");
+        }
+        if let Ok(Some(v)) = db::get_setting(&state.db, settings_view::KEY_ANIM) {
+            anim_awal = !matches!(v.trim(), "0" | "false" | "off");
         }
         theme::set_mode(tema_awal);
         covers::set_ticks(aksen);
@@ -921,8 +938,12 @@ impl Root {
             home_recs_gen: Arc::new(AtomicU64::new(0)),
             home_recs_slot: Arc::new(Mutex::new(None)),
             resolving_track_id: None,
+            playing_source: None,
             hover_track: None,
             pulse_tick: 0,
+            animations_enabled: anim_awal,
+            anim_phase: 0.0,
+            anim_loop_alive: false,
             right_now_playing: true,
             pl_filter: String::new(),
             pl_filter_open: false,
@@ -1071,6 +1092,7 @@ impl Root {
     }
 
     fn play_playlist(&mut self, pl: PlaylistRow, cx: &mut Context<Self>) {
+        self.playing_source = Some(pl.id);
         self.select_playlist(pl, cx);
         if let Some(first) = self.tracks.first().cloned() {
             self.start_playback(first, cx);
@@ -2486,6 +2508,56 @@ impl Root {
 
     /// Ubah volume dengan langkah (mis. +0.1 / -0.1).
 
+    /// Kunci transisi halaman; berubah saat view/search/lirik berganti.
+    fn view_key(&self) -> String {
+        if self.lyrics_open {
+            "lyrics".to_string()
+        } else if !matches!(self.search_state, SearchState::Idle) {
+            "search".to_string()
+        } else {
+            format!("{:?}", self.view)
+        }
+    }
+
+    /// Frame tick 30 fps hanya hidup saat ada animasi kontinu yang bermakna.
+    fn anim_should_run(&self) -> bool {
+        let playing = matches!(self.audio_snap.status, PlaybackStatus::Playing);
+        anim::should_tick(
+            self.animations_enabled,
+            playing,
+            self.resolving_track_id.is_some(),
+            self.auth.syncing,
+        )
+    }
+
+    pub(crate) fn ensure_anim_loop(&mut self, cx: &mut Context<Self>) {
+        if !self.anim_should_run() || self.anim_loop_alive {
+            return;
+        }
+        self.anim_loop_alive = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(anim::FRAME_MS))
+                .await;
+            let lanjut = this
+                .update(cx, |root, cx| {
+                    if !root.anim_should_run() {
+                        root.anim_loop_alive = false;
+                        cx.notify();
+                        return false;
+                    }
+                    root.anim_phase = (root.anim_phase + 0.033).fract();
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if !lanjut {
+                break;
+            }
+        })
+        .detach();
+    }
+
     fn render_sidebar(&self, _window: &Window, cx: &mut Context<Self>) -> Div {
         if self.lyrics_open {
             return div().w(px(0.0)).h_full();
@@ -2759,6 +2831,9 @@ impl Root {
 
                     for pl in &daftar {
                         let is_selected = selected_id == Some(pl.id);
+                        let is_source = self.playing_source == Some(pl.id);
+                        let source_playing =
+                            is_source && matches!(self.audio_snap.status, PlaybackStatus::Playing);
                         let pl_clone = pl.clone();
                         let pl_menu = pl.clone();
                         let pl_menu2 = pl.clone();
@@ -2824,6 +2899,13 @@ impl Root {
                                                 .text_color(theme::ink())
                                                 .child(SharedString::from(pl.name.clone())),
                                         )
+                                        .when(is_source, |el| {
+                                            el.child(anim::equalizer_bars(
+                                                self.anim_phase,
+                                                source_playing && self.animations_enabled,
+                                                theme::accent(),
+                                            ))
+                                        })
                                         .child(
                                             div()
                                                 .text_xs()
@@ -2934,6 +3016,12 @@ impl Root {
 
         let mut container = div().flex_1().min_h(px(0.0)).flex().flex_col().gap_2();
         let pl_id = self.selected_playlist.as_ref().map(|p| p.id);
+        let bio = self
+            .selected_playlist
+            .as_ref()
+            .and_then(|p| p.description.clone())
+            .unwrap_or_default();
+        let kosong = bio.trim().is_empty();
 
         let mut head = div()
             .flex()
@@ -2987,7 +3075,32 @@ impl Root {
                             .font_family(theme::font_display())
                             .text_color(theme::ink())
                             .child(SharedString::from(title.clone())),
-                    ),
+                    )
+                    .when(self.view.is_playlist() && pl_id.is_some(), |el| {
+                        el.child(
+                            div()
+                                .id("pl-bio")
+                                .max_w(px(560.0))
+                                .cursor_pointer()
+                                .rounded_md()
+                                .px_1()
+                                .py_1()
+                                .text_sm()
+                                .font_family(theme::font_body())
+                                .text_color(if kosong { theme::muted() } else { theme::ink() })
+                                .hover(|s| s.bg(theme::panel_2()))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if let Some(id) = pl_id {
+                                        this.open_edit_playlist(id, window, cx);
+                                    }
+                                }))
+                                .child(SharedString::from(if kosong {
+                                    "+ Tambah bio / deskripsi...".to_string()
+                                } else {
+                                    bio.clone()
+                                })),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -3024,36 +3137,6 @@ impl Root {
                         .child(SharedString::from(desc)),
                 );
             }
-        }
-
-        if let Some(id) = pl_id.filter(|_| self.view.is_playlist()) {
-            let bio = self
-                .selected_playlist
-                .as_ref()
-                .and_then(|p| p.description.clone())
-                .unwrap_or_default();
-            let kosong = bio.trim().is_empty();
-            container = container.child(
-                div()
-                    .id("pl-bio")
-                    .w_full()
-                    .cursor_pointer()
-                    .rounded_md()
-                    .px_1()
-                    .py_1()
-                    .text_sm()
-                    .font_family(theme::font_body())
-                    .text_color(if kosong { theme::muted() } else { theme::ink() })
-                    .hover(|s| s.bg(theme::panel_2()))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_edit_playlist(id, window, cx);
-                    }))
-                    .child(SharedString::from(if kosong {
-                        "+ Tambah bio / deskripsi...".to_string()
-                    } else {
-                        bio
-                    })),
-            );
         }
 
         let cover = match self.view {
@@ -3130,6 +3213,7 @@ impl Root {
                         .hover(|s| s.opacity(0.85))
                         .on_click(cx.listener(|this, _, _w, cx| {
                             if let Some(first) = this.tracks.first().cloned() {
+                                this.playing_source = this.selected_playlist.as_ref().map(|p| p.id);
                                 this.start_playback(first, cx);
                             }
                         }))
@@ -3353,6 +3437,8 @@ impl Root {
                         continue;
                     };
                     let is_active = active_vid.as_deref() == Some(trk.video_id.as_str());
+                    let playing = this.animations_enabled
+                        && matches!(this.audio_snap.status, PlaybackStatus::Playing);
                     let is_resolving =
                         this.resolving_track_id.as_deref() == Some(trk.video_id.as_str());
                     let is_hover = this.hover_track.as_deref() == Some(trk.video_id.as_str());
@@ -3427,11 +3513,21 @@ impl Root {
                                                     } else {
                                                         theme::muted()
                                                     })
-                                                    .child(SharedString::from(if is_active {
-                                                        "▶".to_string()
+                                                    .child(if is_active {
+                                                        anim::equalizer_bars(
+                                                            this.anim_phase,
+                                                            playing,
+                                                            theme::accent(),
+                                                        )
+                                                        .into_any_element()
                                                     } else {
-                                                        format!("{:02}", idx + 1)
-                                                    })),
+                                                        div()
+                                                            .child(SharedString::from(format!(
+                                                                "{:02}",
+                                                                idx + 1
+                                                            )))
+                                                            .into_any_element()
+                                                    }),
                                             ),
                                     )
                                     .child(
@@ -4159,6 +4255,10 @@ impl Root {
         let Some(trk) = self.tracks.get(order[pos]).cloned() else {
             return;
         };
+        self.playing_source = match self.view {
+            ActiveView::Playlist(id) => Some(id),
+            _ => None,
+        };
         let tracks: Vec<Track> = order.iter().map(|&i| self.tracks[i].to_track()).collect();
         self.state.with_queue(|q| q.replace(tracks, pos));
         let snap = self.state.queue_snapshot();
@@ -4485,29 +4585,52 @@ impl Render for Root {
                             .pt_3()
                             .pb_2()
                             .gap_3()
-                            .child(if self.lyrics_open {
-                                lyrics_view::render(self, window, cx).into_any_element()
-                            } else if self.view == ActiveView::Home
-                                && matches!(self.search_state, SearchState::Idle)
-                            {
-                                home_view::render(self, cx).into_any_element()
-                            } else if self.view == ActiveView::Kaset {
-                                kaset_mode::render(self, cx).into_any_element()
-                            } else if self.view == ActiveView::Stats {
-                                stats_view::render(self, cx).into_any_element()
-                            } else if self.view == ActiveView::Settings {
-                                settings_view::render(self, cx).into_any_element()
-                            } else if matches!(self.search_state, SearchState::Idle) {
-                                self.render_library(window, cx).into_any_element()
-                            } else {
+                            .child(anim::enter(
                                 div()
-                                    .id("search-results-scroll")
+                                    .w_full()
                                     .flex_1()
                                     .min_h(px(0.0))
-                                    .overflow_y_scroll()
-                                    .child(self.render_search_results(cx))
-                                    .into_any_element()
-                            }),
+                                    .flex()
+                                    .flex_col()
+                                    .child(if self.lyrics_open {
+                                        anim::enter(
+                                            div()
+                                                .w_full()
+                                                .h_full()
+                                                .flex()
+                                                .flex_col()
+                                                .child(lyrics_view::render(self, window, cx)),
+                                            SharedString::from("lyrics-wide"),
+                                            self.animations_enabled,
+                                            anim::TRANSITION_MS,
+                                            4.0,
+                                        )
+                                    } else if self.view == ActiveView::Home
+                                        && matches!(self.search_state, SearchState::Idle)
+                                    {
+                                        home_view::render(self, cx).into_any_element()
+                                    } else if self.view == ActiveView::Kaset {
+                                        kaset_mode::render(self, cx).into_any_element()
+                                    } else if self.view == ActiveView::Stats {
+                                        stats_view::render(self, cx).into_any_element()
+                                    } else if self.view == ActiveView::Settings {
+                                        settings_view::render(self, cx).into_any_element()
+                                    } else if matches!(self.search_state, SearchState::Idle) {
+                                        self.render_library(window, cx).into_any_element()
+                                    } else {
+                                        div()
+                                            .id("search-results-scroll")
+                                            .flex_1()
+                                            .min_h(px(0.0))
+                                            .overflow_y_scroll()
+                                            .child(self.render_search_results(cx))
+                                            .into_any_element()
+                                    }),
+                                SharedString::from(self.view_key()),
+                                self.animations_enabled,
+                                160,
+                                6.0,
+                            )),
                     )
                     .when(self.panel_open, |el| {
                         el.child(right_panel::render(self, window, cx))
@@ -4573,7 +4696,13 @@ impl Render for Root {
         }
 
         if self.lyrics_fullscreen {
-            root = root.child(lyrics_fullscreen::render(self, cx));
+            root = root.child(anim::enter(
+                lyrics_fullscreen::render(self, cx),
+                SharedString::from("lyrics-fs"),
+                self.animations_enabled,
+                anim::TRANSITION_MS,
+                4.0,
+            ));
         }
 
         if self.mix.is_some() {
@@ -4604,13 +4733,25 @@ impl Render for Root {
                 ToastKind::Danger => theme::danger(),
                 ToastKind::Info => theme::accent(),
             };
-            root = root.child(
+            let sisa = (1.0 - t.at.elapsed().as_millis() as f32 / 3000.0).clamp(0.0, 1.0);
+            let kartu = ui::toast(&t.message, color).relative().child(
                 div()
                     .absolute()
-                    .top(px(12.0))
-                    .right(px(12.0))
-                    .child(ui::toast(&t.message, color)),
+                    .bottom_0()
+                    .left_0()
+                    .h(px(2.0))
+                    .w(gpui::relative(sisa))
+                    .bg(color),
             );
+            root = root.child(div().absolute().bottom(px(12.0)).right(px(12.0)).child(
+                anim::enter(
+                    kartu,
+                    SharedString::from("toast-in"),
+                    self.animations_enabled,
+                    anim::MODAL_MS,
+                    8.0,
+                ),
+            ));
         }
 
         root

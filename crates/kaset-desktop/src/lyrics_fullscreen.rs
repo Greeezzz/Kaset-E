@@ -492,4 +492,17 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     ),
             ),
     )
+    .child({
+        let denyut = if playing && root.animations_enabled {
+            0.45 + 0.55 * (std::f32::consts::TAU * root.anim_phase).sin().abs()
+        } else {
+            1.0
+        };
+        div().w_full().h(px(2.0)).bg(c(0x26303B)).child(
+            div()
+                .h_full()
+                .w(gpui::relative(frac as f32))
+                .bg(theme::accent().opacity(if dim { 0.35 } else { 0.85 * denyut })),
+        )
+    })
 }

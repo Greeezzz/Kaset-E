@@ -8,7 +8,7 @@ use gpui::{div, prelude::*, px, Bounds, Context, Div, MouseButton, Pixels, Share
 use kaset_core::models::RepeatMode;
 
 use crate::audio::PlaybackStatus;
-use crate::{assets, covers, theme, PanelTab, Root};
+use crate::{anim, assets, covers, theme, PanelTab, Root};
 
 pub fn bounds_slot() -> Rc<Cell<Bounds<Pixels>>> {
     Rc::new(Cell::new(Bounds::default()))
@@ -149,10 +149,18 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         this.toggle_favorite(&t, cx);
                     }
                 }))
-                .child(assets::icon(
-                    if fav { "heart-filled" } else { "heart" },
-                    16.0,
-                    if fav { theme::heart() } else { theme::muted() },
+                .child(anim::pop(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(assets::icon(
+                            if fav { "heart-filled" } else { "heart" },
+                            16.0,
+                            if fav { theme::heart() } else { theme::muted() },
+                        )),
+                    SharedString::from(format!("pb-fav-pop-{fav}")),
+                    root.animations_enabled,
                 )),
         )
         .child(
@@ -190,16 +198,20 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
     let lebar = f32::from(bounds.get().size.width).max(1.0);
 
     let thumb = root.selected_track.as_ref().map(|_| {
-        let left = (preview as f32 * lebar - 6.0).clamp(0.0, (lebar - 12.0).max(0.0));
+        let besar = root.seek_drag || root.seek_hover.is_some();
+        let ts = if besar { 14.0 } else { 10.0 };
+        let left = (preview as f32 * lebar - ts / 2.0).clamp(0.0, (lebar - ts).max(0.0));
         div()
             .absolute()
-            .top(px(2.0))
+            .top(px((16.0 - ts) / 2.0))
             .left(px(left))
-            .w(px(12.0))
-            .h(px(12.0))
+            .w(px(ts))
+            .h(px(ts))
             .flex_shrink_0()
             .rounded_full()
             .bg(theme::accent())
+            .border_1()
+            .border_color(theme::accent().opacity(if besar { 0.38 } else { 0.0 }))
     });
 
     let track = div()
@@ -259,6 +271,16 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .bg(theme::accent()),
                 ),
         )
+        .when(resolving && root.animations_enabled, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .top(px(6.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .child(anim::tactical_scanner_bar(root.anim_phase, theme::accent())),
+            )
+        })
         .when_some(thumb, |el, t| el.child(t));
 
     let tooltip = hover_frac.map(|f| {

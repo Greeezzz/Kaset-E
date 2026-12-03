@@ -16,7 +16,7 @@ use kaset_core::db;
 
 use crate::theme;
 use crate::ui;
-use crate::{Root, TrackRow};
+use crate::{anim, Root, TrackRow};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum EditField {
@@ -101,6 +101,7 @@ fn menu_layer(
     pos: (f32, f32),
     window: &Window,
     cx: &mut Context<Root>,
+    enabled: bool,
 ) -> Stateful<Div> {
     const LEBAR: f32 = 236.0;
     const TINGGI: f32 = 190.0;
@@ -120,14 +121,18 @@ fn menu_layer(
             MouseButton::Left,
             cx.listener(|this, _, _w, cx| this.close_overlay(cx)),
         )
-        .child(
+        .child(anim::enter(
             div()
                 .absolute()
                 .left(px(x))
                 .top(px(y))
                 .w(px(LEBAR))
                 .child(konten.w(px(LEBAR))),
-        )
+            SharedString::from("menu-in"),
+            enabled,
+            anim::SNAP_MS,
+            3.0,
+        ))
 }
 
 /// Satu baris aksi di menu. `danger` memakai warna bahaya.
@@ -156,7 +161,13 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
     // Menu klik kanan tampil di posisi kursor, bukan di tengah layar.
     if let Overlay::PlaylistMenu { id, name, pos } = active {
         if let Some(p) = pos {
-            return menu_layer(render_playlist_menu(*id, name, cx), *p, window, cx);
+            return menu_layer(
+                render_playlist_menu(*id, name, cx),
+                *p,
+                window,
+                cx,
+                root.animations_enabled,
+            );
         }
     }
     if let Overlay::TrackMenu {
@@ -166,7 +177,13 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
     } = active
     {
         if let Some(p) = pos {
-            return menu_layer(render_track_menu(track, *playlist_id, cx), *p, window, cx);
+            return menu_layer(
+                render_track_menu(track, *playlist_id, cx),
+                *p,
+                window,
+                cx,
+                root.animations_enabled,
+            );
         }
     }
 
@@ -193,7 +210,13 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
         Overlay::ConfirmClearHistory => render_confirm_history(cx),
     };
 
-    backdrop(cx).child(content)
+    backdrop(cx).child(anim::enter(
+        div().child(content),
+        SharedString::from("overlay-in"),
+        root.animations_enabled,
+        anim::MODAL_MS,
+        4.0,
+    ))
 }
 
 fn header(title: &str, hint: &str) -> Div {

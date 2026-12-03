@@ -23,7 +23,7 @@ use kaset_core::state::AppState;
 
 use crate::theme;
 use crate::ui;
-use crate::Root;
+use crate::{anim, Root};
 
 /// Status panel lirik untuk satu lagu.
 pub enum LyricsState {
@@ -322,7 +322,17 @@ fn render_line(
             );
     }
 
-    row.child(content)
+    if is_active {
+        row.child(anim::enter(
+            content,
+            SharedString::from(format!("lyr-act-{idx}")),
+            root.animations_enabled,
+            anim::TRANSITION_MS,
+            0.0,
+        ))
+    } else {
+        row.child(content)
+    }
 }
 
 /// Input + hasil pencarian manual LRCLIB.

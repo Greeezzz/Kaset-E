@@ -1,9 +1,11 @@
 //! Panel kanan serbaguna: `NOW PLAYING` (default) atau Antrean/Lirik.
 
-use gpui::{div, prelude::*, px, Context, Div, SharedString, Window};
+use gpui::{
+    div, prelude::*, px, Animation, AnimationExt, AnyElement, Context, Div, SharedString, Window,
+};
 
 use crate::audio::PlaybackStatus;
-use crate::{assets, covers, theme, Root};
+use crate::{anim, assets, covers, theme, Root};
 
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     if !root.panel_open {
@@ -45,6 +47,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> Div {
         .to_string()
     };
     let aktif = root.audio_snap.status == PlaybackStatus::Playing || memuat;
+    let playing = root.audio_snap.status == PlaybackStatus::Playing;
     let is_fav = root
         .selected_track
         .as_ref()
@@ -96,8 +99,29 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> Div {
                     .child(covers::art(272.0, &trk.video_id, &trk.title, &root.covers))
                     .into_any_element(),
             ));
+            if aktif && root.animations_enabled {
+                box_cover = box_cover.child(anim::corner_brackets(theme::accent()));
+            }
         }
         box_cover
+    };
+
+    let cover: AnyElement = if root.animations_enabled {
+        let key = root
+            .selected_track
+            .as_ref()
+            .map(|t| t.video_id.clone())
+            .unwrap_or_else(|| "standby".into());
+        cover
+            .with_animation(
+                SharedString::from(format!("np-cover-{key}")),
+                Animation::new(std::time::Duration::from_millis(anim::TRANSITION_MS))
+                    .with_easing(anim::ease_out_cubic),
+                |el, t| el.opacity(t).mt(px(6.0 * (1.0 - t))),
+            )
+            .into_any_element()
+    } else {
+        cover.into_any_element()
     };
 
     let mut aksi = div().w_full().flex().flex_row().items_center().gap_2();
@@ -266,6 +290,9 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .child(SharedString::from(status)),
                         ),
                 )
+                .when(aktif && root.animations_enabled, |el| {
+                    el.child(anim::cassette_telemetry_strip(root.anim_phase, playing))
+                })
                 .child(aksi),
         )
 }
