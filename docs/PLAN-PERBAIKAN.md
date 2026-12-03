@@ -3,9 +3,9 @@
 Dokumen kerja. Satu item = satu commit. Identifier dan komentar bahasa Indonesia.
 Jangan menyentuh `src-tauri/gen/`. Jangan melonggarkan CSP `connect-src`.
 
-**Baseline:** `security/updater-verifikasi-rust` @ `6a03145` (tree bersih)
-**PR:** #29 `security: hardening 13 temuan audit + verifikasi unduhan di Rust` — `OPEN`, `CHANGES_REQUESTED`
-**Diperbarui:** 3 Desember 2026 (setelah review Grezzz + audit ulang)
+**Baseline:** `main` @ `7bd5b36` (merge PR #29, 3 Des 2026 12:37 UTC)
+**PR:** #29 `security: hardening 13 temuan audit + verifikasi unduhan di Rust` — `MERGED`
+**Diperbarui:** 3 Desember 2026 (pasca-merge + audit workflow rilis)
 
 ---
 
@@ -13,8 +13,35 @@ Jangan menyentuh `src-tauri/gen/`. Jangan melonggarkan CSP `connect-src`.
 
 | Bagian | Isi | Status |
 |--------|-----|--------|
-| A | Tindak lanjut review PR #29 + bug baru di commit review | 1 item terbuka, 1 belum terverifikasi |
-| B | Perbaikan sync (6 bug, data loss) | menunggu fitur owner masuk `main` |
+| A | Tindak lanjut review PR #29 + bug baru pasca-merge | A1–A7 selesai; A0 sebagian; A9–A10 diperbaiki di branch |
+| B | Perbaikan sync (6 bug, data loss) | siap: fitur owner (#28) sudah di `main`, tidak ada PR terbuka |
+
+## Peringkat Keparahan (skala 1–5)
+
+Dinilai dari dampak × kemungkinan terjadi.
+
+| Nilai | Arti | Butir |
+|-------|------|-------|
+| 5 | data hilang / fitur mati total | Fase 2 (tombstone), Fase 1 (dedupe nama), A2 |
+| 4 | user terhalang / data salah | A1, A9 |
+| 3 | fungsi terganggu, ada workaround | Fase 3, Fase 4, Fase 5, A5, A3 |
+| 2 | kosmetik / risiko regresi jangka panjang | A4, Fase 6, A6, A10 |
+| 1 | dokumentasi | A7 |
+| blocker | belum terbukti compile | A0 |
+
+## Hasil Bagian A (PR #29)
+
+| Item | Hasil | Commit |
+|------|-------|--------|
+| A1 fallback checksum | selesai | `05b8176` |
+| A2 workflow rilis desktop | selesai, tapi lihat A9/A10 | `4bfd662` |
+| A3 `SHA256SUMS` | selesai | `3f4fe78` |
+| A4 clamp seek Android | selesai | `5db9ba2` |
+| A5 accept loop OAuth | selesai (timeout baca 2 detik) | `ff563c6` |
+| A6 test klien produksi | selesai | `7cb3a0b` |
+| A7 nit dokumentasi | selesai | `e6599f7` |
+| A0 build Android | **belum** dibuktikan compiler | — |
+
 
 ---
 
@@ -22,8 +49,8 @@ Jangan menyentuh `src-tauri/gen/`. Jangan melonggarkan CSP `connect-src`.
 
 ## A0 — Verifikasi CI & build Android
 
-**Prioritas:** blocker merge
-**Status:** sebagian — CI hijau, build Android belum diverifikasi
+**Prioritas:** blocker merge (sudah di-merge owner sebagai `7bd5b36`)
+**Status:** selesai untuk CI; build Android belum diverifikasi — CI hijau, build Android belum diverifikasi
 
 - [x] Run `47097050839` selesai: Frontend ✅, Rust ✅, Dependency audit ✅
 - [ ] `cargo check -p kaset --target aarch64-linux-android` di mesin ber-NDK (bloker #1 review belum dibuktikan compiler)
@@ -182,9 +209,51 @@ mp.seekTo(posMs.coerceIn(0, batas))
 
 ---
 
+## A9 — Checksum rilis desktop memuat path, bukan nama berkas
+
+**Prioritas:** 4 (setiap pembaruan desktop gagal verifikasi)
+**Status:** diperbaiki di branch `ci/perbaikan-checksum-rilis`
+**Ditemukan:** 3 Des 2026, saat audit pasca-merge `7bd5b36`
+
+**Bukti (sebelum fix):**
+- `.github/workflows/release-desktop.yml` menjalankan `find .` dari `bundle/`, lalu
+  `sha256sum "$installer" > "$installer.sha256"` → isi berkas
+  `<hash>  ./nsis/Kaset_...exe`
+- `crates/kaset-core/src/pembaruan.rs:80` — `parse_sha256sum` mencocokkan nama
+  **persis** (`eq_ignore_ascii_case`) dengan nama aset (`Kaset_...exe`)
+- Akibat: `verifikasi_dan_tulis` gagal `"berkas checksum tidak memuat hash untuk aset ini"`;
+  `updateStore` hanya menampilkan error, update desktop tidak pernah bisa jalan
+
+**Langkah (sudah dikerjakan):**
+- [x] Hitung checksum dari folder installer memakai `basename`:
+      `(cd "$(dirname ...)" && sha256sum "$(basename ...)" > "$(basename ...).sha256")`
+- [x] Test Rust: entri `./nsis/Kaset.apk` **tidak** cocok dengan `Kaset.apk`
+- [x] Test workflow: `nama=$(basename "$installer")` wajib ada, `sha256sum "$installer"` dilarang
+
+**Commit:** `ci(release): tulis checksum dengan nama berkas dasar`
+
+---
+
+## A10 — `workflow_dispatch` membangun branch, bukan tag input
+
+**Prioritas:** 2 (hanya jalur uji manual; bisa salah unggah artefak)
+**Status:** diperbaiki di branch `ci/perbaikan-checksum-rilis`
+
+**Bukti:** `actions/checkout` tanpa `ref` → memakai commit branch yang dipilih
+saat Run, sementara `RILIS_TAG` memakai input `tag` dan upload menulis ke rilis tag itu.
+
+**Langkah (sudah dikerjakan):**
+- [x] `with: ref: ${{ inputs.tag || github.ref }}` pada langkah checkout
+- [x] Test kontrak teks di `src/lib/workflows.test.ts`
+
+**Commit:** digabung dengan A9 (satu area: workflow rilis desktop).
+
+---
+
 # BAGIAN B — Perbaikan Sync
 
-**Status:** menunggu fitur owner masuk `main`, lalu rebase.
+**Status:** siap dijalankan. `main` sudah memuat fitur owner (#28, merge `fc393bd`),
+tidak ada PR terbuka. Baseline baru: `7bd5b36`.
 **Branch rencana:** `security/sync-perbaikan`
 **Sumber temuan:** `src/lib/supabase.ts` `performFullSync()` + `crates/kaset-core/src/db/*`
 

@@ -424,6 +424,14 @@ mod tests {
             parse_sha256sum(&format!("{}  Kaset.apk\n", "z".repeat(64)), "Kaset.apk"),
             None
         );
+
+        // Entri berawalan path (`./nsis/Kaset.apk`) TIDAK cocok: aset diunggah
+        // dengan nama dasar, dan pencocokan path akan menerima entri milik
+        // berkas lain dengan nama sama di folder berbeda.
+        assert_eq!(
+            parse_sha256sum(&format!("{a}  ./nsis/Kaset.apk\n"), "Kaset.apk"),
+            None
+        );
     }
 
     #[test]

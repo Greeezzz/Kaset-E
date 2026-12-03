@@ -39,6 +39,11 @@ jobs:
       - name: Checkout repository
         # v4 (SHA tetap; tag mayor bisa bergerak, SHA tidak)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          # Tanpa `ref`, `workflow_dispatch` membangun HEAD branch yang
+          # dipilih saat menekan Run, bukan tag yang diisikan — artefak dari
+          # commit lain bisa terunggah ke rilis tag itu.
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Setup Node.js 22
         # v4
@@ -96,15 +101,25 @@ jobs:
           # `sha256sum` tidak ada di macOS, jadi pakai `shasum -a 256` di sana.
           # Ditulis sebagai if/else (bukan variabel perintah) agar tidak
           # bergantung pada pemecahan kata.
+          #
+          # Isi checksum WAJIB nama berkas dasar, bukan path hasil `find`
+          # (`./nsis/Kaset.exe`). `parse_sha256sum` di Rust mencocokkan nama
+          # persis dengan nama aset yang diunggah; awalan path membuat setiap
+          # verifikasi gagal. Karena itu `cd` ke folder installer dulu.
           find . -type f \( -name "*.msi" -o -name "*.exe" -o -name "*.dmg" \
             -o -name "*.AppImage" -o -name "*.deb" \) -print0 |
             while IFS= read -r -d '' installer; do
-              if command -v sha256sum >/dev/null 2>&1; then
-                sha256sum "$installer" > "$installer.sha256"
-              else
-                shasum -a 256 "$installer" > "$installer.sha256"
-              fi
-              cat "$installer.sha256"
+              folder=$(dirname "$installer")
+              nama=$(basename "$installer")
+              (
+                cd "$folder"
+                if command -v sha256sum >/dev/null 2>&1; then
+                  sha256sum "$nama" > "$nama.sha256"
+                else
+                  shasum -a 256 "$nama" > "$nama.sha256"
+                fi
+              )
+              cat "$folder/$nama.sha256"
             done
 
       - name: Upload checksums
