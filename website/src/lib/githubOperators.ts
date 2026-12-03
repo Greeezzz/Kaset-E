@@ -23,7 +23,7 @@ interface OperatorSeed {
 
 const REPO_OWNER = "Greeezzz";
 const REPO_NAME = "Kaset-E";
-const REVALIDATE_SEC = 600; // 10 menit
+const REVALIDATE_SEC = 60; // 1 menit — ngikutin commit repo asli
 
 const OPERATOR_SEEDS: readonly OperatorSeed[] = [
   {
@@ -50,6 +50,8 @@ const OPERATOR_SEEDS: readonly OperatorSeed[] = [
     fallbackName: "raebn",
     role: "CONTRIBUTOR // SECURITY",
     fallbackBio: "Security auditing, Tauri permission hardening, and local-first threat review.",
+    artUrl: "/operators/raebn.jpg",
+    artClassName: "object-[center_22%] scale-[1.12] group-hover:scale-[1.17]",
   },
 ];
 

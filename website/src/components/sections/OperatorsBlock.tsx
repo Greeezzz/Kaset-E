@@ -1,4 +1,7 @@
+"use client";
+
 import Image from "next/image";
+import { useEffect, useState } from "react";
 import { ChamferPanel } from "@/components/ui/ChamferPanel";
 import { CornerBrackets } from "@/components/ui/CornerBrackets";
 import { HologramSeal } from "@/components/ui/HologramSeal";
@@ -42,6 +45,33 @@ export function OperatorsBlock({
 }: {
   readonly operators: readonly OperatorProfile[];
 }) {
+  const [live, setLive] = useState<readonly OperatorProfile[]>(operators);
+
+  // Ikuti repo asli: tarik ulang profil + jumlah commit tiap 2 menit.
+  useEffect(() => {
+    let aktif = true;
+    const tarik = async () => {
+      try {
+        const res = await fetch("/api/operators", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as OperatorProfile[];
+        if (aktif && Array.isArray(data)) setLive(data);
+      } catch {
+        /* diamkan: pakai data terakhir */
+      }
+    };
+    const timer = window.setInterval(tarik, 120_000);
+    const onVisible = () => {
+      if (!document.hidden) void tarik();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      aktif = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+
   return (
     <div className="relative mx-auto max-w-[1440px] border-t border-line px-4 py-14 sm:px-6 sm:py-16">
       <div className="flex items-end justify-between gap-4">
@@ -49,14 +79,14 @@ export function OperatorsBlock({
           <PanelHeader
             index="05.B"
             title="CORE OPERATORS"
-            meta={`${operators.length} MAINTAINERS · GITHUB SYNC`}
+            meta={`${live.length} MAINTAINERS · GITHUB SYNC`}
           />
         </div>
         <HologramSeal id="seal-operators" size={50} className="hidden sm:inline-grid" />
       </div>
 
       <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {operators.map((op, index) => (
+        {live.map((op, index) => (
           <HudReveal
             key={op.username}
             delay={index * 0.08}
