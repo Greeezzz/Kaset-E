@@ -13,6 +13,8 @@ use gpui::{
 };
 
 use kaset_core::db;
+use kaset_core::import;
+use kaset_core::import::cocok::{pilih_terbaik, Kandidat, Keputusan};
 use kaset_core::models::{Quality, RepeatMode, SearchResults, Track};
 use kaset_core::state::AppState;
 
@@ -62,6 +64,23 @@ enum SearchState {
     Loading,
     Ready(Vec<TrackRow>),
     Error(String),
+}
+
+/// Form inline di sidebar: buat playlist lokal atau impor tautan YouTube.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SidebarForm {
+    None,
+    NewPlaylist,
+    ImportYt,
+    ImportCsv,
+}
+
+/// Hasil pekerjaan form (dibaca loop UI dari thread tokio).
+struct FormOutcome {
+    ok: bool,
+    message: String,
+    /// Playlist yang harus dipilih otomatis setelah berhasil.
+    playlist_id: Option<i64>,
 }
 
 struct LoadResult {
@@ -145,6 +164,16 @@ struct Root {
     search_result: Arc<Mutex<Option<(u64, Result<SearchResults, String>)>>>,
     search_gen: Arc<AtomicU64>,
     search_note: Option<String>,
+    /// Form sidebar (buat playlist / impor tautan YouTube).
+    form_mode: SidebarForm,
+    form_focus: gpui::FocusHandle,
+    form_input: String,
+    form_status: Option<String>,
+    form_ok: bool,
+    form_loading: bool,
+    form_result: Arc<Mutex<Option<FormOutcome>>>,
+    /// Progres pencocokan CSV (selesai, total) — dipoll loop UI.
+    form_progress: Arc<Mutex<(usize, usize)>>,
 }
 
 impl Root {
@@ -196,6 +225,40 @@ impl Root {
                         cx.notify();
                     }
                 }
+
+                // Progres pencocokan CSV (dibaca dari thread tokio).
+                if root.form_loading {
+                    let prog = root.form_progress.lock().ok().map(|p| *p);
+                    if let Some((selesai, total)) = prog {
+                        if total > 0 && selesai < total {
+                            let msg = format!("Mencocokkan {selesai}/{total}…");
+                            if root.form_status.as_deref() != Some(msg.as_str()) {
+                                root.form_status = Some(msg);
+                                cx.notify();
+                            }
+                        }
+                    }
+                }
+
+                // Hasil form sidebar (buat/impor playlist).
+                let form_done = root.form_result.lock().ok().and_then(|mut g| g.take());
+                if let Some(o) = form_done {
+                    root.form_loading = false;
+                    root.form_status = Some(o.message);
+                    root.form_ok = o.ok;
+                    if o.ok {
+                        root.load = muat_playlist(&root.state);
+                    }
+                    if let Some(id) = o.playlist_id {
+                        let pl = root.load.playlists.iter().find(|p| p.id == id).cloned();
+                        if let Some(pl) = pl {
+                            root.form_mode = SidebarForm::None;
+                            root.form_input.clear();
+                            root.select_playlist(pl, cx);
+                        }
+                    }
+                    cx.notify();
+                }
             });
 
             if alive.is_err() {
@@ -230,6 +293,14 @@ impl Root {
             search_result: Arc::new(Mutex::new(None)),
             search_gen: Arc::new(AtomicU64::new(0)),
             search_note: None,
+            form_mode: SidebarForm::None,
+            form_focus: cx.focus_handle(),
+            form_input: String::new(),
+            form_status: None,
+            form_ok: true,
+            form_loading: false,
+            form_result: Arc::new(Mutex::new(None)),
+            form_progress: Arc::new(Mutex::new((0, 0))),
         }
     }
 
@@ -359,6 +430,18 @@ impl Root {
                             key_char = ?ks.key_char,
                             "keystroke search bar"
                         );
+                        if ks.modifiers.control && ks.key == "v" {
+                            // GPUI 0.2.2 belum punya widget teks: paste manual.
+                            if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                                let text = text.trim();
+                                if !text.is_empty() {
+                                    this.search_query.push_str(text);
+                                    this.run_search(cx);
+                                }
+                            }
+                            cx.notify();
+                            return;
+                        }
                         match ks.key.as_str() {
                             "enter" => this.run_search(cx),
                             "backspace" => {
@@ -535,6 +618,337 @@ impl Root {
         }
 
         list
+    }
+    fn open_form(&mut self, mode: SidebarForm, cx: &mut Context<Self>) {
+        tracing::debug!(?mode, "form sidebar dibuka");
+        self.form_mode = mode;
+        self.form_input.clear();
+        self.form_status = None;
+        self.form_ok = true;
+        self.form_loading = false;
+        if let Ok(mut p) = self.form_progress.lock() {
+            *p = (0, 0);
+        }
+        cx.notify();
+    }
+
+    fn submit_form(&mut self, cx: &mut Context<Self>) {
+        match self.form_mode {
+            SidebarForm::None => {}
+            SidebarForm::NewPlaylist => {
+                let name = self.form_input.trim().to_string();
+                if name.is_empty() {
+                    self.form_ok = false;
+                    self.form_status = Some("Nama playlist belum diisi.".into());
+                    cx.notify();
+                    return;
+                }
+                match db::playlist::create(&self.state.db, &name) {
+                    Ok(pl) => {
+                        tracing::info!(playlist_id = pl.id, name = %pl.name, "playlist dibuat");
+                        self.load = muat_playlist(&self.state);
+                        let row = self.load.playlists.iter().find(|p| p.id == pl.id).cloned();
+                        self.form_status = Some(format!("Playlist \"{}\" dibuat.", pl.name));
+                        self.form_ok = true;
+                        self.form_mode = SidebarForm::None;
+                        self.form_input.clear();
+                        if let Some(row) = row {
+                            self.select_playlist(row, cx);
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "gagal membuat playlist");
+                        self.form_ok = false;
+                        self.form_status = Some(format!("Gagal membuat playlist: {e}"));
+                    }
+                }
+                cx.notify();
+            }
+            SidebarForm::ImportYt => {
+                let input = self.form_input.trim().to_string();
+                if input.is_empty() {
+                    self.form_ok = false;
+                    self.form_status = Some("Tempel tautan playlist YouTube dulu.".into());
+                    cx.notify();
+                    return;
+                }
+                // Validasi tautan sinkron: cepat, tanpa I/O, pesannya jelas.
+                let tautan = match import::tautan::parse(&input) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        self.form_ok = false;
+                        self.form_status = Some(format!("{e}"));
+                        cx.notify();
+                        return;
+                    }
+                };
+
+                self.form_loading = true;
+                self.form_ok = true;
+                self.form_status = Some("Mengambil daftar lagu dari YouTube…".into());
+                cx.notify();
+
+                let state = Arc::clone(&self.state);
+                let slot = Arc::clone(&self.form_result);
+                self.rt.spawn(async move {
+                    let outcome = async {
+                        let hasil = import::ytplaylist::ambil(&tautan.url).await?;
+                        if hasil.lagu.is_empty() {
+                            return Err(kaset_core::error::AppError::invalid(
+                                "playlist itu tidak berisi lagu yang bisa diimpor",
+                            ));
+                        }
+                        let nama = hasil.judul.trim();
+                        let nama = if nama.is_empty() {
+                            "Playlist YouTube"
+                        } else {
+                            nama
+                        };
+                        // Pakai playlist yang namanya sudah ada (impor ulang = gabung,
+                        // bukan bikin duplikat dengan nama sama).
+                        let target = db::playlist::list(&state.db)
+                            .ok()
+                            .and_then(|v| v.into_iter().find(|p| p.name.eq_ignore_ascii_case(nama)))
+                            .map(|p| p.id);
+                        let simpan =
+                            db::playlist::impor_lagu(&state.db, target, nama, &hasil.lagu)?;
+                        Ok::<_, kaset_core::error::AppError>((
+                            simpan.playlist_id,
+                            format!(
+                                "\"{nama}\" diimpor: {} lagu ({} dobel, {} dilewati).",
+                                simpan.ditambahkan,
+                                simpan.dobel + hasil.dobel,
+                                hasil.dilewati
+                            ),
+                        ))
+                    }
+                    .await;
+
+                    let out = match outcome {
+                        Ok((id, message)) => {
+                            tracing::info!(playlist_id = id, "impor playlist YouTube selesai");
+                            FormOutcome {
+                                ok: true,
+                                message,
+                                playlist_id: Some(id),
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "impor playlist YouTube gagal");
+                            FormOutcome {
+                                ok: false,
+                                message: format!("Impor gagal: {e}"),
+                                playlist_id: None,
+                            }
+                        }
+                    };
+                    if let Ok(mut g) = slot.lock() {
+                        *g = Some(out);
+                    }
+                });
+            }
+            SidebarForm::ImportCsv => {
+                let raw = self.form_input.trim().trim_matches('"').to_string();
+                if raw.is_empty() {
+                    self.form_ok = false;
+                    self.form_status = Some("Tempel path berkas .csv dulu.".into());
+                    cx.notify();
+                    return;
+                }
+                let path = std::path::PathBuf::from(&raw);
+                let isi = match std::fs::read_to_string(&path) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        self.form_ok = false;
+                        self.form_status = Some(format!("Tidak bisa membaca berkas: {e}"));
+                        cx.notify();
+                        return;
+                    }
+                };
+                let lagu = match import::parse_csv(&isi) {
+                    Ok(l) => import::dedupe(l),
+                    Err(e) => {
+                        self.form_ok = false;
+                        self.form_status = Some(format!("CSV tidak dikenali: {e}"));
+                        cx.notify();
+                        return;
+                    }
+                };
+                if lagu.is_empty() {
+                    self.form_ok = false;
+                    self.form_status = Some("Tidak ada lagu di berkas itu.".into());
+                    cx.notify();
+                    return;
+                }
+
+                let nama = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Impor Spotify")
+                    .to_string();
+                self.form_loading = true;
+                self.form_ok = true;
+                self.form_status = Some(format!("Mencocokkan {} lagu...", lagu.len()));
+                if let Ok(mut p) = self.form_progress.lock() {
+                    *p = (0, lagu.len());
+                }
+                cx.notify();
+
+                let state = Arc::clone(&self.state);
+                let slot = Arc::clone(&self.form_result);
+                let progress = Arc::clone(&self.form_progress);
+                self.rt.spawn(async move {
+                    let out = jalankan_impor_csv(&state, &nama, &lagu, Some(progress)).await;
+                    if let Ok(mut g) = slot.lock() {
+                        *g = Some(out);
+                    }
+                });
+            }
+        }
+    }
+
+    fn render_sidebar_form(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let placeholder = match self.form_mode {
+            SidebarForm::ImportYt => "Tempel tautan YouTube (Ctrl+V)",
+            SidebarForm::ImportCsv => "Tempel path file .csv Spotify",
+            _ => "Nama playlist baru",
+        };
+        let shown = if self.form_input.is_empty() && !self.form_focus.is_focused(window) {
+            placeholder.to_string()
+        } else {
+            format!("{}{}", self.form_input, "|")
+        };
+        let submit_label = match self.form_mode {
+            SidebarForm::ImportYt | SidebarForm::ImportCsv => "IMPOR",
+            _ => "BUAT",
+        };
+        let color = if self.form_input.is_empty() {
+            theme::muted()
+        } else {
+            theme::ink()
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .w_full()
+            .child(
+                div()
+                    .id("sidebar-form-input")
+                    .track_focus(&self.form_focus)
+                    .w_full()
+                    .h(px(32.0))
+                    .flex()
+                    .items_center()
+                    .px_2()
+                    .text_xs()
+                    .cursor_text()
+                    .bg(theme::bg())
+                    .border_1()
+                    .border_color(if self.form_focus.is_focused(window) {
+                        theme::accent()
+                    } else {
+                        theme::line()
+                    })
+                    .text_color(color)
+                    .overflow_hidden()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            tracing::debug!("form sidebar diklik; fokus dipindah");
+                            this.form_focus.focus(window);
+                            cx.notify();
+                        }),
+                    )
+                    .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
+                        let ks = &ev.keystroke;
+                        tracing::debug!(key = %ks.key, key_char = ?ks.key_char, "keystroke form sidebar");
+                        if ks.modifiers.control && ks.key == "v" {
+                            // GPUI 0.2.2 belum punya widget teks: paste manual.
+                            if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                                let text = text.trim();
+                                if !text.is_empty() {
+                                    this.form_input.push_str(text);
+                                    this.form_ok = true;
+                                }
+                            }
+                            cx.notify();
+                            return;
+                        }
+                        match ks.key.as_str() {
+                            "enter" => this.submit_form(cx),
+                            "escape" => {
+                                this.form_mode = SidebarForm::None;
+                                this.form_input.clear();
+                                cx.notify();
+                            }
+                            "backspace" => {
+                                this.form_input.pop();
+                                cx.notify();
+                            }
+                            _ => {
+                                if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform
+                                {
+                                    return;
+                                }
+                                let ch = match ks.key_char.as_deref() {
+                                    Some(c) if !c.is_empty() => Some(c.to_string()),
+                                    _ if ks.key == "space" => Some(" ".to_string()),
+                                    _ if ks.key.len() == 1
+                                        && ks.key.chars().all(|c| c.is_ascii_graphic()) =>
+                                    {
+                                        Some(ks.key.clone())
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(ch) = ch {
+                                    if !ch.chars().any(char::is_control) {
+                                        this.form_input.push_str(&ch);
+                                        cx.notify();
+                                    }
+                                }
+                            }
+                        }
+                    }))
+                    .child(SharedString::from(shown)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id("sidebar-form-submit")
+                            .cursor_pointer()
+                            .flex_1()
+                            .py_1()
+                            .text_xs()
+                            .text_center()
+                            .bg(theme::accent())
+                            .text_color(theme::accent_ink())
+                            .on_click(cx.listener(|this, _, _window, cx| this.submit_form(cx)))
+                            .child(submit_label),
+                    )
+                    .child(
+                        div()
+                            .id("sidebar-form-cancel")
+                            .cursor_pointer()
+                            .px_2()
+                            .py_1()
+                            .text_xs()
+                            .border_1()
+                            .border_color(theme::line())
+                            .text_color(theme::muted())
+                            .on_click(cx.listener(|this, _, _window, cx| {
+                                this.form_mode = SidebarForm::None;
+                                this.form_input.clear();
+                                cx.notify();
+                            }))
+                            .child("BATAL"),
+                    ),
+            )
     }
     fn select_playlist(&mut self, pl: PlaylistRow, cx: &mut Context<Self>) {
         match db::playlist::tracks(&self.state.db, pl.id) {
@@ -856,7 +1270,7 @@ impl Root {
         cx.notify();
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> Div {
+    fn render_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let mut panel = div()
             .w(px(260.0))
             .h_full()
@@ -868,12 +1282,102 @@ impl Root {
             .p_3()
             .gap_2();
 
+        // Header + aksi playlist.
         panel = panel.child(
             div()
-                .text_color(theme::muted())
-                .text_xs()
-                .child("PLAYLIST // SQL"),
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_color(theme::muted())
+                        .text_xs()
+                        .child("PLAYLIST // SQL"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_1()
+                        .child(
+                            div()
+                                .id("pl-new")
+                                .cursor_pointer()
+                                .px_2()
+                                .py_1()
+                                .text_xs()
+                                .border_1()
+                                .border_color(theme::line())
+                                .text_color(theme::ink())
+                                .hover(|s| s.bg(theme::accent()).text_color(theme::accent_ink()))
+                                .on_click(cx.listener(|this, _, _window, cx| {
+                                    this.open_form(SidebarForm::NewPlaylist, cx)
+                                }))
+                                .child("+ BARU"),
+                        )
+                        .child(
+                            div()
+                                .id("pl-import")
+                                .cursor_pointer()
+                                .px_2()
+                                .py_1()
+                                .text_xs()
+                                .border_1()
+                                .border_color(theme::line())
+                                .text_color(theme::ink())
+                                .hover(|s| s.bg(theme::accent()).text_color(theme::accent_ink()))
+                                .on_click(cx.listener(|this, _, _window, cx| {
+                                    this.open_form(SidebarForm::ImportYt, cx)
+                                }))
+                                .child("IMPOR YT"),
+                        )
+                        .child(
+                            div()
+                                .id("pl-import-csv")
+                                .cursor_pointer()
+                                .px_2()
+                                .py_1()
+                                .text_xs()
+                                .border_1()
+                                .border_color(theme::line())
+                                .text_color(theme::ink())
+                                .hover(|s| s.bg(theme::accent()).text_color(theme::accent_ink()))
+                                .on_click(cx.listener(|this, _, _window, cx| {
+                                    this.open_form(SidebarForm::ImportCsv, cx)
+                                }))
+                                .child("CSV"),
+                        ),
+                ),
         );
+
+        panel = panel.child(div().h(px(1.0)).bg(theme::line()));
+
+        if self.form_mode != SidebarForm::None {
+            panel = panel.child(self.render_sidebar_form(window, cx));
+        }
+
+        if let Some(status) = &self.form_status {
+            panel = panel.child(
+                div()
+                    .text_xs()
+                    .text_color(if self.form_ok {
+                        theme::muted()
+                    } else {
+                        theme::accent()
+                    })
+                    .child(SharedString::from(status.clone())),
+            );
+        }
+
+        if self.form_loading {
+            panel = panel.child(
+                div()
+                    .text_xs()
+                    .text_color(theme::accent())
+                    .child("Bekerja…"),
+            );
+        }
 
         panel = panel.child(div().h(px(1.0)).bg(theme::line()));
 
@@ -906,6 +1410,12 @@ impl Root {
                     for pl in &self.load.playlists {
                         let is_selected = selected_id == Some(pl.id);
                         let pl_clone = pl.clone();
+                        // Penanda "sedang dibuka" supaya jelas tujuan tombol +PL.
+                        let label = if is_selected {
+                            format!("▶ {}", pl.name)
+                        } else {
+                            pl.name.clone()
+                        };
 
                         let row = div()
                             .id(SharedString::from(format!("pl-{}", pl.id)))
@@ -917,6 +1427,12 @@ impl Root {
                             .px_2()
                             .py_1()
                             .text_sm()
+                            .border_l_2()
+                            .border_color(if is_selected {
+                                theme::accent_ink()
+                            } else {
+                                theme::panel()
+                            })
                             .when(is_selected, |el| {
                                 el.bg(theme::accent()).text_color(theme::accent_ink())
                             })
@@ -932,7 +1448,8 @@ impl Root {
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .overflow_hidden()
-                                    .child(SharedString::from(pl.name.clone())),
+                                    .whitespace_nowrap()
+                                    .child(SharedString::from(label)),
                             )
                             .child(
                                 div()
@@ -1518,10 +2035,118 @@ impl Render for Root {
                     .flex()
                     .flex_row()
                     .min_h(px(0.0))
-                    .child(self.render_sidebar(cx))
+                    .child(self.render_sidebar(window, cx))
                     .child(self.render_main(window, cx)),
             )
             .child(self.render_player_bar(cx))
+    }
+}
+
+/// Cocokkan lagu hasil CSV ke katalog YouTube lalu simpan ke playlist.
+///
+/// Dipakai UI sidebar dan `--import-csv` di CLI supaya dua jalur itu tidak
+/// pernah berbeda perilaku. Playlist dengan nama sama digabung, bukan diduplikasi.
+async fn jalankan_impor_csv(
+    state: &Arc<AppState>,
+    nama: &str,
+    lagu: &[import::LaguImport],
+    progress: Option<Arc<Mutex<(usize, usize)>>>,
+) -> FormOutcome {
+    let mut dipilih: Vec<Track> = Vec::new();
+    let mut review = 0usize;
+    let mut tidak = 0usize;
+    let total = lagu.len();
+
+    for (i, l) in lagu.iter().enumerate() {
+        let kueri = format!("{} {}", l.judul, l.artis);
+        let kueri: String = kueri.chars().take(120).collect();
+        let hasil = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            state.catalog().search(&kueri),
+        )
+        .await
+        .ok()
+        .and_then(|r| r.ok());
+
+        let kandidat: Vec<Kandidat> = hasil
+            .as_ref()
+            .map(|r| {
+                r.tracks
+                    .iter()
+                    .take(8)
+                    .map(|t| Kandidat {
+                        video_id: t.video_id.clone(),
+                        judul: t.title.clone(),
+                        artis: t.artist.clone(),
+                        durasi_ms: t.duration_ms.map(|d| d as i64),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        match pilih_terbaik(&l.judul, &l.artis, &l.artis_lengkap, l.durasi_ms, &kandidat) {
+            Some((k, p)) if p.keputusan == Keputusan::Otomatis => {
+                dipilih.push(Track {
+                    cover_key: Track::cover_key_for(&k.video_id),
+                    video_id: k.video_id,
+                    title: k.judul,
+                    artist: k.artis,
+                    album: l.album.clone(),
+                    duration_ms: k.durasi_ms.map(|d| d.max(0) as u64),
+                });
+            }
+            Some((_, p)) if p.keputusan == Keputusan::Review => review += 1,
+            _ => tidak += 1,
+        }
+
+        if (i + 1) % 5 == 0 || i + 1 == total {
+            if let Some(p) = &progress {
+                if let Ok(mut p) = p.lock() {
+                    *p = (i + 1, total);
+                }
+            }
+        }
+    }
+
+    if dipilih.is_empty() {
+        return FormOutcome {
+            ok: false,
+            message: format!(
+                "Tidak ada lagu yang cocok otomatis ({} perlu review, {} tidak ditemukan).",
+                review, tidak
+            ),
+            playlist_id: None,
+        };
+    }
+
+    let target = db::playlist::list(&state.db)
+        .ok()
+        .and_then(|v| v.into_iter().find(|p| p.name.eq_ignore_ascii_case(nama)))
+        .map(|p| p.id);
+
+    match db::playlist::impor_lagu(&state.db, target, nama, &dipilih) {
+        Ok(simpan) => {
+            tracing::info!(
+                playlist_id = simpan.playlist_id,
+                ditambahkan = simpan.ditambahkan,
+                review,
+                tidak,
+                "impor CSV Spotify selesai"
+            );
+            FormOutcome {
+                ok: true,
+                message: format!(
+                    "\"{nama}\": {} lagu disimpan ({} perlu review, {} tidak ditemukan).",
+                    simpan.ditambahkan, review, tidak
+                ),
+                playlist_id: Some(simpan.playlist_id),
+            }
+        }
+        Err(e) => FormOutcome {
+            ok: false,
+            message: format!("Gagal menyimpan: {e}"),
+            playlist_id: None,
+        },
     }
 }
 
@@ -1574,6 +2199,28 @@ fn main() {
             let live = state_bg.upgrade_catalog().await;
             tracing::info!(live, "katalog YouTube Music siap");
         });
+    }
+
+    // Jalur CLI untuk impor CSV tanpa GUI (dipakai untuk uji cepat / otomasi):
+    // `kaset-desktop --import-csv <path>`. Keluar setelah selesai.
+    if let Some(pos) = std::env::args().position(|a| a == "--import-csv") {
+        let path = std::env::args()
+            .nth(pos + 1)
+            .expect("pakai: kaset-desktop --import-csv <path.csv>");
+        let isi = std::fs::read_to_string(&path).expect("gagal membaca berkas CSV");
+        let daftar = import::dedupe(import::parse_csv(&isi).expect("CSV tidak dikenali"));
+        let nama = std::path::Path::new(&path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Impor Spotify")
+            .to_string();
+        if !state.catalog_is_live() {
+            rt.block_on(state.upgrade_catalog());
+        }
+        println!("mencocokkan {} lagu dari {nama}...", daftar.len());
+        let out = rt.block_on(jalankan_impor_csv(&state, &nama, &daftar, None));
+        println!("ok={} {}", out.ok, out.message);
+        return;
     }
 
     let audio = Arc::new(AudioEngine::new());
