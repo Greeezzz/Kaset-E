@@ -163,3 +163,10 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 - **Manual di dashboard Supabase:** Redirect URL harus `kaset://auth/callback` (bukan `kaset://` saja). Kalau entri lama `kaset://` masih ada, hapus supaya tidak jadi jalur longgar.
 - **Manual di Android:** perubahan manifest & MainActivity ada di `scripts/patch-android.py`, jadi APK harus dibangun ulang. APK lama tetap membawa intent-filter lebar.
 
+### #2 File picker berbasis token
+
+- `lyrics_import_file` dan `import_ekspor_tidak_masuk` tidak lagi menerima `path: String`; keduanya menerima `token` dari command baru `pilih_berkas_lirik` / `pilih_tujuan_ekspor` yang membuka dialog di Rust (`src-tauri/src/commands/picker.rs`).
+- Token sekali pakai, kedaluwarsa 5 menit, dan path tidak pernah dikirim ke WebView.
+- Efek samping yang terlihat user: pesan sukses ekspor tidak lagi menyebut path lengkap (frontend memang tidak menerimanya).
+
+

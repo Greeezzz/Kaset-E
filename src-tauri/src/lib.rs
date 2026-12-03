@@ -368,6 +368,8 @@ pub fn run() {
             commands::lyrics_set_offset,
             commands::lyrics_delete,
             commands::lyrics_import_file,
+            commands::pilih_berkas_lirik,
+            commands::pilih_tujuan_ekspor,
             commands::lyrics_fetch_lrclib,
             commands::lyrics_metadata_lirik,
             commands::lyrics_search_lrclib,
