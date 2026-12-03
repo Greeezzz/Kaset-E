@@ -286,3 +286,31 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 
 
 
+
+## 5. Catatan perbaikan sync (branch `security/sync-perbaikan`)
+
+Kontrak lengkap ada di `docs/SYNC-CONTRACT.md`. Ringkasan temuan lama dan
+perbaikannya:
+
+- **Playlist tadinya dicocokkan lewat nama** (`seenLocalNames`/`byName`), lalu
+  duplikat senama dihapus massal. Dua playlist berbeda dengan judul sama bisa
+  saling menghapus. Sekarang identitas hanya `client_uuid`; nama untuk tampilan.
+- **Penghapusan tadinya hard-delete**, sehingga perangkat lain menghidupkannya
+  kembali saat sync. Sekarang playlist, track playlist, dan favorit memakai
+  `deleted_at` (tombstone). Tombstone dikirim ≤30 hari dan diterapkan ke lokal
+  sebelum push.
+- **Metadata playlist (nama/deskripsi/cover) tidak pernah turun dari cloud.**
+  Sekarang dibandingkan `updated_at`; cloud hanya menang bila lebih baru. Push
+  memakai timestamp lokal asli.
+- **Preferensi hanya di-push, tidak pernah di-pull.** Sekarang dua arah dengan
+  `prefs_updated_at` + `prefs_snapshot`, cloud menang bila `updated_at` lebih
+  baru.
+- **Riwayat memakai `record_play` saat pull**, sehingga `played_at` asli hilang
+  dan multi-play lagu yang sama tidak terbawa. Sekarang `history_entries` +
+  `import_history` dengan kunci `(video_id, played_at)`.
+- **Kegagalan upsert ditelan.** Sekarang `FullSyncResult.warnings` mencatat
+  setiap kegagalan yang tidak fatal, ditambah hitungan terkirim vs diterima.
+
+Tidak ada migrasi cloud baru: kolom yang dibutuhkan sudah ada di
+`supabase/migrations/20261201_cloud_sync_fase4.sql`. Migrasi itu tetap harus
+dijalankan manual di dashboard bila belum.
