@@ -467,6 +467,8 @@ export const ID_STRINGS = {
   authGagalLogin: (pesan: string) => `Gagal login: ${pesan}`,
   authBerhasilGoogle: "Berhasil login dengan Google!",
   authTokenTidakAda: "Token tidak ditemukan dalam URL yang ditempel.",
+  authKodeTidakAda:
+    "Callback OAuth ditolak: hanya kode otorisasi (kaset://auth/callback?code=...) yang diterima. Token mentah dari tautan luar tidak dipakai.",
   authGagalToken: "Gagal memproses token autentikasi.",
   authBrowserDibuka:
     "Browser dibuka. Jika browser menolak konek ke localhost, kamu bisa menyalin URL lengkap browser dan menempelkannya di bawah.",
@@ -1012,6 +1014,8 @@ export const EN_STRINGS: typeof ID_STRINGS = {
   authGagalLogin: (pesan: string) => `Sign-in failed: ${pesan}`,
   authBerhasilGoogle: "Signed in with Google!",
   authTokenTidakAda: "No token found in the pasted URL.",
+  authKodeTidakAda:
+    "OAuth callback rejected: only an authorization code (kaset://auth/callback?code=...) is accepted. Raw tokens from external links are ignored.",
   authGagalToken: "Failed to process the authentication token.",
   authBrowserDibuka:
     "Browser opened. If the browser refuses to connect to localhost, you can copy the full browser URL and paste it below.",

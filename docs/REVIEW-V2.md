@@ -151,3 +151,15 @@ Konsekuensinya, yang harus diganti:
 - Komponen dasar dulu (`Panel`, `Button`, `TrackRow`, `CoverArt`), lalu `PlayerBar` + progress bersegmen, terakhir Sidebar/BottomNav dan layar Stats/Import — sesuai urutan §12 dokumen itu.
 
 Catatan yang sudah ditulis di §6: kuning `#FFE600` di elemen yang selalu terlihat (player bar, item aktif) cepat melelahkan mata. Pakai kuning penuh hanya untuk keadaan benar-benar aktif; turunkan ke aksen redup untuk penanda pasif.
+
+## Security Hardening
+
+Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manual** oleh pemilik repo di luar kode.
+
+### #1 Deep link OAuth
+
+- Intent-filter Android kini hanya menerima `kaset://auth/callback` (`android:host="auth"`, `android:pathPrefix="/callback"`). Url lain diabaikan sebelum masuk WebView.
+- Callback dari deep link/event native **hanya** menerima `?code=` lalu menukarnya lewat `exchangeCodeForSession`. Token mentah (`#access_token=`) dari jalur ini ditolak; jalur token mentah hanya tersisa untuk input manual user.
+- **Manual di dashboard Supabase:** Redirect URL harus `kaset://auth/callback` (bukan `kaset://` saja). Kalau entri lama `kaset://` masih ada, hapus supaya tidak jadi jalur longgar.
+- **Manual di Android:** perubahan manifest & MainActivity ada di `scripts/patch-android.py`, jadi APK harus dibangun ulang. APK lama tetap membawa intent-filter lebar.
+

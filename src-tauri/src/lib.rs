@@ -50,7 +50,12 @@ pub mod tray;
 use tauri::Manager;
 
 /// Validasi deep link OAuth Android: hanya izinkan `kaset://auth/callback`
-/// dengan parameter token/code/error yang sah.
+/// dengan parameter kode otorisasi atau galat.
+///
+/// Token mentah (`#access_token=...`) sengaja DITOLAK. Kalau diteruskan,
+/// aplikasi lain cukup membuka `kaset://auth/callback#access_token=...` untuk
+/// memaksa sesi masuk ke akun penyerang. Login mobile memakai PKCE, jadi yang
+/// dibutuhkan hanya `?code=`.
 #[cfg(any(mobile, test))]
 fn is_valid_oauth_deep_link(raw: &str) -> bool {
     let Some(rest) = raw.strip_prefix("kaset://auth/callback") else {
@@ -60,7 +65,21 @@ fn is_valid_oauth_deep_link(raw: &str) -> bool {
     if !rest.starts_with('?') && !rest.starts_with('#') {
         return false;
     }
-    rest.contains("access_token=") || rest.contains("code=") || rest.contains("error=")
+    let parameter = rest.trim_start_matches(['?', '#']);
+    let mut ada_kode = false;
+    let mut ada_galat = false;
+    for pasangan in parameter.split('&') {
+        let (kunci, nilai) = pasangan.split_once('=').unwrap_or((pasangan, ""));
+        if nilai.trim().is_empty() {
+            continue;
+        }
+        match kunci {
+            "code" => ada_kode = true,
+            "error" | "error_description" => ada_galat = true,
+            _ => {}
+        }
+    }
+    ada_kode || ada_galat
 }
 
 /// Titik masuk yang dipanggil `main.rs`. Dipisah dari main supaya bisa diuji
@@ -367,10 +386,15 @@ mod tests {
     #[test]
     fn validasi_deep_link_oauth_hanya_izinkan_callback_sah() {
         assert!(super::is_valid_oauth_deep_link(
-            "kaset://auth/callback#access_token=abc&refresh_token=def"
+            "kaset://auth/callback?code=xyz123"
         ));
         assert!(super::is_valid_oauth_deep_link(
-            "kaset://auth/callback?code=xyz123"
+            "kaset://auth/callback#error=access_denied"
+        ));
+        // Token mentah tidak lagi diterima dari deep link: aplikasi lain bisa
+        // memakai ini untuk menyuntikkan sesi ke akun penyerang.
+        assert!(!super::is_valid_oauth_deep_link(
+            "kaset://auth/callback#access_token=abc&refresh_token=def"
         ));
         assert!(!super::is_valid_oauth_deep_link(
             "kaset://other/path#access_token=abc"
@@ -379,6 +403,9 @@ mod tests {
             "kaset://auth/callback.evil.com#access_token=abc"
         ));
         assert!(!super::is_valid_oauth_deep_link("kaset://auth/callback"));
+        assert!(!super::is_valid_oauth_deep_link(
+            "kaset://auth/callback?code="
+        ));
         assert!(!super::is_valid_oauth_deep_link(
             "https://evil.example/#access_token=abc"
         ));

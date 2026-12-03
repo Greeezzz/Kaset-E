@@ -23,12 +23,17 @@ if manifest_path.exists():
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="kaset" />
+                <data android:scheme="kaset" android:host="auth" android:pathPrefix="/callback" />
             </intent-filter>
         </activity>"""
         assert "</activity>" in s, "</activity> tidak ditemukan"
         s = s.replace("</activity>", snippet, 1)
-        print("Menambahkan intent-filter deep link kaset://")
+        print("Menambahkan intent-filter deep link kaset://auth/callback")
+    elif 'android:host="auth"' not in s or 'android:pathPrefix="/callback"' not in s:
+        # Manifest lama hanya mendaftarkan skema tanpa host/path, sehingga link
+        # `kaset://evil#access_token=...` juga diteruskan ke WebView.
+        s = s.replace('<data android:scheme="kaset" />', '<data android:scheme="kaset" android:host="auth" android:pathPrefix="/callback" />')
+        print("Mempersempit intent-filter deep link ke kaset://auth/callback")
 
     if "KasetPlaybackService" not in s:
         service_snippet = """        <service
@@ -653,9 +658,20 @@ class MainActivity : TauriActivity() {{
     deliverOAuthUrl(wv, url, 150L)
   }}
 
+  /**
+   * Hanya terima `kaset://auth/callback`. Intent-filter di manifest sudah
+   * dipersempit, tapi app lain tetap bisa memanggil activity secara eksplisit,
+   * jadi validasi di sini wajib. Tanpa ini, `kaset://evil#access_token=...`
+   * bisa menyuntikkan sesi Supabase milik penyerang ke WebView.
+   */
+  private fun isAllowedOAuthUrl(raw: String): Boolean {{
+    val u = android.net.Uri.parse(raw)
+    return u.scheme == "kaset" && u.host == "auth" && u.path == "/callback"
+  }}
+
   private fun captureOAuthIntent(intent: Intent?) {{
     val raw = intent?.dataString ?: return
-    if (raw.startsWith("kaset://")) {{
+    if (isAllowedOAuthUrl(raw)) {{
       pendingOAuthUrl = raw
     }}
   }}
