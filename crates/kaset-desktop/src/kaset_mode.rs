@@ -22,25 +22,26 @@ fn mmss(ms: u64) -> String {
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
-fn reel(offset: u64, aktif: bool) -> Div {
-    const FRAME: [&str; 8] = ["|", "/", "-", "\\", "|", "/", "-", "\\"];
-    let mut kolom = div().flex().flex_col().items_center();
-    for baris in 0..3 {
-        let mut teks = String::new();
-        for kol in 0..8 {
-            let idx = ((kol + baris * 3 + offset as usize) % FRAME.len()) as usize;
-            teks.push(FRAME[idx].chars().next().unwrap_or('.'));
-        }
-        kolom = kolom.child(
+fn reel(angle: f32, aktif: bool) -> Div {
+    const R: f32 = 26.0;
+    let mut dots = div().relative().w(px(72.0)).h(px(72.0));
+    for i in 0..4 {
+        let a = angle + i as f32 * std::f32::consts::FRAC_PI_2;
+        let x = 36.0 + R * a.cos() - 3.0;
+        let y = 36.0 + R * a.sin() - 3.0;
+        dots = dots.child(
             div()
-                .text_xs()
-                .font_family(theme::font_mono())
-                .text_color(if aktif {
-                    theme::accent_text()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(6.0))
+                .h(px(6.0))
+                .rounded_full()
+                .bg(if aktif {
+                    theme::accent()
                 } else {
-                    theme::muted()
-                })
-                .child(SharedString::from(teks)),
+                    theme::line_strong()
+                }),
         );
     }
     div()
@@ -53,11 +54,15 @@ fn reel(offset: u64, aktif: bool) -> Div {
         .bg(theme::panel_2())
         .border_1()
         .border_color(theme::line_strong())
-        .child(kolom)
-}
-
-fn tombol_dek(id: impl Into<SharedString>, label: impl Into<SharedString>) -> gpui::Stateful<Div> {
-    ui::ghost(id, label).px_4().py_2()
+        .child(dots)
+        .child(
+            div()
+                .absolute()
+                .w(px(12.0))
+                .h(px(12.0))
+                .rounded_full()
+                .bg(theme::line_strong()),
+        )
 }
 
 pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
@@ -100,7 +105,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         "SEQ"
     };
 
-    let offset = if playing { snap.position_ms / 200 } else { 0 };
+    let sudut = if playing {
+        (snap.position_ms as f32 / 900.0) * std::f32::consts::TAU
+    } else {
+        0.0
+    };
 
     // Strip label atas.
     let label = div()
@@ -170,9 +179,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .bg(theme::bg())
         .border_1()
         .border_color(theme::line())
-        .child(reel(offset, playing))
+        .child(reel(sudut, playing))
         .child(div().flex_1().flex().flex_col().gap_2().child(pita))
-        .child(reel(offset + 4, playing));
+        .child(reel(sudut + std::f32::consts::FRAC_PI_2, playing));
 
     // Panel LCD.
     let lcd = div()
@@ -254,41 +263,6 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         );
     }
 
-    // Kontrol taktil.
-    let controls = div()
-        .w_full()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .child(
-            tombol_dek("kaset-prev", "PREV")
-                .on_click(cx.listener(|this, _, _w, cx| this.play_prev(cx))),
-        )
-        .child(
-            ui::primary("kaset-play", if playing { "PAUSE" } else { "PLAY" })
-                .px_6()
-                .py_2()
-                .on_click(cx.listener(|this, _, _w, cx| this.toggle_pause(cx))),
-        )
-        .child(
-            tombol_dek("kaset-next", "NEXT")
-                .on_click(cx.listener(|this, _, _w, cx| this.play_next(cx))),
-        )
-        .child(
-            tombol_dek("kaset-shuf", "SHUF")
-                .on_click(cx.listener(|this, _, _w, cx| this.toggle_shuffle(cx))),
-        )
-        .child(
-            tombol_dek("kaset-rep", "REP")
-                .on_click(cx.listener(|this, _, _w, cx| this.cycle_repeat(cx))),
-        )
-        .child(
-            tombol_dek("kaset-lirik", "LIRIK")
-                .on_click(cx.listener(|this, _, _w, cx| this.buka_lirik_dari_kaset(cx))),
-        );
-
     let dek = div()
         .w(px(560.0))
         .flex()
@@ -305,8 +279,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .gap_3()
                 .child(tape)
                 .child(lcd)
-                .child(seek)
-                .child(controls),
+                .child(seek),
         );
 
     div()

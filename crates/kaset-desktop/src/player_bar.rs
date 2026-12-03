@@ -410,22 +410,23 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                 let slot = vbounds.clone();
                 move |this, ev: &gpui::MouseDownEvent, _w, cx| {
                     let f = frac_di(slot.get(), ev.position) as f32;
+                    this.vol_drag = true;
                     this.audio.set_volume(f);
                     this.audio_snap = this.audio.snapshot();
                     cx.notify();
                 }
             }),
         )
-        .on_mouse_move(cx.listener({
-            let slot = vbounds.clone();
-            move |this, ev: &gpui::MouseMoveEvent, _w, cx| {
-                if ev.pressed_button == Some(MouseButton::Left) {
-                    let f = frac_di(slot.get(), ev.position) as f32;
-                    this.audio.set_volume(f);
-                    this.audio_snap = this.audio.snapshot();
-                    cx.notify();
-                }
-            }
+        .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _w, cx| {
+            let delta = if f32::from(ev.delta.pixel_delta(px(1.0)).y) < 0.0 {
+                0.05
+            } else {
+                -0.05
+            };
+            let v = (this.audio_snap.volume + delta).clamp(0.0, 1.0);
+            this.audio.set_volume(v);
+            this.audio_snap = this.audio.snapshot();
+            cx.notify();
         }))
         .child(
             div()

@@ -4,10 +4,12 @@ mod assets;
 mod audio;
 mod covers;
 mod files;
+mod home_view;
 mod import_dialog;
 mod kaset_mode;
 mod lyrics;
 mod lyrics_fullscreen;
+mod lyrics_view;
 mod mix_dialog;
 mod os_integration;
 mod overlay;
@@ -331,6 +333,15 @@ struct Root {
     profile_menu: bool,
     /// Popover create di header sidebar.
     create_menu: bool,
+    /// Mode Lirik Lebar mengambil alih sidebar + area tengah.
+    lyrics_open: bool,
+    /// Drag volume aktif (dipantau handler root).
+    vol_drag: bool,
+    /// Rekomendasi Home (cache sesi).
+    home_recs: Vec<TrackRow>,
+    home_recs_loading: bool,
+    home_recs_gen: Arc<AtomicU64>,
+    home_recs_slot: Arc<Mutex<Option<(u64, Vec<Track>)>>>,
     /// Panel kanan menampilkan NOW PLAYING (bukan antrean/lirik).
     right_now_playing: bool,
     /// Cache `saved_track_ids` perlu dihitung ulang.
@@ -441,6 +452,9 @@ impl Root {
                     root.hist_loaded = true;
                     root.muat_riwayat_cari();
                     root.muat_preferensi_koleksi();
+                    if root.view == ActiveView::Home {
+                        root.home_recs_muat(false);
+                    }
                 }
                 if root.saved_dirty {
                     root.saved_dirty = false;
@@ -514,6 +528,15 @@ impl Root {
                             }
                             Err(e) => tracing::warn!(error = %e, "saran pencarian gagal"),
                         }
+                    }
+                }
+
+                let rekom = root.home_recs_slot.lock().ok().and_then(|mut g| g.take());
+                if let Some((gen, items)) = rekom {
+                    if gen == root.home_recs_gen.load(Ordering::SeqCst) {
+                        root.home_recs_loading = false;
+                        root.home_recs = items.iter().map(TrackRow::from_track).collect();
+                        cx.notify();
                     }
                 }
 
@@ -807,6 +830,12 @@ impl Root {
             os_last: None,
             profile_menu: false,
             create_menu: false,
+            lyrics_open: false,
+            vol_drag: false,
+            home_recs: Vec::new(),
+            home_recs_loading: false,
+            home_recs_gen: Arc::new(AtomicU64::new(0)),
+            home_recs_slot: Arc::new(Mutex::new(None)),
             right_now_playing: true,
             pl_filter: String::new(),
             pl_filter_open: false,
@@ -930,24 +959,81 @@ impl Root {
     }
 
     /// Buka/tutup panel kanan pada tab tertentu.
-    fn open_panel(&mut self, tab: PanelTab, cx: &mut Context<Self>) {
-        if self.panel_open && self.panel_tab == tab {
-            self.panel_open = false;
-        } else {
-            self.panel_open = true;
-            self.right_now_playing = false;
-            self.panel_tab = tab;
-            if tab == PanelTab::Lyrics && matches!(self.lyrics_state, lyrics::LyricsState::Idle) {
-                if let Some(track) = self.selected_track.clone() {
-                    self.muat_lirik(&track, cx);
-                }
+
+    fn buka_lirik_lebar(&mut self, cx: &mut Context<Self>) {
+        self.lyrics_open = true;
+        if let Some(track) = self.selected_track.clone() {
+            if matches!(self.lyrics_state, lyrics::LyricsState::Idle) {
+                self.muat_lirik(&track, cx);
             }
         }
         cx.notify();
     }
 
+    fn tutup_lirik_lebar(&mut self, cx: &mut Context<Self>) {
+        self.lyrics_open = false;
+        cx.notify();
+    }
+
+    fn play_playlist(&mut self, pl: PlaylistRow, cx: &mut Context<Self>) {
+        self.select_playlist(pl, cx);
+        if let Some(first) = self.tracks.first().cloned() {
+            self.start_playback(first, cx);
+        }
+    }
+
+    fn home_recs_muat(&mut self, paksa: bool) {
+        if !paksa && !self.home_recs.is_empty() {
+            return;
+        }
+        let gen = self.home_recs_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.home_recs_loading = true;
+        let state = Arc::clone(&self.state);
+        let slot = Arc::clone(&self.home_recs_slot);
+        let saved = self.saved_track_ids.clone();
+        self.rt.spawn(async move {
+            let mut artis: Vec<String> = Vec::new();
+            if let Ok(hist) = db::library::list_history(&state.db, 120) {
+                let mut freq: std::collections::HashMap<String, usize> =
+                    std::collections::HashMap::new();
+                for t in &hist {
+                    if !t.artist.trim().is_empty() {
+                        *freq.entry(t.artist.clone()).or_insert(0) += 1;
+                    }
+                }
+                artis = freq.keys().cloned().collect();
+            }
+            artis.truncate(3);
+            let mut hasil: Vec<Track> = Vec::new();
+            let mut sudah = std::collections::HashSet::new();
+            if !state.catalog_is_live() {
+                state.upgrade_catalog().await;
+            }
+            for a in artis {
+                if let Ok(res) = state.catalog().search(&a).await {
+                    for t in res.tracks {
+                        if sudah.insert(t.video_id.clone()) && !saved.contains(&t.video_id) {
+                            hasil.push(t);
+                        }
+                    }
+                }
+                if hasil.len() >= 10 {
+                    break;
+                }
+            }
+            hasil.truncate(10);
+            if let Ok(mut g) = slot.lock() {
+                *g = Some((gen, hasil));
+            }
+        });
+    }
+
     fn toggle_lyrics(&mut self, cx: &mut Context<Self>) {
-        self.open_panel(PanelTab::Lyrics, cx);
+        if self.lyrics_open {
+            self.tutup_lirik_lebar(cx);
+        } else {
+            self.buka_lirik_lebar(cx);
+        }
     }
 
     fn toggle_queue_panel(&mut self, cx: &mut Context<Self>) {
@@ -1589,12 +1675,14 @@ impl Root {
         self.search_query.clear();
         self.search_note = None;
 
+        self.lyrics_open = false;
         self.view = view;
         match view {
             ActiveView::Home => {
                 self.selected_playlist = None;
                 self.tracks.clear();
                 self.tracks_error = None;
+                self.home_recs_muat(false);
                 cx.notify();
             }
             ActiveView::Playlist(id) => {
@@ -2006,97 +2094,6 @@ impl Root {
         self.saved_track_ids = set;
     }
 
-    /// Ringkasan Home sederhana (versi penuh menyusul di 6B).
-    fn render_home(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let recent: Vec<_> = self.load.playlists.iter().take(6).cloned().collect();
-        let mut grid = div().flex().flex_row().flex_wrap().gap_3();
-        for pl in recent {
-            let pc = pl.clone();
-            grid = grid.child(
-                div()
-                    .id(SharedString::from(format!("home-pl-{}", pl.id)))
-                    .w(px(150.0))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_2()
-                    .rounded_lg()
-                    .bg(theme::panel())
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme::panel_2()))
-                    .on_click(
-                        cx.listener(move |this, _, _w, cx| this.select_playlist(pc.clone(), cx)),
-                    )
-                    .child(covers::mosaic(134.0, &[], &pl.name, &self.covers))
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_family(theme::font_body())
-                            .text_color(theme::ink())
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .child(SharedString::from(pl.name)),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_family(theme::font_mono())
-                            .text_color(theme::muted())
-                            .child(SharedString::from(format!("{} TRACKS", pl.track_count))),
-                    ),
-            );
-        }
-        div()
-            .id("home-view")
-            .flex_1()
-            .min_h(px(0.0))
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_family(theme::font_mono())
-                            .text_color(theme::accent_text())
-                            .child("00 // HOME"),
-                    )
-                    .child(
-                        div()
-                            .text_3xl()
-                            .font_family(theme::font_display())
-                            .text_color(theme::ink())
-                            .child("SELAMAT DATANG"),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_family(theme::font_body())
-                            .text_color(theme::muted())
-                            .child("Pilih koleksi di kiri atau cari lagu dengan Ctrl+K."),
-                    ),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .font_family(theme::font_mono())
-                    .text_color(theme::muted())
-                    .child("KOLEKSI // TERBARU"),
-            )
-            .child(if self.load.playlists.is_empty() {
-                ui::empty_state(
-                    "BELUM ADA PLAYLIST",
-                    "Buat playlist baru dari tombol + di sidebar.",
-                )
-            } else {
-                grid
-            })
-    }
-
     /// Commit seek setelah drag/klik selesai.
     fn seek_frac_commit(&mut self, frac: f64, cx: &mut Context<Self>) {
         self.seek_fraction(frac, cx);
@@ -2181,16 +2178,6 @@ impl Root {
     }
 
     /// LIRIK dari dek: buka panel kanan tab lirik + muat lirik lagu aktif.
-    fn buka_lirik_dari_kaset(&mut self, cx: &mut Context<Self>) {
-        if let Some(trk) = self.selected_track.clone() {
-            self.panel_open = true;
-            self.panel_tab = PanelTab::Lyrics;
-            self.muat_lirik(&trk, cx);
-        } else {
-            self.show_toast("Belum ada lagu diputar", ToastKind::Info);
-        }
-        cx.notify();
-    }
 
     fn mix_close(&mut self, cx: &mut Context<Self>) {
         self.mix = None;
@@ -2348,6 +2335,9 @@ impl Root {
     /// Ubah volume dengan langkah (mis. +0.1 / -0.1).
 
     fn render_sidebar(&self, _window: &Window, cx: &mut Context<Self>) -> Div {
+        if self.lyrics_open {
+            return div().w(px(0.0)).h_full();
+        }
         let mut panel = div()
             .w(px(268.0))
             .h_full()
@@ -3843,6 +3833,10 @@ impl Render for Root {
                     this.toggle_lyrics(cx);
                     return;
                 }
+                if ks.key == "escape" && this.lyrics_open {
+                    this.tutup_lirik_lebar(cx);
+                    return;
+                }
                 if ks.key == "escape" && this.view == ActiveView::Kaset {
                     this.tutup_kaset(cx);
                     return;
@@ -3871,9 +3865,18 @@ impl Render for Root {
                     _ => {}
                 }
             }))
+            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _w, cx| {
+                if this.vol_drag {
+                    let f = player_bar::frac_di(this.vol_bounds.get(), ev.position) as f32;
+                    this.audio.set_volume(f);
+                    this.audio_snap = this.audio.snapshot();
+                    cx.notify();
+                }
+            }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _w, cx| {
+                    this.vol_drag = false;
                     player_bar::selesaikan_seek(this, cx);
                     cx.notify();
                 }),
@@ -3906,29 +3909,29 @@ impl Render for Root {
                             .pt_3()
                             .pb_2()
                             .gap_3()
-                            .child(
-                                if self.view == ActiveView::Home
-                                    && matches!(self.search_state, SearchState::Idle)
-                                {
-                                    self.render_home(cx).into_any_element()
-                                } else if self.view == ActiveView::Kaset {
-                                    kaset_mode::render(self, cx).into_any_element()
-                                } else if self.view == ActiveView::Stats {
-                                    stats_view::render(self, cx).into_any_element()
-                                } else if self.view == ActiveView::Settings {
-                                    settings_view::render(self, cx).into_any_element()
-                                } else if matches!(self.search_state, SearchState::Idle) {
-                                    self.render_library(cx).into_any_element()
-                                } else {
-                                    div()
-                                        .id("search-results-scroll")
-                                        .flex_1()
-                                        .min_h(px(0.0))
-                                        .overflow_y_scroll()
-                                        .child(self.render_search_results(cx))
-                                        .into_any_element()
-                                },
-                            ),
+                            .child(if self.lyrics_open {
+                                lyrics_view::render(self, window, cx).into_any_element()
+                            } else if self.view == ActiveView::Home
+                                && matches!(self.search_state, SearchState::Idle)
+                            {
+                                home_view::render(self, cx).into_any_element()
+                            } else if self.view == ActiveView::Kaset {
+                                kaset_mode::render(self, cx).into_any_element()
+                            } else if self.view == ActiveView::Stats {
+                                stats_view::render(self, cx).into_any_element()
+                            } else if self.view == ActiveView::Settings {
+                                settings_view::render(self, cx).into_any_element()
+                            } else if matches!(self.search_state, SearchState::Idle) {
+                                self.render_library(cx).into_any_element()
+                            } else {
+                                div()
+                                    .id("search-results-scroll")
+                                    .flex_1()
+                                    .min_h(px(0.0))
+                                    .overflow_y_scroll()
+                                    .child(self.render_search_results(cx))
+                                    .into_any_element()
+                            }),
                     )
                     .when(self.panel_open, |el| {
                         el.child(right_panel::render(self, window, cx))

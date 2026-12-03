@@ -103,13 +103,19 @@ pub fn label_offset(ms: i64) -> String {
 
 /// Isi tab lirik (header tab ditangani `queue_panel.rs`).
 pub fn render_body(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
-    let mut body = div()
+    div()
         .flex_1()
         .min_h(px(0.0))
         .w_full()
         .flex()
         .flex_col()
-        .child(render_tools(root, cx));
+        .child(render_tools(root, cx))
+        .child(render_lines(root, window, cx))
+}
+
+/// Isi lirik saja (tanpa strip alat) — dipakai Mode Lirik Lebar.
+pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
+    let mut body = div().flex_1().min_h(px(0.0)).w_full().flex().flex_col();
 
     if root.lyrics_search_open {
         body = body.child(render_search(root, window, cx));
@@ -253,9 +259,9 @@ fn render_line(
         } else {
             theme::panel()
         })
-        .text_sm()
+        .text_lg()
         .font_family(theme::font_body())
-        .line_height(px(20.0))
+        .line_height(px(30.0))
         .when(is_active, |el| {
             el.text_color(theme::accent_text()).bg(theme::panel_2())
         })
@@ -301,7 +307,7 @@ fn render_line(
 }
 
 /// Strip kontrol lirik yang bisa dilipat (`ALAT`).
-fn render_tools(root: &Root, cx: &mut Context<Root>) -> Div {
+pub fn render_tools(root: &Root, cx: &mut Context<Root>) -> Div {
     if !root.lyrics_tools {
         return div().h(px(0.0));
     }
