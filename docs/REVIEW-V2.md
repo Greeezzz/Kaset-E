@@ -178,4 +178,16 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 - **Manual di dashboard Supabase:** Redirect URL desktop harus `http://127.0.0.1:3000` dan mobile `kaset://auth/callback`. Tambahkan keduanya di daftar Redirect URLs. Tanpa ini login desktop ditolak Supabase.
 - **Manual saat upgrade:** sesi lama dari flow implicit tetap valid, tapi refresh berikutnya memakai PKCE. Kalau ada user yang login-nya berhenti bekerja setelah update, minta logout lalu login ulang.
 
+### #4 CSP & prototipe beku
+
+- `https:` dicabut dari `media-src` dan `connect-src` di `tauri.conf.json` dan `tauri.android.conf.json`. Sebelumnya satu entri `https:` membuat CSP praktis tidak membatasi apa pun.
+- `freezePrototype: true` ditambahkan di kedua konfigurasi.
+- `index.html` tidak punya meta CSP, jadi tidak ada salinan aturan yang bisa menyimpang dari konfigurasi Tauri.
+- Daftar host final (sumber kebenaran ada di `src-tauri/tauri.conf.json`; JSON tidak mendukung komentar, jadi dicatat di sini — `src/lib/csp.test.ts` yang menjaga isinya):
+  - `img-src`: `self`, `asset:`, `http://asset.localhost`, `data:`, `blob:`, `https://*.ytimg.com`, `https://yt3.googleusercontent.com`
+  - `media-src`: `self`, `blob:`, `data:`, `http://127.0.0.1:*`, `http://localhost:*`, `https://*.googlevideo.com`
+  - `connect-src`: `self`, `ipc:`, `http://ipc.localhost`, `http://127.0.0.1:*`, `http://localhost:*`, `https://*.supabase.co`, `wss://*.supabase.co`, `https://api.github.com`, `https://lrclib.net`, `https://translate.googleapis.com`
+- Kalau ada host baru yang terblokir saat smoke test, **tambahkan host spesifik itu**; jangan pernah mengembalikan `https:`.
+
+
 
