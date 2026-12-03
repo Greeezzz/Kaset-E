@@ -78,67 +78,16 @@ pub async fn muat(
     }
 }
 
-/// Render panel lirik di sisi kanan area utama.
-///
-/// Dipanggil dari `Root::render`; akses field `Root` aman karena modul ini
-/// adalah turunan modul crate (privat tetap terlihat oleh anak modul).
-pub fn render_panel(root: &Root, cx: &mut Context<Root>) -> Div {
-    let mut panel = div()
-        .w(px(340.0))
-        .h_full()
+/// Isi tab lirik (header panel ditangani `queue_panel.rs`).
+pub fn render_body(root: &Root, cx: &mut Context<Root>) -> Div {
+    let panel = div()
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
         .flex()
         .flex_col()
-        .bg(theme::panel())
-        .border_l_1()
-        .border_color(theme::line())
         .p_3()
         .gap_2();
-
-    panel = panel.child(
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_family(theme::font_mono())
-                            .text_color(theme::accent())
-                            .child("02 // LYRICS"),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_family(theme::font_mono())
-                            .text_color(theme::muted())
-                            .child("LRCLIB"),
-                    ),
-            )
-            .child(
-                div()
-                    .id("lyrics-close")
-                    .cursor_pointer()
-                    .px_2()
-                    .py_1()
-                    .text_sm()
-                    .font_family(theme::font_mono())
-                    .border_1()
-                    .border_color(theme::line())
-                    .text_color(theme::muted())
-                    .hover(|s| s.bg(theme::panel_2()).text_color(theme::ink()))
-                    .on_click(cx.listener(|this, _, _window, cx| {
-                        this.lyrics_visible = false;
-                        cx.notify();
-                    }))
-                    .child("×"),
-            ),
-    );
 
     match &root.lyrics_state {
         LyricsState::Idle => panel.child(

@@ -1,0 +1,540 @@
+//! Overlay terpusat Tahap 5B: menu aksi, PlaylistPicker, modal edit, konfirmasi.
+//!
+//! Semua overlay hidup di satu field `Root::overlay`. Backdrop menutup lewat
+//! klik atau `Esc` (handler root), jadi tidak ada dua overlay terbuka sekaligus
+//! dan tidak perlu state boolean per dialog.
+//!
+//! Catatan GPUI 0.2.2: tidak ada portal/context-menu native. Menu ditampilkan
+//! sebagai kartu terpusat di atas backdrop — lebih mudah diprediksi daripada
+//! memposisikan di koordinat tetikus, dan tetap satu lapisan.
+
+use gpui::{
+    div, prelude::*, px, Context, Div, FocusHandle, KeyDownEvent, MouseButton, SharedString,
+    Stateful,
+};
+
+use kaset_core::db;
+
+use crate::theme;
+use crate::ui;
+use crate::{Root, TrackRow};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum EditField {
+    Name,
+    Desc,
+}
+
+pub enum Overlay {
+    PlaylistMenu {
+        id: i64,
+        name: String,
+    },
+    TrackMenu {
+        track: TrackRow,
+        /// `Some(id)` kalau baris berasal dari tampilan playlist (boleh hapus).
+        playlist_id: Option<i64>,
+    },
+    Picker {
+        track: TrackRow,
+        new_name: String,
+        focus: FocusHandle,
+        creating: bool,
+    },
+    EditPlaylist {
+        id: i64,
+        name: String,
+        desc: String,
+        field: EditField,
+        name_focus: FocusHandle,
+        desc_focus: FocusHandle,
+    },
+    ConfirmDelete {
+        id: i64,
+        name: String,
+    },
+    ConfirmClearHistory,
+}
+
+pub fn backdrop(cx: &mut Context<Root>) -> Stateful<Div> {
+    let mut tint = theme::bg();
+    tint.a = 0.82;
+    div()
+        .id("overlay-backdrop")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(tint)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _window, cx| this.close_overlay(cx)),
+        )
+}
+
+pub fn card() -> Stateful<Div> {
+    div()
+        .id("overlay-card")
+        .w(px(460.0))
+        .max_h(px(520.0))
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_5()
+        .bg(theme::panel())
+        .border_1()
+        .border_color(theme::line_strong())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            // Klik di dalam kartu tidak boleh menutup overlay.
+            cx.stop_propagation();
+        })
+}
+
+/// Satu baris aksi di menu. `danger` memakai warna bahaya.
+pub fn menu_item(id: impl Into<SharedString>, label: &str, danger: bool) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .cursor_pointer()
+        .px_3()
+        .py_2()
+        .text_sm()
+        .font_family(theme::font_body())
+        .text_color(if danger {
+            theme::danger()
+        } else {
+            theme::ink()
+        })
+        .hover(|s| s.bg(theme::panel_2()))
+        .child(SharedString::from(label.to_string()))
+}
+
+pub fn render(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
+    let Some(active) = &root.overlay else {
+        return div().id("overlay-empty");
+    };
+
+    let content = match active {
+        Overlay::PlaylistMenu { id, name } => render_playlist_menu(*id, name, cx),
+        Overlay::TrackMenu { track, playlist_id } => render_track_menu(track, *playlist_id, cx),
+        Overlay::Picker {
+            track,
+            new_name,
+            focus,
+            creating,
+        } => render_picker(root, track, new_name, focus, *creating, cx),
+        Overlay::EditPlaylist {
+            id,
+            name,
+            desc,
+            field,
+            name_focus,
+            desc_focus,
+        } => render_edit(*id, name, desc, *field, name_focus, desc_focus, cx),
+        Overlay::ConfirmDelete { id, name } => render_confirm_delete(*id, name, cx),
+        Overlay::ConfirmClearHistory => render_confirm_history(cx),
+    };
+
+    backdrop(cx).child(content)
+}
+
+fn header(title: &str, hint: &str) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .text_xs()
+                .font_family(theme::font_mono())
+                .text_color(theme::accent())
+                .child(SharedString::from(title.to_string())),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_family(theme::font_mono())
+                .text_color(theme::muted())
+                .child(SharedString::from(hint.to_string())),
+        )
+}
+
+fn render_playlist_menu(id: i64, name: &str, cx: &mut Context<Root>) -> Stateful<Div> {
+    card()
+        .child(header("PLAYLIST // AKSI", name))
+        .child(ui::divider())
+        .child(menu_item("menu-edit", "EDIT DETAIL", false).on_click(
+            cx.listener(move |this, _, window, cx| this.open_edit_playlist(id, window, cx)),
+        ))
+        .child(
+            menu_item("menu-delete", "HAPUS PLAYLIST", true).on_click(
+                cx.listener(move |this, _, _window, cx| this.open_confirm_delete(id, cx)),
+            ),
+        )
+        .child(
+            div().pt_2().child(
+                ui::ghost("menu-close", "TUTUP")
+                    .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
+            ),
+        )
+}
+
+fn render_track_menu(
+    track: &TrackRow,
+    playlist_id: Option<i64>,
+    cx: &mut Context<Root>,
+) -> Stateful<Div> {
+    let t1 = track.clone();
+    let t2 = track.clone();
+    let t3 = track.clone();
+    let title = track.title.clone();
+    let mut c =
+        card()
+            .child(header("LAGU // AKSI", &title))
+            .child(ui::divider())
+            .child(menu_item("tm-next", "PUTAR BERIKUTNYA", false).on_click(
+                cx.listener(move |this, _, _window, cx| this.enqueue_next(t1.clone(), cx)),
+            ))
+            .child(menu_item("tm-add", "TAMBAH KE ANTREAN", false).on_click(
+                cx.listener(move |this, _, _window, cx| this.enqueue_track(t2.clone(), cx)),
+            ))
+            .child(
+                menu_item("tm-picker", "TAMBAH KE PLAYLIST…", false).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        this.open_picker(t3.clone(), window, cx)
+                    }),
+                ),
+            );
+
+    if let Some(pid) = playlist_id {
+        let t4 = track.clone();
+        c = c.child(
+            menu_item("tm-remove", "HAPUS DARI PLAYLIST", true).on_click(cx.listener(
+                move |this, _, _window, cx| this.remove_track_from_playlist(pid, &t4, cx),
+            )),
+        );
+    }
+
+    c.child(
+        div().pt_2().child(
+            ui::ghost("tm-close", "TUTUP")
+                .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
+        ),
+    )
+}
+
+fn render_picker(
+    root: &Root,
+    track: &TrackRow,
+    new_name: &str,
+    focus: &FocusHandle,
+    creating: bool,
+    cx: &mut Context<Root>,
+) -> Stateful<Div> {
+    let title = track.title.clone();
+    let mut c = card()
+        .child(header("TAMBAH KE PLAYLIST", &title))
+        .child(ui::divider());
+
+    if root.load.playlists.is_empty() {
+        c = c.child(ui::label("Belum ada playlist."));
+    }
+
+    for pl in &root.load.playlists {
+        let pid = pl.id;
+        let t = track.clone();
+        let name = pl.name.clone();
+        let count = pl.track_count;
+        c = c.child(
+            div()
+                .id(SharedString::from(format!("pick-{}", pl.id)))
+                .cursor_pointer()
+                .px_3()
+                .py_2()
+                .flex()
+                .flex_row()
+                .justify_between()
+                .text_sm()
+                .font_family(theme::font_body())
+                .text_color(theme::ink())
+                .hover(|s| s.bg(theme::panel_2()))
+                .on_click(cx.listener(move |this, _, _window, cx| this.pick_playlist(pid, &t, cx)))
+                .child(SharedString::from(name))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::muted())
+                        .child(SharedString::from(format!("{count} LAGU"))),
+                ),
+        );
+    }
+
+    c = c.child(ui::divider());
+
+    if creating {
+        let f = focus.clone();
+        c = c.child(
+            div()
+                .id("picker-new-input")
+                .track_focus(focus)
+                .cursor_text()
+                .px_3()
+                .py_2()
+                .text_sm()
+                .font_family(theme::font_body())
+                .bg(theme::bg())
+                .border_1()
+                .border_color(theme::accent())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |_, _, window, cx| {
+                        f.focus(window);
+                        cx.notify();
+                    }),
+                )
+                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                    this.picker_key(ev, window, cx)
+                }))
+                .child(SharedString::from(if new_name.is_empty() {
+                    "Nama playlist baru|".to_string()
+                } else {
+                    format!("{new_name}|")
+                })),
+        );
+        c = c.child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(
+                    ui::primary("picker-create", "BUAT & TAMBAH")
+                        .on_click(cx.listener(|this, _, _window, cx| this.picker_create(cx))),
+                )
+                .child(
+                    ui::ghost("picker-cancel", "BATAL")
+                        .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
+                ),
+        );
+    } else {
+        c =
+            c.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(ui::ghost("picker-new", "+ PLAYLIST BARU").on_click(
+                        cx.listener(|this, _, window, cx| this.picker_start_new(window, cx)),
+                    ))
+                    .child(
+                        ui::ghost("picker-close", "TUTUP")
+                            .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
+                    ),
+            );
+    }
+
+    c
+}
+
+fn input_box(
+    id: &str,
+    value: &str,
+    placeholder: &str,
+    focused: bool,
+    cx: &mut Context<Root>,
+    on_click: impl Fn(&mut Root, &mut gpui::Window, &mut Context<Root>) + 'static,
+    on_key: impl Fn(&mut Root, &KeyDownEvent, &mut gpui::Window, &mut Context<Root>) + 'static,
+) -> Stateful<Div> {
+    let shown = if value.is_empty() {
+        placeholder.to_string()
+    } else {
+        format!("{value}{}", if focused { "|" } else { "" })
+    };
+    div()
+        .id(SharedString::from(id.to_string()))
+        .cursor_text()
+        .px_3()
+        .py_2()
+        .text_sm()
+        .font_family(theme::font_body())
+        .bg(theme::bg())
+        .border_1()
+        .border_color(if focused {
+            theme::accent()
+        } else {
+            theme::line()
+        })
+        .text_color(if value.is_empty() {
+            theme::muted()
+        } else {
+            theme::ink()
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, window, cx| on_click(this, window, cx)),
+        )
+        .on_key_down(cx.listener(move |this, ev, window, cx| on_key(this, ev, window, cx)))
+        .child(SharedString::from(shown))
+}
+
+fn render_edit(
+    id: i64,
+    name: &str,
+    desc: &str,
+    field: EditField,
+    name_focus: &FocusHandle,
+    desc_focus: &FocusHandle,
+    cx: &mut Context<Root>,
+) -> Stateful<Div> {
+    let name_focused = field == EditField::Name;
+    let nf = name_focus.clone();
+    let df = desc_focus.clone();
+
+    card()
+        .child(header("EDIT PLAYLIST", "Nama wajib, deskripsi opsional"))
+        .child(ui::divider())
+        .child(
+            ui::label("NAMA").child(
+                div()
+                    .text_xs()
+                    .font_family(theme::font_mono())
+                    .text_color(theme::muted())
+                    .child(SharedString::from(format!("{}/80", name.chars().count()))),
+            ),
+        )
+        .child(input_box(
+            "edit-name",
+            name,
+            "Nama playlist",
+            name_focused,
+            cx,
+            move |this, window, cx| this.edit_focus(EditField::Name, &nf, window, cx),
+            |this, ev, window, cx| this.edit_key(EditField::Name, ev, window, cx),
+        ))
+        .child(
+            ui::label("DESKRIPSI").child(
+                div()
+                    .text_xs()
+                    .font_family(theme::font_mono())
+                    .text_color(theme::muted())
+                    .child(SharedString::from(format!("{}/200", desc.chars().count()))),
+            ),
+        )
+        .child(input_box(
+            "edit-desc",
+            desc,
+            "Deskripsi singkat (opsional)",
+            !name_focused,
+            cx,
+            move |this, window, cx| this.edit_focus(EditField::Desc, &df, window, cx),
+            |this, ev, window, cx| this.edit_key(EditField::Desc, ev, window, cx),
+        ))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .pt_2()
+                .child(ui::primary("edit-save", "SIMPAN").on_click(
+                    cx.listener(move |this, _, _window, cx| this.save_edit_playlist(id, cx)),
+                ))
+                .child(
+                    ui::ghost("edit-cancel", "BATAL")
+                        .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
+                ),
+        )
+}
+
+fn render_confirm_delete(id: i64, name: &str, cx: &mut Context<Root>) -> Stateful<Div> {
+    card()
+        .child(header("HAPUS PLAYLIST", name))
+        .child(
+            div()
+                .text_sm()
+                .font_family(theme::font_body())
+                .text_color(theme::ink())
+                .child("Playlist dan daftar lagunya akan dihapus. Lagu tetap ada di library."),
+        )
+        .child(ui::divider())
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .justify_end()
+                .gap_2()
+                .child(
+                    ui::ghost("del-cancel", "BATAL")
+                        .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
+                )
+                .child(
+                    div()
+                        .id("del-confirm")
+                        .cursor_pointer()
+                        .px_4()
+                        .py_1()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .bg(theme::danger())
+                        .text_color(theme::accent_ink())
+                        .hover(|s| s.opacity(0.85))
+                        .on_click(
+                            cx.listener(move |this, _, _window, cx| this.delete_playlist(id, cx)),
+                        )
+                        .child("HAPUS"),
+                ),
+        )
+}
+
+fn render_confirm_history(cx: &mut Context<Root>) -> Stateful<Div> {
+    card()
+        .child(header(
+            "BERSIHKAN RIWAYAT",
+            "Semua riwayat putar akan dihapus",
+        ))
+        .child(ui::divider())
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .justify_end()
+                .gap_2()
+                .child(
+                    ui::ghost("hist-cancel", "BATAL")
+                        .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
+                )
+                .child(
+                    div()
+                        .id("hist-confirm")
+                        .cursor_pointer()
+                        .px_4()
+                        .py_1()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .bg(theme::danger())
+                        .text_color(theme::accent_ink())
+                        .hover(|s| s.opacity(0.85))
+                        .on_click(cx.listener(|this, _, _window, cx| this.clear_history(cx)))
+                        .child("HAPUS"),
+                ),
+        )
+}
+
+/// Simpan nama/deskripsi playlist (dipanggil dari `Root::save_edit_playlist`).
+pub fn simpan_detail(root: &Root, id: i64, name: &str, desc: &str) -> Result<(), String> {
+    let desc_opt = if desc.trim().is_empty() {
+        None
+    } else {
+        Some(desc.trim())
+    };
+    db::playlist::update_details(
+        &root.state.db,
+        id,
+        Some(name.trim()),
+        Some(desc_opt),
+        None,
+        None,
+    )
+    .map_err(|e| e.to_string())
+}
