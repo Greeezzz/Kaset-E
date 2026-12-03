@@ -167,21 +167,14 @@ fn kutip_csv(v: &str) -> String {
     format!("\"{}\"", aman.replace('"', "\"\""))
 }
 
-/// Tulis CSV ke path yang dipilih pengguna.
+/// Tulis CSV ke berkas yang dipilih pengguna lewat dialog native.
 ///
-/// Path datang dari dialog simpan native, jadi pengguna sudah menyetujuinya.
-/// Tetap ditolak kalau kosong, mengandung `..`, atau bukan ekstensi `.csv`.
+/// `token` berasal dari `pilih_tujuan_ekspor` — bukan path dari frontend.
+/// Dengan begitu WebView tidak bisa menulis ke folder mana pun yang bukan
+/// pilihan user di dialog.
 #[tauri::command]
-pub async fn import_ekspor_tidak_masuk(baris: Vec<BarisCocok>, path: String) -> AppResult<usize> {
-    if path.trim().is_empty() {
-        return Err(AppError::invalid("path ekspor kosong"));
-    }
-    let p = std::path::Path::new(&path);
-    if p.components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return Err(AppError::invalid("path ekspor tidak aman"));
-    }
+pub async fn import_ekspor_tidak_masuk(baris: Vec<BarisCocok>, token: String) -> AppResult<usize> {
+    let p = crate::commands::picker::ambil_wajib(&token)?;
     let is_csv = p
         .extension()
         .and_then(|e| e.to_str())
@@ -192,13 +185,8 @@ pub async fn import_ekspor_tidak_masuk(baris: Vec<BarisCocok>, path: String) -> 
     }
     let isi = csv_tidak_masuk(&baris);
     let jumlah = isi.lines().count().saturating_sub(1);
-    if let Some(induk) = p.parent() {
-        if !induk.as_os_str().is_empty() {
-            std::fs::create_dir_all(induk)?;
-        }
-    }
-    std::fs::write(p, isi)?;
-    tracing::info!(path = %path, jumlah, "daftar lagu tidak masuk diekspor");
+    std::fs::write(&p, isi)?;
+    tracing::info!(jumlah, "daftar lagu tidak masuk diekspor");
     Ok(jumlah)
 }
 

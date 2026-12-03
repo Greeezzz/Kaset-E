@@ -464,21 +464,17 @@ export function LyricsView({
 
     if (adaTauri()) {
       try {
-        const { open } = await import("@tauri-apps/plugin-dialog");
-        const selected = await open({
-          multiple: false,
-          filters: [{ name: "Lyrics File (*.lrc, *.txt)", extensions: ["lrc", "txt"] }],
-        });
+        // Dialog dibuka di Rust; frontend hanya menerima token, bukan path.
+        const token = await invoke<string | null>("pilih_berkas_lirik");
+        if (!token) return; // dibatalkan pengguna
 
-        if (selected && typeof selected === "string") {
-          const res = await invoke<LyricsResponse>("lyrics_import_file", {
-            videoId,
-            path: selected,
-          });
-          setData(res);
-          setOffsetMs(res.offset_ms);
-          onLyricsLoaded?.(res);
-        }
+        const res = await invoke<LyricsResponse>("lyrics_import_file", {
+          videoId,
+          token,
+        });
+        setData(res);
+        setOffsetMs(res.offset_ms);
+        onLyricsLoaded?.(res);
       } catch (err) {
         const msg =
           err && typeof err === "object" && "message" in err && typeof err.message === "string"
@@ -737,6 +733,8 @@ export function LyricsView({
                   </button>
                 ))}
               </div>
+
+              <span className="lirik-translate-note">{T.lirikTerjemahCatatan}</span>
 
               <button
                 type="button"

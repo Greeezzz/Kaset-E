@@ -339,6 +339,13 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
         None => return Ok(()),
     };
 
+    // Mitigasi DNS rebinding: siapa pun bisa membuat nama host yang menunjuk ke
+    // 127.0.0.1, tapi browser tetap mengirim `Host` nama itu. Hanya terima
+    // loopback dengan port proxy ini.
+    if !host_diizinkan(cari_header(&mentah, "host").as_deref(), proxy.port) {
+        return balas_kosong(&mut stream, 403, "Forbidden").await;
+    }
+
     let (metode, path) = match parse_request_line(&mentah) {
         Some(v) => v,
         None => return balas_kosong(&mut stream, 400, "Bad Request").await,
@@ -352,6 +359,7 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
              Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n\
              Access-Control-Allow-Headers: Range\r\n\
              Access-Control-Max-Age: 86400\r\n\
+             Cross-Origin-Resource-Policy: cross-origin\r\n\
              Content-Length: 0\r\n\
              Connection: close\r\n\r\n";
         stream.write_all(resp.as_bytes()).await?;
@@ -423,7 +431,7 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
     {
         if s >= total_len {
             let r = format!(
-                "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total_len}\r\nContent-Length: 0\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
+                "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total_len}\r\nContent-Length: 0\r\nAccess-Control-Allow-Origin: *\r\nCross-Origin-Resource-Policy: cross-origin\r\nConnection: close\r\n\r\n"
             );
             stream.write_all(r.as_bytes()).await?;
             return stream.flush().await;
@@ -459,6 +467,11 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
     }
     kepala.push_str("Accept-Ranges: bytes\r\n");
     kepala.push_str("Access-Control-Allow-Origin: *\r\n");
+    // CORP `same-site` akan memblokir pemutaran: origin WebView Tauri
+    // (`http://tauri.localhost`) bukan same-site dengan `127.0.0.1`. Karena itu
+    // yang dipakai `cross-origin`, dan perlindungan terhadap situs lain
+    // bertumpu pada validasi Host di atas + id stream UUID yang tak bisa ditebak.
+    kepala.push_str("Cross-Origin-Resource-Policy: cross-origin\r\n");
     kepala.push_str("Connection: close\r\n\r\n");
 
     stream.write_all(kepala.as_bytes()).await?;
@@ -906,6 +919,17 @@ fn pasang_param_range(url: &str, start: u64, end: u64) -> String {
 }
 
 /// Cari nilai header (case-insensitive) dari request mentah.
+/// Apakah header `Host` menunjuk ke proxy ini.
+///
+/// Dipisah jadi fungsi murni supaya bisa diuji: `Host` adalah satu-satunya
+/// pembeda antara request dari halaman aplikasi dan request dari situs lain
+/// yang memakai DNS rebinding (`evil.test` → 127.0.0.1).
+fn host_diizinkan(host: Option<&str>, port: u16) -> bool {
+    let Some(host) = host else { return false };
+    let host = host.trim().to_ascii_lowercase();
+    host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}")
+}
+
 fn cari_header(mentah: &str, nama: &str) -> Option<String> {
     let target = nama.to_ascii_lowercase();
     mentah.lines().skip(1).find_map(|baris| {
@@ -920,7 +944,7 @@ fn cari_header(mentah: &str, nama: &str) -> Option<String> {
 
 async fn balas_kosong(stream: &mut TcpStream, kode: u16, frasa: &str) -> std::io::Result<()> {
     let resp = format!(
-        "HTTP/1.1 {kode} {frasa}\r\nContent-Length: 0\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 {kode} {frasa}\r\nContent-Length: 0\r\nAccess-Control-Allow-Origin: *\r\nCross-Origin-Resource-Policy: cross-origin\r\nConnection: close\r\n\r\n"
     );
     stream.write_all(resp.as_bytes()).await?;
     stream.flush().await
@@ -964,6 +988,23 @@ mod tests {
         assert_eq!(cari_header(req, "range").as_deref(), Some("bytes=0-1023"));
         assert_eq!(cari_header(req, "RANGE").as_deref(), Some("bytes=0-1023"));
         assert_eq!(cari_header(req, "if-range"), None);
+    }
+
+    #[test]
+    fn host_proxy_hanya_loopback_dengan_port_yang_benar() {
+        assert!(host_diizinkan(Some("127.0.0.1:4321"), 4321));
+        assert!(host_diizinkan(Some("localhost:4321"), 4321));
+        assert!(host_diizinkan(Some("LOCALHOST:4321"), 4321));
+        assert!(host_diizinkan(Some(" 127.0.0.1:4321 "), 4321));
+
+        // DNS rebinding: nama apa pun yang menunjuk ke 127.0.0.1.
+        assert!(!host_diizinkan(Some("evil.test:4321"), 4321));
+        assert!(!host_diizinkan(Some("evil.test"), 4321));
+        // Port lain bukan proxy ini.
+        assert!(!host_diizinkan(Some("127.0.0.1:3000"), 4321));
+        assert!(!host_diizinkan(Some("127.0.0.1"), 4321));
+        assert!(!host_diizinkan(None, 4321));
+        assert!(!host_diizinkan(Some(""), 4321));
     }
 
     #[test]
@@ -1120,14 +1161,27 @@ mod tests {
         .is_none());
 
         let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        stream
-            .write_all(b"GET /bukan-stream HTTP/1.1\r\nHost: x\r\n\r\n")
-            .await
-            .unwrap();
+        // Host wajib loopback + port proxy; tanpa itu permintaan ditolak 403
+        // sebelum sempat dicatat (lihat `host_diizinkan`).
+        let permintaan = format!("GET /bukan-stream HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+        stream.write_all(permintaan.as_bytes()).await.unwrap();
         let mut buf = [0u8; 64];
         let n = stream.read(&mut buf).await.unwrap();
         let resp = String::from_utf8_lossy(&buf[..n]);
         assert!(resp.starts_with("HTTP/1.1 404"), "dapat: {resp}");
+
+        // Host asing (DNS rebinding) harus ditolak sebelum dicatat sebagai request.
+        let mut asing = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let permintaan_asing =
+            format!("GET /bukan-stream HTTP/1.1\r\nHost: evil.test:{port}\r\n\r\n");
+        asing.write_all(permintaan_asing.as_bytes()).await.unwrap();
+        let mut buf_asing = [0u8; 64];
+        let n_asing = asing.read(&mut buf_asing).await.unwrap();
+        let resp_asing = String::from_utf8_lossy(&buf_asing[..n_asing]);
+        assert!(
+            resp_asing.starts_with("HTTP/1.1 403"),
+            "dapat: {resp_asing}"
+        );
 
         let s = status.read();
         assert_eq!(s.jumlah_request, 1, "request harus tercatat");

@@ -94,9 +94,7 @@ export function buildRecommendations(
   const register = (track: Track, baseBoost: number) => {
     const artistKey = track.artist.trim().toLowerCase();
     const score =
-      baseBoost +
-      (artistScore.get(artistKey) ?? 0) * 2 +
-      (favSet.has(track.videoId) ? 3 : 0);
+      baseBoost + (artistScore.get(artistKey) ?? 0) * 2 + (favSet.has(track.videoId) ? 3 : 0);
     const existing = pool.get(track.videoId);
     if (!existing || score > existing.score) {
       pool.set(track.videoId, { track, score });

@@ -44,13 +44,19 @@ pub mod auth_server;
 pub mod commands;
 #[cfg(desktop)]
 pub mod media_keys;
+pub mod oauth_types;
 #[cfg(desktop)]
 pub mod tray;
 
 use tauri::Manager;
 
 /// Validasi deep link OAuth Android: hanya izinkan `kaset://auth/callback`
-/// dengan parameter token/code/error yang sah.
+/// dengan parameter kode otorisasi atau galat.
+///
+/// Token mentah (`#access_token=...`) sengaja DITOLAK. Kalau diteruskan,
+/// aplikasi lain cukup membuka `kaset://auth/callback#access_token=...` untuk
+/// memaksa sesi masuk ke akun penyerang. Login mobile memakai PKCE, jadi yang
+/// dibutuhkan hanya `?code=`.
 #[cfg(any(mobile, test))]
 fn is_valid_oauth_deep_link(raw: &str) -> bool {
     let Some(rest) = raw.strip_prefix("kaset://auth/callback") else {
@@ -60,7 +66,27 @@ fn is_valid_oauth_deep_link(raw: &str) -> bool {
     if !rest.starts_with('?') && !rest.starts_with('#') {
         return false;
     }
-    rest.contains("access_token=") || rest.contains("code=") || rest.contains("error=")
+    let parameter = rest.trim_start_matches(['?', '#']);
+    let mut ada_kode = false;
+    let mut ada_galat = false;
+    let mut ada_token_mentah = false;
+    for pasangan in parameter.split(['&', '#']) {
+        let (kunci, nilai) = pasangan.split_once('=').unwrap_or((pasangan, ""));
+        if nilai.trim().is_empty() {
+            continue;
+        }
+        match kunci {
+            "code" => ada_kode = true,
+            "error" | "error_description" => ada_galat = true,
+            // Token mentah ditolak MESKI ada `code` di tautan yang sama.
+            // Frontend sudah menolak, tapi URL ini juga masuk lewat intent
+            // Android; validasi di Rust adalah lapisan yang tidak bisa
+            // dilewati.
+            "access_token" | "refresh_token" | "provider_token" => ada_token_mentah = true,
+            _ => {}
+        }
+    }
+    !ada_token_mentah && (ada_kode || ada_galat)
 }
 
 /// Titik masuk yang dipanggil `main.rs`. Dipisah dari main supaya bisa diuji
@@ -125,7 +151,23 @@ pub fn run() {
         )
         .init();
 
-    let builder = tauri::Builder::default()
+    // Single-instance HARUS plugin pertama: ia menangani argumen proses kedua
+    // sebelum plugin lain sempat membaca state. Tujuan: mencegah dua proses
+    // berebut `kaset.db` dan `bin/yt-dlp-*`.
+    #[cfg(desktop)]
+    let builder =
+        tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }));
+
+    #[cfg(not(desktop))]
+    let builder = tauri::Builder::default();
+
+    let builder = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init());
     #[cfg(desktop)]
@@ -226,14 +268,9 @@ pub fn run() {
             #[cfg(desktop)]
             media_keys::setup(&handle);
 
-            // Jalankan auth loopback server port 3000 standby sejak awal di desktop
-            #[cfg(desktop)]
-            {
-                let h = handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    let _ = crate::auth_server::start_oauth_listener(h).await;
-                });
-            }
+            // Loopback OAuth TIDAK dinyalakan saat start. Listener hanya hidup
+            // selama satu sesi login lewat `start_oauth_server`, lalu mati
+            // setelah callback sukses / 10 koneksi / 120 detik.
 
             // Upgrade katalog dan resolver di background secara independen:
             // jendela tidak menunggu jaringan, dan kegagalan salah satunya
@@ -349,10 +386,14 @@ pub fn run() {
             commands::lyrics_set_offset,
             commands::lyrics_delete,
             commands::lyrics_import_file,
+            commands::pilih_berkas_lirik,
+            commands::pilih_tujuan_ekspor,
             commands::lyrics_fetch_lrclib,
             commands::lyrics_metadata_lirik,
             commands::lyrics_search_lrclib,
             commands::translate_lyrics,
+            #[cfg(desktop)]
+            commands::unduh_dan_buka_pembaruan,
         ])
         .run(tauri::generate_context!())
         .expect("gagal menjalankan Kaset");
@@ -367,10 +408,24 @@ mod tests {
     #[test]
     fn validasi_deep_link_oauth_hanya_izinkan_callback_sah() {
         assert!(super::is_valid_oauth_deep_link(
-            "kaset://auth/callback#access_token=abc&refresh_token=def"
+            "kaset://auth/callback?code=xyz123"
         ));
         assert!(super::is_valid_oauth_deep_link(
-            "kaset://auth/callback?code=xyz123"
+            "kaset://auth/callback#error=access_denied"
+        ));
+        // Token mentah tidak lagi diterima dari deep link: aplikasi lain bisa
+        // memakai ini untuk menyuntikkan sesi ke akun penyerang.
+        assert!(!super::is_valid_oauth_deep_link(
+            "kaset://auth/callback#access_token=abc&refresh_token=def"
+        ));
+        // Token mentah ditolak walaupun ada `code` di tautan yang sama:
+        // frontend bisa saja hanya membaca `code`, tapi intent Android
+        // meneruskan URL mentah ke WebView.
+        assert!(!super::is_valid_oauth_deep_link(
+            "kaset://auth/callback?code=xyz&access_token=abc"
+        ));
+        assert!(!super::is_valid_oauth_deep_link(
+            "kaset://auth/callback?code=xyz#refresh_token=def"
         ));
         assert!(!super::is_valid_oauth_deep_link(
             "kaset://other/path#access_token=abc"
@@ -379,6 +434,9 @@ mod tests {
             "kaset://auth/callback.evil.com#access_token=abc"
         ));
         assert!(!super::is_valid_oauth_deep_link("kaset://auth/callback"));
+        assert!(!super::is_valid_oauth_deep_link(
+            "kaset://auth/callback?code="
+        ));
         assert!(!super::is_valid_oauth_deep_link(
             "https://evil.example/#access_token=abc"
         ));

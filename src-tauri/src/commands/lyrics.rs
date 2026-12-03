@@ -160,25 +160,24 @@ pub async fn lyrics_search_lrclib(
         .map_err(crate::error::AppError::Network)
 }
 
-/// Impor berkas lirik dari path lokal (dialog native).
+/// Impor berkas lirik yang dipilih lewat dialog native.
+///
+/// `token` berasal dari `pilih_berkas_lirik`, bukan path dari frontend. Ini
+/// mencegah IPC dipakai membaca berkas sembarang di disk.
 /// Membaca berkas (maks 1MB), memvalidasi teks UTF-8 / decode, menyimpan ke DB, dan mengembalikan parsed lirik.
 #[tauri::command]
 pub async fn lyrics_import_file(
     state: State<'_, AppState>,
     video_id: String,
-    path: String,
+    token: String,
 ) -> AppResult<LyricsResponse> {
-    let p = std::path::Path::new(&path);
-    if path.trim().is_empty()
-        || p.components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return Err(crate::error::AppError::invalid(
-            "Path berkas lirik tidak valid",
-        ));
-    }
+    let p = crate::commands::picker::ambil_wajib(&token)?;
 
-    let metadata = std::fs::metadata(p)?;
+    // TOCTOU: buka dulu, lalu ambil metadata dari handle yang sama. Memakai
+    // `fs::metadata(path)` lalu `fs::read(path)` memberi celah untuk menukar
+    // berkas di antara kedua panggilan.
+    let mut berkas = std::fs::File::open(&p)?;
+    let metadata = berkas.metadata()?;
     if !metadata.is_file() {
         return Err(crate::error::AppError::invalid("Path bukan berkas reguler"));
     }
@@ -188,7 +187,8 @@ pub async fn lyrics_import_file(
         ));
     }
 
-    let bytes = std::fs::read(p)?;
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    std::io::Read::read_to_end(&mut berkas, &mut bytes)?;
     if bytes.len() > 1_048_576 {
         return Err(crate::error::AppError::invalid(
             "Ukuran berkas lirik melebihi batas 1 MB",

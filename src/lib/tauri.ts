@@ -691,6 +691,12 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       const vid = args?.videoId as string;
       return mockLib.lyrics.delete(vid) as T;
     }
+    case "pilih_berkas_lirik":
+      return "mock-token-lirik" as T;
+    case "pilih_tujuan_ekspor":
+      return "mock-token-ekspor" as T;
+    case "start_oauth_server":
+      return { port: 3000, nonce: "mock-nonce" } as T;
     case "lyrics_import_file": {
       const vid = args?.videoId as string;
       const res: LyricsResponse = {

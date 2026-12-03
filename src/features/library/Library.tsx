@@ -369,10 +369,7 @@ function MobileKoleksiHub({
         minWidth: 0,
       }}
     >
-      <PageHead
-        title="KOLEKSI"
-        meta={`${playlists.length} PLAYLIST`}
-      />
+      <PageHead title="KOLEKSI" meta={`${playlists.length} PLAYLIST`} />
 
       {/* Pintasan 2 kolom ringkas: Lagu Disukai & Riwayat */}
       <div
@@ -391,9 +388,7 @@ function MobileKoleksiHub({
             gap: "var(--s-2)",
             padding: "10px",
             border:
-              playingSourceId === "favorites"
-                ? "1px solid var(--accent)"
-                : "1px solid var(--line)",
+              playingSourceId === "favorites" ? "1px solid var(--accent)" : "1px solid var(--line)",
             background: "var(--panel)",
             color: "var(--ink)",
             textAlign: "left",
@@ -485,7 +480,9 @@ function MobileKoleksiHub({
 
       {/* Header Playlist + Tombol Mix */}
       <div style={{ display: "flex", flexDirection: "column", gap: "var(--s-2)" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <div
+          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}
+        >
           <span className="mono muted" style={{ fontSize: 10.5, letterSpacing: "0.1em" }}>
             PLAYLIST KAMU ({playlists.length})
           </span>

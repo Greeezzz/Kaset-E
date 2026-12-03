@@ -67,7 +67,7 @@ export function TacticalWalkmanSheet({
   queue,
   sourceLabel = "PLAYLIST",
   isFavorite = false,
-  onToggleFavorite, 
+  onToggleFavorite,
   onToggle,
   onNext,
   onPrevious,
@@ -646,10 +646,7 @@ export function TacticalWalkmanSheet({
 
       {/* Fallback Fullscreen Lyrics Overlay jika onOpenLyrics tidak dikirim */}
       {lyricsOverlayOpen && (
-        <div
-          className="walkman-fullscreen"
-          style={{ zIndex: 120 }}
-        >
+        <div className="walkman-fullscreen" style={{ zIndex: 120 }}>
           <header
             style={{
               display: "flex",
@@ -712,7 +709,12 @@ export function TacticalWalkmanSheet({
               gap: "var(--s-4)",
             }}
           >
-            <button type="button" className="icon-btn" onClick={onPrevious} aria-label={T.laguSebelumnya}>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onPrevious}
+              aria-label={T.laguSebelumnya}
+            >
               <IkonPrev size={20} />
             </button>
             <button
@@ -731,7 +733,12 @@ export function TacticalWalkmanSheet({
             >
               {isPlaying ? <IkonPause size={22} /> : <IkonPlay size={22} />}
             </button>
-            <button type="button" className="icon-btn" onClick={onNext} aria-label={T.laguBerikutnya}>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onNext}
+              aria-label={T.laguBerikutnya}
+            >
               <IkonNext size={20} />
             </button>
           </footer>
@@ -745,7 +752,9 @@ export function TacticalWalkmanSheet({
         judul={T.antrean}
         subjudul={`${queue.length} ITEM`}
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: "var(--s-3)", maxHeight: "56vh" }}>
+        <div
+          style={{ display: "flex", flexDirection: "column", gap: "var(--s-3)", maxHeight: "56vh" }}
+        >
           {/* Bar Kontrol Queue: Shuffle, Loop, Sleep Timer, Clear */}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
             <button
@@ -764,7 +773,9 @@ export function TacticalWalkmanSheet({
               }}
             >
               {shuffleMode === "smart" ? <IkonAcakPintar size={13} /> : <IkonAcak size={13} />}
-              <span>{shuffleMode === "smart" ? "SMART" : shuffleMode === "random" ? "ACAK" : "URUT"}</span>
+              <span>
+                {shuffleMode === "smart" ? "SMART" : shuffleMode === "random" ? "ACAK" : "URUT"}
+              </span>
             </button>
 
             <button
@@ -783,7 +794,13 @@ export function TacticalWalkmanSheet({
               }}
             >
               <IkonRepeat size={13} satu={repeatMode === "one"} />
-              <span>{repeatMode === "one" ? "ULANG 1" : repeatMode === "all" ? "ULANG SEMUA" : "ULANG OFF"}</span>
+              <span>
+                {repeatMode === "one"
+                  ? "ULANG 1"
+                  : repeatMode === "all"
+                    ? "ULANG SEMUA"
+                    : "ULANG OFF"}
+              </span>
             </button>
 
             <button
@@ -826,8 +843,13 @@ export function TacticalWalkmanSheet({
                 gap: "var(--s-2)",
               }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span className="mono" style={{ fontSize: 10, letterSpacing: "0.1em", color: "var(--accent)" }}>
+              <div
+                style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}
+              >
+                <span
+                  className="mono"
+                  style={{ fontSize: 10, letterSpacing: "0.1em", color: "var(--accent)" }}
+                >
                   SLEEP TIMER // BERHENTI OTOMATIS
                 </span>
                 {endAtMs && (
@@ -890,120 +912,132 @@ export function TacticalWalkmanSheet({
           )}
 
           {/* Daftar Antrean dengan Drag-Reorder (hanya lagu aktif & belum diputar) */}
-          <div style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
+          <div
+            style={{
+              flex: 1,
+              minHeight: 0,
+              overflowY: "auto",
+              display: "flex",
+              flexDirection: "column",
+              gap: 4,
+            }}
+          >
             {queue
               .map((it, idx) => ({ it, idx }))
               .filter(({ it }) => currentTrack?.videoId === it.track.videoId || !it.sudahDiputar)
               .map(({ it, idx }) => {
-              const aktif = currentTrack?.videoId === it.track.videoId;
-              const isDragging = dragFrom === idx;
-              const isDropTarget = dragFrom !== null && dragOver === idx && dragFrom !== idx;
-              return (
-                <div
-                  key={`${it.track.videoId}-${idx}`}
-                  onClick={() => {
-                    triggerHaptic(10);
-                    onJumpQueue(idx);
-                    setQueueSheetOpen(false);
-                  }}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "var(--s-2)",
-                    padding: "6px 8px",
-                    height: 52,
-                    border: isDropTarget
-                      ? "1px solid var(--accent)"
-                      : "1px solid transparent",
-                    borderLeft: aktif ? "3px solid var(--accent)" : "3px solid transparent",
-                    background: isDragging
-                      ? "var(--line)"
-                      : aktif
-                        ? "rgba(245, 223, 0, 0.08)"
-                        : "var(--bg)",
-                    cursor: "pointer",
-                  }}
-                >
-                  {/* Handle Geser Urutan */}
-                  {onMoveQueue && (
-                    <button
-                      type="button"
-                      onPointerDown={(e) => handleDragStart(e, idx)}
-                      onPointerMove={handleDragMove}
-                      onPointerUp={handleDragEnd}
-                      onPointerCancel={handleDragEnd}
-                      onClick={(e) => e.stopPropagation()}
-                      aria-label="Geser urutan lagu"
-                      style={{
-                        touchAction: "none",
-                        width: 28,
-                        height: 36,
-                        display: "grid",
-                        placeItems: "center",
-                        color: "var(--ink-muted)",
-                        background: "transparent",
-                        border: "none",
-                        cursor: "grab",
-                        flex: "0 0 auto",
-                      }}
-                    >
-                      <svg width={14} height={14} viewBox="0 0 24 24" fill="currentColor">
-                        <circle cx="9" cy="6" r="1.6" />
-                        <circle cx="15" cy="6" r="1.6" />
-                        <circle cx="9" cy="12" r="1.6" />
-                        <circle cx="15" cy="12" r="1.6" />
-                        <circle cx="9" cy="18" r="1.6" />
-                        <circle cx="15" cy="18" r="1.6" />
-                      </svg>
-                    </button>
-                  )}
+                const aktif = currentTrack?.videoId === it.track.videoId;
+                const isDragging = dragFrom === idx;
+                const isDropTarget = dragFrom !== null && dragOver === idx && dragFrom !== idx;
+                return (
+                  <div
+                    key={`${it.track.videoId}-${idx}`}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      onJumpQueue(idx);
+                      setQueueSheetOpen(false);
+                    }}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "var(--s-2)",
+                      padding: "6px 8px",
+                      height: 52,
+                      border: isDropTarget ? "1px solid var(--accent)" : "1px solid transparent",
+                      borderLeft: aktif ? "3px solid var(--accent)" : "3px solid transparent",
+                      background: isDragging
+                        ? "var(--line)"
+                        : aktif
+                          ? "rgba(245, 223, 0, 0.08)"
+                          : "var(--bg)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {/* Handle Geser Urutan */}
+                    {onMoveQueue && (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => handleDragStart(e, idx)}
+                        onPointerMove={handleDragMove}
+                        onPointerUp={handleDragEnd}
+                        onPointerCancel={handleDragEnd}
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label="Geser urutan lagu"
+                        style={{
+                          touchAction: "none",
+                          width: 28,
+                          height: 36,
+                          display: "grid",
+                          placeItems: "center",
+                          color: "var(--ink-muted)",
+                          background: "transparent",
+                          border: "none",
+                          cursor: "grab",
+                          flex: "0 0 auto",
+                        }}
+                      >
+                        <svg width={14} height={14} viewBox="0 0 24 24" fill="currentColor">
+                          <circle cx="9" cy="6" r="1.6" />
+                          <circle cx="15" cy="6" r="1.6" />
+                          <circle cx="9" cy="12" r="1.6" />
+                          <circle cx="15" cy="12" r="1.6" />
+                          <circle cx="9" cy="18" r="1.6" />
+                          <circle cx="15" cy="18" r="1.6" />
+                        </svg>
+                      </button>
+                    )}
 
-                  <CoverArt coverKey={it.track.coverKey} title={it.track.title} size={36} radius={0} />
+                    <CoverArt
+                      coverKey={it.track.coverKey}
+                      title={it.track.title}
+                      size={36}
+                      radius={0}
+                    />
 
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div
-                      style={{
-                        fontSize: 13,
-                        fontWeight: aktif ? 700 : 500,
-                        color: aktif ? "var(--accent)" : "var(--ink)",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {it.track.title}
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div
+                        style={{
+                          fontSize: 13,
+                          fontWeight: aktif ? 700 : 500,
+                          color: aktif ? "var(--accent)" : "var(--ink)",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {it.track.title}
+                      </div>
+                      <div
+                        className="muted"
+                        style={{
+                          fontSize: 11,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {it.track.artist}
+                      </div>
                     </div>
-                    <div
-                      className="muted"
-                      style={{
-                        fontSize: 11,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {it.track.artist}
-                    </div>
+
+                    {onRemoveQueue && (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          triggerHaptic(8);
+                          onRemoveQueue(idx);
+                        }}
+                        aria-label="Hapus dari antrean"
+                        style={{ width: 32, height: 32, color: "var(--ink-muted)" }}
+                      >
+                        <IkonTutup size={14} />
+                      </button>
+                    )}
                   </div>
-
-                  {onRemoveQueue && (
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        triggerHaptic(8);
-                        onRemoveQueue(idx);
-                      }}
-                      aria-label="Hapus dari antrean"
-                      style={{ width: 32, height: 32, color: "var(--ink-muted)" }}
-                    >
-                      <IkonTutup size={14} />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+                );
+              })}
           </div>
         </div>
       </TacticalBottomSheet>

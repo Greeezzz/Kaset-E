@@ -1,5 +1,23 @@
 //! Modul terjemahan lirik otomatis menggunakan Google Translate (gtx endpoint)
 //! dan cache SQLite lokal.
+//!
+//! ## Peringatan: endpoint tidak resmi
+//!
+//! `translate.googleapis.com/translate_a/single?client=gtx` adalah endpoint
+//! internal yang dipakai halaman web Google Translate, **bukan API resmi**.
+//! Konsekuensinya:
+//!
+//! - Google bisa mengubah, membatasi, atau mematikannya kapan saja tanpa
+//!   pemberitahuan — kegagalan terjemahan belum tentu berarti internet pengguna
+//!   bermasalah.
+//! - Teks lirik (seluruh baris yang diterjemahkan) **dikirim ke Google**.
+//!   Pengguna harus tahu itu; UI menampilkan catatan kecil di dekat tombol
+//!   terjemahan.
+//! - Tidak ada SLA, tidak ada kuota resmi. Jangan menambah panggilan ke endpoint
+//!   ini tanpa cache — cache SQLite yang ada sudah menahan pengulangan.
+//!
+//! Migrasi ke API resmi (Cloud Translation) butuh kredensial dan biaya, jadi
+//! keputusan produk saat ini: tetap gtx + transparansi ke pengguna.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -127,6 +145,16 @@ fn validasi_target_lang(lang: &str) -> AppResult<()> {
 }
 
 /// Memanggil API Google Translate gtx dengan POST application/x-www-form-urlencoded
+/// Pesan galat terjemahan.
+///
+/// Menyebut endpoint tidak resmi supaya pengguna tidak mengira koneksinya
+/// rusak saat Google mengubah perilaku `gtx`.
+pub fn pesan_endpoint_gagal(detail: &str) -> String {
+    format!(
+        "Terjemahan gagal ({detail}). Endpoint Google Translate yang dipakai tidak resmi dan bisa berubah sewaktu-waktu; ini bukan berarti internetmu rusak."
+    )
+}
+
 async fn call_gtx_translate(
     client: &reqwest::Client,
     text: &str,
@@ -156,16 +184,15 @@ async fn call_gtx_translate(
         .map_err(|e| AppError::Network(format!("Koneksi Google Translate gagal: {e}")))?;
 
     if !res.status().is_success() {
-        return Err(AppError::Network(format!(
-            "Google Translate HTTP error: {}",
+        return Err(AppError::Network(pesan_endpoint_gagal(&format!(
+            "HTTP {}",
             res.status()
-        )));
+        ))));
     }
 
-    let json: serde_json::Value = res
-        .json()
-        .await
-        .map_err(|e| AppError::invalid(format!("Gagal membaca respons Google Translate: {e}")))?;
+    let json: serde_json::Value = res.json().await.map_err(|e| {
+        AppError::invalid(pesan_endpoint_gagal(&format!("respons tidak terbaca: {e}")))
+    })?;
 
     // json[0] adalah array segmen hasil terjemahan: [[translated_text, original_text, ...], ...]
     let mut translated_full = String::new();
@@ -339,7 +366,7 @@ pub async fn translate_lyrics_lines(
 
 #[cfg(test)]
 mod tests {
-    use super::validasi_target_lang;
+    use super::{pesan_endpoint_gagal, validasi_target_lang};
 
     #[test]
     fn validasi_kode_bahasa_target() {
@@ -349,5 +376,13 @@ mod tests {
         assert!(validasi_target_lang("").is_err());
         assert!(validasi_target_lang("id&admin=1").is_err());
         assert!(validasi_target_lang("../en").is_err());
+    }
+
+    #[test]
+    fn pesan_galat_menyebut_endpoint_tidak_resmi() {
+        let pesan = pesan_endpoint_gagal("HTTP 429");
+        assert!(pesan.contains("HTTP 429"));
+        assert!(pesan.contains("tidak resmi"));
+        assert!(pesan.contains("bukan berarti internetmu rusak"));
     }
 }

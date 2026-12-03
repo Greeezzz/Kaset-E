@@ -280,7 +280,7 @@ export const ID_STRINGS = {
   imporKosong: "Berkas tidak berisi lagu yang bisa dibaca.",
   imporEkspor: "EKSPOR YANG TIDAK MASUK",
   imporEksporJudul: "Simpan daftar lagu yang tidak masuk",
-  imporEksporBerhasil: (n: number, path: string) => `${n} lagu diekspor ke ${path}`,
+  imporEksporBerhasil: (n: number) => `${n} lagu diekspor ke berkas yang kamu pilih`,
   imporEksporGagal: (pesan: string) => `Gagal mengekspor: ${pesan}`,
   imporTotal: "TOTAL",
   imporOtomatis: "COCOK",
@@ -379,12 +379,14 @@ export const ID_STRINGS = {
   // Toolbar lirik & menu "…"
   lirikPanelJudul: "02 / LYRICS",
   lirikTerjemah: "TERJEMAH",
+  lirikTerjemahCatatan: "Terjemahan mengirim teks lirik ke Google Translate.",
   lirikMenerjemahkan: "MENERJEMAHKAN…",
   lirikTerjemahTip: (bahasa: string) => `Terjemahkan lirik ke bahasa ${bahasa}`,
   lirikBahasaIndonesia: "Indonesia",
   lirikBahasaInggris: "Inggris",
   lirikSudahBahasa: (bahasa: string) => `Lirik sudah berbahasa ${bahasa}`,
-  lirikTerjemahGagal: "GAGAL MENERJEMAHKAN — KONEKSI TERBATAS / COBA LAGI NANTI",
+  lirikTerjemahGagal:
+    "GAGAL MENERJEMAHKAN — LAYANAN TERJEMAHAN TIDAK RESMI & BISA BERUBAH, COBA LAGI NANTI",
   lirikSyncTools: "ALAT SINKRON",
   lirikMenuAria: "Menu opsi lirik lainnya",
   lirikResetOffset: "RESET OFFSET",
@@ -467,10 +469,14 @@ export const ID_STRINGS = {
   authGagalLogin: (pesan: string) => `Gagal login: ${pesan}`,
   authBerhasilGoogle: "Berhasil login dengan Google!",
   authTokenTidakAda: "Token tidak ditemukan dalam URL yang ditempel.",
+  authKodeTidakAda:
+    "Callback OAuth ditolak: hanya kode otorisasi (kaset://auth/callback?code=...) yang diterima. Token mentah dari tautan luar tidak dipakai.",
   authGagalToken: "Gagal memproses token autentikasi.",
   authBrowserDibuka:
     "Browser dibuka. Jika browser menolak konek ke localhost, kamu bisa menyalin URL lengkap browser dan menempelkannya di bawah.",
   authGagalBuka: "Gagal membuka login Google",
+  authGagalListener:
+    "Gagal menyalakan server callback lokal (port 3000 mungkin dipakai aplikasi lain)",
   authBerhasilMasuk: "Berhasil masuk!",
   authAkunDibuat: "Akun berhasil dibuat dan otomatis masuk!",
   authAkunDidaftarkan: "Akun berhasil didaftarkan! Periksa email untuk konfirmasi.",
@@ -826,7 +832,7 @@ export const EN_STRINGS: typeof ID_STRINGS = {
   imporKosong: "File contains no readable tracks.",
   imporEkspor: "EXPORT UNMATCHED",
   imporEksporJudul: "Save list of unmatched tracks",
-  imporEksporBerhasil: (n: number, path: string) => `${n} tracks exported to ${path}`,
+  imporEksporBerhasil: (n: number) => `${n} tracks exported to the file you chose`,
   imporEksporGagal: (pesan: string) => `Failed to export: ${pesan}`,
   imporTotal: "TOTAL",
   imporOtomatis: "MATCHED",
@@ -925,12 +931,13 @@ export const EN_STRINGS: typeof ID_STRINGS = {
   // Lyrics toolbar & "…" menu
   lirikPanelJudul: "02 / LYRICS",
   lirikTerjemah: "TRANSLATE",
+  lirikTerjemahCatatan: "Translation sends the lyrics text to Google Translate.",
   lirikMenerjemahkan: "TRANSLATING…",
   lirikTerjemahTip: (bahasa: string) => `Translate lyrics to ${bahasa}`,
   lirikBahasaIndonesia: "Indonesian",
   lirikBahasaInggris: "English",
   lirikSudahBahasa: (bahasa: string) => `Lyrics are already in ${bahasa}`,
-  lirikTerjemahGagal: "TRANSLATION FAILED — LIMITED CONNECTION / TRY AGAIN LATER",
+  lirikTerjemahGagal: "TRANSLATION FAILED — UNOFFICIAL SERVICE THAT CAN CHANGE, TRY AGAIN LATER",
   lirikSyncTools: "SYNC TOOLS",
   lirikMenuAria: "More lyrics options",
   lirikResetOffset: "RESET OFFSET",
@@ -1012,10 +1019,14 @@ export const EN_STRINGS: typeof ID_STRINGS = {
   authGagalLogin: (pesan: string) => `Sign-in failed: ${pesan}`,
   authBerhasilGoogle: "Signed in with Google!",
   authTokenTidakAda: "No token found in the pasted URL.",
+  authKodeTidakAda:
+    "OAuth callback rejected: only an authorization code (kaset://auth/callback?code=...) is accepted. Raw tokens from external links are ignored.",
   authGagalToken: "Failed to process the authentication token.",
   authBrowserDibuka:
     "Browser opened. If the browser refuses to connect to localhost, you can copy the full browser URL and paste it below.",
   authGagalBuka: "Failed to open Google sign-in",
+  authGagalListener:
+    "Failed to start the local callback server (port 3000 may be in use by another app)",
   authBerhasilMasuk: "Signed in!",
   authAkunDibuat: "Account created and signed in automatically!",
   authAkunDidaftarkan: "Account registered! Check your email to confirm.",

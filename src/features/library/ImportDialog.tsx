@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { save } from "@tauri-apps/plugin-dialog";
 import { invoke, listen, adaTauri } from "../../lib/tauri";
 import { T } from "../../lib/strings";
 import { IkonTutup } from "../../components/icons";
@@ -181,17 +180,14 @@ export function ImportDialog({ onClose, onSelesai }: Props) {
     if (!ringkas) return;
     setEksporPesan(null);
     try {
-      const path = await save({
-        title: T.imporEksporJudul,
-        defaultPath: `kaset-tidak-masuk-${new Date().toISOString().slice(0, 10)}.csv`,
-        filters: [{ name: "CSV", extensions: ["csv"] }],
-      });
-      if (!path) return; // dibatalkan pengguna
+      // Dialog simpan dibuka di Rust; frontend hanya menerima token.
+      const token = await invoke<string | null>("pilih_tujuan_ekspor");
+      if (!token) return; // dibatalkan pengguna
       const jumlah = await invoke<number>("import_ekspor_tidak_masuk", {
         baris: ringkas.baris,
-        path,
+        token,
       });
-      setEksporPesan(T.imporEksporBerhasil(jumlah, path));
+      setEksporPesan(T.imporEksporBerhasil(jumlah));
     } catch (e) {
       setEksporPesan(T.imporEksporGagal(e instanceof Error ? e.message : String(e)));
     }

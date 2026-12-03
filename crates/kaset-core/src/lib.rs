@@ -35,6 +35,7 @@ pub mod import;
 pub mod lyrics;
 pub mod models;
 pub mod paths;
+pub mod pembaruan;
 pub mod playlist_cover;
 pub mod queue;
 pub mod resolver;

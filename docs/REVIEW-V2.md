@@ -151,3 +151,138 @@ Konsekuensinya, yang harus diganti:
 - Komponen dasar dulu (`Panel`, `Button`, `TrackRow`, `CoverArt`), lalu `PlayerBar` + progress bersegmen, terakhir Sidebar/BottomNav dan layar Stats/Import — sesuai urutan §12 dokumen itu.
 
 Catatan yang sudah ditulis di §6: kuning `#FFE600` di elemen yang selalu terlihat (player bar, item aktif) cepat melelahkan mata. Pakai kuning penuh hanya untuk keadaan benar-benar aktif; turunkan ke aksen redup untuk penanda pasif.
+
+## Security Hardening
+
+Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manual** oleh pemilik repo di luar kode.
+
+### #1 Deep link OAuth
+
+- Intent-filter Android kini hanya menerima `kaset://auth/callback` (`android:host="auth"`, `android:pathPrefix="/callback"`). Url lain diabaikan sebelum masuk WebView.
+- Callback dari deep link/event native **hanya** menerima `?code=` lalu menukarnya lewat `exchangeCodeForSession`. Token mentah (`#access_token=`) dari jalur ini ditolak; jalur token mentah hanya tersisa untuk input manual user.
+- Validasi di Rust (`is_valid_oauth_deep_link`) menolak `access_token`, `refresh_token`, dan `provider_token` **walaupun** ada `code` di tautan yang sama. Frontend memang sudah menolak, tapi URL ini masuk lewat intent Android, jadi validasi Rust adalah lapisan yang tidak bisa dilewati WebView.
+- **Manual di dashboard Supabase:** Redirect URL harus `kaset://auth/callback` (bukan `kaset://` saja). Kalau entri lama `kaset://` masih ada, hapus supaya tidak jadi jalur longgar.
+- **Manual di Android:** perubahan manifest & MainActivity ada di `scripts/patch-android.py`, jadi APK harus dibangun ulang. APK lama tetap membawa intent-filter lebar.
+
+### #2 File picker berbasis token
+
+- `lyrics_import_file` dan `import_ekspor_tidak_masuk` tidak lagi menerima `path: String`; keduanya menerima `token` dari command baru `pilih_berkas_lirik` / `pilih_tujuan_ekspor` yang membuka dialog di Rust (`src-tauri/src/commands/picker.rs`).
+- Token sekali pakai, kedaluwarsa 5 menit, dan path tidak pernah dikirim ke WebView.
+- Efek samping yang terlihat user: pesan sukses ekspor tidak lagi menyebut path lengkap (frontend memang tidak menerimanya).
+
+### #3 OAuth loopback + PKCE
+
+- Semua platform memakai `flowType: "pkce"`. Tidak ada lagi jalur implicit yang memproses `access_token` dari URL fragment; `detectSessionInUrl` hanya aktif di mobile.
+- Listener loopback tidak lagi standby sejak aplikasi dibuka. Ia dinyalakan oleh `start_oauth_server` saat user menekan login, mengembalikan `{ port, nonce }`, lalu mati setelah callback sukses, 20 koneksi, atau 5 menit. Batas lama (10 koneksi / 120 detik) terlalu pendek: pemilih akun + 2FA Google bisa lebih dari dua menit, dan listener mati sebelum callback datang.
+- `InfoOAuth` tinggal di `src-tauri/src/oauth_types.rs`, bukan di `auth_server` yang di-gate `#[cfg(desktop)]`. Sebelumnya return type command menyebut module desktop itu dan build Android gagal E0433.
+- Kalau listener gagal menyala (mis. port 3000 dipakai proses lain), frontend **menampilkan** pesannya dan tidak membuka browser. Sebelumnya error ditelan `.catch(() => null)` sehingga browser tetap terbuka tanpa callback.
+- `POST /callback` sekarang **wajib** membawa `Host`, `Origin`, dan `Sec-Fetch-Site: same-origin`, dan `nonce` tidak boleh dipakai dua kali. Request tanpa header tersebut (mis. `curl`) ditolak 403.
+- **Soal port:** tetap `3000`, bukan port acak. Supabase hanya menerima redirect URL yang terdaftar dan tidak mendukung wildcard port, jadi port acak akan memaksa pendaftaran ulang tiap kali port berubah. Risiko port tetap ditutup dengan masa hidup listener yang pendek + validasi Host.
+- **Manual di dashboard Supabase:** Redirect URL desktop harus `http://127.0.0.1:3000` dan mobile `kaset://auth/callback`. Tambahkan keduanya di daftar Redirect URLs. Tanpa ini login desktop ditolak Supabase.
+- **Manual saat upgrade:** sesi lama dari flow implicit tetap valid, tapi refresh berikutnya memakai PKCE. Kalau ada user yang login-nya berhenti bekerja setelah update, minta logout lalu login ulang.
+
+### #4 CSP & prototipe beku
+
+- `https:` dicabut dari `media-src` dan `connect-src` di `tauri.conf.json` dan `tauri.android.conf.json`. Sebelumnya satu entri `https:` membuat CSP praktis tidak membatasi apa pun.
+- `freezePrototype: true` ditambahkan di kedua konfigurasi.
+- `index.html` tidak punya meta CSP, jadi tidak ada salinan aturan yang bisa menyimpang dari konfigurasi Tauri.
+- Daftar host final (sumber kebenaran ada di `src-tauri/tauri.conf.json`; JSON tidak mendukung komentar, jadi dicatat di sini — `src/lib/csp.test.ts` yang menjaga isinya):
+  - `img-src`: `self`, `asset:`, `http://asset.localhost`, `data:`, `blob:`, `https://*.ytimg.com`, `https://yt3.googleusercontent.com`
+  - `media-src`: `self`, `blob:`, `data:`, `http://127.0.0.1:*`, `http://localhost:*`, `https://*.googlevideo.com`
+  - `connect-src`: `self`, `ipc:`, `http://ipc.localhost`, `http://127.0.0.1:*`, `http://localhost:*`, `https://*.supabase.co`, `wss://*.supabase.co`, `https://api.github.com`, `https://lrclib.net`, `https://translate.googleapis.com`
+- Kalau ada host baru yang terblokir saat smoke test, **tambahkan host spesifik itu**; jangan pernah mengembalikan `https:`.
+
+### #5 Jembatan JS Android
+
+- `onWebViewCreate` mematikan `allowFileAccess`, `allowContentAccess`, popup, dan multi-window.
+- `AndroidMediaBridge.loadUrl` menolak URL yang bukan stream sah (`isAllowedMediaUrl`), `seek` men-clamp posisi ke rentang `[0, durasi]`, `startMs` di-clamp `>= 0`.
+- **Catatan deviasi dari spesifikasi audit:** proxy audio Kaset berjalan di loopback **http** (`http://127.0.0.1:<port>/stream/<id>`), jadi aturan "wajib https" akan mematikan pemutaran Android. Port proxy acak (tidak bisa dipatok di Kotlin), jadi yang dipatok adalah skema `http` + path `/stream/<id>` dengan id alfanumerik maksimal 64 karakter; host lain wajib `https` + berakhiran `.googlevideo.com`. Ini menolak loopback ke endpoint lokal lain (devtools, API aplikasi lain). Panjang URL dibatasi 4096 karakter.
+- `dispatchAudioEvent` sekarang meng-quote payload (`JSONObject.quote`) lalu JS mem-parse-nya (`JSON.parse`), bukan menempelkan JSON mentah ke source JavaScript. Frontend (`src/lib/nativeAudioEvent.ts`) menerima objek maupun string JSON, dan menolak string yang bukan JSON.
+
+### #6 Integritas unduhan updater
+
+- `browser_download_url` divalidasi: harus `https:`, host persis `github.com`, path di `releases/download/` repo ini, tanpa query/fragment. Kalau aset yang dipilih gagal validasi, hasilnya error — bukan fallback diam-diam ke `html_url`.
+- `html_url` juga lewat `safeReleaseUrl()`.
+- **Verifikasi dipindah ke Rust.** Fetch `.sha256` dari WebView tidak pernah bisa jalan: `connect-src` CSP hanya mengizinkan `api.github.com`, dan kalaupun host ditambahkan, GitHub membalas `302` ke `release-assets.githubusercontent.com` yang tidak mengirim `Access-Control-Allow-Origin`. Karena itu `connect-src` **sengaja tidak dilonggarkan**; checksum dan aset diunduh oleh `kaset_core::pembaruan::unduh_terverifikasi` lewat `reqwest`, di-hash dengan `sha2`, lalu installer lokal dibuka lewat opener plugin.
+- URL aset/checksum divalidasi ulang di command (`url_aset_sah`), nama berkas diekstrak dengan `nama_berkas_aman` (menolak `..`, `%2F`, backslash, `:`), redirect dibatasi ke `github.com` + dua host CDN GitHub, dan unduhan dibatasi `MAKS_UNDUHAN` sambil menulis ke `.part` lalu `rename`.
+- Klien unduhan punya `connect_timeout` 15 detik dan `read_timeout` 60 detik (jeda antar-byte, bukan total) supaya server yang berhenti mengirim byte tidak menggantung unduhan 300 MB selamanya.
+- Unduhan dijaga in-flight di dua lapis: `downloading` di `updateStore` dan `AtomicBool` di command Rust. Klik ganda tidak boleh menulis dua kali ke `.part` yang sama.
+- `safeReleaseUrl()` memakai awalan `/releases/`, bukan `/releases`, supaya `/releasesX` tidak lolos.
+- `UpdateInfo.checksumUrl` hanya membawa URL asset `<nama-aset>.sha256` atau berkas daftar `SHA256SUMS` / `SHA256SUMS.txt` / `SHA256SUMS.sha256` / `checksums.txt` yang sudah lolos `safeAssetUrl`; WebView tidak membaca isinya.
+- `openUpdateDownload()` di desktop memanggil `unduh_dan_buka_pembaruan`. Kalau rilis tidak menyertakan checksum, installer **tidak** diunduh dan tidak ada fallback `open_url`; UI membuka halaman rilis untuk unduh manual.
+- Android tetap membuka URL (memasang APK dari cache butuh FileProvider, di luar cakupan patch ini).
+- `build-android.yml` menghasilkan `Kaset-android-<target>-<type>.apk.sha256` dan mengunggahnya bersama APK.
+- **Konsekuensi rilis desktop:** rilis wajib mengunggah `<asset>.sha256` (format `sha256sum`) untuk setiap installer. Tanpa itu, desktop hanya menawarkan halaman rilis.
+  ```bash
+  sha256sum Kaset_0.2.0_x64-setup.exe > Kaset_0.2.0_x64-setup.exe.sha256
+  ```
+- **Residual risk:** selama belum ada tanda tangan rilis (minisign / Authenticode), hash hanya membuktikan integritas transfer, bukan keaslian sumber. Penyerang yang bisa mengubah rilis juga bisa mengubah `.sha256`-nya. Migrasi yang disarankan tetap `tauri-plugin-updater` dengan minisign, plus Authenticode untuk `.exe`/`.msi`.
+
+### #7 Permukaan yt-dlp
+
+- `KASET_YTDLP_PATH` hanya dibaca di build debug. Di rilis nilainya selalu diabaikan, jadi proses lain yang bisa menyetel lingkungan tidak bisa menunjuk biner yt-dlp sembarangan.
+- `VERSI_DIHARAPKAN` dan `HASH_ZIP_DIHARAPKAN` (`crates/kaset-core/src/resolver/biner.rs`) disiapkan sebagai jalur pinning. Keduanya masih `None`; selama `None`, verifikasi tetap memakai `SHA2-256SUMS`.
+- Kalau `HASH_ZIP_DIHARAPKAN` diisi, hash itu **menggantikan** daftar hash — bukan tambahan. Artinya penyerang yang bisa mengubah `SHA2-256SUMS` di rilis yt-dlp tidak lagi cukup.
+- **Residual risk:** selama pin belum diisi dan upstream yt-dlp belum memakai signing yang bisa diverifikasi terpisah, supply chain yt-dlp tetap di luar kendali aplikasi.
+
+### #8 Izin CI & pin aksi
+
+- `permissions` di level workflow turun ke `contents: read`.
+- `build-android.yml` dipecah: `build-apk` (read-only) dan `release` (`needs: build-apk`, hanya job ini yang memegang `contents: write`, dan hanya mengunggah artifact).
+- `npm ci --ignore-scripts` di kedua workflow.
+- Semua `uses:` dipin ke commit SHA (komentar menyebut tag mayor; SHA diambil 2026-12-03). Tag mayor seperti `@v4` bisa dipindahkan pemilik action, SHA tidak.
+- Job `audit` di `ci.yml`: `npm audit --omit=dev` (wajib bersih), `npm audit` penuh dan `cargo audit` masih `continue-on-error` untuk commit pertama.
+- Job `frontend` kini menjalankan `npm test` (146 tes), dan job `rust` menjalankan `cargo test -p kaset-core -p kaset` serta clippy kedua crate. Sebelumnya hanya 27 tes `kaset` yang jalan; 299 tes `kaset-core` (termasuk 10 tes `pembaruan`) tidak pernah dieksekusi di CI.
+- `cargo fmt --check` mencakup `src-tauri` dan `crates/kaset-core`. `kaset-desktop` (GPUI) belum dibangun di Linux, jadi `--workspace` sengaja tidak dipakai.
+- `cargo audit` hanya memeriksa `Cargo.lock` di root. `src-tauri/Cargo.lock` lama dihapus: `src-tauri` adalah member workspace, jadi Cargo memakai lock root dan berkas itu hanya data basi yang menghasilkan temuan palsu.
+- **Manual:** kalau nanti menambah action baru, pin SHA-nya, jangan pakai tag.
+
+### #9 Validasi URL sebelum `open_url`
+
+- `safeExternalUrl()` hanya meloloskan `https:` ke `github.com` / `*.github.com`, dan menolak string yang memuat `\` (path UNC, trik `https://github.com/a\b`).
+- `openUpdateDownload()` memakai helper ini untuk `downloadUrl` dan `releaseUrl`. Kalau keduanya tidak valid, unduhan dibatalkan dengan pesan galat — tidak ada fallback ke `window.open` mentah.
+- `file:`, `smb:`, `javascript:`, `data:` tertolak karena skemanya bukan `https:`.
+
+### #10 Dependency
+
+- `npm audit fix` dinaikkan menjadi `typescript-eslint@8.74.0` (dev). `cross-spawn` kini 7.1.2 (>= 7.1.0) lewat `eslint` 10.
+- Hasil akhir: `npm audit` → **0 vulnerabilities** (production dan dev).
+- Tidak ada `--force` dan tidak ada penurunan versi mayor.
+- `npm audit --omit=dev` di CI wajib bersih; audit penuh masih `continue-on-error` sampai kebijakan dev-deps diputuskan.
+- `ib-romaji` dipakai tanpa fitur default `compress-words`. Fitur itu menarik `include-bytes-zstd` → `zstd-safe 6` + `ruzstd 0.3`, yang punya RUSTSEC terbuka tanpa perbaikan di rantai tersebut. Dampaknya hanya ukuran data kamus yang ditanam; hasil romanisasi tidak berubah (19 tes romanisasi lulus). Dengan ini `cargo audit` di root bersih dari **vulnerability** (sisa hanya warning unmaintained/unsound dari dependensi transitif Tauri).
+
+### #11 Anon key & dashboard Supabase
+
+- Anon key di `src/lib/supabase.ts` **memang publik** (by design, dikirim ke setiap klien). Menghapusnya tidak menambah keamanan; yang melindungi data adalah **RLS** di Postgres. Pastikan setiap tabel yang diekspos lewat PostgREST punya `ENABLE ROW LEVEL SECURITY` + policy yang membatasi `auth.uid()`.
+- Komentar peringatan ditambahkan di atas konstanta: jangan pernah menaruh `service_role` key di file ini — key itu melewati RLS sepenuhnya.
+- **Checklist dashboard (manual, tidak bisa dilakukan dari kode):**
+  - Authentication → URL Configuration: `Site URL` eksplisit (`https://kaset.app` atau URL yang benar), bukan wildcard.
+  - Redirect URLs: daftar eksplisit (`kaset://auth/callback`, `http://127.0.0.1:3000`). Jangan pakai `https://*` / `**`.
+  - Rate limit auth aktif (default Supabase sudah membatasi; jangan dimatikan).
+  - Email confirmation sesuai kebijakan; kalau dimatikan, pendaftaran anonim lebih mudah.
+  - Rotasi anon key berkala: buat key baru, pasang sebagai `VITE_SUPABASE_ANON_KEY` di build, lalu cabut yang lama. Anon key lama yang beredar di APK tidak bisa ditarik kembali, jadi rotasi hanya membantu setelah build baru tersebar.
+  - Periksa `exp` pada JWT anon key. Token dengan masa berlaku sangat panjang memperbesar jendela penyalahgunaan kalau nanti ada regresi RLS; rotasi lebih sering.
+- **Residual risk:** token sesi Supabase tersimpan di `localStorage` WebView. XSS di WebView = pencurian sesi. Mitigasinya ada di #4 (CSP ketat, `freezePrototype`) dan #5 (bridge Android), tapi bukan jaminan penuh.
+
+### #12 Transparansi terjemahan
+
+- Blok komentar di `crates/kaset-core/src/lyrics/translate.rs` menyatakan `translate.googleapis.com/translate_a/single?client=gtx` **tidak resmi**, bisa berubah sewaktu-waktu, dan mengirim teks lirik ke Google.
+- String baru `lirikTerjemahCatatan` (id + en) ditampilkan sebagai baris kecil di toolbar terjemahan lirik (`LyricsView`), tepat di sebelah tombol TERJEMAH.
+- **Deviasi kecil dari spesifikasi audit:** tidak ada "kartu terjemahan" di halaman Settings — pengaturan bahasa terjemahan tinggal di toolbar lirik, jadi catatan itu ditempatkan di sana (dekat kontrol yang dimaksud), bukan membuat kartu baru.
+- Pesan gagal (`lirikTerjemahGagal` dan `pesan_endpoint_gagal()` di Rust) tidak lagi menyalahkan koneksi pengguna; keduanya menyebut layanan tidak resmi yang bisa berubah.
+
+### #13 Proxy audio & single-instance
+
+- **Validasi `Host` di `crates/kaset-core/src/audio_proxy.rs`.** Proxy hanya mendengarkan `127.0.0.1` dengan port acak, tapi itu tidak cukup: DNS rebinding memungkinkan situs jahat membuat nama host yang menunjuk ke loopback, lalu browser mengirim request ke proxy. `host_diizinkan()` mensyaratkan `Host` = `127.0.0.1:<port>` atau `localhost:<port>` (port harus port proxy itu sendiri); selain itu dibalas `403` sebelum request dicatat atau diteruskan.
+- **Deviasi dari spesifikasi audit — CORP:** header `Cross-Origin-Resource-Policy` disetel `cross-origin`, bukan `same-site`. `same-site` akan memblokir pemutaran karena origin WebView Tauri adalah `http://tauri.localhost`, yang bukan same-site dengan `127.0.0.1`. Perlindungan terhadap situs lain bertumpu pada validasi `Host` di atas, ditambah id stream berupa UUID yang tidak bisa ditebak. Header dipasang konsisten di semua respons proxy (OPTIONS, 403/404/405, 206, 416).
+- **Single-instance (`tauri-plugin-single-instance`).** Didaftarkan sebagai plugin **pertama** di `src-tauri/src/lib.rs` (khusus desktop). Proses kedua tidak dijalankan; callback memfokuskan kembali window utama. Tanpa ini dua instance berebut `kaset.db` (SQLite lock) dan berkas `bin/yt-dlp-*` saat update, yang bisa berujung pada database rusak atau binary setengah tertulis.
+- **TOCTOU pemilih berkas** sudah ditutup di #2: UI tidak lagi mengirim path bebas, melainkan token sekali pakai berumur 5 menit, dan sisi Rust memilih path dari store internal.
+- **Residual risk yang tersisa setelah #1–#13:**
+  - Terjemahan tetap memakai endpoint `gtx` tidak resmi (lihat #12); tidak ada jaminan ketersediaan.
+  - Token sesi Supabase di `localStorage` masih bisa dicuri lewat XSS yang lolos dari CSP dan `freezePrototype`.
+  - Anon key tidak bisa dirahasiakan; keselamatan data sepenuhnya bergantung pada RLS di dashboard (lihat #11).
+  - `yt-dlp` adalah binary pihak ketiga; pinning versi + hash (#7) membatasi, tapi kerentanan di upstream tetap mungkin ada sampai versi baru dipin.
+  - Updater bergantung pada hash `.sha256` yang disediakan server rilis (#6); kalau server itu disusupi, hash dan artefak bisa diganti bersamaan. Tanda tangan rilis belum ada.
+
+
+

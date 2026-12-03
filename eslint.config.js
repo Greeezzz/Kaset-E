@@ -7,7 +7,7 @@ import reactRefresh from "eslint-plugin-react-refresh";
 export default tseslint.config(
   {
     // `website/` punya toolchain Next sendiri (flat config + aturan Next).
-    ignores: ["dist", "src-tauri/target", "src-tauri/gen", "node_modules", "website/**"],
+    ignores: ["dist", "target", "src-tauri/target", "src-tauri/gen", "node_modules", "website/**"],
   },
   {
     files: ["**/*.{ts,tsx}"],

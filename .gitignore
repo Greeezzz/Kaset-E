@@ -33,3 +33,7 @@ Thumbs.db
 *.keystore
 .env
 .env.*
+
+# bytecode Python
+__pycache__/
+*.pyc

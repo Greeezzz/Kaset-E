@@ -23,18 +23,21 @@ pub async fn setting_set(state: State<'_, AppState>, key: String, value: String)
 }
 
 #[tauri::command]
-pub async fn start_oauth_server(app: tauri::AppHandle, lang: Option<String>) -> Result<(), String> {
+pub async fn start_oauth_server(
+    app: tauri::AppHandle,
+    lang: Option<String>,
+) -> Result<Option<crate::oauth_types::InfoOAuth>, String> {
     #[cfg(desktop)]
     {
         crate::auth_server::set_callback_lang(lang.as_deref().unwrap_or("en")).await;
         crate::auth_server::start_oauth_listener(app)
             .await
-            .map_err(|e| e.to_string())
+            .map(Some)
     }
 
     #[cfg(not(desktop))]
     {
         let _ = (app, lang);
-        Ok(())
+        Ok(None)
     }
 }

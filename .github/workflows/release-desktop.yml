@@ -1,0 +1,128 @@
+name: Release Desktop
+
+# Hanya tag `v*` yang memicu rilis. `workflow_dispatch` dipakai untuk menguji
+# alur tanpa membuat tag baru; isi `tag` dengan tag yang rilisnya sudah ada.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag rilis yang sudah ada (mis. v0.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Build desktop (${{ matrix.platform }})
+    runs-on: ${{ matrix.platform }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04
+          - platform: windows-latest
+          - platform: macos-latest
+
+    env:
+      # Pada push tag nilainya sama dengan GITHUB_REF_NAME; pada dispatch kita
+      # memakai tag yang diinput supaya tidak menebak nama branch.
+      RILIS_TAG: ${{ inputs.tag || github.ref_name }}
+
+    steps:
+      - name: Checkout repository
+        # v4 (SHA tetap; tag mayor bisa bergerak, SHA tidak)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Setup Node.js 22
+        # v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust Toolchain
+        # stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+
+      - name: Cache Rust Dependencies
+        # v2
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
+            librsvg2-dev patchelf libasound2-dev
+
+      - name: Install Frontend Dependencies
+        # --ignore-scripts: postinstall paket pihak ketiga tidak dijalankan.
+        run: npm ci --ignore-scripts
+
+      - name: Build and draft release
+        # v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ env.RILIS_TAG }}
+          releaseName: "Kaset ${{ env.RILIS_TAG }}"
+          releaseDraft: true
+          prerelease: false
+
+      - name: Generate checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="src-tauri/target/release/bundle"
+          if [ ! -d "$BUNDLE_DIR" ]; then
+            echo "::error ::Direktori bundle tidak ditemukan: $BUNDLE_DIR"
+            exit 1
+          fi
+
+          cd "$BUNDLE_DIR"
+          # Nama berkas harus `<installer>.sha256` supaya updater menemukannya.
+          # `sha256sum` tidak ada di macOS, jadi pakai `shasum -a 256` di sana.
+          # Ditulis sebagai if/else (bukan variabel perintah) agar tidak
+          # bergantung pada pemecahan kata.
+          find . -type f \( -name "*.msi" -o -name "*.exe" -o -name "*.dmg" \
+            -o -name "*.AppImage" -o -name "*.deb" \) -print0 |
+            while IFS= read -r -d '' installer; do
+              if command -v sha256sum >/dev/null 2>&1; then
+                sha256sum "$installer" > "$installer.sha256"
+              else
+                shasum -a 256 "$installer" > "$installer.sha256"
+              fi
+              cat "$installer.sha256"
+            done
+
+      - name: Upload checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd src-tauri/target/release/bundle
+
+          if [ -z "$(find . -type f -name '*.sha256' -print -quit)" ]; then
+            echo "::error ::Tidak ada berkas checksum yang dihasilkan."
+            exit 1
+          fi
+
+          find . -type f -name "*.sha256" -print0 |
+            while IFS= read -r -d '' checksum; do
+              # Tiga job matrix menulis ke rilis draft yang sama, jadi `--clobber`
+              # diperlukan bila langkah ini terulang.
+              gh release upload "$RILIS_TAG" "$checksum" --clobber
+            done

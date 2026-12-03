@@ -24,7 +24,10 @@ interface SyncStoreState {
   triggerSync: () => Promise<FullSyncResult | null>;
   scheduleAutoSync: (delayMs?: number) => void;
   refreshProfile: () => Promise<void>;
-  updateProfile: (patch: { displayName?: string; avatarUrl?: string | null }) => Promise<UserProfile>;
+  updateProfile: (patch: {
+    displayName?: string;
+    avatarUrl?: string | null;
+  }) => Promise<UserProfile>;
 }
 
 let inFlightSync: Promise<FullSyncResult | null> | null = null;
@@ -115,12 +118,15 @@ export const useSyncStore = create<SyncStoreState>((set, get) => ({
       });
 
       if (!periodicTimer) {
-        periodicTimer = window.setInterval(() => {
-          const st = get();
-          if (st.isLoggedIn && navigator.onLine && st.status !== "syncing") {
-            void st.triggerSync();
-          }
-        }, 5 * 60 * 1000);
+        periodicTimer = window.setInterval(
+          () => {
+            const st = get();
+            if (st.isLoggedIn && navigator.onLine && st.status !== "syncing") {
+              void st.triggerSync();
+            }
+          },
+          5 * 60 * 1000,
+        );
       }
     }
   },

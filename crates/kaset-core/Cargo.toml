@@ -50,8 +50,8 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
 # `net` dibutuhkan audio_proxy (TcpListener loopback). `process` dibutuhkan
-# resolver yt-dlp. Keduanya sudah dipakai sebelum pemisahan workspace.
-tokio = { version = "1", features = ["sync", "time", "macros", "rt-multi-thread", "process", "io-util", "net"] }
+# resolver yt-dlp. `fs` dipakai unduhan pembaruan (tulis `.part` + rename).
+tokio = { version = "1", features = ["sync", "time", "macros", "rt-multi-thread", "process", "io-util", "net", "fs"] }
 async-trait = "0.1"
 thiserror = "2"
 anyhow = "1"
@@ -69,7 +69,11 @@ parking_lot = "0.13"
 #   `heteronym` menarik kamus kedua yang besar dan tidak dipakai di sini.
 # Korea tidak butuh crate: Revised Romanization cukup tabel tetap (lihat
 # `lyrics/romanize.rs`).
-ib-romaji = "0.2"
+# `compress-words` (default) menarik `include-bytes-zstd` -> `zstd-safe 6` +
+# `ruzstd 0.3`, keduanya punya RUSTSEC terbuka tanpa perbaikan upstream di
+# rantai ini. Mematikan fitur itu hanya memperbesar data kamus yang ditanam;
+# perilaku romanisasi tidak berubah.
+ib-romaji = { version = "0.2", default-features = false, features = ["std"] }
 pinyin = { version = "0.11", default-features = false, features = ["plain", "with_tone"] }
 
 # TLS murni Rust dengan root CA webpki. Dipakai `http_client` supaya tidak

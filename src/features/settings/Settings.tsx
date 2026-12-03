@@ -12,6 +12,7 @@ import {
 import { useSetting } from "../../hooks/useSetting";
 import { PageHead } from "../../components/PageHead";
 import { formatDateTime } from "../../lib/format";
+import { formatError } from "../../lib/formatError";
 import {
   supabase,
   performFullSync,
@@ -21,6 +22,12 @@ import {
 } from "../../lib/supabase";
 import { useSyncStore } from "../../stores/syncStore";
 import { useUpdateStore } from "../../stores/updateStore";
+import {
+  galatDariCallback,
+  kodeDariPayload,
+  pecahBagianUrl,
+  sesiManualDariInput,
+} from "../../lib/oauthGuard";
 
 interface ImportReport {
   favoritesAdded: number;
@@ -83,57 +90,68 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
   const [showManualToken, setShowManualToken] = useState(false);
   const lastProcessedOAuthRef = useRef<string | null>(null);
 
-  async function processAuthHash(hashString: string) {
+  async function processAuthHash(hashString: string, sumber: "deep-link" | "manual" = "deep-link") {
     const raw = hashString.trim();
     if (!raw || lastProcessedOAuthRef.current === raw) return;
     lastProcessedOAuthRef.current = raw;
     try {
       setAuthBusy(true);
       setAuthMsg({ text: "Callback diterima, memproses sesi..." });
-      const hashPart = raw.includes("#") ? raw.substring(raw.indexOf("#") + 1) : "";
-      const queryPart = raw.includes("?")
-        ? raw.substring(raw.indexOf("?") + 1, raw.includes("#") ? raw.indexOf("#") : undefined)
-        : "";
 
-      const hashParams = new URLSearchParams(hashPart || (!raw.includes("?") ? raw : ""));
-      const queryParams = new URLSearchParams(queryPart);
-
-      const errDesc =
-        hashParams.get("error_description") ||
-        queryParams.get("error_description") ||
-        hashParams.get("error") ||
-        queryParams.get("error");
+      const errDesc = galatDariCallback(raw);
       if (errDesc) {
         setAuthMsg({ text: T.authGagalLogin(errDesc), error: true });
         return;
       }
 
-      const accessToken = hashParams.get("access_token") || queryParams.get("access_token");
-      const refreshToken = hashParams.get("refresh_token") || queryParams.get("refresh_token");
-      const authCode = queryParams.get("code") || hashParams.get("code");
-
       let sessionUserEmail: string | null = null;
 
-      if (accessToken && refreshToken) {
-        const { data, error } = await supabase.auth.setSession({
-          access_token: accessToken,
-          refresh_token: refreshToken,
-        });
-        if (error) {
-          setAuthMsg({ text: T.authGagalLogin(error.message), error: true });
+      if (sumber === "deep-link") {
+        // Deep link / event native datang dari luar aplikasi: HANYA `code`
+        // yang boleh diproses. Token mentah di sini berarti ada pihak luar
+        // yang mencoba menyuntikkan sesi ke akun lain — tolak.
+        const kode = kodeDariPayload(raw);
+        if (!kode) {
+          setAuthMsg({ text: T.authKodeTidakAda, error: true });
           return;
         }
-        sessionUserEmail = data?.session?.user?.email ?? null;
-      } else if (authCode) {
-        const { data, error } = await supabase.auth.exchangeCodeForSession(authCode);
+        const { data, error } = await supabase.auth.exchangeCodeForSession(kode);
         if (error) {
           setAuthMsg({ text: T.authGagalLogin(error.message), error: true });
           return;
         }
         sessionUserEmail = data?.session?.user?.email ?? null;
       } else {
-        setAuthMsg({ text: T.authTokenTidakAda, error: true });
-        return;
+        // Jalur input manual: user menempel sendiri URL/hash dari address bar,
+        // jadi token mentah masih boleh dipakai. Jangan pakai jalur ini untuk
+        // data dari deep link / event.
+        const { accessToken, refreshToken } = sesiManualDariInput(raw);
+        // Input manual boleh berupa URL apa pun yang ditempel user, jadi
+        // `code` diambil longgar (tidak lewat aturan deep link).
+        const { query, hash } = pecahBagianUrl(raw);
+        const authCode = (query.get("code") ?? hash.get("code") ?? "").trim() || null;
+
+        if (accessToken && refreshToken) {
+          const { data, error } = await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken,
+          });
+          if (error) {
+            setAuthMsg({ text: T.authGagalLogin(error.message), error: true });
+            return;
+          }
+          sessionUserEmail = data?.session?.user?.email ?? null;
+        } else if (authCode) {
+          const { data, error } = await supabase.auth.exchangeCodeForSession(authCode);
+          if (error) {
+            setAuthMsg({ text: T.authGagalLogin(error.message), error: true });
+            return;
+          }
+          sessionUserEmail = data?.session?.user?.email ?? null;
+        } else {
+          setAuthMsg({ text: T.authTokenTidakAda, error: true });
+          return;
+        }
       }
 
       setSyncStatus((s) => ({
@@ -352,10 +370,22 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
     setAuthBusy(true);
     setAuthMsg(null);
     try {
+      let redirectTo: string | undefined;
       if (adaTauri()) {
-        await invoke("start_oauth_server", { lang: getAppLanguage() }).catch(() => {});
+        let info: { port: number; nonce: string } | null = null;
+        try {
+          info = await invoke<{ port: number; nonce: string } | null>("start_oauth_server", {
+            lang: getAppLanguage(),
+          });
+        } catch (err) {
+          // Port 3000 bisa diduduki proses lain. Kalau error ini ditelan,
+          // browser tetap dibuka dan callback tidak pernah datang tanpa
+          // penjelasan apa pun ke pengguna.
+          throw new Error(`${T.authGagalListener} (${formatError(err)})`, { cause: err });
+        }
+        if (info?.port) redirectTo = `http://127.0.0.1:${info.port}`;
       }
-      const res = await signInWithGoogleOAuth();
+      const res = await signInWithGoogleOAuth(redirectTo);
       if (res.error) throw new Error(res.error);
       if (res.url) {
         if (adaTauri()) {
@@ -936,7 +966,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
                       />
                       <button
                         type="button"
-                        onClick={() => void processAuthHash(manualTokenInput)}
+                        onClick={() => void processAuthHash(manualTokenInput, "manual")}
                         disabled={!manualTokenInput.trim() || authBusy}
                         className="k-btn k-btn-accent"
                       >

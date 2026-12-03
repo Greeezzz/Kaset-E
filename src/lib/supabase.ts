@@ -3,6 +3,8 @@ import { invoke } from "./tauri";
 import { T } from "./strings";
 import type { Track } from "../types";
 
+// Anon key Supabase bersifat publik; keamanan bergantung pada RLS di server.
+// Jangan pernah menaruh service_role key di file ini.
 const DEFAULT_SUPABASE_URL = "https://itqcjpunnnqsnudgbpli.supabase.co";
 const DEFAULT_SUPABASE_ANON_KEY =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Iml0cWNqcHVubm5xc251ZGdicGxpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU3OTA1ODYsImV4cCI6MjExMTM2NjU4Nn0.eMipMryNEhrBZP8XD0b3WXXPKrjxjqbGMhy3istV2Ow";
@@ -17,27 +19,31 @@ function isMobilePlatform(): boolean {
   return typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 }
 
+// Anon key Supabase bersifat publik; keamanan bergantung pada RLS di server.
+// Jangan pernah menaruh service_role key di file ini.
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,
-    detectSessionInUrl: true,
-    flowType: isMobilePlatform() ? "pkce" : "implicit",
+    // PKCE untuk semua platform. Desktop memakai loopback + `?code=`, mobile
+    // memakai deep link + `?code=`. Tidak ada jalur implicit yang memproses
+    // `access_token` dari URL fragment, kecuali input manual user.
+    detectSessionInUrl: isMobilePlatform(),
+    flowType: "pkce",
   },
 });
 
 /**
  * Memulai login dengan Google OAuth.
- * Di desktop Tauri, membuka URL autentikasi Supabase di browser default.
- */
-
-/**
- * Memulai login dengan Google OAuth.
- * - Desktop: redirect ke loopback server lokal `http://localhost:3000`
+ * - Desktop: redirect ke loopback server lokal. Port dikirim Rust lewat
+ *   `start_oauth_server` supaya `redirectTo` tidak diasumsikan.
  * - Android/iOS: redirect ke deep link `kaset://auth/callback`
  */
-export async function signInWithGoogleOAuth(): Promise<{ url?: string; error?: string }> {
-  const redirectTo = isMobilePlatform() ? "kaset://auth/callback" : "http://localhost:3000";
+export async function signInWithGoogleOAuth(
+  redirectOverride?: string,
+): Promise<{ url?: string; error?: string }> {
+  const redirectTo =
+    redirectOverride ?? (isMobilePlatform() ? "kaset://auth/callback" : "http://127.0.0.1:3000");
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: "google",
     options: {
@@ -352,7 +358,9 @@ export async function performFullSync(): Promise<FullSyncResult> {
     // Kelompokkan berdasarkan nama (case-insensitive) untuk mendeteksi duplikat cloud lama
     const byName = new Map<string, typeof cloudPlaylists>();
     for (const cp of cloudPlaylists) {
-      const k = String(cp.name || "").trim().toLowerCase();
+      const k = String(cp.name || "")
+        .trim()
+        .toLowerCase();
       if (!k) continue;
       const list = byName.get(k) ?? [];
       list.push(cp);
@@ -385,7 +393,9 @@ export async function performFullSync(): Promise<FullSyncResult> {
     for (const cp of canonicalCloud) {
       let targetLocal =
         localPlaylists.find((p) => p.uuid === cp.client_uuid) ??
-        localPlaylists.find((p) => p.name.trim().toLowerCase() === String(cp.name).trim().toLowerCase());
+        localPlaylists.find(
+          (p) => p.name.trim().toLowerCase() === String(cp.name).trim().toLowerCase(),
+        );
 
       if (!targetLocal) {
         // WAJIB pakai client_uuid yang sama dari cloud agar sync berikutnya tidak membuat duplikat!

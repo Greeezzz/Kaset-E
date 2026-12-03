@@ -3473,6 +3473,15 @@ body.no-grid .fs-grid-layar {
   font-weight: 700;
 }
 
+.lirik-translate-note {
+  font-family: var(--font-mono, monospace);
+  font-size: 9px;
+  letter-spacing: 0.02em;
+  color: var(--ink-muted);
+  max-width: 220px;
+  line-height: 1.3;
+}
+
 /* Tombol alat lirik: 32px. Berderet lima-enam tombol, jadi 44px akan
  * mendorongnya ke baris kedua di jendela sempit. */
 .lirik-tombol {
@@ -4498,7 +4507,9 @@ body.no-grid .fs-grid-layar {
   flex-direction: column;
   background: var(--panel);
   border: 1px solid var(--line);
-  transition: border-color 120ms ease, transform 120ms ease;
+  transition:
+    border-color 120ms ease,
+    transform 120ms ease;
   overflow: hidden;
 }
 
@@ -4663,7 +4674,9 @@ body.no-grid .fs-grid-layar {
   text-align: left;
   cursor: pointer;
   min-width: 0;
-  transition: border-color 100ms ease, background 100ms ease;
+  transition:
+    border-color 100ms ease,
+    background 100ms ease;
 }
 
 .home-rec-card:hover {

@@ -294,11 +294,7 @@ export function PlaylistPage({
         </button>
 
         {playlist && onEditPlaylist && (
-          <button
-            type="button"
-            onClick={() => onEditPlaylist(playlist.id)}
-            className="plp-btn"
-          >
+          <button type="button" onClick={() => onEditPlaylist(playlist.id)} className="plp-btn">
             EDIT DETAIL
           </button>
         )}
