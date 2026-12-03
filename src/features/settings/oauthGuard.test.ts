@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   galatDariCallback,
   kodeDariCallback,
+  kodeDariPayload,
   sesiManualDariInput,
   urlCallbackSah,
 } from "../../lib/oauthGuard";
@@ -36,6 +37,26 @@ describe("kodeDariCallback", () => {
     expect(kodeDariCallback("kaset://auth/callback#access_token=x&refresh_token=y")).toBeNull();
     expect(kodeDariCallback("kaset://auth/callback")).toBeNull();
     expect(kodeDariCallback("kaset://auth/callback?code=")).toBeNull();
+  });
+});
+
+describe("kodeDariPayload", () => {
+  it("menerima code dari loopback server desktop (potongan query)", () => {
+    expect(kodeDariPayload("code=abc123")).toBe("abc123");
+    expect(kodeDariPayload("?code=abc123&state=xyz")).toBe("abc123");
+    expect(kodeDariPayload("#code=abc123")).toBe("abc123");
+  });
+
+  it("menerima deep link yang sah", () => {
+    expect(kodeDariPayload("kaset://auth/callback?code=abc123")).toBe("abc123");
+  });
+
+  it("menolak payload bertoken mentah dari jalur luar", () => {
+    expect(kodeDariPayload("access_token=x&refresh_token=y")).toBeNull();
+    expect(kodeDariPayload("kaset://auth/callback#access_token=x&refresh_token=y")).toBeNull();
+    expect(kodeDariPayload("kaset://evil?code=x")).toBeNull();
+    expect(kodeDariPayload("https://evil.example/?code=x")).toBeNull();
+    expect(kodeDariPayload("")).toBeNull();
   });
 });
 

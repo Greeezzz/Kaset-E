@@ -245,14 +245,9 @@ pub fn run() {
             #[cfg(desktop)]
             media_keys::setup(&handle);
 
-            // Jalankan auth loopback server port 3000 standby sejak awal di desktop
-            #[cfg(desktop)]
-            {
-                let h = handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    let _ = crate::auth_server::start_oauth_listener(h).await;
-                });
-            }
+            // Loopback OAuth TIDAK dinyalakan saat start. Listener hanya hidup
+            // selama satu sesi login lewat `start_oauth_server`, lalu mati
+            // setelah callback sukses / 10 koneksi / 120 detik.
 
             // Upgrade katalog dan resolver di background secara independen:
             // jendela tidak menunggu jaringan, dan kegagalan salah satunya

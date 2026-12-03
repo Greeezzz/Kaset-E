@@ -169,4 +169,13 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 - Token sekali pakai, kedaluwarsa 5 menit, dan path tidak pernah dikirim ke WebView.
 - Efek samping yang terlihat user: pesan sukses ekspor tidak lagi menyebut path lengkap (frontend memang tidak menerimanya).
 
+### #3 OAuth loopback + PKCE
+
+- Semua platform memakai `flowType: "pkce"`. Tidak ada lagi jalur implicit yang memproses `access_token` dari URL fragment; `detectSessionInUrl` hanya aktif di mobile.
+- Listener loopback tidak lagi standby sejak aplikasi dibuka. Ia dinyalakan oleh `start_oauth_server` saat user menekan login, mengembalikan `{ port, nonce }`, lalu mati setelah callback sukses, 10 koneksi, atau 120 detik.
+- `POST /callback` sekarang **wajib** membawa `Host`, `Origin`, dan `Sec-Fetch-Site: same-origin`, dan `nonce` tidak boleh dipakai dua kali. Request tanpa header tersebut (mis. `curl`) ditolak 403.
+- **Soal port:** tetap `3000`, bukan port acak. Supabase hanya menerima redirect URL yang terdaftar dan tidak mendukung wildcard port, jadi port acak akan memaksa pendaftaran ulang tiap kali port berubah. Risiko port tetap ditutup dengan masa hidup listener yang pendek + validasi Host.
+- **Manual di dashboard Supabase:** Redirect URL desktop harus `http://127.0.0.1:3000` dan mobile `kaset://auth/callback`. Tambahkan keduanya di daftar Redirect URLs. Tanpa ini login desktop ditolak Supabase.
+- **Manual saat upgrade:** sesi lama dari flow implicit tetap valid, tapi refresh berikutnya memakai PKCE. Kalau ada user yang login-nya berhenti bekerja setelah update, minta logout lalu login ulang.
+
 

@@ -72,6 +72,29 @@ export function urlCallbackSah(raw: string): boolean {
 }
 
 /**
+ * Ambil `code` dari payload event/deep link.
+ *
+ * - URL `kaset://...` harus lolos [`urlCallbackSah`].
+ * - Payload dari loopback server desktop berupa potongan query/fragment
+ *   (`code=...`), bukan URL.
+ * - Payload yang membawa `access_token`/`refresh_token` selalu ditolak di
+ *   jalur ini; token mentah hanya untuk input manual.
+ */
+export function kodeDariPayload(raw: string): string | null {
+  const teks = raw.trim();
+  if (!teks) return null;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(teks)) {
+    return kodeDariCallback(teks);
+  }
+  if (teks.includes("access_token=") || teks.includes("refresh_token=")) {
+    return null;
+  }
+  const { query, hash } = pecahBagianUrl(teks);
+  const kode = (query.get("code") ?? hash.get("code") ?? "").trim();
+  return kode || null;
+}
+
+/**
  * Ambil `code` dari deep link yang sah. `null` berarti URL tidak sah atau
  * tidak membawa code — pemanggil wajib menolak, bukan mencoba jalur token.
  */
@@ -82,8 +105,7 @@ export function kodeDariCallback(raw: string): string | null {
   return kode || null;
 }
 
-/** Pesan kesalahan OAuth yang dibawa URL (`error_description` atau `error`). */
-export function galatDariCallback(raw: string): string | null {
+/** Pesan kesalahan OAuth yang dibawa URL (`error_description` atau `error`). */export function galatDariCallback(raw: string): string | null {
   const { query, hash } = pecahBagianUrl(raw);
   const pesan =
     query.get("error_description") ??

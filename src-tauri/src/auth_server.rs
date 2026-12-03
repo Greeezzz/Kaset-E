@@ -5,13 +5,34 @@
 //! lalu menyajikan halaman HTML "Login Berhasil, silakan kembali ke Kaset".
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
 
-static RUNNING_SERVER: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::const_new(None);
+/// Port loopback. Tetap 3000 (bukan port acak) karena Supabase hanya menerima
+/// redirect URL yang terdaftar; wildcard port tidak didukung. Risikonya
+/// (port diduduki proses lain) ditutup dengan hanya menyalakan listener saat
+/// user menekan login dan mematikannya setelah satu callback sukses.
+pub const PORT_OAUTH: u16 = 3000;
+
+/// Batas keras satu sesi login: 10 koneksi atau 120 detik, lalu mati sendiri.
+const MAKS_KONEKSI: u32 = 10;
+const BATAS_UMUR: Duration = Duration::from_secs(120);
+
+/// Info sesi login yang dikembalikan ke frontend supaya `redirectTo` bisa
+/// dibangun eksplisit (port + nonce), bukan diasumsikan.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct InfoOAuth {
+    pub port: u16,
+    pub nonce: String,
+}
+
+static RUNNING_SERVER: Mutex<Option<(tokio::sync::oneshot::Sender<()>, InfoOAuth)>> =
+    Mutex::const_new(None);
 
 /// Batas ukuran body HTTP untuk callback OAuth lokal (mencegah OOM DoS).
 const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -90,7 +111,9 @@ const TEMPLATE_CALLBACK: &str = r#"<!DOCTYPE html>
         <p style="margin-top: 15px; color: #666; font-size: 12px;">__FOOTER__</p>
     </div>
     <script>
-        const hash = window.location.hash.substring(1);
+        // Supabase bisa mengirim hash (implicit lama) atau query `?code=`
+        // (PKCE). Keduanya diteruskan apa adanya; validasi tetap di Rust.
+        const hash = window.location.hash.substring(1) || window.location.search.substring(1);
         if (hash) {
             fetch('/callback', {
                 method: 'POST',
@@ -200,22 +223,42 @@ fn find_header<'a>(header_block: &'a str, name: &str) -> Option<&'a str> {
 }
 
 /// Validasi request POST /callback agar situs eksternal tidak bisa menyuntikkan token OAuth.
-fn validate_callback_post(req: &str, expected_nonce: &str) -> Result<String, &'static str> {
+///
+/// Header `Origin`, `Sec-Fetch-Site`, dan `Host` **wajib** ada. Sebelumnya
+/// ketiganya opsional, jadi request tanpa header apa pun (curl, halaman jahat
+/// yang tidak mengirim Origin) tetap diterima asal nonce-nya cocok.
+fn validate_callback_post(
+    req: &str,
+    expected_nonce: &str,
+    port: u16,
+    nonce_sudah_dipakai: &AtomicBool,
+) -> Result<String, &'static str> {
     let header_end = req.find("\r\n\r\n").ok_or("request tidak lengkap")?;
     let headers = &req[..header_end];
     let body = req[header_end + 4..].trim();
 
-    if let Some(origin) = find_header(headers, "origin") {
-        let origin_low = origin.to_ascii_lowercase();
-        if origin_low != "http://127.0.0.1:3000" && origin_low != "http://localhost:3000" {
-            return Err("origin tidak diizinkan");
-        }
+    // Host: mitigasi DNS rebinding. Hanya nama loopback dengan port kita.
+    let host = find_header(headers, "host").ok_or("host wajib ada")?;
+    let host_low = host.to_ascii_lowercase();
+    let host_sah =
+        host_low == format!("127.0.0.1:{port}") || host_low == format!("localhost:{port}");
+    if !host_sah {
+        return Err("host tidak diizinkan");
     }
 
-    if let Some(fetch_site) = find_header(headers, "sec-fetch-site") {
-        if !fetch_site.eq_ignore_ascii_case("same-origin") {
-            return Err("cross-site request ditolak");
-        }
+    // Origin wajib: request tanpa Origin tidak mungkin datang dari halaman
+    // callback kita sendiri.
+    let origin = find_header(headers, "origin").ok_or("origin wajib ada")?;
+    let origin_low = origin.to_ascii_lowercase();
+    if origin_low != format!("http://127.0.0.1:{port}")
+        && origin_low != format!("http://localhost:{port}")
+    {
+        return Err("origin tidak diizinkan");
+    }
+
+    let fetch_site = find_header(headers, "sec-fetch-site").ok_or("sec-fetch-site wajib ada")?;
+    if !fetch_site.eq_ignore_ascii_case("same-origin") {
+        return Err("cross-site request ditolak");
     }
 
     let payload: CallbackPayload =
@@ -224,35 +267,66 @@ fn validate_callback_post(req: &str, expected_nonce: &str) -> Result<String, &'s
         return Err("nonce atau token tidak valid");
     }
 
+    // Nonce sekali pakai: replay dengan body sama harus ditolak.
+    if nonce_sudah_dipakai.swap(true, Ordering::SeqCst) {
+        return Err("nonce sudah dipakai");
+    }
+
     Ok(serde_json::json!({ "hash": payload.hash }).to_string())
 }
 
 /// Mulai loopback listener di port 3000 (jika belum berjalan).
-pub async fn start_oauth_listener(app: AppHandle) -> Result<(), String> {
+///
+/// Hanya hidup selama satu sesi login: setelah callback sukses, batas 10
+/// koneksi, atau 120 detik, listener menutup diri. Tidak ada lagi server yang
+/// standby sejak aplikasi dibuka.
+pub async fn start_oauth_listener(app: AppHandle) -> Result<InfoOAuth, String> {
     let mut lock = RUNNING_SERVER.lock().await;
-    if lock.is_some() {
-        return Ok(()); // Sudah berjalan
+    if let Some((_, info)) = lock.as_ref() {
+        return Ok(info.clone()); // Sesi login yang sama masih berjalan
     }
 
-    let addr: SocketAddr = "127.0.0.1:3000".parse().unwrap();
+    let addr: SocketAddr = format!("127.0.0.1:{PORT_OAUTH}")
+        .parse()
+        .map_err(|e| format!("alamat loopback tidak valid: {e}"))?;
     let listener = match TcpListener::bind(addr).await {
         Ok(l) => l,
-        Err(e) => return Err(format!("Gagal membuka port 3000: {e}")),
+        Err(e) => return Err(format!("Gagal membuka port {PORT_OAUTH}: {e}")),
     };
 
     let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<()>();
-    *lock = Some(shutdown_tx);
+    let session_nonce = uuid::Uuid::new_v4().simple().to_string();
+    let info = InfoOAuth {
+        port: PORT_OAUTH,
+        nonce: session_nonce.clone(),
+    };
+    *lock = Some((shutdown_tx, info.clone()));
+    drop(lock);
 
     let app_clone = Arc::new(app);
-    let session_nonce = Arc::new(uuid::Uuid::new_v4().simple().to_string());
+    let nonce_arc = Arc::new(session_nonce);
+    let nonce_terpakai = Arc::new(AtomicBool::new(false));
 
     tokio::spawn(async move {
-        tracing::info!("OAuth local server mendengarkan di http://127.0.0.1:3000");
+        tracing::info!("OAuth local server mendengarkan di http://127.0.0.1:{PORT_OAUTH}");
+
+        let batas = tokio::time::sleep(BATAS_UMUR);
+        tokio::pin!(batas);
+        let mut jumlah_koneksi: u32 = 0;
 
         loop {
+            if jumlah_koneksi >= MAKS_KONEKSI {
+                tracing::warn!("batas koneksi OAuth tercapai; listener dimatikan");
+                break;
+            }
+
             tokio::select! {
                 _ = &mut shutdown_rx => {
                     tracing::info!("OAuth local server dihentikan.");
+                    break;
+                }
+                _ = &mut batas => {
+                    tracing::info!("batas waktu OAuth tercapai; listener dimatikan");
                     break;
                 }
                 accept_res = listener.accept() => {
@@ -260,6 +334,7 @@ pub async fn start_oauth_listener(app: AppHandle) -> Result<(), String> {
                         Ok(pair) => pair,
                         Err(_) => continue,
                     };
+                    jumlah_koneksi += 1;
 
                     let req = match tokio::time::timeout(
                         std::time::Duration::from_secs(5),
@@ -276,7 +351,12 @@ pub async fn start_oauth_listener(app: AppHandle) -> Result<(), String> {
 
                     // Jika ini adalah request POST yang membawa hash fragment via JavaScript
                     if req.starts_with("POST /callback ") || req.starts_with("POST /callback?") {
-                        match validate_callback_post(&req, &session_nonce) {
+                        match validate_callback_post(
+                            &req,
+                            nonce_arc.as_str(),
+                            PORT_OAUTH,
+                            &nonce_terpakai,
+                        ) {
                             Ok(clean_payload) => {
                                 let _ = app_clone.emit("oauth://token", clean_payload);
 
@@ -289,6 +369,8 @@ pub async fn start_oauth_listener(app: AppHandle) -> Result<(), String> {
 
                                 let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
                                 let _ = stream.write_all(resp.as_bytes()).await;
+                                tracing::info!("callback OAuth sukses; listener dimatikan");
+                                break;
                             }
                             Err(_) => {
                                 let resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 9\r\nConnection: close\r\n\r\nForbidden";
@@ -298,10 +380,24 @@ pub async fn start_oauth_listener(app: AppHandle) -> Result<(), String> {
                         continue;
                     }
 
-                    // Halaman landing pertama untuk menangkap `#access_token` di URL fragment.
+                    // Halaman landing untuk menangkap `#access_token` di URL
+                    // fragment. Host juga diperiksa (mitigasi DNS rebinding).
+                    let host_ok = find_header(&req, "host")
+                        .map(|h| {
+                            let h = h.to_ascii_lowercase();
+                            h == format!("127.0.0.1:{PORT_OAUTH}")
+                                || h == format!("localhost:{PORT_OAUTH}")
+                        })
+                        .unwrap_or(false);
+                    if !host_ok {
+                        let resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 9\r\nConnection: close\r\n\r\nForbidden";
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                        continue;
+                    }
+
                     // Bahasanya mengikuti bahasa aplikasi; default English bila belum disetel.
                     let lang = *CALLBACK_LANG.lock().await;
-                    let html = halaman_callback(lang, &session_nonce);
+                    let html = halaman_callback(lang, nonce_arc.as_str());
 
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -317,7 +413,7 @@ pub async fn start_oauth_listener(app: AppHandle) -> Result<(), String> {
         *lock = None;
     });
 
-    Ok(())
+    Ok(info)
 }
 
 #[cfg(test)]
@@ -355,26 +451,84 @@ mod tests {
 
     #[test]
     fn callback_menolak_cross_origin_dan_nonce_salah() {
-        let body = r#"{"hash":"access_token=abc","nonce":"rahasia123"}"#;
+        use std::sync::atomic::AtomicBool;
+        let nonce_terpakai = AtomicBool::new(false);
+        let body = r#"{"hash":"code=abc","nonce":"rahasia123"}"#;
         let ok_req = format!(
             "POST /callback HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nOrigin: http://127.0.0.1:3000\r\nSec-Fetch-Site: same-origin\r\n\r\n{body}"
         );
-        assert!(validate_callback_post(&ok_req, "rahasia123").is_ok());
+        assert!(validate_callback_post(&ok_req, "rahasia123", 3000, &nonce_terpakai).is_ok());
 
         let evil_origin = format!(
-            "POST /callback HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nOrigin: https://evil.example\r\n\r\n{body}"
+            "POST /callback HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nOrigin: https://evil.example\r\nSec-Fetch-Site: same-origin\r\n\r\n{body}"
         );
-        assert!(validate_callback_post(&evil_origin, "rahasia123").is_err());
+        assert!(
+            validate_callback_post(&evil_origin, "rahasia123", 3000, &AtomicBool::new(false))
+                .is_err()
+        );
 
         let cross_site = format!(
-            "POST /callback HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nSec-Fetch-Site: cross-site\r\n\r\n{body}"
+            "POST /callback HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nOrigin: http://127.0.0.1:3000\r\nSec-Fetch-Site: cross-site\r\n\r\n{body}"
         );
-        assert!(validate_callback_post(&cross_site, "rahasia123").is_err());
+        assert!(
+            validate_callback_post(&cross_site, "rahasia123", 3000, &AtomicBool::new(false))
+                .is_err()
+        );
 
         let wrong_nonce = format!(
-            "POST /callback HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nOrigin: http://localhost:3000\r\n\r\n{body}"
+            "POST /callback HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nOrigin: http://localhost:3000\r\nSec-Fetch-Site: same-origin\r\n\r\n{body}"
         );
-        assert!(validate_callback_post(&wrong_nonce, "berbeda").is_err());
+        assert!(
+            validate_callback_post(&wrong_nonce, "berbeda", 3000, &AtomicBool::new(false)).is_err()
+        );
+    }
+
+    #[test]
+    fn callback_wajib_menyertakan_origin_dan_sec_fetch_site() {
+        use std::sync::atomic::AtomicBool;
+        let body = r#"{"hash":"code=abc","nonce":"n"}"#;
+
+        let tanpa_origin = format!(
+            "POST /callback HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nSec-Fetch-Site: same-origin\r\n\r\n{body}"
+        );
+        assert!(validate_callback_post(&tanpa_origin, "n", 3000, &AtomicBool::new(false)).is_err());
+
+        let tanpa_fetch_site = format!(
+            "POST /callback HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nOrigin: http://127.0.0.1:3000\r\n\r\n{body}"
+        );
+        assert!(
+            validate_callback_post(&tanpa_fetch_site, "n", 3000, &AtomicBool::new(false)).is_err()
+        );
+    }
+
+    #[test]
+    fn callback_menolak_host_bukan_loopback() {
+        use std::sync::atomic::AtomicBool;
+        let body = r#"{"hash":"code=abc","nonce":"n"}"#;
+        let evil_host = format!(
+            "POST /callback HTTP/1.1\r\nHost: evil.test\r\nOrigin: http://127.0.0.1:3000\r\nSec-Fetch-Site: same-origin\r\n\r\n{body}"
+        );
+        assert!(validate_callback_post(&evil_host, "n", 3000, &AtomicBool::new(false)).is_err());
+
+        let tanpa_host = format!(
+            "POST /callback HTTP/1.1\r\nOrigin: http://127.0.0.1:3000\r\nSec-Fetch-Site: same-origin\r\n\r\n{body}"
+        );
+        assert!(validate_callback_post(&tanpa_host, "n", 3000, &AtomicBool::new(false)).is_err());
+    }
+
+    #[test]
+    fn nonce_tidak_boleh_dipakai_dua_kali() {
+        use std::sync::atomic::AtomicBool;
+        let body = r#"{"hash":"code=abc","nonce":"sekali"}"#;
+        let req = format!(
+            "POST /callback HTTP/1.1\r\nHost: 127.0.0.1:3000\r\nOrigin: http://127.0.0.1:3000\r\nSec-Fetch-Site: same-origin\r\n\r\n{body}"
+        );
+        let nonce_terpakai = AtomicBool::new(false);
+        assert!(validate_callback_post(&req, "sekali", 3000, &nonce_terpakai).is_ok());
+        assert!(
+            validate_callback_post(&req, "sekali", 3000, &nonce_terpakai).is_err(),
+            "replay nonce yang sama harus ditolak"
+        );
     }
 
     #[tokio::test]

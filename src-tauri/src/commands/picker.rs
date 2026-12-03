@@ -57,13 +57,7 @@ fn daftarkan_pada(path: PathBuf, dibuat: Instant) -> String {
             peta.remove(&token_lama);
         }
     }
-    peta.insert(
-        token.clone(),
-        Entri {
-            path,
-            dibuat,
-        },
-    );
+    peta.insert(token.clone(), Entri { path, dibuat });
     token
 }
 
@@ -136,10 +130,7 @@ mod tests {
     #[test]
     fn token_baru_bisa_dipakai_sekali() {
         let token = daftarkan(PathBuf::from("C:/contoh/lirik.lrc"));
-        assert_eq!(
-            ambil(&token),
-            Some(PathBuf::from("C:/contoh/lirik.lrc"))
-        );
+        assert_eq!(ambil(&token), Some(PathBuf::from("C:/contoh/lirik.lrc")));
         assert_eq!(ambil(&token), None, "token hanya boleh dipakai sekali");
     }
 

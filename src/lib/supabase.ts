@@ -17,27 +17,31 @@ function isMobilePlatform(): boolean {
   return typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 }
 
+// Anon key Supabase bersifat publik; keamanan bergantung pada RLS di server.
+// Jangan pernah menaruh service_role key di file ini.
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,
-    detectSessionInUrl: true,
-    flowType: isMobilePlatform() ? "pkce" : "implicit",
+    // PKCE untuk semua platform. Desktop memakai loopback + `?code=`, mobile
+    // memakai deep link + `?code=`. Tidak ada jalur implicit yang memproses
+    // `access_token` dari URL fragment, kecuali input manual user.
+    detectSessionInUrl: isMobilePlatform(),
+    flowType: "pkce",
   },
 });
 
 /**
  * Memulai login dengan Google OAuth.
- * Di desktop Tauri, membuka URL autentikasi Supabase di browser default.
- */
-
-/**
- * Memulai login dengan Google OAuth.
- * - Desktop: redirect ke loopback server lokal `http://localhost:3000`
+ * - Desktop: redirect ke loopback server lokal. Port dikirim Rust lewat
+ *   `start_oauth_server` supaya `redirectTo` tidak diasumsikan.
  * - Android/iOS: redirect ke deep link `kaset://auth/callback`
  */
-export async function signInWithGoogleOAuth(): Promise<{ url?: string; error?: string }> {
-  const redirectTo = isMobilePlatform() ? "kaset://auth/callback" : "http://localhost:3000";
+export async function signInWithGoogleOAuth(
+  redirectOverride?: string,
+): Promise<{ url?: string; error?: string }> {
+  const redirectTo =
+    redirectOverride ?? (isMobilePlatform() ? "kaset://auth/callback" : "http://127.0.0.1:3000");
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: "google",
     options: {

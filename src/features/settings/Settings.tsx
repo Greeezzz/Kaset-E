@@ -21,7 +21,12 @@ import {
 } from "../../lib/supabase";
 import { useSyncStore } from "../../stores/syncStore";
 import { useUpdateStore } from "../../stores/updateStore";
-import { galatDariCallback, kodeDariCallback, sesiManualDariInput } from "../../lib/oauthGuard";
+import {
+  galatDariCallback,
+  kodeDariPayload,
+  pecahBagianUrl,
+  sesiManualDariInput,
+} from "../../lib/oauthGuard";
 
 interface ImportReport {
   favoritesAdded: number;
@@ -104,7 +109,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
         // Deep link / event native datang dari luar aplikasi: HANYA `code`
         // yang boleh diproses. Token mentah di sini berarti ada pihak luar
         // yang mencoba menyuntikkan sesi ke akun lain — tolak.
-        const kode = kodeDariCallback(raw);
+        const kode = kodeDariPayload(raw);
         if (!kode) {
           setAuthMsg({ text: T.authKodeTidakAda, error: true });
           return;
@@ -120,7 +125,10 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
         // jadi token mentah masih boleh dipakai. Jangan pakai jalur ini untuk
         // data dari deep link / event.
         const { accessToken, refreshToken } = sesiManualDariInput(raw);
-        const authCode = kodeDariCallback(raw);
+        // Input manual boleh berupa URL apa pun yang ditempel user, jadi
+        // `code` diambil longgar (tidak lewat aturan deep link).
+        const { query, hash } = pecahBagianUrl(raw);
+        const authCode = (query.get("code") ?? hash.get("code") ?? "").trim() || null;
 
         if (accessToken && refreshToken) {
           const { data, error } = await supabase.auth.setSession({
@@ -361,10 +369,14 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
     setAuthBusy(true);
     setAuthMsg(null);
     try {
+      let redirectTo: string | undefined;
       if (adaTauri()) {
-        await invoke("start_oauth_server", { lang: getAppLanguage() }).catch(() => {});
+        const info = await invoke<{ port: number; nonce: string } | null>("start_oauth_server", {
+          lang: getAppLanguage(),
+        }).catch(() => null);
+        if (info?.port) redirectTo = `http://127.0.0.1:${info.port}`;
       }
-      const res = await signInWithGoogleOAuth();
+      const res = await signInWithGoogleOAuth(redirectTo);
       if (res.error) throw new Error(res.error);
       if (res.url) {
         if (adaTauri()) {
