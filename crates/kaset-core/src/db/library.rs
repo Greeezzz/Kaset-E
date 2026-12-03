@@ -17,24 +17,47 @@ use crate::models::Track;
 /// menampilkan "ditambahkan" atau "sudah ada".
 pub fn add_favorite(db: &crate::db::Db, track: &Track) -> AppResult<bool> {
     crate::db::ensure_track(db, track)?;
+    let now = now_ms();
     db.with(|c| {
         let n = c.execute(
-            "INSERT INTO favorites (video_id, added_at) VALUES (?1, ?2)
-             ON CONFLICT(video_id) DO NOTHING",
-            params![track.video_id, now_ms()],
+            "INSERT INTO favorites (video_id, added_at, updated_at) VALUES (?1, ?2, ?2)
+             ON CONFLICT(video_id) DO UPDATE SET
+               added_at = excluded.added_at,
+               updated_at = excluded.updated_at,
+               deleted_at = NULL
+             WHERE favorites.deleted_at IS NOT NULL",
+            params![track.video_id, now],
         )?;
         Ok(n > 0)
     })
 }
 
-/// Hapus lagu dari favorit. Mengembalikan `true` kalau memang ada yang dihapus.
+/// Hapus lagu dari favorit secara lunak. Mengembalikan `true` kalau ada baris
+/// hidup yang benar-benar dihapus.
 pub fn remove_favorite(db: &crate::db::Db, video_id: &str) -> AppResult<bool> {
-    db.with(|c| Ok(c.execute("DELETE FROM favorites WHERE video_id = ?1", [video_id])? > 0))
+    let now = now_ms();
+    db.with(|c| {
+        Ok(c.execute(
+            "UPDATE favorites SET deleted_at = ?1, updated_at = ?1
+             WHERE video_id = ?2 AND deleted_at IS NULL",
+            params![now, video_id],
+        )? > 0)
+    })
+}
+
+pub fn hard_delete_favorite(db: &crate::db::Db, video_id: &str) -> AppResult<bool> {
+    db.with(|c| {
+        Ok(c.execute(
+            "DELETE FROM favorites WHERE video_id = ?1 AND deleted_at IS NOT NULL",
+            [video_id],
+        )? > 0)
+    })
 }
 
 pub fn is_favorite(db: &crate::db::Db, video_id: &str) -> AppResult<bool> {
     db.with(|c| {
-        let mut stmt = c.prepare("SELECT 1 FROM favorites WHERE video_id = ?1")?;
+        let mut stmt =
+            c.prepare("SELECT 1 FROM favorites WHERE video_id = ?1 AND deleted_at IS NULL")?;
         Ok(stmt.exists([video_id])?)
     })
 }
@@ -46,6 +69,7 @@ pub fn list_favorites(db: &crate::db::Db) -> AppResult<Vec<Track>> {
             "SELECT t.video_id, t.title, t.artist, t.album, t.duration_ms
              FROM favorites f
              JOIN tracks t ON t.video_id = f.video_id
+             WHERE f.deleted_at IS NULL
              ORDER BY f.added_at DESC",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -160,6 +184,51 @@ mod tests {
             "hapus dua kali bukan error"
         );
         assert!(!is_favorite(&db, "a1").unwrap());
+    }
+
+    #[test]
+    fn favorit_tombstone_dan_hidup_lagi() {
+        let db = Db::open_in_memory().unwrap();
+        let t = track("a1", "Satu");
+        add_favorite(&db, &t).unwrap();
+        assert!(remove_favorite(&db, "a1").unwrap());
+        assert!(!is_favorite(&db, "a1").unwrap());
+
+        // Baris tombstone tetap ada sampai hard-delete.
+        let tombstone: i64 = db
+            .with(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM favorites WHERE video_id = 'a1' AND deleted_at IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(tombstone, 1);
+
+        // Tambah lagi harus menghidupkan baris yang sama.
+        assert!(add_favorite(&db, &t).unwrap());
+        assert!(is_favorite(&db, "a1").unwrap());
+        let baris: i64 = db
+            .with(|c| Ok(c.query_row("SELECT COUNT(*) FROM favorites", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(baris, 1);
+    }
+
+    #[test]
+    fn hard_delete_favorite_hanya_menghapus_tombstone() {
+        let db = Db::open_in_memory().unwrap();
+        let t = track("a1", "Satu");
+        add_favorite(&db, &t).unwrap();
+        assert!(!hard_delete_favorite(&db, "a1").unwrap());
+        assert!(is_favorite(&db, "a1").unwrap());
+
+        remove_favorite(&db, "a1").unwrap();
+        assert!(hard_delete_favorite(&db, "a1").unwrap());
+        let baris: i64 = db
+            .with(|c| Ok(c.query_row("SELECT COUNT(*) FROM favorites", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(baris, 0);
     }
 
     #[test]
