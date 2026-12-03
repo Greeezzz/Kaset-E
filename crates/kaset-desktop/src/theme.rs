@@ -58,6 +58,11 @@ pub struct Theme {
     pub line_strong: Hsla,
     pub accent: Hsla,
     pub accent_ink: Hsla,
+    /// Warna teks/ikon aksen di atas permukaan netral (`bg`/`panel`/`panel_2`).
+    /// Dark: kuning. Light: hitam pekat — kuning `accent` tidak terbaca di kertas.
+    pub accent_text: Hsla,
+    /// Ikon hati favorit aktif (di Light dibedakan merah agar beda dari `♡`).
+    pub heart: Hsla,
     pub danger: Hsla,
     pub ok: Hsla,
     pub seg_fill: Hsla,
@@ -84,6 +89,8 @@ fn tema_gelap() -> Theme {
         line_strong: warna(0xEEEEE8),
         accent: warna(0xFFE600),
         accent_ink: warna(0x111111),
+        accent_text: warna(0xFFE600),
+        heart: warna(0xFFE600),
         danger: warna(0xFF5C52),
         ok: warna(0x4CC27A),
         seg_fill: warna(0xFFE600),
@@ -102,6 +109,8 @@ fn tema_terang() -> Theme {
         line_strong: warna(0x111111),
         accent: warna(0xFFE600),
         accent_ink: warna(0x111111),
+        accent_text: warna(0x111111),
+        heart: warna(0xD93829),
         danger: warna(0xE5372E),
         ok: warna(0x2F8F4E),
         seg_fill: warna(0x111111),
@@ -173,6 +182,26 @@ pub fn muted() -> Hsla {
 }
 pub fn accent_ink() -> Hsla {
     current().accent_ink
+}
+/// Teks/ikon aksen di atas permukaan netral. Lihat catatan di `Theme`.
+pub fn accent_text() -> Hsla {
+    current().accent_text
+}
+pub fn heart() -> Hsla {
+    current().heart
+}
+/// Latar tab aktif: Light = pill kuning penuh, Dark = transparan (teks kuning).
+pub fn tab_active_bg() -> Hsla {
+    match mode() {
+        Mode::Dark => current().panel,
+        Mode::Light => current().accent,
+    }
+}
+pub fn tab_active_text() -> Hsla {
+    match mode() {
+        Mode::Dark => current().accent,
+        Mode::Light => current().accent_ink,
+    }
 }
 pub fn danger() -> Hsla {
     current().danger

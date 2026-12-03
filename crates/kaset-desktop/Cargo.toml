@@ -53,3 +53,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 anyhow = "1"
+
+# Dialog file native (Tahap 5C). Dialog dijalankan di thread sendiri, lihat files.rs.
+rfd = "0.15"

@@ -1,0 +1,103 @@
+//! Dialog file native (`rfd`) yang tidak membekukan event loop GPUI.
+//!
+//! Semua dialog dijalankan di thread OS sendiri (`std::thread::spawn`), hasilnya
+//! didorong ke antrean bersama dan diambil loop poll 250 ms milik `Root`.
+//! GPUI tidak punya API dialog native, jadi ini satu-satunya cara yang aman:
+//! memanggil `rfd::FileDialog` langsung di thread UI akan memblokir render
+//! selama Explorer terbuka.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+/// Hasil dialog yang sudah siap dipakai UI.
+pub enum PickResult {
+    /// Berkas CSV/JSON untuk impor Spotify.
+    Csv(Option<PathBuf>),
+    /// Berkas lirik `.lrc`/`.txt` (belum dibaca; validasi ukuran di pemanggil).
+    Lrc(Option<PathBuf>),
+    /// Cover playlist: sudah diproses & ditulis ke `playlist_covers/`.
+    Cover {
+        playlist_id: i64,
+        name: Option<String>,
+        error: Option<String>,
+    },
+}
+
+pub type PickQueue = Arc<Mutex<Vec<PickResult>>>;
+
+pub fn queue() -> PickQueue {
+    Arc::new(Mutex::new(Vec::new()))
+}
+
+fn push(q: &PickQueue, item: PickResult) {
+    if let Ok(mut g) = q.lock() {
+        g.push(item);
+    }
+}
+
+/// Dialog impor CSV/JSON.
+pub fn pick_csv(q: PickQueue) {
+    std::thread::spawn(move || {
+        let path = rfd::FileDialog::new()
+            .set_title("Pilih berkas impor Spotify")
+            .add_filter("Playlist (CSV/JSON)", &["csv", "json"])
+            .add_filter("Semua berkas", &["*"])
+            .pick_file();
+        push(&q, PickResult::Csv(path));
+    });
+}
+
+/// Dialog impor lirik `.lrc`/`.txt`.
+pub fn pick_lrc(q: PickQueue) {
+    std::thread::spawn(move || {
+        let path = rfd::FileDialog::new()
+            .set_title("Pilih berkas lirik (.lrc)")
+            .add_filter("Lirik", &["lrc", "txt"])
+            .pick_file();
+        push(&q, PickResult::Lrc(path));
+    });
+}
+
+/// Dialog cover playlist: pilih → validasi → crop/resize → simpan sebagai JPEG.
+///
+/// Pemrosesan gambar (bisa puluhan MB) juga dilakukan di thread ini supaya
+/// thread UI tidak tersendat.
+pub fn pick_cover(q: PickQueue, playlist_id: i64) {
+    std::thread::spawn(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Pilih cover playlist")
+            .add_filter("Gambar", &["png", "jpg", "jpeg", "webp"])
+            .pick_file()
+        else {
+            push(
+                &q,
+                PickResult::Cover {
+                    playlist_id,
+                    name: None,
+                    error: None,
+                },
+            );
+            return;
+        };
+
+        let hasil = (|| -> Result<String, String> {
+            let bytes = std::fs::read(&path).map_err(|e| format!("gagal membaca gambar: {e}"))?;
+            let jpeg = kaset_core::playlist_cover::process(&bytes).map_err(|e| e.to_string())?;
+            let dir = kaset_core::paths::playlist_covers_dir()
+                .ok_or_else(|| "folder data tidak tersedia".to_string())?;
+            let name = kaset_core::playlist_cover::file_name_for(playlist_id);
+            kaset_core::playlist_cover::write(&dir, &name, &jpeg)
+                .map_err(|e| format!("gagal menyimpan cover: {e}"))?;
+            Ok(name)
+        })();
+
+        push(
+            &q,
+            PickResult::Cover {
+                playlist_id,
+                name: hasil.as_ref().ok().cloned(),
+                error: hasil.err(),
+            },
+        );
+    });
+}

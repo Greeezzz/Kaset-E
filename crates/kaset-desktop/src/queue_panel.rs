@@ -4,7 +4,7 @@
 //! Semua aksi antrean memakai `kaset-core` lalu menyimpan ke SQLite supaya
 //! urutan yang terlihat sama dengan yang dipulihkan saat app dibuka lagi.
 
-use gpui::{div, prelude::*, px, uniform_list, Context, Div, SharedString};
+use gpui::{div, prelude::*, px, uniform_list, Context, Div, SharedString, Window};
 
 use kaset_core::db;
 use kaset_core::models::Track;
@@ -19,7 +19,7 @@ pub enum PanelTab {
     Lyrics,
 }
 
-pub fn render_panel(root: &Root, cx: &mut Context<Root>) -> Div {
+pub fn render_panel(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     let queue_tab = root.panel_tab == PanelTab::Queue;
     let lyrics_tab = root.panel_tab == PanelTab::Lyrics;
 
@@ -61,8 +61,9 @@ pub fn render_panel(root: &Root, cx: &mut Context<Root>) -> Div {
                                 } else {
                                     theme::panel()
                                 })
+                                .when(queue_tab, |el| el.bg(theme::tab_active_bg()))
                                 .text_color(if queue_tab {
-                                    theme::accent()
+                                    theme::tab_active_text()
                                 } else {
                                     theme::muted()
                                 })
@@ -87,8 +88,9 @@ pub fn render_panel(root: &Root, cx: &mut Context<Root>) -> Div {
                                 } else {
                                     theme::panel()
                                 })
+                                .when(lyrics_tab, |el| el.bg(theme::tab_active_bg()))
                                 .text_color(if lyrics_tab {
-                                    theme::accent()
+                                    theme::tab_active_text()
                                 } else {
                                     theme::muted()
                                 })
@@ -105,6 +107,49 @@ pub fn render_panel(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .child("02 // LYRICS"),
                         ),
                 )
+                .when(lyrics_tab, |el| {
+                    el.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .id("lyr-tools")
+                                    .cursor_pointer()
+                                    .px_1()
+                                    .py_1()
+                                    .text_xs()
+                                    .font_family(theme::font_mono())
+                                    .text_color(if root.lyrics_tools {
+                                        theme::accent_text()
+                                    } else {
+                                        theme::muted()
+                                    })
+                                    .hover(|s| s.text_color(theme::ink()))
+                                    .on_click(cx.listener(|this, _, _window, cx| {
+                                        this.toggle_lyrics_tools(cx)
+                                    }))
+                                    .child("ALAT"),
+                            )
+                            .child(
+                                div()
+                                    .id("lyr-full")
+                                    .cursor_pointer()
+                                    .px_1()
+                                    .py_1()
+                                    .text_xs()
+                                    .font_family(theme::font_mono())
+                                    .text_color(theme::muted())
+                                    .hover(|s| s.text_color(theme::accent_text()))
+                                    .on_click(cx.listener(|this, _, _window, cx| {
+                                        this.toggle_fullscreen_lyrics(cx)
+                                    }))
+                                    .child("FULL"),
+                            ),
+                    )
+                })
                 .child(
                     div()
                         .id("panel-close")
@@ -125,7 +170,7 @@ pub fn render_panel(root: &Root, cx: &mut Context<Root>) -> Div {
         .child(ui::divider())
         .child(match root.panel_tab {
             PanelTab::Queue => render_queue(root, cx),
-            PanelTab::Lyrics => lyrics::render_body(root, cx),
+            PanelTab::Lyrics => lyrics::render_body(root, window, cx),
         })
 }
 
@@ -176,7 +221,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                     div()
                         .text_xs()
                         .font_family(theme::font_mono())
-                        .text_color(theme::accent())
+                        .text_color(theme::accent_text())
                         .child("NOW PLAYING"),
                 )
                 .child(

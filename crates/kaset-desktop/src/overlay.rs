@@ -149,7 +149,7 @@ fn header(title: &str, hint: &str) -> Div {
             div()
                 .text_xs()
                 .font_family(theme::font_mono())
-                .text_color(theme::accent())
+                .text_color(theme::accent_text())
                 .child(SharedString::from(title.to_string())),
         )
         .child(
@@ -431,6 +431,28 @@ fn render_edit(
             move |this, window, cx| this.edit_focus(EditField::Desc, &df, window, cx),
             |this, ev, window, cx| this.edit_key(EditField::Desc, ev, window, cx),
         ))
+        .child(ui::divider())
+        .child(ui::label("COVER PLAYLIST"))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(ui::ghost("edit-cover-pick", "PILIH COVER").on_click(
+                    cx.listener(move |this, _, _window, cx| this.pick_playlist_cover(id, cx)),
+                ))
+                .child(ui::ghost("edit-cover-clear", "HAPUS COVER").on_click(
+                    cx.listener(move |this, _, _window, cx| this.hapus_cover_playlist(id, cx)),
+                ))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::muted())
+                        .child("PNG/JPG/WEBP · 512x512"),
+                ),
+        )
         .child(
             div()
                 .flex()

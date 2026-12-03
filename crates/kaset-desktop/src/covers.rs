@@ -1,0 +1,265 @@
+//! Manajemen cache cover art & mosaik playlist (Tahap 5C).
+//!
+//! Cover disimpan di `<data_dir>/covers/` dengan nama file turunan `cover_key`
+//! (`v:<video_id>` → `v-<video_id>.jpg`), format yang sama dengan versi Tauri
+//! supaya cache lama tetap terpakai.
+//!
+//! Aturan penting: render TIDAK PERNAH menunggu jaringan dan tidak pernah
+//! menulis file. Render hanya membaca `CoverCache::path`. Pengunduhan terjadi
+//! di background (`prefetch`), hasilnya dipoll loop UI 250 ms lewat `drain`.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use gpui::{div, prelude::*, px, Div, SharedString};
+
+use crate::theme;
+
+/// Batas unduhan bersamaan. Cukup untuk mengisi grid 2×2 dengan cepat tanpa
+/// membanjiri i.ytimg.com saat pengguna scroll cepat.
+const MAX_INFLIGHT: usize = 4;
+const MAX_BYTES: usize = 5 * 1024 * 1024;
+const TANGGA: &[&str] = &["maxresdefault", "sddefault", "hqdefault", "mqdefault"];
+
+pub struct CoverCache {
+    paths: HashMap<String, PathBuf>,
+    pending: HashSet<String>,
+    failed: HashSet<String>,
+    done: Arc<Mutex<Vec<(String, Option<PathBuf>)>>>,
+}
+
+impl Default for CoverCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CoverCache {
+    pub fn new() -> Self {
+        Self {
+            paths: HashMap::new(),
+            pending: HashSet::new(),
+            failed: HashSet::new(),
+            done: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    pub fn path(&self, video_id: &str) -> Option<&Path> {
+        self.paths.get(video_id).map(|p| p.as_path())
+    }
+
+    /// Antre unduhan untuk id yang belum punya cover. Aman dipanggil tiap tick.
+    pub fn prefetch(&mut self, rt: &tokio::runtime::Runtime, ids: &[String]) {
+        if self.pending.len() >= MAX_INFLIGHT {
+            return;
+        }
+        let Some(dir) = kaset_core::paths::covers_dir() else {
+            return;
+        };
+        for id in ids {
+            if self.pending.len() >= MAX_INFLIGHT {
+                break;
+            }
+            if self.paths.contains_key(id) || self.pending.contains(id) || self.failed.contains(id)
+            {
+                continue;
+            }
+            if let Some(existing) = cover_file(&dir, id) {
+                self.paths.insert(id.clone(), existing);
+                continue;
+            }
+            self.pending.insert(id.clone());
+            let id = id.clone();
+            let dir = dir.clone();
+            let slot = Arc::clone(&self.done);
+            rt.spawn(async move {
+                let hasil = unduh(&dir, &id).await;
+                if let Ok(mut g) = slot.lock() {
+                    g.push((id, hasil));
+                }
+            });
+        }
+    }
+
+    /// Ambil hasil unduhan. `true` = ada perubahan (perlu `cx.notify()`).
+    pub fn drain(&mut self) -> bool {
+        let items: Vec<(String, Option<PathBuf>)> = self
+            .done
+            .lock()
+            .map(|mut g| std::mem::take(&mut *g))
+            .unwrap_or_default();
+        if items.is_empty() {
+            return false;
+        }
+        for (id, path) in items {
+            self.pending.remove(&id);
+            match path {
+                Some(p) => {
+                    self.paths.insert(id, p);
+                }
+                None => {
+                    self.failed.insert(id);
+                }
+            }
+        }
+        true
+    }
+}
+
+/// Nama file aman untuk cover key (`:` ilegal di Windows).
+pub fn file_name(video_id: &str) -> String {
+    let bersih: String = format!("v:{video_id}")
+        .chars()
+        .map(|c| match c {
+            ':' | '/' | '\\' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            c if c.is_control() => '-',
+            c => c,
+        })
+        .collect();
+    format!("{bersih}.jpg")
+}
+
+fn cover_file(dir: &Path, video_id: &str) -> Option<PathBuf> {
+    let p = dir.join(file_name(video_id));
+    p.is_file().then_some(p)
+}
+
+fn gambar_valid(bytes: &[u8]) -> bool {
+    bytes.len() >= 8
+        && (bytes.starts_with(&[0xFF, 0xD8, 0xFF]) || bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]))
+}
+
+async fn unduh(dir: &Path, video_id: &str) -> Option<PathBuf> {
+    let client = reqwest::Client::builder()
+        .user_agent(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+             (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        )
+        .timeout(Duration::from_secs(8))
+        .build()
+        .ok()?;
+
+    for nama in TANGGA {
+        let url = format!("https://i.ytimg.com/vi/{video_id}/{nama}.jpg");
+        let Ok(res) = client.get(&url).send().await else {
+            continue;
+        };
+        if !res.status().is_success() {
+            continue;
+        }
+        let Ok(bytes) = res.bytes().await else {
+            continue;
+        };
+        if bytes.len() > MAX_BYTES || !gambar_valid(&bytes) {
+            continue;
+        }
+        if std::fs::create_dir_all(dir).is_err() {
+            return None;
+        }
+        let target = dir.join(file_name(video_id));
+        if std::fs::write(&target, &bytes).is_ok() {
+            tracing::info!(video_id, url = %url, "cover tersimpan");
+            return Some(target);
+        }
+        return None;
+    }
+    tracing::debug!(video_id, "cover: semua kualitas gagal");
+    None
+}
+
+/// Path cover playlist kustom, kalau ada dan lolos validasi.
+pub fn playlist_cover_path(name: &str) -> Option<PathBuf> {
+    let dir = kaset_core::paths::playlist_covers_dir()?;
+    kaset_core::playlist_cover::resolve(&dir, name)
+}
+
+/// Inisial untuk placeholder: "Never Gonna" → "NG".
+fn inisial(label: &str) -> String {
+    label
+        .split_whitespace()
+        .filter_map(|w| w.chars().next())
+        .take(2)
+        .collect::<String>()
+        .to_uppercase()
+}
+
+/// Placeholder 1:1 bergaya Endfield: panel gelap + inisial + border tipis.
+pub fn placeholder(size: f32, label: &str) -> Div {
+    div()
+        .size(px(size))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme::panel_2())
+        .border_1()
+        .border_color(theme::line())
+        .text_color(theme::muted())
+        .font_family(theme::font_display())
+        .text_size(px((size * 0.34).max(10.0)))
+        .child(SharedString::from(inisial(label)))
+}
+
+/// Kotak cover lagu dengan corner brackets Endfield. `cache` hanya dibaca.
+pub fn art(size: f32, video_id: &str, label: &str, cache: &CoverCache) -> Div {
+    let inner = match cache.path(video_id) {
+        Some(path) => div()
+            .size(px(size))
+            .flex_none()
+            .overflow_hidden()
+            .child(
+                gpui::img(path.to_path_buf())
+                    .w_full()
+                    .h_full()
+                    .object_fit(gpui::ObjectFit::Cover),
+            )
+            .into_any_element(),
+        None => placeholder(size, label).into_any_element(),
+    };
+    bracket(size, inner)
+}
+
+/// Bingkai + dua potongan garis aksen (corner brackets) khas Endfield.
+fn bracket(size: f32, inner: gpui::AnyElement) -> Div {
+    let tick = |top: bool, left: bool| {
+        div()
+            .absolute()
+            .when(top, |el| el.top(px(0.0)))
+            .when(!top, |el| el.bottom(px(0.0)))
+            .when(left, |el| el.left(px(0.0)))
+            .when(!left, |el| el.right(px(0.0)))
+            .w(px(8.0))
+            .h(px(2.0))
+            .bg(theme::accent())
+    };
+    div()
+        .relative()
+        .size(px(size))
+        .flex_none()
+        .border_1()
+        .border_color(theme::line())
+        .child(inner)
+        .child(tick(true, true))
+        .child(tick(true, false))
+}
+
+/// Mosaik 2×2 dari maksimal 4 cover; sel kosong jadi placeholder.
+pub fn mosaic(size: f32, video_ids: &[String], label: &str, cache: &CoverCache) -> Div {
+    let half = size / 2.0 - 1.0;
+    let mut grid = div().flex().flex_col().size(px(size)).flex_none();
+    for row in 0..2 {
+        let mut line = div().flex().flex_row();
+        for col in 0..2 {
+            let idx = row * 2 + col;
+            let cell = match video_ids.get(idx) {
+                Some(vid) => art(half, vid, label, cache),
+                None => placeholder(half, label),
+            };
+            line = line.child(cell);
+        }
+        grid = grid.child(line);
+    }
+    grid
+}

@@ -91,7 +91,7 @@ pub fn empty_state(title: &str, hint: &str) -> Div {
             div()
                 .text_sm()
                 .font_family(theme::font_mono())
-                .text_color(theme::accent())
+                .text_color(theme::accent_text())
                 .child(SharedString::from(title.to_string())),
         )
         .child(

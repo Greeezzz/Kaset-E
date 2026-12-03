@@ -1,7 +1,10 @@
 //! Kaset Desktop — UI native GPUI (Tahap 1B: Playlist, uniform_list & Audio Native).
 mod appdata;
 mod audio;
+mod covers;
+mod files;
 mod lyrics;
+mod lyrics_fullscreen;
 mod overlay;
 mod queue_panel;
 mod theme;
@@ -33,6 +36,8 @@ struct PlaylistRow {
     name: String,
     track_count: i64,
     description: Option<String>,
+    /// Nama file cover kustom di `playlist_covers/`, kalau ada.
+    cover_path: Option<String>,
 }
 
 /// Tampilan daftar lagu utama di sidebar.
@@ -88,7 +93,6 @@ enum SidebarForm {
     None,
     NewPlaylist,
     ImportYt,
-    ImportCsv,
 }
 
 /// Jenis warna strip toast.
@@ -155,6 +159,7 @@ fn muat_playlist(state: &AppState) -> LoadResult {
                     name: p.name,
                     track_count: p.track_count,
                     description: p.description,
+                    cover_path: p.cover_path,
                 })
                 .collect();
             LoadResult {
@@ -225,6 +230,27 @@ struct Root {
     queue_items: Vec<TrackRow>,
     queue_active: Option<usize>,
     overlay: Option<Overlay>,
+    // Tahap 5C: cover, dialog native, lirik pro, layar penuh.
+    covers: covers::CoverCache,
+    pick_queue: files::PickQueue,
+    lyrics_offset: i64,
+    lyrics_tools: bool,
+    lyrics_roman: bool,
+    lyrics_trans: bool,
+    lyrics_trans_loading: bool,
+    lyrics_roman_lines: Vec<Option<String>>,
+    lyrics_trans_lines: Vec<Option<String>>,
+    trans_result: lyrics::TranslationSlot,
+    lyrics_search_open: bool,
+    lyrics_search_input: String,
+    lyrics_search_focus: FocusHandle,
+    lyrics_search_loading: bool,
+    lyrics_search_msg: Option<String>,
+    lyrics_search_results: Vec<kaset_core::lyrics::lrclib::KandidatLirik>,
+    lyrics_search_gen: Arc<AtomicU64>,
+    lyrics_search_result: lyrics::SearchSlot,
+    lyrics_fullscreen: bool,
+    lyrics_fullscreen_scroll: ScrollHandle,
 }
 
 impl Root {
@@ -319,21 +345,13 @@ impl Root {
                 let lyr = root.lyrics_result.lock().ok().and_then(|mut g| g.take());
                 if let Some((gen, state)) = lyr {
                     if gen == root.lyrics_gen.load(Ordering::SeqCst) {
-                        root.lyrics_active = None;
-                        root.lyrics_state = state;
-                        if let lyrics::LyricsState::Ready(p) = &root.lyrics_state {
-                            if let Some(i) = lyrics::baris_aktif(p, root.audio_snap.position_ms, 0)
-                            {
-                                root.lyrics_active = Some(i);
-                                root.lyrics_scroll.scroll_to_item(i);
-                            }
-                        }
-                        cx.notify();
+                        root.apply_lyrics(state, cx);
                     }
                 }
 
                 if let lyrics::LyricsState::Ready(p) = &root.lyrics_state {
-                    let idx = lyrics::baris_aktif(p, root.audio_snap.position_ms, 0);
+                    let idx =
+                        lyrics::baris_aktif(p, root.audio_snap.position_ms, root.lyrics_offset);
                     if idx != root.lyrics_active {
                         root.lyrics_active = idx;
                         if let Some(i) = idx {
@@ -369,6 +387,68 @@ impl Root {
                         }
                     }
                     cx.notify();
+                }
+
+                // Cover: unduh yang belum ada (maks 4 paralel), lalu ambil hasil.
+                let mut ids: Vec<String> = root.tracks.iter().map(|t| t.video_id.clone()).collect();
+                if let Some(t) = &root.selected_track {
+                    ids.push(t.video_id.clone());
+                }
+                if let SearchState::Ready(items) = &root.search_state {
+                    ids.extend(items.iter().map(|t| t.video_id.clone()));
+                }
+                root.covers.prefetch(&root.rt, &ids);
+                if root.covers.drain() {
+                    cx.notify();
+                }
+
+                // Hasil dialog file native (CSV / cover / .lrc).
+                let picks: Vec<files::PickResult> = root
+                    .pick_queue
+                    .lock()
+                    .map(|mut g| std::mem::take(&mut *g))
+                    .unwrap_or_default();
+                for pick in picks {
+                    root.handle_pick(pick, cx);
+                }
+
+                // Terjemahan lirik selesai.
+                let trans = root.trans_result.lock().ok().and_then(|mut g| g.take());
+                if let Some((gen, res)) = trans {
+                    if gen == root.lyrics_gen.load(Ordering::SeqCst) {
+                        root.lyrics_trans_loading = false;
+                        match res {
+                            Ok(t) => root.lyrics_trans_lines = t.lines,
+                            Err(e) => {
+                                root.show_toast(format!("Terjemahan gagal: {e}"), ToastKind::Danger)
+                            }
+                        }
+                        cx.notify();
+                    }
+                }
+
+                // Kandidat pencarian lirik manual.
+                let cari = root
+                    .lyrics_search_result
+                    .lock()
+                    .ok()
+                    .and_then(|mut g| g.take());
+                if let Some((gen, res)) = cari {
+                    if gen == root.lyrics_search_gen.load(Ordering::SeqCst) {
+                        root.lyrics_search_loading = false;
+                        match res {
+                            Ok(v) => {
+                                root.lyrics_search_msg = Some(if v.is_empty() {
+                                    "Tidak ada kandidat.".to_string()
+                                } else {
+                                    format!("{} kandidat", v.len())
+                                });
+                                root.lyrics_search_results = v;
+                            }
+                            Err(e) => root.lyrics_search_msg = Some(e),
+                        }
+                        cx.notify();
+                    }
                 }
             });
 
@@ -433,6 +513,26 @@ impl Root {
             queue_items: Vec::new(),
             queue_active: None,
             overlay: None,
+            covers: covers::CoverCache::new(),
+            pick_queue: files::queue(),
+            lyrics_offset: 0,
+            lyrics_tools: false,
+            lyrics_roman: false,
+            lyrics_trans: false,
+            lyrics_trans_loading: false,
+            lyrics_roman_lines: Vec::new(),
+            lyrics_trans_lines: Vec::new(),
+            trans_result: Arc::new(Mutex::new(None)),
+            lyrics_search_open: false,
+            lyrics_search_input: String::new(),
+            lyrics_search_focus: cx.focus_handle(),
+            lyrics_search_loading: false,
+            lyrics_search_msg: None,
+            lyrics_search_results: Vec::new(),
+            lyrics_search_gen: Arc::new(AtomicU64::new(0)),
+            lyrics_search_result: Arc::new(Mutex::new(None)),
+            lyrics_fullscreen: false,
+            lyrics_fullscreen_scroll: ScrollHandle::new(),
         }
     }
 
@@ -553,6 +653,12 @@ impl Root {
         let gen = lyrics::gen_naik(&self.lyrics_gen);
         self.lyrics_state = lyrics::LyricsState::Loading;
         self.lyrics_active = None;
+        // Offset sinkronisasi tersimpan per lagu.
+        self.lyrics_offset = db::lyrics::get_lyrics(&self.state.db, &track.video_id)
+            .ok()
+            .flatten()
+            .map(|l| l.offset_ms)
+            .unwrap_or(0);
         cx.notify();
 
         let state = Arc::clone(&self.state);
@@ -723,7 +829,7 @@ impl Root {
                 return list.child(
                     div()
                         .text_sm()
-                        .text_color(theme::accent())
+                        .text_color(theme::accent_text())
                         .child("Mencari di katalog…"),
                 );
             }
@@ -759,6 +865,7 @@ impl Root {
                             .border_b_1()
                             .border_color(theme::line())
                             .hover(|s| s.bg(theme::panel_2()))
+                            .child(covers::art(36.0, &trk.video_id, &trk.title, &self.covers))
                             .child(
                                 div()
                                     .id(SharedString::from(format!("res-body-{}", trk.video_id)))
@@ -808,11 +915,11 @@ impl Root {
                                     .text_center()
                                     .text_sm()
                                     .text_color(if is_fav {
-                                        theme::accent()
+                                        theme::heart()
                                     } else {
                                         theme::muted()
                                     })
-                                    .hover(|s| s.text_color(theme::accent()))
+                                    .hover(|s| s.text_color(theme::accent_text()))
                                     .on_click(cx.listener(move |this, _, _window, cx| {
                                         this.toggle_favorite(&fav_row, cx)
                                     }))
@@ -987,70 +1094,12 @@ impl Root {
                     }
                 });
             }
-            SidebarForm::ImportCsv => {
-                let raw = self.form_input.trim().trim_matches('"').to_string();
-                if raw.is_empty() {
-                    self.form_ok = false;
-                    self.form_status = Some("Tempel path berkas .csv dulu.".into());
-                    cx.notify();
-                    return;
-                }
-                let path = std::path::PathBuf::from(&raw);
-                let isi = match std::fs::read_to_string(&path) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        self.form_ok = false;
-                        self.form_status = Some(format!("Tidak bisa membaca berkas: {e}"));
-                        cx.notify();
-                        return;
-                    }
-                };
-                let lagu = match import::parse_csv(&isi) {
-                    Ok(l) => import::dedupe(l),
-                    Err(e) => {
-                        self.form_ok = false;
-                        self.form_status = Some(format!("CSV tidak dikenali: {e}"));
-                        cx.notify();
-                        return;
-                    }
-                };
-                if lagu.is_empty() {
-                    self.form_ok = false;
-                    self.form_status = Some("Tidak ada lagu di berkas itu.".into());
-                    cx.notify();
-                    return;
-                }
-
-                let nama = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("Impor Spotify")
-                    .to_string();
-                self.form_loading = true;
-                self.form_ok = true;
-                self.form_status = Some(format!("Mencocokkan {} lagu...", lagu.len()));
-                if let Ok(mut p) = self.form_progress.lock() {
-                    *p = (0, lagu.len());
-                }
-                cx.notify();
-
-                let state = Arc::clone(&self.state);
-                let slot = Arc::clone(&self.form_result);
-                let progress = Arc::clone(&self.form_progress);
-                self.rt.spawn(async move {
-                    let out = jalankan_impor_csv(&state, &nama, &lagu, Some(progress)).await;
-                    if let Ok(mut g) = slot.lock() {
-                        *g = Some(out);
-                    }
-                });
-            }
         }
     }
 
     fn render_sidebar_form(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let placeholder = match self.form_mode {
             SidebarForm::ImportYt => "Tempel tautan YouTube (Ctrl+V)",
-            SidebarForm::ImportCsv => "Tempel path file .csv Spotify",
             _ => "Nama playlist baru",
         };
         let shown = if self.form_input.is_empty() && !self.form_focus.is_focused(window) {
@@ -1059,7 +1108,7 @@ impl Root {
             format!("{}{}", self.form_input, "|")
         };
         let submit_label = match self.form_mode {
-            SidebarForm::ImportYt | SidebarForm::ImportCsv => "IMPOR",
+            SidebarForm::ImportYt => "IMPOR",
             _ => "BUAT",
         };
         let color = if self.form_input.is_empty() {
@@ -1666,9 +1715,7 @@ impl Root {
                         .flex_1()
                         .flex()
                         .justify_center()
-                        .on_click(cx.listener(|this, _, _window, cx| {
-                            this.open_form(SidebarForm::ImportCsv, cx)
-                        })),
+                        .on_click(cx.listener(|this, _, _window, cx| this.pick_csv_file(cx))),
                 ),
         );
 
@@ -1699,7 +1746,7 @@ impl Root {
                     .pb_2()
                     .text_xs()
                     .font_family(theme::font_mono())
-                    .text_color(theme::accent())
+                    .text_color(theme::accent_text())
                     .child("BEKERJA…"),
             );
         }
@@ -1796,7 +1843,7 @@ impl Root {
                                             div()
                                                 .text_xs()
                                                 .font_family(theme::font_mono())
-                                                .text_color(theme::accent())
+                                                .text_color(theme::accent_text())
                                                 .child(SharedString::from(format!(
                                                     "{}",
                                                     pl.track_count
@@ -1905,7 +1952,7 @@ impl Root {
                         div()
                             .text_xs()
                             .font_family(theme::font_mono())
-                            .text_color(theme::accent())
+                            .text_color(theme::accent_text())
                             .child(SharedString::from(label)),
                     )
                     .child(
@@ -1913,7 +1960,7 @@ impl Root {
                             .text_2xl()
                             .font_family(theme::font_display())
                             .text_color(theme::ink())
-                            .child(SharedString::from(title)),
+                            .child(SharedString::from(title.clone())),
                     ),
             )
             .child(
@@ -1953,7 +2000,52 @@ impl Root {
             }
         }
 
-        container = container.child(head);
+        let cover = match self.collection {
+            Collection::Playlist => {
+                let custom = self
+                    .selected_playlist
+                    .as_ref()
+                    .and_then(|p| p.cover_path.as_deref())
+                    .and_then(covers::playlist_cover_path);
+                match custom {
+                    Some(path) => div()
+                        .size(px(96.0))
+                        .flex_none()
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(theme::line())
+                        .child(
+                            gpui::img(path)
+                                .w_full()
+                                .h_full()
+                                .object_fit(gpui::ObjectFit::Cover),
+                        ),
+                    None => {
+                        let ids: Vec<String> = self
+                            .tracks
+                            .iter()
+                            .take(4)
+                            .map(|t| t.video_id.clone())
+                            .collect();
+                        if ids.is_empty() {
+                            covers::placeholder(96.0, &title)
+                        } else {
+                            covers::mosaic(96.0, &ids, &title, &self.covers)
+                        }
+                    }
+                }
+            }
+            _ => covers::placeholder(96.0, &title),
+        };
+        container = container.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_4()
+                .child(cover)
+                .child(div().flex_1().min_w(px(0.0)).child(head)),
+        );
 
         if let Some(err) = &self.tracks_error {
             return container.child(
@@ -2068,7 +2160,7 @@ impl Root {
                                             .text_xs()
                                             .font_family(theme::font_mono())
                                             .text_color(if is_active {
-                                                theme::accent()
+                                                theme::accent_text()
                                             } else {
                                                 theme::muted()
                                             })
@@ -2078,6 +2170,12 @@ impl Root {
                                                 format!("{:02}", idx + 1)
                                             })),
                                     )
+                                    .child(covers::art(
+                                        36.0,
+                                        &trk.video_id,
+                                        &trk.title,
+                                        &this.covers,
+                                    ))
                                     .child(
                                         div()
                                             .flex_1()
@@ -2093,7 +2191,7 @@ impl Root {
                                                     .whitespace_nowrap()
                                                     .overflow_hidden()
                                                     .text_color(if is_active {
-                                                        theme::accent()
+                                                        theme::accent_text()
                                                     } else {
                                                         theme::ink()
                                                     })
@@ -2118,11 +2216,11 @@ impl Root {
                                     .text_center()
                                     .text_sm()
                                     .text_color(if is_fav {
-                                        theme::accent()
+                                        theme::heart()
                                     } else {
                                         theme::muted()
                                     })
-                                    .hover(|s| s.text_color(theme::accent()))
+                                    .hover(|s| s.text_color(theme::accent_text()))
                                     .on_click(cx.listener(move |this, _, _window, cx| {
                                         this.toggle_favorite(&trk_fav, cx)
                                     }))
@@ -2164,11 +2262,180 @@ impl Root {
         container.child(list)
     }
 
+    /// Impor CSV dari path pilihan dialog native (atau tempelan manual).
+    fn import_csv_path(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let isi = match std::fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                self.form_ok = false;
+                self.form_status = Some(format!("Tidak bisa membaca berkas: {e}"));
+                cx.notify();
+                return;
+            }
+        };
+        let lagu = match import::parse_csv(&isi) {
+            Ok(l) => import::dedupe(l),
+            Err(e) => {
+                self.form_ok = false;
+                self.form_status = Some(format!("CSV tidak dikenali: {e}"));
+                cx.notify();
+                return;
+            }
+        };
+        if lagu.is_empty() {
+            self.form_ok = false;
+            self.form_status = Some("Tidak ada lagu di berkas itu.".into());
+            cx.notify();
+            return;
+        }
+
+        let nama = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Impor Spotify")
+            .to_string();
+        self.form_mode = SidebarForm::None;
+        self.form_loading = true;
+        self.form_ok = true;
+        self.form_status = Some(format!("Mencocokkan {} lagu...", lagu.len()));
+        if let Ok(mut p) = self.form_progress.lock() {
+            *p = (0, lagu.len());
+        }
+        cx.notify();
+
+        let state = Arc::clone(&self.state);
+        let slot = Arc::clone(&self.form_result);
+        let progress = Arc::clone(&self.form_progress);
+        self.rt.spawn(async move {
+            let out = jalankan_impor_csv(&state, &nama, &lagu, Some(progress)).await;
+            if let Ok(mut g) = slot.lock() {
+                *g = Some(out);
+            }
+        });
+    }
+
+    /// Tombol `CSV` di sidebar: langsung buka file picker native.
+    fn pick_csv_file(&mut self, cx: &mut Context<Self>) {
+        files::pick_csv(Arc::clone(&self.pick_queue));
+        self.form_ok = true;
+        self.form_status = Some("Pilih berkas CSV/JSON di jendela dialog...".into());
+        cx.notify();
+    }
+
+    /// Semua hasil dialog file native mendarat di sini.
+    fn handle_pick(&mut self, pick: files::PickResult, cx: &mut Context<Self>) {
+        match pick {
+            files::PickResult::Csv(Some(path)) => self.import_csv_path(path, cx),
+            files::PickResult::Csv(None) => {}
+            files::PickResult::Lrc(Some(path)) => self.impor_lrc_path(path, cx),
+            files::PickResult::Lrc(None) => {}
+            files::PickResult::Cover {
+                playlist_id,
+                name,
+                error,
+            } => match (name, error) {
+                (Some(name), _) => self.terapkan_cover_playlist(playlist_id, name, cx),
+                (None, Some(err)) => {
+                    self.show_toast(format!("Cover gagal: {err}"), ToastKind::Danger);
+                    cx.notify();
+                }
+                _ => {}
+            },
+        }
+    }
+
+    /// Pasang cover kustom hasil dialog pada playlist.
+    fn terapkan_cover_playlist(&mut self, id: i64, name: String, cx: &mut Context<Self>) {
+        let lama = self
+            .load
+            .playlists
+            .iter()
+            .find(|p| p.id == id)
+            .and_then(|p| p.cover_path.clone());
+
+        if let Err(e) = db::playlist::update_details(
+            &self.state.db,
+            id,
+            None,
+            None,
+            Some("custom"),
+            Some(Some(&name)),
+        ) {
+            self.show_toast(format!("Gagal menyimpan cover: {e}"), ToastKind::Danger);
+            cx.notify();
+            return;
+        }
+        if let (Some(old), Some(dir)) = (lama, kaset_core::paths::playlist_covers_dir()) {
+            if old != name {
+                kaset_core::playlist_cover::remove(&dir, &old);
+            }
+        }
+        self.selesaikan_cover(id, cx);
+        self.show_toast("Cover playlist diperbarui", ToastKind::Ok);
+    }
+
+    /// Tombol `PILIH COVER` di modal edit: dialog gambar native.
+    pub(crate) fn pick_playlist_cover(&mut self, id: i64, cx: &mut Context<Self>) {
+        files::pick_cover(Arc::clone(&self.pick_queue), id);
+        cx.notify();
+    }
+
+    /// Hapus cover kustom → kembali ke mosaik/generatif.
+    pub(crate) fn hapus_cover_playlist(&mut self, id: i64, cx: &mut Context<Self>) {
+        let lama = self
+            .load
+            .playlists
+            .iter()
+            .find(|p| p.id == id)
+            .and_then(|p| p.cover_path.clone());
+        if let Err(e) =
+            db::playlist::update_details(&self.state.db, id, None, None, Some("auto"), Some(None))
+        {
+            self.show_toast(format!("Gagal menghapus cover: {e}"), ToastKind::Danger);
+            cx.notify();
+            return;
+        }
+        if let (Some(old), Some(dir)) = (lama, kaset_core::paths::playlist_covers_dir()) {
+            kaset_core::playlist_cover::remove(&dir, &old);
+        }
+        self.selesaikan_cover(id, cx);
+        self.show_toast("Cover dihapus", ToastKind::Info);
+    }
+
+    fn selesaikan_cover(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.load = muat_playlist(&self.state);
+        if self.collection == Collection::Playlist
+            && self.selected_playlist.as_ref().map(|p| p.id) == Some(id)
+        {
+            if let Some(row) = self.load.playlists.iter().find(|p| p.id == id).cloned() {
+                self.selected_playlist = Some(row);
+            }
+        }
+        cx.notify();
+    }
+
+    fn toggle_fullscreen_lyrics(&mut self, cx: &mut Context<Self>) {
+        self.lyrics_fullscreen = !self.lyrics_fullscreen;
+        if self.lyrics_fullscreen {
+            if let Some(t) = self.selected_track.clone() {
+                if matches!(self.lyrics_state, lyrics::LyricsState::Idle) {
+                    self.muat_lirik(&t, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn toggle_lyrics_tools(&mut self, cx: &mut Context<Self>) {
+        self.lyrics_tools = !self.lyrics_tools;
+        cx.notify();
+    }
+
     fn render_player_bar(&self, cx: &mut Context<Self>) -> Div {
         let (title, artist, status_label, status_color) = match &self.selected_track {
             Some(t) => {
                 let (label, color) = match &self.audio_snap.status {
-                    PlaybackStatus::Loading => ("LOADING", theme::accent()),
+                    PlaybackStatus::Loading => ("LOADING", theme::accent_text()),
                     PlaybackStatus::Playing => ("PLAYING", theme::ok()),
                     PlaybackStatus::Paused => ("PAUSED", theme::muted()),
                     PlaybackStatus::Error(_) => ("ERROR", theme::danger()),
@@ -2253,7 +2520,11 @@ impl Root {
                     .flex_row()
                     .items_center()
                     .gap_4()
-                    // Kiri: judul + artis + status
+                    // Kiri: cover + judul + artis + status
+                    .child(match &self.selected_track {
+                        Some(t) => covers::art(52.0, &t.video_id, &t.title, &self.covers),
+                        None => covers::placeholder(52.0, "KA"),
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -2280,12 +2551,12 @@ impl Root {
                                                     .map(|t| self.fav_ids.contains(&t.video_id))
                                                     .unwrap_or(false)
                                                 {
-                                                    theme::accent()
+                                                    theme::heart()
                                                 } else {
                                                     theme::muted()
                                                 },
                                             )
-                                            .hover(|s| s.text_color(theme::accent()))
+                                            .hover(|s| s.text_color(theme::accent_text()))
                                             .on_click(cx.listener(|this, _, _window, cx| {
                                                 if let Some(t) = this.selected_track.clone() {
                                                     this.toggle_favorite(&t, cx)
@@ -2897,6 +3168,20 @@ impl Render for Root {
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let ks = &ev.keystroke;
 
+                if this.lyrics_fullscreen {
+                    match ks.key.as_str() {
+                        "escape" => {
+                            this.toggle_fullscreen_lyrics(cx);
+                            return;
+                        }
+                        "space" => {
+                            this.toggle_pause(cx);
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+
                 // Overlay aktif: Esc menutup, tombol lain ditangani input overlay.
                 if this.overlay.is_some() {
                     if ks.key == "escape" {
@@ -2905,8 +3190,9 @@ impl Render for Root {
                     return;
                 }
 
-                let typing =
-                    this.search_focus.is_focused(window) || this.form_focus.is_focused(window);
+                let typing = this.search_focus.is_focused(window)
+                    || this.form_focus.is_focused(window)
+                    || this.lyrics_search_focus.is_focused(window);
 
                 if ks.modifiers.control && ks.key == "q" {
                     this.toggle_queue_panel(cx);
@@ -2977,10 +3263,14 @@ impl Render for Root {
                             }),
                     )
                     .when(self.panel_open, |el| {
-                        el.child(queue_panel::render_panel(self, cx))
+                        el.child(queue_panel::render_panel(self, window, cx))
                     }),
             )
             .child(self.render_player_bar(cx));
+
+        if self.lyrics_fullscreen {
+            root = root.child(lyrics_fullscreen::render(self, cx));
+        }
 
         if self.overlay.is_some() {
             root = root.child(overlay::render(self, cx));
