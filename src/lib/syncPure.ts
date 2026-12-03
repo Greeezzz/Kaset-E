@@ -23,6 +23,19 @@ export function tombstoneMasihBerlaku(deletedAt: number, now = Date.now()): bool
   return Number.isFinite(deletedAt) && deletedAt > 0 && now - deletedAt <= UMUR_TOMBSTONE_MS;
 }
 
+/** Pisahkan baris cloud menjadi hidup dan bertombstone. */
+export function pisahkanTombstone<T extends { deleted_at?: string | null }>(
+  rows: T[],
+): { hidup: T[]; terhapus: T[] } {
+  const hidup: T[] = [];
+  const terhapus: T[] = [];
+  for (const row of rows) {
+    if (row.deleted_at) terhapus.push(row);
+    else hidup.push(row);
+  }
+  return { hidup, terhapus };
+}
+
 /** Cocokkan hanya lewat UUID; nama tidak pernah menjadi identitas. */
 export function cocokkanPlaylist(lokal: PlaylistLokal, cloud: PlaylistCloud): boolean {
   const uuid = lokal.uuid?.trim();

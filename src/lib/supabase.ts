@@ -309,6 +309,53 @@ interface LocalTombstones {
 }
 
 /**
+ * Tarik tombstone cloud lalu terapkan ke lokal sebelum push.
+ *
+ * Ini mencegah push menghidupkan kembali baris yang sudah dihapus perangkat
+ * lain: kalau lokal masih hidup, push akan menulis `deleted_at = null` dan
+ * menghapus tombstone cloud.
+ */
+async function terapkanTombstoneDariCloud(userId: string): Promise<void> {
+  const [playlists, tracks, favorites] = await Promise.all([
+    supabase
+      .from("cloud_playlists")
+      .select("client_uuid")
+      .eq("user_id", userId)
+      .not("deleted_at", "is", null),
+    supabase
+      .from("cloud_playlist_tracks")
+      .select("playlist_client_uuid, video_id")
+      .eq("user_id", userId)
+      .not("deleted_at", "is", null),
+    supabase
+      .from("cloud_favorites")
+      .select("video_id")
+      .eq("user_id", userId)
+      .not("deleted_at", "is", null),
+  ]);
+
+  const error = playlists.error ?? tracks.error ?? favorites.error;
+  if (error) {
+    throw new Error(`gagal menarik tombstone cloud: ${error.message}`);
+  }
+
+  const playlistUuids = (playlists.data ?? []).map((row) => String(row.client_uuid));
+  const playlistTracks = (tracks.data ?? []).map((row) => ({
+    playlistUuid: String(row.playlist_client_uuid),
+    videoId: String(row.video_id),
+  }));
+  const favoriteVideoIds = (favorites.data ?? []).map((row) => String(row.video_id));
+
+  if (playlistUuids.length || playlistTracks.length || favoriteVideoIds.length) {
+    await invoke("sync_apply_tombstones", {
+      playlistUuids,
+      playlistTracks,
+      favoriteVideoIds,
+    });
+  }
+}
+
+/**
  * Bersihkan duplikat playlist warisan lama di cloud, sekali saja.
  *
  * Versi lama mengelompokkan berdasarkan nama di setiap sync dan menghapus
@@ -378,6 +425,7 @@ export async function performFullSync(): Promise<FullSyncResult> {
   let preferencesSynced = false;
 
   // 1. Sinkronisasi PLAYLISTS & TRACKS (Batch + identitas UUID)
+  await terapkanTombstoneDariCloud(userId);
   const localPlaylists = await invoke<LocalPlaylist[]>("list_playlists");
 
   // Pembersihan duplikat nama hanya sekali, bukan setiap sync. Setelah ini
@@ -497,11 +545,12 @@ export async function performFullSync(): Promise<FullSyncResult> {
   const { data: cloudPlaylists } = await supabase
     .from("cloud_playlists")
     .select("*")
-    .eq("user_id", userId)
-    .is("deleted_at", null);
+    .eq("user_id", userId);
 
   if (cloudPlaylists && cloudPlaylists.length > 0) {
     for (const cp of cloudPlaylists) {
+      // Tombstone sudah diterapkan sebelum push; jangan buat ulang playlist.
+      if (cp.deleted_at) continue;
       let targetLocal = localPlaylists.find((p) => cocokkanPlaylist(p, cp));
 
       if (!targetLocal) {
@@ -524,13 +573,13 @@ export async function performFullSync(): Promise<FullSyncResult> {
           .select("*")
           .eq("user_id", userId)
           .eq("playlist_client_uuid", cp.client_uuid)
-          .is("deleted_at", null)
           .order("position", { ascending: true });
 
         if (cloudTracks && cloudTracks.length > 0) {
           const existingTracks = await invoke<Track[]>("playlist_tracks", { id: targetLocal.id });
           const existingIds = new Set(existingTracks.map((t) => t.videoId));
           for (const ct of cloudTracks) {
+            if (ct.deleted_at) continue;
             if (!existingIds.has(ct.video_id)) {
               await invoke("add_to_playlist", {
                 id: targetLocal.id,
@@ -581,11 +630,11 @@ export async function performFullSync(): Promise<FullSyncResult> {
   const { data: cloudFavorites } = await supabase
     .from("cloud_favorites")
     .select("*")
-    .eq("user_id", userId)
-    .is("deleted_at", null);
+    .eq("user_id", userId);
 
   if (cloudFavorites && cloudFavorites.length > 0) {
     for (const cf of cloudFavorites) {
+      if (cf.deleted_at) continue;
       const ada = localFavorites.some((f) => f.videoId === cf.video_id);
       if (!ada) {
         await invoke("toggle_favorite", {

@@ -3,6 +3,7 @@ import {
   cocokkanPlaylist,
   kelompokPlaylistSenama,
   pilihKeeper,
+  pisahkanTombstone,
   tombstoneMasihBerlaku,
   uuidLokal,
   type PlaylistCloud,
@@ -78,5 +79,17 @@ describe("tombstoneMasihBerlaku", () => {
     expect(tombstoneMasihBerlaku(now - 30 * 24 * 60 * 60 * 1000 - 1, now)).toBe(false);
     expect(tombstoneMasihBerlaku(0, now)).toBe(false);
     expect(tombstoneMasihBerlaku(Number.NaN, now)).toBe(false);
+  });
+});
+
+describe("pisahkanTombstone", () => {
+  it("memisahkan baris hidup dan yang sudah dihapus", () => {
+    const hasil = pisahkanTombstone([
+      { id: 1, deleted_at: null },
+      { id: 2, deleted_at: "2026-03-01T00:00:00Z" },
+      { id: 3 },
+    ]);
+    expect(hasil.hidup.map((r) => r.id)).toEqual([1, 3]);
+    expect(hasil.terhapus.map((r) => r.id)).toEqual([2]);
   });
 });
