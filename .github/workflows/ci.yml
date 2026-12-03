@@ -70,5 +70,5 @@ jobs:
         continue-on-error: true
         run: |
           cargo install cargo-audit --locked
+          # Workspace punya satu lockfile di root; src-tauri adalah member.
           cargo audit --file Cargo.lock
-          cargo audit --file src-tauri/Cargo.lock

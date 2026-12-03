@@ -219,6 +219,7 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 - `npm ci --ignore-scripts` di kedua workflow.
 - Semua `uses:` dipin ke commit SHA (komentar menyebut tag mayor; SHA diambil 2026-12-03). Tag mayor seperti `@v4` bisa dipindahkan pemilik action, SHA tidak.
 - Job `audit` di `ci.yml`: `npm audit --omit=dev` (wajib bersih), `npm audit` penuh dan `cargo audit` masih `continue-on-error` untuk commit pertama.
+- `cargo audit` hanya memeriksa `Cargo.lock` di root. `src-tauri/Cargo.lock` lama dihapus: `src-tauri` adalah member workspace, jadi Cargo memakai lock root dan berkas itu hanya data basi yang menghasilkan temuan palsu.
 - **Manual:** kalau nanti menambah action baru, pin SHA-nya, jangan pakai tag.
 
 ### #9 Validasi URL sebelum `open_url`
@@ -233,6 +234,7 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 - Hasil akhir: `npm audit` → **0 vulnerabilities** (production dan dev).
 - Tidak ada `--force` dan tidak ada penurunan versi mayor.
 - `npm audit --omit=dev` di CI wajib bersih; audit penuh masih `continue-on-error` sampai kebijakan dev-deps diputuskan.
+- `ib-romaji` dipakai tanpa fitur default `compress-words`. Fitur itu menarik `include-bytes-zstd` → `zstd-safe 6` + `ruzstd 0.3`, yang punya RUSTSEC terbuka tanpa perbaikan di rantai tersebut. Dampaknya hanya ukuran data kamus yang ditanam; hasil romanisasi tidak berubah (19 tes romanisasi lulus). Dengan ini `cargo audit` di root bersih dari **vulnerability** (sisa hanya warning unmaintained/unsound dari dependensi transitif Tauri).
 
 ### #11 Anon key & dashboard Supabase
 
