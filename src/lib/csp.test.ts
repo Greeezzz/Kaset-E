@@ -66,6 +66,30 @@ describe.each(BERKAS)("CSP %s", (nama) => {
     }
   });
 
+  it("tidak mengizinkan unsafe-inline/unsafe-eval di script-src dan tidak ada sumber *", () => {
+    const direktif = (nama: string): string[] => {
+      const bagian = csp
+        .split(";")
+        .map((b) => b.trim())
+        .find((b) => b === nama || b.startsWith(`${nama} `));
+      return bagian ? bagian.split(/\s+/).slice(1) : [];
+    };
+
+    // `script-src 'self'` tetap lolos kalau ada `'unsafe-inline'` di direktif
+    // yang sama; cek isinya, bukan cuma substring.
+    const skrip = direktif("script-src");
+    expect(skrip).toEqual(["'self'"]);
+    expect(skrip).not.toContain("'unsafe-inline'");
+    expect(skrip).not.toContain("'unsafe-eval'");
+
+    const semuaSumber = csp
+      .split(";")
+      .flatMap((bagian) => bagian.trim().split(/\s+/).slice(1))
+      .filter(Boolean);
+    expect(semuaSumber).not.toContain("*");
+    expect(csp).not.toMatch(/script-src[^;]*\*/);
+  });
+
   it("membekukan prototype", () => {
     expect(keamanan?.freezePrototype).toBe(true);
   });

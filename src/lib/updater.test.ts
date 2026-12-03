@@ -68,6 +68,9 @@ describe("safeReleaseUrl", () => {
       safeReleaseUrl("https://github.com/Greeezzz/Kaset-E/releases/tag/v0.2.0"),
     ).not.toBeNull();
     expect(safeReleaseUrl("https://github.com/Greeezzz/Kaset-E/issues/1")).toBeNull();
+    // `/releasesX` bukan halaman rilis repo ini.
+    expect(safeReleaseUrl("https://github.com/Greeezzz/Kaset-E/releasesX")).toBeNull();
+    expect(safeReleaseUrl("https://github.com/Greeezzz/Kaset-E/releases")).toBeNull();
     expect(safeReleaseUrl("https://evil.com/Greeezzz/Kaset-E/releases/tag/v0.2.0")).toBeNull();
     expect(safeReleaseUrl("javascript:alert(1)")).toBeNull();
   });

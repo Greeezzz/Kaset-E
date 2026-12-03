@@ -475,6 +475,8 @@ export const ID_STRINGS = {
   authBrowserDibuka:
     "Browser dibuka. Jika browser menolak konek ke localhost, kamu bisa menyalin URL lengkap browser dan menempelkannya di bawah.",
   authGagalBuka: "Gagal membuka login Google",
+  authGagalListener:
+    "Gagal menyalakan server callback lokal (port 3000 mungkin dipakai aplikasi lain)",
   authBerhasilMasuk: "Berhasil masuk!",
   authAkunDibuat: "Akun berhasil dibuat dan otomatis masuk!",
   authAkunDidaftarkan: "Akun berhasil didaftarkan! Periksa email untuk konfirmasi.",
@@ -1023,6 +1025,8 @@ export const EN_STRINGS: typeof ID_STRINGS = {
   authBrowserDibuka:
     "Browser opened. If the browser refuses to connect to localhost, you can copy the full browser URL and paste it below.",
   authGagalBuka: "Failed to open Google sign-in",
+  authGagalListener:
+    "Failed to start the local callback server (port 3000 may be in use by another app)",
   authBerhasilMasuk: "Signed in!",
   authAkunDibuat: "Account created and signed in automatically!",
   authAkunDidaftarkan: "Account registered! Check your email to confirm.",

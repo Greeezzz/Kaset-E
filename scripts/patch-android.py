@@ -332,7 +332,12 @@ class KasetPlaybackService : Service() {{
     val mp = mediaPlayer ?: return
     if (!isPrepared) return
     try {{
-      mp.seekTo(posMs.coerceAtLeast(0))
+      // Clamp atas ke durasi: posisi di luar durasi membuat MediaPlayer
+      // melompat ke akhir (atau melempar), dan itu terlihat seperti lagu
+      // tiba-tiba selesai.
+      val dur = mp.duration
+      val batas = if (dur > 0) dur else posMs.coerceAtLeast(0)
+      mp.seekTo(posMs.coerceIn(0, batas))
       emitAudioEvent("time", mp.currentPosition, mp.duration.coerceAtLeast(0), null)
       updateSessionAndNotification()
     }} catch (_: Exception) {{}}
@@ -701,8 +706,17 @@ class MainActivity : TauriActivity() {{
     val u = android.net.Uri.parse(raw)
     val host = u.host ?: return false
     if (host == "127.0.0.1" || host == "localhost") {{
-      // Proxy audio Kaset berjalan di loopback tanpa TLS.
-      return u.scheme == "http" || u.scheme == "https"
+      // Proxy audio Kaset berjalan di loopback tanpa TLS, dengan port acak
+      // (tidak bisa dipatok di sini). Yang bisa dipatok: skema http dan bentuk
+      // path `/stream/<id>`. Tanpa ini, WebView bisa diarahkan ke endpoint
+      // loopback lain (mis. devtools, API lokal aplikasi lain) lewat jembatan
+      // media.
+      if (u.scheme != "http") return false
+      val path = u.path ?: return false
+      if (!path.startsWith("/stream/")) return false
+      val id = path.substring("/stream/".length)
+      if (id.isEmpty() || id.length > 64) return false
+      return id.all {{ it.isLetterOrDigit() || it == '-' || it == '_' }}
     }}
     return u.scheme == "https" && host.endsWith(".googlevideo.com")
   }}

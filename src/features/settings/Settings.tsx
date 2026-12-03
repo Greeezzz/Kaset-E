@@ -12,6 +12,7 @@ import {
 import { useSetting } from "../../hooks/useSetting";
 import { PageHead } from "../../components/PageHead";
 import { formatDateTime } from "../../lib/format";
+import { formatError } from "../../lib/formatError";
 import {
   supabase,
   performFullSync,
@@ -371,9 +372,17 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
     try {
       let redirectTo: string | undefined;
       if (adaTauri()) {
-        const info = await invoke<{ port: number; nonce: string } | null>("start_oauth_server", {
-          lang: getAppLanguage(),
-        }).catch(() => null);
+        let info: { port: number; nonce: string } | null = null;
+        try {
+          info = await invoke<{ port: number; nonce: string } | null>("start_oauth_server", {
+            lang: getAppLanguage(),
+          });
+        } catch (err) {
+          // Port 3000 bisa diduduki proses lain. Kalau error ini ditelan,
+          // browser tetap dibuka dan callback tidak pernah datang tanpa
+          // penjelasan apa pun ke pengguna.
+          throw new Error(`${T.authGagalListener} (${formatError(err)})`, { cause: err });
+        }
         if (info?.port) redirectTo = `http://127.0.0.1:${info.port}`;
       }
       const res = await signInWithGoogleOAuth(redirectTo);

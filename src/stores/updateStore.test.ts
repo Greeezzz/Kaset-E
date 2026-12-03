@@ -29,7 +29,7 @@ function info(checksumUrl: string | null): UpdateInfo {
 describe("openUpdateDownload", () => {
   beforeEach(() => {
     invokeMock.mockReset();
-    useUpdateStore.setState({ available: null, statusText: null });
+    useUpdateStore.setState({ available: null, statusText: null, downloading: false });
   });
 
   it("mengunduh lewat Rust saat checksum tersedia, tanpa open_url", async () => {
@@ -71,5 +71,24 @@ describe("openUpdateDownload", () => {
     expect(invokeMock).toHaveBeenCalledWith("unduh_dan_buka_pembaruan", expect.anything());
     expect(invokeMock).not.toHaveBeenCalledWith("plugin:opener|open_url", expect.anything());
     expect(useUpdateStore.getState().statusText).toContain("tidak cocok");
+  });
+
+  it("mengabaikan klik kedua selama unduhan masih berjalan", async () => {
+    let selesai!: (lokasi: string) => void;
+    invokeMock.mockReturnValue(
+      new Promise<string>((resolve) => {
+        selesai = resolve;
+      }),
+    );
+    useUpdateStore.setState({ available: info(`${ASET}.sha256`) });
+
+    const pertama = useUpdateStore.getState().openUpdateDownload();
+    // Panggilan kedua terjadi saat status masih in-flight; harus no-op.
+    await useUpdateStore.getState().openUpdateDownload();
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+
+    selesai("C:\\cache\\pembaruan\\Kaset-setup.exe");
+    await pertama;
+    expect(useUpdateStore.getState().downloading).toBe(false);
   });
 });

@@ -79,7 +79,7 @@ export function safeReleaseUrl(raw: string): string | null {
     const u = new URL(raw);
     if (u.protocol !== "https:") return null;
     if (u.hostname !== "github.com") return null;
-    if (!u.pathname.startsWith(`/${REPO_OWNER}/${REPO_NAME}/releases`)) return null;
+    if (!u.pathname.startsWith(`/${REPO_OWNER}/${REPO_NAME}/releases/`)) return null;
     return u.toString();
   } catch {
     return null;
