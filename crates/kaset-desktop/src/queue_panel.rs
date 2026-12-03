@@ -249,6 +249,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
     }
 
     let items = root.queue_items.clone();
+    let saran = root.saran_ids.clone();
     let list =
         uniform_list(
             "queue-list",
@@ -260,6 +261,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                         continue;
                     };
                     let is_active = active == Some(pos);
+                    let is_saran = saran.contains(&trk.video_id);
                     let trk_move = trk.clone();
                     let trk_del = trk.clone();
 
@@ -310,12 +312,28 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                     )
                                     .child(
                                         div()
-                                            .text_xs()
-                                            .font_family(theme::font_body())
-                                            .text_color(theme::muted())
-                                            .whitespace_nowrap()
-                                            .overflow_hidden()
-                                            .child(SharedString::from(trk.artist.clone())),
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_family(theme::font_body())
+                                                    .text_color(theme::muted())
+                                                    .whitespace_nowrap()
+                                                    .overflow_hidden()
+                                                    .child(SharedString::from(trk.artist.clone())),
+                                            )
+                                            .when(is_saran, |el| {
+                                                el.child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_family(theme::font_mono())
+                                                        .text_color(theme::accent_text())
+                                                        .child("[SARAN]"),
+                                                )
+                                            }),
                                     ),
                             )
                             .child(
@@ -372,7 +390,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
 }
 
 impl Root {
-    fn simpan_queue(&self) {
+    pub(crate) fn simpan_queue(&self) {
         let snap = self.state.queue_snapshot();
         if let Err(e) = db::queue::save(&self.state.db, &snap) {
             tracing::warn!(error = %e, "gagal menyimpan antrean");
@@ -393,6 +411,20 @@ impl Root {
         });
         self.queue_items = items;
         self.queue_active = active;
+
+        // Badge [SARAN]: hanya saat smart shuffle; bobot dari core.
+        self.saran_ids.clear();
+        if self.shuffle_pintar {
+            let sekarang = db::now_ms();
+            if let Ok(map) = db::listen::riwayat_untuk_shuffle(&self.state.db) {
+                for t in &self.queue_items {
+                    let w = kaset_core::queue::smart::bobot(map.get(&t.video_id), sekarang);
+                    if w >= 1.2 {
+                        self.saran_ids.insert(t.video_id.clone());
+                    }
+                }
+            }
+        }
     }
 
     pub(crate) fn queue_play(&mut self, pos: usize, cx: &mut Context<Self>) {

@@ -21,6 +21,13 @@ pub enum PickResult {
         name: Option<String>,
         error: Option<String>,
     },
+    /// Dialog simpan teks selesai (backup JSON / ekspor CSV).
+    SavedText(Result<std::path::PathBuf, String>),
+    /// Dialog buka teks untuk impor backup.
+    OpenedText {
+        path: std::path::PathBuf,
+        content: Result<String, String>,
+    },
 }
 
 pub type PickQueue = Arc<Mutex<Vec<PickResult>>>;
@@ -99,5 +106,41 @@ pub fn pick_cover(q: PickQueue, playlist_id: i64) {
                 error: hasil.err(),
             },
         );
+    });
+}
+
+/// Dialog simpan teks (backup JSON / daftar CSV). Isi ditulis di thread ini
+/// supaya dialog + I/O tidak menyentuh event loop GPUI.
+pub fn save_text(q: PickQueue, judul: &str, nama_berkas: &str, teks: String) {
+    let judul = judul.to_string();
+    let nama_berkas = nama_berkas.to_string();
+    std::thread::spawn(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(judul)
+            .set_file_name(&nama_berkas)
+            .save_file()
+        else {
+            return;
+        };
+        let hasil = std::fs::write(&path, teks)
+            .map(|_| path)
+            .map_err(|e| format!("gagal menulis berkas: {e}"));
+        push(&q, PickResult::SavedText(hasil));
+    });
+}
+
+/// Dialog buka berkas JSON untuk impor backup.
+pub fn open_backup(q: PickQueue) {
+    std::thread::spawn(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Pilih berkas backup Kaset (.json)")
+            .add_filter("Backup Kaset", &["json"])
+            .pick_file()
+        else {
+            return;
+        };
+        let content =
+            std::fs::read_to_string(&path).map_err(|e| format!("gagal membaca berkas: {e}"));
+        push(&q, PickResult::OpenedText { path, content });
     });
 }

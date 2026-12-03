@@ -3,10 +3,12 @@ mod appdata;
 mod audio;
 mod covers;
 mod files;
+mod import_dialog;
 mod lyrics;
 mod lyrics_fullscreen;
 mod overlay;
 mod queue_panel;
+mod settings_view;
 mod theme;
 mod ui;
 
@@ -40,12 +42,44 @@ struct PlaylistRow {
     cover_path: Option<String>,
 }
 
-/// Tampilan daftar lagu utama di sidebar.
+/// Satu-satunya sumber kebenaran navigasi area utama.
+///
+/// Header, cover, deskripsi, dan daftar track semuanya diturunkan dari sini,
+/// jadi tidak mungkin lagi header koleksi tampil sementara daftarnya playlist
+/// (bug yang terjadi saat `Collection` lama tidak ikut diubah `select_playlist`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Collection {
-    Playlist,
+enum ActiveView {
+    /// Belum ada yang dipilih.
+    Standby,
+    Playlist(i64),
     Favorites,
     History,
+    Settings,
+}
+
+impl ActiveView {
+    fn is_playlist(self) -> bool {
+        matches!(self, ActiveView::Playlist(_))
+    }
+
+    fn is_favorites(self) -> bool {
+        matches!(self, ActiveView::Favorites)
+    }
+
+    fn is_history(self) -> bool {
+        matches!(self, ActiveView::History)
+    }
+
+    /// Kunci stabil untuk `uniform_list` per tampilan.
+    fn list_key(self) -> &'static str {
+        match self {
+            ActiveView::Playlist(_) => "pl",
+            ActiveView::Favorites => "fav",
+            ActiveView::History => "hist",
+            ActiveView::Settings => "settings",
+            ActiveView::Standby => "none",
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -225,7 +259,7 @@ struct Root {
     mute_last: f32,
     toast: Option<Toast>,
     // Tahap 5B: koleksi, favorit, antrean, overlay.
-    collection: Collection,
+    view: ActiveView,
     fav_ids: HashSet<String>,
     queue_items: Vec<TrackRow>,
     queue_active: Option<usize>,
@@ -251,6 +285,16 @@ struct Root {
     lyrics_search_result: lyrics::SearchSlot,
     lyrics_fullscreen: bool,
     lyrics_fullscreen_scroll: ScrollHandle,
+    // Tahap 5D-1: settings, review impor, smart shuffle, sleep timer.
+    accent_visual: bool,
+    settings_diag: Option<settings_view::Diag>,
+    import: Option<import_dialog::ImportJob>,
+    import_focus: FocusHandle,
+    shuffle_pintar: bool,
+    saran_ids: HashSet<String>,
+    sleep_deadline: Option<Instant>,
+    sleep_end_of_track: bool,
+    sleep_menu_open: bool,
 }
 
 impl Root {
@@ -285,6 +329,21 @@ impl Root {
                     }
                 }
 
+                // Sleep timer: jauhkan dari jalur render supaya tetap akurat.
+                if let Some(deadline) = root.sleep_deadline {
+                    if Instant::now() >= deadline {
+                        root.sleep_deadline = None;
+                        root.sleep_end_of_track = false;
+                        root.pause_if_playing();
+                        root.show_toast("Sleep timer selesai — pemutaran dijeda", ToastKind::Info);
+                        cx.notify();
+                    }
+                }
+
+                if import_dialog::poll(root) {
+                    cx.notify();
+                }
+
                 let next_snap = root.audio.snapshot();
                 let finished = root.audio.take_finished();
 
@@ -306,7 +365,15 @@ impl Root {
                 }
 
                 if finished {
-                    root.play_next(cx);
+                    if root.sleep_end_of_track {
+                        root.sleep_end_of_track = false;
+                        root.sleep_deadline = None;
+                        root.pause_if_playing();
+                        root.show_toast("Sleep timer selesai — pemutaran dijeda", ToastKind::Info);
+                        cx.notify();
+                    } else {
+                        root.play_next(cx);
+                    }
                 }
 
                 // Hasil pencarian datang dari thread tokio; buang yang sudah usang.
@@ -459,10 +526,30 @@ impl Root {
         .detach();
 
         // Cermin status antrean tersimpan (dipulihkan dari kaset.db saat start).
-        let (shuffle_on, repeat_mode) = {
+        let (shuffle_on, repeat_mode, shuffle_pintar) = {
             let q = state.queue_snapshot();
-            (q.shuffle_enabled(), q.repeat())
+            (
+                q.shuffle_enabled(),
+                q.repeat(),
+                q.shuffle_enabled() && q.shuffle_pintar(),
+            )
         };
+
+        // Preferensi tersimpan (tema, aksen visual) dipulihkan sebelum render.
+        let mut tema_awal = theme::mode();
+        let mut aksen = true;
+        if let Ok(Some(t)) = db::get_setting(&state.db, settings_view::KEY_TEMA) {
+            match t.trim().to_ascii_lowercase().as_str() {
+                "light" | "terang" => tema_awal = theme::Mode::Light,
+                "dark" | "gelap" => tema_awal = theme::Mode::Dark,
+                _ => {}
+            }
+        }
+        if let Ok(Some(v)) = db::get_setting(&state.db, settings_view::KEY_AKSEN) {
+            aksen = !matches!(v.trim(), "0" | "false" | "off");
+        }
+        theme::set_mode(tema_awal);
+        covers::set_ticks(aksen);
 
         let fav_ids: HashSet<String> = db::library::list_favorites(&state.db)
             .map(|v| v.into_iter().map(|t| t.video_id).collect())
@@ -503,12 +590,12 @@ impl Root {
             lyrics_result: Arc::new(Mutex::new(None)),
             lyrics_active: None,
             lyrics_scroll: ScrollHandle::new(),
-            theme_mode: theme::mode(),
+            theme_mode: tema_awal,
             root_focus: cx.focus_handle(),
             root_focused: false,
             mute_last: 0.8,
             toast: None,
-            collection: Collection::Playlist,
+            view: ActiveView::Standby,
             fav_ids,
             queue_items: Vec::new(),
             queue_active: None,
@@ -533,6 +620,15 @@ impl Root {
             lyrics_search_result: Arc::new(Mutex::new(None)),
             lyrics_fullscreen: false,
             lyrics_fullscreen_scroll: ScrollHandle::new(),
+            accent_visual: aksen,
+            settings_diag: None,
+            import: None,
+            import_focus: cx.focus_handle(),
+            shuffle_pintar,
+            saran_ids: HashSet::new(),
+            sleep_deadline: None,
+            sleep_end_of_track: false,
+            sleep_menu_open: false,
         }
     }
 
@@ -587,9 +683,8 @@ impl Root {
 
     /// Ganti tema Terminal Malam <-> Terminal Kertas tanpa restart.
     fn toggle_theme(&mut self, cx: &mut Context<Self>) {
-        self.theme_mode = theme::toggle_mode();
+        self.set_theme(theme::toggle_mode(), cx);
         tracing::info!(?self.theme_mode, "tema diganti");
-        cx.notify();
     }
 
     /// Mute menyimpan volume terakhir supaya `M` kedua memulihkannya.
@@ -1239,13 +1334,60 @@ impl Root {
                     ),
             )
     }
-    fn select_playlist(&mut self, pl: PlaylistRow, cx: &mut Context<Self>) {
+    /// Satu-satunya pintu masuk perubahan tampilan utama.
+    ///
+    /// Semua jalur (sidebar, koleksi, settings) lewat sini supaya `view`,
+    /// `selected_playlist`, daftar track, dan pencarian tidak pernah berbeda.
+    fn set_view(&mut self, view: ActiveView, cx: &mut Context<Self>) {
+        // Klik item sidebar harus keluar dari hasil pencarian.
+        self.search_state = SearchState::Idle;
+        self.search_query.clear();
+        self.search_note = None;
+
+        self.view = view;
+        match view {
+            ActiveView::Playlist(id) => {
+                let row = self.load.playlists.iter().find(|p| p.id == id).cloned();
+                match row {
+                    Some(row) => {
+                        self.selected_playlist = Some(row.clone());
+                        self.load_playlist_tracks(&row, cx);
+                    }
+                    None => {
+                        self.selected_playlist = None;
+                        self.tracks.clear();
+                        self.tracks_error =
+                            Some("Playlist tidak ditemukan (mungkin baru dihapus).".into());
+                        cx.notify();
+                    }
+                }
+            }
+            ActiveView::Favorites | ActiveView::History => {
+                self.selected_playlist = None;
+                self.load_collection(cx);
+            }
+            ActiveView::Settings => {
+                self.selected_playlist = None;
+                settings_view::siapkan(self, cx);
+            }
+            ActiveView::Standby => {
+                self.selected_playlist = None;
+                self.tracks.clear();
+                self.tracks_error = None;
+                cx.notify();
+            }
+        }
+    }
+
+    /// Muat lagu satu playlist dan jadikan isinya antrean aktif.
+    fn load_playlist_tracks(&mut self, pl: &PlaylistRow, cx: &mut Context<Self>) {
+        self.view = ActiveView::Playlist(pl.id);
+        self.selected_playlist = Some(pl.clone());
         match db::playlist::tracks(&self.state.db, pl.id) {
             Ok(items) => {
                 tracing::info!(playlist = %pl.name, count = items.len(), "lagu playlist dimuat");
                 // Sinkronkan antrean ke AppState (dipersist ke kaset.db) supaya
-                // PREV/NEXT/SHUFFLE/REPEAT bekerja di atas QueueManager, bukan
-                // indeks lokal. Mulai dari lagu pertama urutan tampilan.
+                // PREV/NEXT/SHUFFLE/REPEAT bekerja di atas QueueManager.
                 self.state.with_queue(|q| q.replace(items.clone(), 0));
                 self.tracks = items.iter().map(TrackRow::from_track).collect();
                 self.tracks_error = None;
@@ -1256,10 +1398,13 @@ impl Root {
                 self.tracks_error = Some(format!("Gagal membaca lagu playlist: {e}"));
             }
         }
-
-        self.selected_playlist = Some(pl);
         self.current_index = None;
+        self.refresh_queue();
         cx.notify();
+    }
+
+    fn select_playlist(&mut self, pl: PlaylistRow, cx: &mut Context<Self>) {
+        self.set_view(ActiveView::Playlist(pl.id), cx);
     }
 
     /// Set cursor antrean ke lagu `video_id` (berdasar urutan main saat ini).
@@ -1285,7 +1430,7 @@ impl Root {
             tracing::warn!(error = %e, "gagal mencatat riwayat");
         }
         self.refresh_queue();
-        if self.collection == Collection::History {
+        if self.view.is_history() {
             self.load_collection(cx);
         }
         self.audio.set_loading(gen);
@@ -1512,11 +1657,146 @@ impl Root {
     }
 
     /// Shuffle ON/OFF lewat QueueManager (urutan asli tetap aman).
+    /// Siklus shuffle: OFF → SHUF (acak rata) → SMART (berbobot riwayat) → OFF.
     fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
-        let on = !self.shuffle_on;
-        self.state.with_queue(|q| q.set_shuffle(on));
-        self.shuffle_on = on;
+        let (shuf, pintar) = (self.shuffle_on, self.shuffle_pintar);
+        if !shuf {
+            // OFF -> SHUF
+            self.siapkan_riwayat_shuffle();
+            self.state.with_queue(|q| {
+                q.set_shuffle_pintar(false);
+                q.set_shuffle(true);
+            });
+            self.shuffle_on = true;
+            self.shuffle_pintar = false;
+            self.show_toast("Shuffle: acak rata", ToastKind::Info);
+        } else if !pintar {
+            // SHUF -> SMART
+            self.siapkan_riwayat_shuffle();
+            self.state.with_queue(|q| q.set_shuffle_pintar(true));
+            self.shuffle_pintar = true;
+            self.show_toast("Smart shuffle aktif (berbobot riwayat)", ToastKind::Ok);
+        } else {
+            // SMART -> OFF
+            self.state.with_queue(|q| {
+                q.set_shuffle_pintar(false);
+                q.set_shuffle(false);
+            });
+            self.shuffle_on = false;
+            self.shuffle_pintar = false;
+            self.show_toast("Shuffle mati", ToastKind::Info);
+        }
+        self.simpan_queue();
+        self.refresh_queue();
         cx.notify();
+    }
+
+    /// Isi riwayat mendengar ke QueueManager (dipakai smart shuffle).
+    fn siapkan_riwayat_shuffle(&mut self) {
+        match db::listen::riwayat_untuk_shuffle(&self.state.db) {
+            Ok(map) => {
+                tracing::info!(lagu = map.len(), "riwayat smart shuffle dimuat");
+                self.state.with_queue(|q| q.set_riwayat(map));
+            }
+            Err(e) => tracing::warn!(error = %e, "gagal memuat riwayat shuffle"),
+        }
+    }
+
+    fn pause_if_playing(&mut self) {
+        if matches!(self.audio_snap.status, PlaybackStatus::Playing) {
+            self.audio.toggle_pause();
+            self.audio_snap = self.audio.snapshot();
+        }
+    }
+
+    fn set_sleep_minutes(&mut self, menit: u64, cx: &mut Context<Self>) {
+        self.sleep_end_of_track = false;
+        self.sleep_deadline = Some(Instant::now() + Duration::from_secs(menit * 60));
+        self.sleep_menu_open = false;
+        self.show_toast(format!("Sleep timer {menit} menit"), ToastKind::Ok);
+        cx.notify();
+    }
+
+    fn set_sleep_akhir_lagu(&mut self, cx: &mut Context<Self>) {
+        self.sleep_deadline = None;
+        self.sleep_end_of_track = true;
+        self.sleep_menu_open = false;
+        self.show_toast("Sleep timer: akhir lagu ini", ToastKind::Ok);
+        cx.notify();
+    }
+
+    fn clear_sleep(&mut self, cx: &mut Context<Self>) {
+        self.sleep_deadline = None;
+        self.sleep_end_of_track = false;
+        self.sleep_menu_open = false;
+        self.show_toast("Sleep timer dimatikan", ToastKind::Info);
+        cx.notify();
+    }
+
+    /// Sisa waktu untuk label player bar (`MM:SS`).
+    fn sleep_label(&self) -> Option<String> {
+        if self.sleep_end_of_track {
+            return Some("AKHIR LAGU".into());
+        }
+        let d = self.sleep_deadline?;
+        let sisa = d.saturating_duration_since(Instant::now()).as_secs();
+        Some(format!("{:02}:{:02}", sisa / 60, sisa % 60))
+    }
+
+    fn render_sleep_menu(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let aktif = self.sleep_label();
+        let mut card = div()
+            .id("sleep-card")
+            .w(px(280.0))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_3()
+            .bg(theme::panel())
+            .border_1()
+            .border_color(theme::line())
+            .child(
+                div()
+                    .text_xs()
+                    .font_family(theme::font_mono())
+                    .text_color(theme::accent_text())
+                    .child("SLEEP TIMER"),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .font_family(theme::font_mono())
+                    .text_color(theme::muted())
+                    .child(SharedString::from(match aktif {
+                        Some(s) => format!("AKTIF · {s}"),
+                        None => "Tidak aktif".to_string(),
+                    })),
+            );
+
+        for (menit, label) in [
+            (15u64, "15 MENIT"),
+            (30, "30 MENIT"),
+            (45, "45 MENIT"),
+            (60, "60 MENIT"),
+        ] {
+            card = card.child(
+                ui::ghost(SharedString::from(format!("sleep-{menit}")), label)
+                    .w_full()
+                    .on_click(
+                        cx.listener(move |this, _, _w, cx| this.set_sleep_minutes(menit, cx)),
+                    ),
+            );
+        }
+        card = card.child(
+            ui::ghost("sleep-eot", "AKHIR LAGU INI")
+                .w_full()
+                .on_click(cx.listener(|this, _, _w, cx| this.set_sleep_akhir_lagu(cx))),
+        );
+        card.child(
+            ui::ghost("sleep-off", "MATIKAN TIMER")
+                .w_full()
+                .on_click(cx.listener(|this, _, _w, cx| this.clear_sleep(cx))),
+        )
     }
 
     /// Siklus repeat: Off → All → One → Off.
@@ -1606,7 +1886,7 @@ impl Root {
 
         // Koleksi: favorit + riwayat.
         panel = panel.child(div().px_4().pt_3().pb_1().child(ui::label("KOLEKSI")));
-        let fav_active = self.collection == Collection::Favorites;
+        let fav_active = self.view.is_favorites();
         panel = panel.child(
             div()
                 .id("nav-favorites")
@@ -1626,7 +1906,7 @@ impl Root {
                 .when(fav_active, |el| el.bg(theme::panel_2()))
                 .when(!fav_active, |el| el.hover(|s| s.bg(theme::panel_2())))
                 .on_click(cx.listener(|this, _, _window, cx| {
-                    this.open_collection(Collection::Favorites, cx)
+                    this.open_collection(ActiveView::Favorites, cx)
                 }))
                 .child(
                     div()
@@ -1643,7 +1923,7 @@ impl Root {
                         .child(SharedString::from(format!("{}", self.fav_ids.len()))),
                 ),
         );
-        let hist_active = self.collection == Collection::History;
+        let hist_active = self.view.is_history();
         panel =
             panel.child(
                 div()
@@ -1664,7 +1944,7 @@ impl Root {
                     .when(hist_active, |el| el.bg(theme::panel_2()))
                     .when(!hist_active, |el| el.hover(|s| s.bg(theme::panel_2())))
                     .on_click(cx.listener(|this, _, _window, cx| {
-                        this.open_collection(Collection::History, cx)
+                        this.open_collection(ActiveView::History, cx)
                     }))
                     .child(
                         div()
@@ -1771,7 +2051,7 @@ impl Root {
                         "Buat playlist baru atau impor dari YouTube.",
                     ))
                 } else {
-                    let selected_id = if self.collection == Collection::Playlist {
+                    let selected_id = if self.view.is_playlist() {
                         self.selected_playlist.as_ref().map(|p| p.id)
                     } else {
                         None
@@ -1874,6 +2154,46 @@ impl Root {
         .child(ui::divider())
         .child(
             div()
+                .id("nav-settings")
+                .cursor_pointer()
+                .mx_2()
+                .my_2()
+                .px_3()
+                .py_2()
+                .flex()
+                .flex_row()
+                .justify_between()
+                .border_l(px(3.0))
+                .border_color(if self.view == ActiveView::Settings {
+                    theme::accent()
+                } else {
+                    theme::panel()
+                })
+                .when(self.view == ActiveView::Settings, |el| {
+                    el.bg(theme::panel_2())
+                })
+                .hover(|s| s.bg(theme::panel_2()))
+                .on_click(
+                    cx.listener(|this, _, _window, cx| this.set_view(ActiveView::Settings, cx)),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_family(theme::font_body())
+                        .text_color(theme::ink())
+                        .child("⚙  PENGATURAN"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::muted())
+                        .child("03"),
+                ),
+        )
+        .child(ui::divider())
+        .child(
+            div()
                 .px_4()
                 .py_2()
                 .text_xs()
@@ -1888,8 +2208,8 @@ impl Root {
     }
 
     fn render_library(&self, cx: &mut Context<Self>) -> Div {
-        let (label, title, subtitle) = match self.collection {
-            Collection::Playlist => match &self.selected_playlist {
+        let (label, title, subtitle) = match self.view {
+            ActiveView::Playlist(_) | ActiveView::Standby => match &self.selected_playlist {
                 Some(pl) => (
                     "01 // PLAYLIST  +".to_string(),
                     pl.name.to_uppercase(),
@@ -1921,16 +2241,18 @@ impl Root {
                         );
                 }
             },
-            Collection::Favorites => (
+            ActiveView::Favorites => (
                 "KOLEKSI // FAVORIT  ♥".to_string(),
                 "FAVORIT".to_string(),
                 None,
             ),
-            Collection::History => (
+            ActiveView::History => (
                 "KOLEKSI // RIWAYAT  ⏱".to_string(),
                 "RIWAYAT PUTAR".to_string(),
                 None,
             ),
+            // Halaman Settings punya render sendiri; ini hanya jaring aman.
+            ActiveView::Settings => ("PENGATURAN".to_string(), "PENGATURAN".to_string(), None),
         };
 
         let mut container = div().flex_1().min_h(px(0.0)).flex().flex_col().gap_2();
@@ -1976,7 +2298,7 @@ impl Root {
                             .text_color(theme::muted())
                             .child(SharedString::from(format!("{} TRACKS", self.tracks.len()))),
                     )
-                    .when(self.collection == Collection::History, |el| {
+                    .when(self.view.is_history(), |el| {
                         el.child(ui::ghost("hist-clear", "BERSIHKAN").on_click(cx.listener(
                             |this, _, _window, cx| {
                                 this.overlay = Some(Overlay::ConfirmClearHistory);
@@ -2000,8 +2322,8 @@ impl Root {
             }
         }
 
-        let cover = match self.collection {
-            Collection::Playlist => {
+        let cover = match self.view {
+            ActiveView::Playlist(_) if self.selected_playlist.is_some() => {
                 let custom = self
                     .selected_playlist
                     .as_ref()
@@ -2058,13 +2380,13 @@ impl Root {
         }
 
         if self.tracks.is_empty() {
-            let (t, h) = match self.collection {
-                Collection::Favorites => (
+            let (t, h) = match self.view {
+                ActiveView::Favorites => (
                     "BELUM ADA FAVORIT",
                     "Tekan ♥ pada baris lagu untuk menyimpannya di sini.",
                 ),
-                Collection::History => ("RIWAYAT KOSONG", "Lagu yang diputar akan muncul di sini."),
-                Collection::Playlist => (
+                ActiveView::History => ("RIWAYAT KOSONG", "Lagu yang diputar akan muncul di sini."),
+                _ => (
                     "NO TRACKS // STANDBY",
                     "Playlist ini masih kosong. Cari lagu (Ctrl+K) lalu tambahkan.",
                 ),
@@ -2093,14 +2415,10 @@ impl Root {
         let list_id = SharedString::from(format!(
             "track-list-{}-{}",
             self.selected_playlist.as_ref().map(|p| p.id).unwrap_or(0),
-            match self.collection {
-                Collection::Playlist => "pl",
-                Collection::Favorites => "fav",
-                Collection::History => "hist",
-            }
+            self.view.list_key()
         ));
         let item_count = self.tracks.len();
-        let playlist_id = if self.collection == Collection::Playlist {
+        let playlist_id = if self.view.is_playlist() {
             self.selected_playlist.as_ref().map(|p| p.id)
         } else {
             None
@@ -2262,58 +2580,6 @@ impl Root {
         container.child(list)
     }
 
-    /// Impor CSV dari path pilihan dialog native (atau tempelan manual).
-    fn import_csv_path(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
-        let isi = match std::fs::read_to_string(&path) {
-            Ok(s) => s,
-            Err(e) => {
-                self.form_ok = false;
-                self.form_status = Some(format!("Tidak bisa membaca berkas: {e}"));
-                cx.notify();
-                return;
-            }
-        };
-        let lagu = match import::parse_csv(&isi) {
-            Ok(l) => import::dedupe(l),
-            Err(e) => {
-                self.form_ok = false;
-                self.form_status = Some(format!("CSV tidak dikenali: {e}"));
-                cx.notify();
-                return;
-            }
-        };
-        if lagu.is_empty() {
-            self.form_ok = false;
-            self.form_status = Some("Tidak ada lagu di berkas itu.".into());
-            cx.notify();
-            return;
-        }
-
-        let nama = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Impor Spotify")
-            .to_string();
-        self.form_mode = SidebarForm::None;
-        self.form_loading = true;
-        self.form_ok = true;
-        self.form_status = Some(format!("Mencocokkan {} lagu...", lagu.len()));
-        if let Ok(mut p) = self.form_progress.lock() {
-            *p = (0, lagu.len());
-        }
-        cx.notify();
-
-        let state = Arc::clone(&self.state);
-        let slot = Arc::clone(&self.form_result);
-        let progress = Arc::clone(&self.form_progress);
-        self.rt.spawn(async move {
-            let out = jalankan_impor_csv(&state, &nama, &lagu, Some(progress)).await;
-            if let Ok(mut g) = slot.lock() {
-                *g = Some(out);
-            }
-        });
-    }
-
     /// Tombol `CSV` di sidebar: langsung buka file picker native.
     fn pick_csv_file(&mut self, cx: &mut Context<Self>) {
         files::pick_csv(Arc::clone(&self.pick_queue));
@@ -2325,10 +2591,17 @@ impl Root {
     /// Semua hasil dialog file native mendarat di sini.
     fn handle_pick(&mut self, pick: files::PickResult, cx: &mut Context<Self>) {
         match pick {
-            files::PickResult::Csv(Some(path)) => self.import_csv_path(path, cx),
+            files::PickResult::Csv(Some(path)) => import_dialog::buka(self, path, cx),
             files::PickResult::Csv(None) => {}
             files::PickResult::Lrc(Some(path)) => self.impor_lrc_path(path, cx),
             files::PickResult::Lrc(None) => {}
+            files::PickResult::SavedText(hasil) => match hasil {
+                Ok(path) => self.show_toast(format!("Disimpan: {}", path.display()), ToastKind::Ok),
+                Err(e) => self.show_toast(e, ToastKind::Danger),
+            },
+            files::PickResult::OpenedText { path, content } => {
+                self.terapkan_backup(path, content, cx)
+            }
             files::PickResult::Cover {
                 playlist_id,
                 name,
@@ -2404,9 +2677,7 @@ impl Root {
 
     fn selesaikan_cover(&mut self, id: i64, cx: &mut Context<Self>) {
         self.load = muat_playlist(&self.state);
-        if self.collection == Collection::Playlist
-            && self.selected_playlist.as_ref().map(|p| p.id) == Some(id)
-        {
+        if self.view.is_playlist() && self.selected_playlist.as_ref().map(|p| p.id) == Some(id) {
             if let Some(row) = self.load.playlists.iter().find(|p| p.id == id).cloned() {
                 self.selected_playlist = Some(row);
             }
@@ -2495,6 +2766,17 @@ impl Root {
 
         let vol_pct = (self.audio_snap.volume * 100.0).round() as i32;
         let muted = self.audio_snap.volume <= 0.001;
+        let shuf_label = if self.shuffle_pintar {
+            "SMART"
+        } else if self.shuffle_on {
+            "SHUF"
+        } else {
+            "SHUF OFF"
+        };
+        let timer_label = match self.sleep_label() {
+            Some(s) => format!("TIMER {s}"),
+            None => "TIMER".to_string(),
+        };
         let repeat_label = match self.repeat_mode {
             RepeatMode::Off => "REP",
             RepeatMode::All => "REP ALL",
@@ -2609,9 +2891,11 @@ impl Root {
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .child(ui::toggle("btn-shuffle", "SHUF", self.shuffle_on).on_click(
-                                cx.listener(|this, _, _window, cx| this.toggle_shuffle(cx)),
-                            ))
+                            .child(
+                                ui::toggle("btn-shuffle", shuf_label, self.shuffle_on).on_click(
+                                    cx.listener(|this, _, _window, cx| this.toggle_shuffle(cx)),
+                                ),
+                            )
                             .child(
                                 ui::ghost("btn-prev", "PREV").on_click(
                                     cx.listener(|this, _, _window, cx| this.play_prev(cx)),
@@ -2656,6 +2940,19 @@ impl Root {
                             .flex_row()
                             .items_center()
                             .gap_2()
+                            .child(
+                                ui::toggle(
+                                    "btn-timer",
+                                    timer_label,
+                                    self.sleep_deadline.is_some() || self.sleep_end_of_track,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _window, cx| {
+                                        this.sleep_menu_open = !this.sleep_menu_open;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
                             .child(
                                 ui::toggle(
                                     "btn-queue",
@@ -3006,7 +3303,7 @@ impl Root {
                 if self.selected_playlist.as_ref().map(|p| p.id) == Some(id) {
                     self.selected_playlist = None;
                     self.tracks.clear();
-                    self.collection = Collection::Playlist;
+                    self.view = ActiveView::Standby;
                 }
                 self.show_toast("Playlist dihapus", ToastKind::Ok);
             }
@@ -3036,7 +3333,7 @@ impl Root {
                     self.fav_ids.remove(&trk.video_id);
                     self.show_toast("Dihapus dari favorit", ToastKind::Info);
                 }
-                if self.collection == Collection::Favorites {
+                if self.view.is_favorites() {
                     self.load_collection(cx);
                 } else {
                     cx.notify();
@@ -3049,26 +3346,23 @@ impl Root {
         }
     }
 
-    fn open_collection(&mut self, col: Collection, cx: &mut Context<Self>) {
-        self.collection = col;
-        self.search_state = SearchState::Idle;
-        self.search_query.clear();
-        self.load_collection(cx);
+    fn open_collection(&mut self, view: ActiveView, cx: &mut Context<Self>) {
+        self.set_view(view, cx);
     }
 
     fn load_collection(&mut self, cx: &mut Context<Self>) {
         self.tracks_error = None;
-        let items = match self.collection {
-            Collection::Playlist => match &self.selected_playlist {
-                Some(pl) => db::playlist::tracks(&self.state.db, pl.id).map_err(|e| e.to_string()),
-                None => Ok(Vec::new()),
-            },
-            Collection::Favorites => {
+        let items = match self.view {
+            ActiveView::Playlist(id) => {
+                db::playlist::tracks(&self.state.db, id).map_err(|e| e.to_string())
+            }
+            ActiveView::Favorites => {
                 db::library::list_favorites(&self.state.db).map_err(|e| e.to_string())
             }
-            Collection::History => {
+            ActiveView::History => {
                 db::library::list_history(&self.state.db, 200).map_err(|e| e.to_string())
             }
+            ActiveView::Settings | ActiveView::Standby => Ok(Vec::new()),
         };
         match items {
             Ok(v) => self.tracks = v.iter().map(TrackRow::from_track).collect(),
@@ -3087,7 +3381,7 @@ impl Root {
         match db::library::clear_history(&self.state.db) {
             Ok(n) => {
                 self.show_toast(format!("{n} riwayat dihapus"), ToastKind::Ok);
-                if self.collection == Collection::History {
+                if self.view.is_history() {
                     self.load_collection(cx);
                 }
             }
@@ -3182,6 +3476,21 @@ impl Render for Root {
                     }
                 }
 
+                if this.import.is_some() {
+                    if ks.key == "escape" {
+                        this.import_close(cx);
+                    }
+                    return;
+                }
+
+                if this.sleep_menu_open {
+                    if ks.key == "escape" {
+                        this.sleep_menu_open = false;
+                        cx.notify();
+                    }
+                    return;
+                }
+
                 // Overlay aktif: Esc menutup, tombol lain ditangani input overlay.
                 if this.overlay.is_some() {
                     if ks.key == "escape" {
@@ -3192,7 +3501,8 @@ impl Render for Root {
 
                 let typing = this.search_focus.is_focused(window)
                     || this.form_focus.is_focused(window)
-                    || this.lyrics_search_focus.is_focused(window);
+                    || this.lyrics_search_focus.is_focused(window)
+                    || this.import_focus.is_focused(window);
 
                 if ks.modifiers.control && ks.key == "q" {
                     this.toggle_queue_panel(cx);
@@ -3250,7 +3560,9 @@ impl Render for Root {
                             .pb_2()
                             .gap_3()
                             .child(self.render_search(window, cx))
-                            .child(if matches!(self.search_state, SearchState::Idle) {
+                            .child(if self.view == ActiveView::Settings {
+                                settings_view::render(self, cx).into_any_element()
+                            } else if matches!(self.search_state, SearchState::Idle) {
                                 self.render_library(cx).into_any_element()
                             } else {
                                 div()
@@ -3270,6 +3582,20 @@ impl Render for Root {
 
         if self.lyrics_fullscreen {
             root = root.child(lyrics_fullscreen::render(self, cx));
+        }
+
+        if self.import.is_some() {
+            root = root.child(import_dialog::render(self, cx));
+        }
+
+        if self.sleep_menu_open {
+            root = root.child(
+                div()
+                    .absolute()
+                    .bottom(px(104.0))
+                    .right(px(16.0))
+                    .child(self.render_sleep_menu(cx)),
+            );
         }
 
         if self.overlay.is_some() {

@@ -1,0 +1,378 @@
+//! Halaman PENGATURAN (Tahap 5D-1).
+//!
+//! Satu halaman penuh di area utama (`ActiveView::Settings`), bukan overlay:
+//! pengguna bisa membaca diagnostik sambil mengganti tema tanpa kehilangan
+//! konteks. Preferensi disimpan lewat `db::get_setting` / `db::set_setting`
+//! dengan kunci stabil: `tema` dan `aksen_visual`.
+
+use std::sync::Arc;
+
+use gpui::{div, prelude::*, px, Context, Div, SharedString};
+
+use kaset_core::db;
+
+use crate::theme;
+use crate::ui;
+use crate::{files, Root, ToastKind};
+
+/// Angka aktual dari database untuk seksi DIAGNOSTIK.
+#[derive(Clone, Default)]
+pub struct Diag {
+    pub playlists: usize,
+    pub tracks: i64,
+    pub favorites: usize,
+    pub history: i64,
+    pub db_path: String,
+    pub data_dir: String,
+    pub covers_dir: String,
+}
+
+pub const KEY_TEMA: &str = "tema";
+pub const KEY_AKSEN: &str = "aksen_visual";
+
+fn mode_key(m: theme::Mode) -> &'static str {
+    match m {
+        theme::Mode::Dark => "dark",
+        theme::Mode::Light => "light",
+    }
+}
+
+/// Isi halaman, dipanggil dari `render` area utama.
+pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
+    let diag = root.settings_diag.clone().unwrap_or_default();
+
+    let mut page = div()
+        .flex_1()
+        .min_h(px(0.0))
+        .flex()
+        .flex_col()
+        .gap_4()
+        .pb_4();
+
+    // Header halaman.
+    page = page.child(
+        div()
+            .flex()
+            .flex_row()
+            .items_end()
+            .justify_between()
+            .pb_3()
+            .border_b_1()
+            .border_color(theme::line())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_family(theme::font_mono())
+                            .text_color(theme::accent_text())
+                            .child("03 // PENGATURAN"),
+                    )
+                    .child(
+                        div()
+                            .text_2xl()
+                            .font_family(theme::font_display())
+                            .text_color(theme::ink())
+                            .child("SETTINGS"),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .font_family(theme::font_mono())
+                    .text_color(theme::muted())
+                    .child("ENDFIELD // CONTROL ROOM"),
+            ),
+    );
+
+    // ---- TAMPILAN
+    page = page.child(section("TAMPILAN", "Tema & aksen antarmuka"));
+    page = page.child(
+        row("TEMA").child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(
+                    ui::toggle(
+                        "set-dark",
+                        "TERMINAL MALAM",
+                        root.theme_mode == theme::Mode::Dark,
+                    )
+                    .on_click(
+                        cx.listener(|this, _, _window, cx| this.set_theme(theme::Mode::Dark, cx)),
+                    ),
+                )
+                .child(
+                    ui::toggle(
+                        "set-light",
+                        "TERMINAL KERTAS",
+                        root.theme_mode == theme::Mode::Light,
+                    )
+                    .on_click(
+                        cx.listener(|this, _, _window, cx| this.set_theme(theme::Mode::Light, cx)),
+                    ),
+                ),
+        ),
+    );
+    page = page.child(
+        row("AKSEN VISUAL").child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    ui::toggle("set-aksen", "GARIS AKSEN", root.accent_visual).on_click(
+                        cx.listener(|this, _, _window, cx| this.toggle_accent_visual(cx)),
+                    ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::muted())
+                        .child("Corner brackets pada cover & penanda aktif."),
+                ),
+        ),
+    );
+
+    // ---- DATA & BACKUP
+    page = page.child(section(
+        "DATA & BACKUP",
+        "Cadangan favorit dan seluruh playlist",
+    ));
+    page = page.child(
+        row("BACKUP JSON").child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(
+                    ui::ghost("set-export", "EKSPOR BACKUP (.JSON)")
+                        .on_click(cx.listener(|this, _, _window, cx| this.ekspor_backup(cx))),
+                )
+                .child(
+                    ui::ghost("set-import", "IMPOR BACKUP (.JSON)")
+                        .on_click(cx.listener(|this, _, _window, cx| this.impor_backup(cx))),
+                ),
+        ),
+    );
+
+    // ---- DIAGNOSTIK
+    page = page.child(section("DIAGNOSTIK", "Angka aktual dari database lokal"));
+    page = page.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_3()
+            .bg(theme::panel())
+            .border_1()
+            .border_color(theme::line())
+            .child(diag_line("PLAYLIST", format!("{}", diag.playlists)))
+            .child(diag_line(
+                "TOTAL LAGU TERSIMPAN",
+                format!("{}", diag.tracks),
+            ))
+            .child(diag_line("FAVORIT", format!("{}", diag.favorites)))
+            .child(diag_line("RIWAYAT PUTAR", format!("{}", diag.history)))
+            .child(diag_line("DATABASE", diag.db_path))
+            .child(diag_line("FOLDER DATA", diag.data_dir))
+            .child(diag_line("COVER CACHE", diag.covers_dir))
+            .child(diag_line(
+                "RESOLVER",
+                "yt-dlp eksternal + circuit breaker".into(),
+            )),
+    );
+
+    div()
+        .id("settings-scroll")
+        .flex_1()
+        .min_h(px(0.0))
+        .overflow_y_scroll()
+        .child(page)
+}
+
+fn section(title: &str, hint: &str) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .child(
+            div()
+                .text_xs()
+                .font_family(theme::font_mono())
+                .text_color(theme::accent_text())
+                .child(SharedString::from(title.to_string())),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_family(theme::font_mono())
+                .text_color(theme::muted())
+                .child(SharedString::from(hint.to_string())),
+        )
+}
+
+fn row(label: &str) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .p_3()
+        .bg(theme::panel())
+        .border_1()
+        .border_color(theme::line())
+        .child(
+            div()
+                .text_sm()
+                .font_family(theme::font_body())
+                .text_color(theme::ink())
+                .child(SharedString::from(label.to_string())),
+        )
+}
+
+fn diag_line(key: &str, value: String) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            div()
+                .text_xs()
+                .font_family(theme::font_mono())
+                .text_color(theme::muted())
+                .child(SharedString::from(key.to_string())),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_family(theme::font_mono())
+                .text_color(theme::ink())
+                .child(SharedString::from(value)),
+        )
+}
+
+/// Siapkan data halaman saat navigasi ke Settings.
+pub fn siapkan(root: &mut Root, cx: &mut Context<Root>) {
+    root.settings_diag = Some(hitung_diag(root));
+    cx.notify();
+}
+
+fn hitung_diag(root: &Root) -> Diag {
+    let db = &root.state.db;
+    Diag {
+        playlists: db::playlist::list(db).map(|v| v.len()).unwrap_or(0),
+        tracks: db::tracks::track_count(db).unwrap_or(0),
+        favorites: db::library::list_favorites(db)
+            .map(|v| v.len())
+            .unwrap_or(0),
+        history: db::library::history_count(db).unwrap_or(0),
+        db_path: root.load.db_path.clone(),
+        data_dir: root.state.data_dir.display().to_string(),
+        covers_dir: kaset_core::paths::covers_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "-".into()),
+    }
+}
+
+impl Root {
+    /// Ganti tema + simpan pilihan ke DB (tidak reset saat app dibuka lagi).
+    pub(crate) fn set_theme(&mut self, m: theme::Mode, cx: &mut Context<Self>) {
+        theme::set_mode(m);
+        self.theme_mode = m;
+        crate::covers::set_ticks(self.accent_visual);
+        self.simpan_pref(KEY_TEMA, mode_key(m));
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_accent_visual(&mut self, cx: &mut Context<Self>) {
+        self.accent_visual = !self.accent_visual;
+        crate::covers::set_ticks(self.accent_visual);
+        let v = if self.accent_visual { "1" } else { "0" };
+        self.simpan_pref(KEY_AKSEN, v);
+        cx.notify();
+    }
+
+    fn simpan_pref(&self, key: &str, value: &str) {
+        if let Err(e) = db::set_setting(&self.state.db, key, value) {
+            tracing::warn!(error = %e, key, "gagal menyimpan pengaturan");
+        }
+    }
+
+    /// Ekspor seluruh library ke JSON lewat dialog simpan native.
+    pub(crate) fn ekspor_backup(&mut self, cx: &mut Context<Self>) {
+        match db::export::export_json(&self.state.db) {
+            Ok(json) => {
+                let detik = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let nama = format!("kaset-backup-{detik}.json");
+                files::save_text(
+                    Arc::clone(&self.pick_queue),
+                    "Simpan backup Kaset",
+                    &nama,
+                    json,
+                );
+                self.show_toast("Tulis lokasi backup…", ToastKind::Info);
+            }
+            Err(e) => self.show_toast(format!("Ekspor gagal: {e}"), ToastKind::Danger),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn impor_backup(&mut self, cx: &mut Context<Self>) {
+        files::open_backup(Arc::clone(&self.pick_queue));
+        self.show_toast("Pilih berkas backup…", ToastKind::Info);
+        cx.notify();
+    }
+
+    /// Dipanggil setelah dialog backup selesai.
+    pub(crate) fn terapkan_backup(
+        &mut self,
+        path: std::path::PathBuf,
+        content: Result<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let raw = match content {
+            Ok(t) => t,
+            Err(e) => {
+                self.show_toast(format!("Backup tidak terbaca: {e}"), ToastKind::Danger);
+                cx.notify();
+                return;
+            }
+        };
+        match db::export::import_json(&self.state.db, &raw) {
+            Ok(rep) => {
+                self.load = crate::muat_playlist(&self.state);
+                self.fav_ids = db::library::list_favorites(&self.state.db)
+                    .map(|v| v.into_iter().map(|t| t.video_id).collect())
+                    .unwrap_or_default();
+                self.settings_diag = Some(hitung_diag(self));
+                self.show_toast(
+                    format!(
+                        "Backup {}: +{} favorit, +{} playlist, +{} lagu",
+                        path.file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("dipulihkan"),
+                        rep.favorites_added,
+                        rep.playlists_created,
+                        rep.tracks_added
+                    ),
+                    ToastKind::Ok,
+                );
+            }
+            Err(e) => self.show_toast(format!("Impor backup gagal: {e}"), ToastKind::Danger),
+        }
+        cx.notify();
+    }
+}

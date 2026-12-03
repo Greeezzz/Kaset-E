@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,6 +20,17 @@ use crate::theme;
 
 /// Batas unduhan bersamaan. Cukup untuk mengisi grid 2×2 dengan cepat tanpa
 /// membanjiri i.ytimg.com saat pengguna scroll cepat.
+/// Corner brackets aksen pada cover (bisa dimatikan di PENGATURAN).
+static TICKS: AtomicBool = AtomicBool::new(true);
+
+pub fn set_ticks(on: bool) {
+    TICKS.store(on, Ordering::Relaxed);
+}
+
+fn ticks_on() -> bool {
+    TICKS.load(Ordering::Relaxed)
+}
+
 const MAX_INFLIGHT: usize = 4;
 const MAX_BYTES: usize = 5 * 1024 * 1024;
 const TANGGA: &[&str] = &["maxresdefault", "sddefault", "hqdefault", "mqdefault"];
@@ -241,8 +253,9 @@ fn bracket(size: f32, inner: gpui::AnyElement) -> Div {
         .border_1()
         .border_color(theme::line())
         .child(inner)
-        .child(tick(true, true))
-        .child(tick(true, false))
+        .when(ticks_on(), |el| {
+            el.child(tick(true, true)).child(tick(true, false))
+        })
 }
 
 /// Mosaik 2×2 dari maksimal 4 cover; sel kosong jadi placeholder.
