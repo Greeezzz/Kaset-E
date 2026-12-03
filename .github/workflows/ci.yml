@@ -52,7 +52,7 @@ jobs:
       # `--workspace` sengaja tidak dipakai: `kaset-desktop` (GPUI) belum
       # dibangun di Linux. Dua crate yang relevan dicek eksplisit.
       - run: cargo clippy -p kaset-core -p kaset --all-targets -- -D warnings
-      # Menjalankan 296 test kaset-core (termasuk `pembaruan`) + 27 test kaset.
+      # Menjalankan seluruh test `kaset-core` (termasuk `pembaruan`) + `kaset`.
       - run: cargo test -p kaset-core -p kaset
 
   audit:
