@@ -3,6 +3,7 @@ import {
   cocokkanPlaylist,
   kelompokPlaylistSenama,
   pilihKeeper,
+  tombstoneMasihBerlaku,
   uuidLokal,
   type PlaylistCloud,
 } from "./syncPure";
@@ -63,5 +64,19 @@ describe("kelompokPlaylistSenama", () => {
 
   it("menghasilkan daftar UUID lokal yang unik", () => {
     expect([...uuidLokal([{ uuid: "a" }, { uuid: "a" }, { uuid: null }])]).toEqual(["a"]);
+  });
+});
+
+describe("tombstoneMasihBerlaku", () => {
+  const now = Date.parse("2026-03-31T00:00:00Z");
+  it("menerima tombstone berumur 30 hari atau kurang", () => {
+    expect(tombstoneMasihBerlaku(now - 30 * 24 * 60 * 60 * 1000, now)).toBe(true);
+    expect(tombstoneMasihBerlaku(now - 1000, now)).toBe(true);
+  });
+
+  it("menolak tombstone lebih tua dari 30 hari dan nilai rusak", () => {
+    expect(tombstoneMasihBerlaku(now - 30 * 24 * 60 * 60 * 1000 - 1, now)).toBe(false);
+    expect(tombstoneMasihBerlaku(0, now)).toBe(false);
+    expect(tombstoneMasihBerlaku(Number.NaN, now)).toBe(false);
   });
 });

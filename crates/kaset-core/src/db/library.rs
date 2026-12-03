@@ -54,6 +54,46 @@ pub fn hard_delete_favorite(db: &crate::db::Db, video_id: &str) -> AppResult<boo
     })
 }
 
+/// Tombstone favorit untuk dikirim ke cloud.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteTombstone {
+    pub video_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration_ms: i64,
+    pub deleted_at: i64,
+}
+
+pub fn list_tombstones(db: &crate::db::Db) -> AppResult<Vec<FavoriteTombstone>> {
+    db.with(|c| {
+        let mut stmt = c.prepare(
+            "SELECT f.video_id, t.title, t.artist, t.album,
+                    COALESCE(t.duration_ms, 0), f.deleted_at
+             FROM favorites f
+             JOIN tracks t ON t.video_id = f.video_id
+             WHERE f.deleted_at IS NOT NULL
+             ORDER BY f.deleted_at DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(FavoriteTombstone {
+                video_id: r.get(0)?,
+                title: r.get(1)?,
+                artist: r.get(2)?,
+                album: r.get(3)?,
+                duration_ms: r.get(4)?,
+                deleted_at: r.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    })
+}
+
 pub fn is_favorite(db: &crate::db::Db, video_id: &str) -> AppResult<bool> {
     db.with(|c| {
         let mut stmt =

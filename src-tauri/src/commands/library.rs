@@ -337,6 +337,57 @@ pub async fn play_playlist(
     }))
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncTombstones {
+    pub playlists: Vec<crate::db::playlist::PlaylistTombstone>,
+    pub playlist_tracks: Vec<crate::db::playlist::PlaylistTrackTombstone>,
+    pub favorites: Vec<crate::db::library::FavoriteTombstone>,
+}
+
+/// Tombstone lokal untuk dikirim ke cloud. Bukan tombol UI.
+#[tauri::command]
+pub async fn sync_tombstones(state: State<'_, AppState>) -> AppResult<SyncTombstones> {
+    Ok(SyncTombstones {
+        playlists: crate::db::playlist::list_tombstones(&state.db)?,
+        playlist_tracks: crate::db::playlist::list_track_tombstones(&state.db)?,
+        favorites: crate::db::library::list_tombstones(&state.db)?,
+    })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistTrackRef {
+    pub playlist_uuid: String,
+    pub video_id: String,
+}
+
+/// Terapkan tombstone dari cloud ke lokal. Baris yang masih hidup
+/// di-soft-delete dulu, lalu hard-delete; baris tanpa tombstone tidak disentuh.
+#[tauri::command]
+pub async fn sync_apply_tombstones(
+    state: State<'_, AppState>,
+    playlist_uuids: Vec<String>,
+    playlist_tracks: Vec<PlaylistTrackRef>,
+    favorite_video_ids: Vec<String>,
+) -> AppResult<()> {
+    for uuid in playlist_uuids {
+        crate::db::playlist::soft_delete_by_uuid(&state.db, &uuid)?;
+        crate::db::playlist::hard_delete_by_uuid(&state.db, &uuid)?;
+    }
+    for item in playlist_tracks {
+        if let Some(id) = crate::db::playlist::id_by_uuid(&state.db, &item.playlist_uuid)? {
+            crate::db::playlist::remove_track(&state.db, id, &item.video_id)?;
+            crate::db::playlist::hard_delete_track(&state.db, id, &item.video_id)?;
+        }
+    }
+    for video_id in favorite_video_ids {
+        crate::db::library::remove_favorite(&state.db, &video_id)?;
+        crate::db::library::hard_delete_favorite(&state.db, &video_id)?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn export_library(state: State<'_, AppState>) -> AppResult<String> {
     crate::db::export::export_json(&state.db)

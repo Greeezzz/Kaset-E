@@ -366,6 +366,8 @@ pub fn run() {
             commands::list_history,
             commands::clear_history,
             commands::history_count,
+            commands::sync_tombstones,
+            commands::sync_apply_tombstones,
             commands::create_playlist,
             commands::create_playlist_with_uuid,
             commands::rename_playlist,

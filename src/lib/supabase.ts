@@ -1,7 +1,13 @@
 import { createClient } from "@supabase/supabase-js";
 import { invoke } from "./tauri";
 import { T } from "./strings";
-import { cocokkanPlaylist, kelompokPlaylistSenama, pilihKeeper, uuidLokal } from "./syncPure";
+import {
+  cocokkanPlaylist,
+  kelompokPlaylistSenama,
+  pilihKeeper,
+  tombstoneMasihBerlaku,
+  uuidLokal,
+} from "./syncPure";
 import type { Track } from "../types";
 
 // Anon key Supabase bersifat publik; keamanan bergantung pada RLS di server.
@@ -268,6 +274,40 @@ interface ListenSummary {
   totalMs?: number;
 }
 
+interface TombstonePlaylist {
+  uuid: string;
+  name: string;
+  description: string | null;
+  coverMode: string;
+  deletedAt: number;
+}
+
+interface TombstonePlaylistTrack {
+  playlistUuid: string;
+  videoId: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  durationMs: number;
+  position: number;
+  deletedAt: number;
+}
+
+interface TombstoneFavorite {
+  videoId: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  durationMs: number;
+  deletedAt: number;
+}
+
+interface LocalTombstones {
+  playlists: TombstonePlaylist[];
+  playlistTracks: TombstonePlaylistTrack[];
+  favorites: TombstoneFavorite[];
+}
+
 /**
  * Bersihkan duplikat playlist warisan lama di cloud, sekali saja.
  *
@@ -354,6 +394,7 @@ export async function performFullSync(): Promise<FullSyncResult> {
       name: pl.name,
       description: pl.description || null,
       cover_mode: pl.coverMode,
+      deleted_at: null,
       updated_at: nowIso,
     }));
 
@@ -380,6 +421,7 @@ export async function performFullSync(): Promise<FullSyncResult> {
           album: t.album || null,
           duration_ms: t.durationMs || 0,
           position: i,
+          deleted_at: null,
           updated_at: nowIso,
         });
       }
@@ -391,6 +433,61 @@ export async function performFullSync(): Promise<FullSyncResult> {
       await supabase
         .from("cloud_playlist_tracks")
         .upsert(chunk, { onConflict: "user_id,playlist_client_uuid,video_id" });
+    }
+  }
+
+  // 1b-2. Kirim tombstone yang masih berlaku (≤30 hari). Tombstone lebih tua
+  // tidak perlu diunggah lagi; hard-delete lokal tidak dilakukan di sini.
+  const tombstones = await invoke<LocalTombstones>("sync_tombstones").catch(() => null);
+  if (tombstones) {
+    const iso = (ms: number) => new Date(ms).toISOString();
+
+    const plTomb = tombstones.playlists.filter((t) => tombstoneMasihBerlaku(t.deletedAt));
+    for (let i = 0; i < plTomb.length; i += 200) {
+      const chunk = plTomb.slice(i, i + 200).map((t) => ({
+        user_id: userId,
+        client_uuid: t.uuid,
+        name: t.name,
+        description: t.description || null,
+        cover_mode: t.coverMode,
+        deleted_at: iso(t.deletedAt),
+        updated_at: iso(t.deletedAt),
+      }));
+      await supabase.from("cloud_playlists").upsert(chunk, { onConflict: "user_id,client_uuid" });
+    }
+
+    const trTomb = tombstones.playlistTracks.filter((t) => tombstoneMasihBerlaku(t.deletedAt));
+    for (let i = 0; i < trTomb.length; i += 200) {
+      const chunk = trTomb.slice(i, i + 200).map((t) => ({
+        user_id: userId,
+        playlist_client_uuid: t.playlistUuid,
+        video_id: t.videoId,
+        title: t.title,
+        artist: t.artist,
+        album: t.album || null,
+        duration_ms: t.durationMs || 0,
+        position: Math.max(0, t.position),
+        deleted_at: iso(t.deletedAt),
+        updated_at: iso(t.deletedAt),
+      }));
+      await supabase
+        .from("cloud_playlist_tracks")
+        .upsert(chunk, { onConflict: "user_id,playlist_client_uuid,video_id" });
+    }
+
+    const favTomb = tombstones.favorites.filter((t) => tombstoneMasihBerlaku(t.deletedAt));
+    for (let i = 0; i < favTomb.length; i += 200) {
+      const chunk = favTomb.slice(i, i + 200).map((t) => ({
+        user_id: userId,
+        video_id: t.videoId,
+        title: t.title,
+        artist: t.artist,
+        album: t.album || null,
+        duration_ms: t.durationMs || 0,
+        deleted_at: iso(t.deletedAt),
+        updated_at: iso(t.deletedAt),
+      }));
+      await supabase.from("cloud_favorites").upsert(chunk, { onConflict: "user_id,video_id" });
     }
   }
 
@@ -465,6 +562,7 @@ export async function performFullSync(): Promise<FullSyncResult> {
       artist: fav.artist,
       album: fav.album || null,
       duration_ms: fav.durationMs || 0,
+      deleted_at: null,
       updated_at: nowIso,
     }));
 

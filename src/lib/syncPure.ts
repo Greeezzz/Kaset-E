@@ -16,6 +16,13 @@ export interface PlaylistCloud {
   updated_at?: string | null;
 }
 
+/** Tombstone hanya dikirim ke cloud selama 30 hari. */
+export const UMUR_TOMBSTONE_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function tombstoneMasihBerlaku(deletedAt: number, now = Date.now()): boolean {
+  return Number.isFinite(deletedAt) && deletedAt > 0 && now - deletedAt <= UMUR_TOMBSTONE_MS;
+}
+
 /** Cocokkan hanya lewat UUID; nama tidak pernah menjadi identitas. */
 export function cocokkanPlaylist(lokal: PlaylistLokal, cloud: PlaylistCloud): boolean {
   const uuid = lokal.uuid?.trim();

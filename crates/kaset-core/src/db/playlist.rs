@@ -488,6 +488,108 @@ pub fn hard_delete_by_uuid(db: &crate::db::Db, uuid: &str) -> AppResult<usize> {
     })
 }
 
+/// Tandai playlist berdasarkan UUID sebagai tombstone.
+pub fn soft_delete_by_uuid(db: &crate::db::Db, uuid: &str) -> AppResult<usize> {
+    let now = now_ms();
+    db.with(|c| {
+        Ok(c.execute(
+            "UPDATE playlists SET deleted_at = ?1, updated_at = ?1
+             WHERE uuid = ?2 AND deleted_at IS NULL",
+            params![now, uuid],
+        )?)
+    })
+}
+
+/// ID playlist dari UUID, termasuk yang sudah bertombstone (dipakai sync).
+pub fn id_by_uuid(db: &crate::db::Db, uuid: &str) -> AppResult<Option<i64>> {
+    db.with(|c| {
+        let mut stmt = c.prepare("SELECT id FROM playlists WHERE uuid = ?1 LIMIT 1")?;
+        let mut rows = stmt.query([uuid])?;
+        Ok(rows.next()?.map(|r| r.get(0)).transpose()?)
+    })
+}
+
+/// Tombstone playlist untuk dikirim ke cloud.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistTombstone {
+    pub uuid: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub cover_mode: String,
+    pub deleted_at: i64,
+}
+
+pub fn list_tombstones(db: &crate::db::Db) -> AppResult<Vec<PlaylistTombstone>> {
+    db.with(|c| {
+        let mut stmt = c.prepare(
+            "SELECT uuid, name, description, cover_mode, deleted_at
+             FROM playlists
+             WHERE deleted_at IS NOT NULL AND uuid IS NOT NULL
+             ORDER BY deleted_at DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(PlaylistTombstone {
+                uuid: r.get(0)?,
+                name: r.get(1)?,
+                description: r.get(2)?,
+                cover_mode: r.get(3)?,
+                deleted_at: r.get(4)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    })
+}
+
+/// Tombstone lagu playlist untuk dikirim ke cloud.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistTrackTombstone {
+    pub playlist_uuid: String,
+    pub video_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration_ms: i64,
+    pub position: i64,
+    pub deleted_at: i64,
+}
+
+pub fn list_track_tombstones(db: &crate::db::Db) -> AppResult<Vec<PlaylistTrackTombstone>> {
+    db.with(|c| {
+        let mut stmt = c.prepare(
+            "SELECT p.uuid, pt.video_id, t.title, t.artist, t.album,
+                    COALESCE(t.duration_ms, 0), pt.position, pt.deleted_at
+             FROM playlist_tracks pt
+             JOIN playlists p ON p.id = pt.playlist_id
+             JOIN tracks t ON t.video_id = pt.video_id
+             WHERE pt.deleted_at IS NOT NULL AND p.uuid IS NOT NULL
+             ORDER BY pt.deleted_at DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(PlaylistTrackTombstone {
+                playlist_uuid: r.get(0)?,
+                video_id: r.get(1)?,
+                title: r.get(2)?,
+                artist: r.get(3)?,
+                album: r.get(4)?,
+                duration_ms: r.get(5)?,
+                position: r.get(6)?,
+                deleted_at: r.get(7)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    })
+}
+
 /// Hard-delete satu lagu yang sudah bertombstone, lalu rapatkan posisi hidup.
 pub fn hard_delete_track(db: &crate::db::Db, playlist_id: i64, video_id: &str) -> AppResult<bool> {
     db.with(|c| {
