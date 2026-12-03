@@ -23,6 +23,8 @@ pub enum PickResult {
     },
     /// Dialog simpan teks selesai (backup JSON / ekspor CSV).
     SavedText(Result<std::path::PathBuf, String>),
+    /// Dialog buka teks untuk impor event statistik.
+    StatsText { content: Result<String, String> },
     /// Dialog buka teks untuk impor backup.
     OpenedText {
         path: std::path::PathBuf,
@@ -126,6 +128,22 @@ pub fn save_text(q: PickQueue, judul: &str, nama_berkas: &str, teks: String) {
             .map(|_| path)
             .map_err(|e| format!("gagal menulis berkas: {e}"));
         push(&q, PickResult::SavedText(hasil));
+    });
+}
+
+/// Dialog buka berkas JSON event mendengar.
+pub fn open_stats(q: PickQueue) {
+    std::thread::spawn(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Pilih berkas event Kaset (.json)")
+            .add_filter("Event Kaset", &["json"])
+            .pick_file()
+        else {
+            return;
+        };
+        let content =
+            std::fs::read_to_string(&path).map_err(|e| format!("gagal membaca berkas: {e}"));
+        push(&q, PickResult::StatsText { content });
     });
 }
 

@@ -3862,12 +3862,14 @@ name = "kaset-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "gpui",
  "kaset-core",
  "reqwest",
  "rfd 0.15.4",
  "rodio",
  "rustls",
+ "serde_json",
  "symphonia",
  "tempfile",
  "tokio",

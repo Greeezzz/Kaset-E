@@ -23,6 +23,13 @@ pub fn divider() -> Div {
 }
 
 /// Tombol outline netral.
+/// Tombol gaya hantu dengan bingkai & teks merah `danger`.
+pub fn danger_ghost(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Stateful<Div> {
+    ghost(id, text)
+        .border_color(theme::danger())
+        .text_color(theme::danger())
+}
+
 pub fn ghost(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Stateful<Div> {
     div()
         .id(id.into())

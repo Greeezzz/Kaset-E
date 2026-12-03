@@ -212,6 +212,19 @@ pub fn ok() -> Hsla {
 pub fn seg_fill() -> Hsla {
     current().seg_fill
 }
+/// Latar panel LCD monokrom kaset (Endfield: gelap pekat di kedua tema).
+pub fn lcd_bg() -> Hsla {
+    match mode() {
+        Mode::Dark => gpui::rgb(0x0A0B0C).into(),
+        Mode::Light => gpui::rgb(0x141517).into(),
+    }
+}
+
+/// Teks di atas `lcd_bg`: hijau fosfor redup, kontras di dua tema.
+pub fn lcd_ink() -> Hsla {
+    gpui::rgb(0xB9E36B).into()
+}
+
 pub fn seg_empty() -> Hsla {
     current().seg_empty
 }

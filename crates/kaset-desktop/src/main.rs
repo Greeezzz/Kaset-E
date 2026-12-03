@@ -4,11 +4,14 @@ mod audio;
 mod covers;
 mod files;
 mod import_dialog;
+mod kaset_mode;
 mod lyrics;
 mod lyrics_fullscreen;
+mod mix_dialog;
 mod overlay;
 mod queue_panel;
 mod settings_view;
+mod stats_view;
 mod theme;
 mod ui;
 
@@ -55,6 +58,8 @@ enum ActiveView {
     Favorites,
     History,
     Settings,
+    Stats,
+    Kaset,
 }
 
 impl ActiveView {
@@ -77,6 +82,8 @@ impl ActiveView {
             ActiveView::Favorites => "fav",
             ActiveView::History => "hist",
             ActiveView::Settings => "settings",
+            ActiveView::Stats => "stats",
+            ActiveView::Kaset => "kaset",
             ActiveView::Standby => "none",
         }
     }
@@ -174,6 +181,23 @@ fn format_ms(ms: u64) -> String {
     let mins = total_secs / 60;
     let secs = total_secs % 60;
     format!("{mins:02}:{secs:02}")
+}
+
+/// Catat akumulasi waktu dengar ke DB, lalu nolkan akumulator.
+fn flush_listen(root: &mut Root) {
+    if root.listen_ms <= 0 {
+        return;
+    }
+    let Some(vid) = root.listen_id.clone() else {
+        root.listen_ms = 0;
+        return;
+    };
+    let delta = root.listen_ms;
+    let mulai = db::now_ms() - delta;
+    if let Err(e) = db::listen::catat_delta(&root.state.db, &vid, delta, mulai) {
+        tracing::warn!(error = %e, "gagal mencatat delta mendengar");
+    }
+    root.listen_ms = 0;
 }
 
 fn muat_playlist(state: &AppState) -> LoadResult {
@@ -288,6 +312,18 @@ struct Root {
     // Tahap 5D-1: settings, review impor, smart shuffle, sleep timer.
     accent_visual: bool,
     settings_diag: Option<settings_view::Diag>,
+    /// Ringkasan statistik terakhir (dimuat saat halaman dibuka).
+    stats: Option<kaset_core::db::stats::Statistik>,
+    stats_err: Option<String>,
+    stats_reset_open: bool,
+    /// Modal mix playlist aktif.
+    mix: Option<mix_dialog::MixState>,
+    /// View sebelum DEK KASET (untuk Esc/TUTUP).
+    kaset_prev: ActiveView,
+    /// Akumulator delta mendengar yang belum dicatat ke DB.
+    listen_ms: i64,
+    listen_id: Option<String>,
+    listen_last: Instant,
     import: Option<import_dialog::ImportJob>,
     import_focus: FocusHandle,
     shuffle_pintar: bool,
@@ -342,6 +378,24 @@ impl Root {
 
                 if import_dialog::poll(root) {
                     cx.notify();
+                }
+
+                // Delta mendengar: akumulasi lokal, flush tiap 15 dtk / pause /
+                // ganti lagu supaya tidak menulis DB tiap tick.
+                let kini = Instant::now();
+                let berlalu = kini.saturating_duration_since(root.listen_last).as_millis() as i64;
+                root.listen_last = kini;
+                let id_aktif = root.selected_track.as_ref().map(|t| t.video_id.clone());
+                if matches!(root.audio_snap.status, PlaybackStatus::Playing)
+                    && root.listen_id.as_deref() == id_aktif.as_deref()
+                {
+                    root.listen_ms += berlalu;
+                } else {
+                    flush_listen(root);
+                    root.listen_id = id_aktif;
+                }
+                if root.listen_ms >= 15_000 {
+                    flush_listen(root);
                 }
 
                 let next_snap = root.audio.snapshot();
@@ -622,6 +676,14 @@ impl Root {
             lyrics_fullscreen_scroll: ScrollHandle::new(),
             accent_visual: aksen,
             settings_diag: None,
+            stats: None,
+            stats_err: None,
+            stats_reset_open: false,
+            mix: None,
+            kaset_prev: ActiveView::Standby,
+            listen_ms: 0,
+            listen_id: None,
+            listen_last: Instant::now(),
             import: None,
             import_focus: cx.focus_handle(),
             shuffle_pintar,
@@ -1370,6 +1432,16 @@ impl Root {
                 self.selected_playlist = None;
                 settings_view::siapkan(self, cx);
             }
+            ActiveView::Stats => {
+                self.selected_playlist = None;
+                self.tracks.clear();
+                self.stats_reset_open = false;
+                stats_view::muat(self);
+                cx.notify();
+            }
+            ActiveView::Kaset => {
+                cx.notify();
+            }
             ActiveView::Standby => {
                 self.selected_playlist = None;
                 self.tracks.clear();
@@ -1702,6 +1774,64 @@ impl Root {
         }
     }
 
+    /// Buka DEK KASET, mengingat view sebelumnya untuk tombol TUTUP/Esc.
+    fn buka_kaset(&mut self, cx: &mut Context<Self>) {
+        if self.view != ActiveView::Kaset {
+            self.kaset_prev = self.view;
+        }
+        self.view = ActiveView::Kaset;
+        self.search_state = SearchState::Idle;
+        cx.notify();
+    }
+
+    fn tutup_kaset(&mut self, cx: &mut Context<Self>) {
+        let balik = self.kaset_prev;
+        self.kaset_prev = ActiveView::Standby;
+        self.set_view(balik, cx);
+    }
+
+    /// LIRIK dari dek: buka panel kanan tab lirik + muat lirik lagu aktif.
+    fn buka_lirik_dari_kaset(&mut self, cx: &mut Context<Self>) {
+        if let Some(trk) = self.selected_track.clone() {
+            self.panel_open = true;
+            self.panel_tab = PanelTab::Lyrics;
+            self.muat_lirik(&trk, cx);
+        } else {
+            self.show_toast("Belum ada lagu diputar", ToastKind::Info);
+        }
+        cx.notify();
+    }
+
+    fn mix_close(&mut self, cx: &mut Context<Self>) {
+        self.mix = None;
+        cx.notify();
+    }
+
+    /// Putar lagu dari daftar statistik (Top Lagu) walau tidak ada di antrean.
+    fn putar_video_id(&mut self, vid: &str, cx: &mut Context<Self>) {
+        let dari_stat = self
+            .stats
+            .as_ref()
+            .and_then(|st| st.lagu_teratas.iter().find(|l| l.video_id == vid))
+            .map(|l| TrackRow {
+                video_id: l.video_id.clone(),
+                title: l.judul.clone(),
+                artist: l.artis.clone(),
+                duration_ms: self
+                    .tracks
+                    .iter()
+                    .find(|t| t.video_id == l.video_id)
+                    .and_then(|t| t.duration_ms),
+            });
+        match dari_stat {
+            Some(row) => {
+                self.start_playback(row, cx);
+                cx.notify();
+            }
+            None => self.show_toast("Lagu tidak ditemukan", ToastKind::Danger),
+        }
+    }
+
     fn pause_if_playing(&mut self) {
         if matches!(self.audio_snap.status, PlaybackStatus::Playing) {
             self.audio.toggle_pause();
@@ -1962,6 +2092,42 @@ impl Root {
                     ),
             );
 
+        let stats_active = self.view == ActiveView::Stats;
+        panel = panel.child(
+            div()
+                .id("nav-stats")
+                .cursor_pointer()
+                .mx_2()
+                .px_3()
+                .py_2()
+                .flex()
+                .flex_row()
+                .justify_between()
+                .border_l(px(3.0))
+                .border_color(if stats_active {
+                    theme::accent()
+                } else {
+                    theme::panel()
+                })
+                .when(stats_active, |el| el.bg(theme::panel_2()))
+                .when(!stats_active, |el| el.hover(|s| s.bg(theme::panel_2())))
+                .on_click(cx.listener(|this, _, _window, cx| this.set_view(ActiveView::Stats, cx)))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_family(theme::font_body())
+                        .text_color(theme::ink())
+                        .child("◫  STATISTIK"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::muted())
+                        .child(""),
+                ),
+        );
+
         panel = panel.child(ui::divider());
 
         // Aksi playlist.
@@ -1970,32 +2136,56 @@ impl Root {
                 .px_3()
                 .py_2()
                 .flex()
-                .flex_row()
+                .flex_col()
                 .gap_2()
                 .child(
-                    ui::ghost("pl-new", "+ BARU")
-                        .flex_1()
+                    div()
                         .flex()
-                        .justify_center()
-                        .on_click(cx.listener(|this, _, _window, cx| {
-                            this.open_form(SidebarForm::NewPlaylist, cx)
-                        })),
+                        .flex_row()
+                        .gap_2()
+                        .child(
+                            ui::ghost("pl-new", "+ BARU")
+                                .flex_1()
+                                .flex()
+                                .justify_center()
+                                .on_click(cx.listener(|this, _, _window, cx| {
+                                    this.open_form(SidebarForm::NewPlaylist, cx)
+                                })),
+                        )
+                        .child(
+                            ui::ghost("pl-mix", "MIX")
+                                .flex_1()
+                                .flex()
+                                .justify_center()
+                                .on_click(cx.listener(|this, _, _window, cx| {
+                                    mix_dialog::buka(this);
+                                    cx.notify();
+                                })),
+                        ),
                 )
                 .child(
-                    ui::ghost("pl-import", "IMPOR YT")
-                        .flex_1()
+                    div()
                         .flex()
-                        .justify_center()
-                        .on_click(cx.listener(|this, _, _window, cx| {
-                            this.open_form(SidebarForm::ImportYt, cx)
-                        })),
-                )
-                .child(
-                    ui::ghost("pl-import-csv", "CSV")
-                        .flex_1()
-                        .flex()
-                        .justify_center()
-                        .on_click(cx.listener(|this, _, _window, cx| this.pick_csv_file(cx))),
+                        .flex_row()
+                        .gap_2()
+                        .child(
+                            ui::ghost("pl-import", "IMPOR YT")
+                                .flex_1()
+                                .flex()
+                                .justify_center()
+                                .on_click(cx.listener(|this, _, _window, cx| {
+                                    this.open_form(SidebarForm::ImportYt, cx)
+                                })),
+                        )
+                        .child(
+                            ui::ghost("pl-import-csv", "CSV")
+                                .flex_1()
+                                .flex()
+                                .justify_center()
+                                .on_click(
+                                    cx.listener(|this, _, _window, cx| this.pick_csv_file(cx)),
+                                ),
+                        ),
                 ),
         );
 
@@ -2251,8 +2441,10 @@ impl Root {
                 "RIWAYAT PUTAR".to_string(),
                 None,
             ),
-            // Halaman Settings punya render sendiri; ini hanya jaring aman.
+            // Halaman dengan render sendiri; ini hanya jaring aman.
             ActiveView::Settings => ("PENGATURAN".to_string(), "PENGATURAN".to_string(), None),
+            ActiveView::Stats => ("STATISTIK".to_string(), "STATISTIK".to_string(), None),
+            ActiveView::Kaset => ("DEK KASET".to_string(), "DEK KASET".to_string(), None),
         };
 
         let mut container = div().flex_1().min_h(px(0.0)).flex().flex_col().gap_2();
@@ -2602,6 +2794,16 @@ impl Root {
             files::PickResult::OpenedText { path, content } => {
                 self.terapkan_backup(path, content, cx)
             }
+            files::PickResult::StatsText { content } => match content {
+                Ok(isi) => {
+                    stats_view::impor(self, &isi);
+                    cx.notify();
+                }
+                Err(e) => {
+                    self.show_toast(e, ToastKind::Danger);
+                    cx.notify();
+                }
+            },
             files::PickResult::Cover {
                 playlist_id,
                 name,
@@ -2940,6 +3142,14 @@ impl Root {
                             .flex_row()
                             .items_center()
                             .gap_2()
+                            .child(
+                                ui::toggle(
+                                    "btn-kaset",
+                                    "DEK KASET",
+                                    self.view == ActiveView::Kaset,
+                                )
+                                .on_click(cx.listener(|this, _, _window, cx| this.buka_kaset(cx))),
+                            )
                             .child(
                                 ui::toggle(
                                     "btn-timer",
@@ -3362,7 +3572,9 @@ impl Root {
             ActiveView::History => {
                 db::library::list_history(&self.state.db, 200).map_err(|e| e.to_string())
             }
-            ActiveView::Settings | ActiveView::Standby => Ok(Vec::new()),
+            ActiveView::Settings | ActiveView::Stats | ActiveView::Kaset | ActiveView::Standby => {
+                Ok(Vec::new())
+            }
         };
         match items {
             Ok(v) => self.tracks = v.iter().map(TrackRow::from_track).collect(),
@@ -3476,6 +3688,45 @@ impl Render for Root {
                     }
                 }
 
+                if this.mix.is_some() {
+                    match ks.key.as_str() {
+                        "escape" => this.mix_close(cx),
+                        "enter" => mix_dialog::buat(this, cx),
+                        "backspace" => {
+                            if let Some(m) = this.mix.as_mut() {
+                                m.nama.pop();
+                            }
+                            cx.notify();
+                        }
+                        "space" => {}
+                        _ => {
+                            if ks.modifiers.control && ks.key == "v" {
+                                if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text())
+                                {
+                                    if let Some(m) = this.mix.as_mut() {
+                                        m.nama.push_str(text.trim());
+                                    }
+                                }
+                            } else if let Some(ch) =
+                                ks.key_char.as_deref().and_then(|t| t.chars().next())
+                            {
+                                if !ks.modifiers.control && !ks.modifiers.alt {
+                                    if let Some(m) = this.mix.as_mut() {
+                                        if m.nama == "Mix Kaset" {
+                                            m.nama.clear();
+                                        }
+                                        if m.nama.len() < 80 {
+                                            m.nama.push(ch);
+                                        }
+                                    }
+                                }
+                            }
+                            cx.notify();
+                        }
+                    }
+                    return;
+                }
+
                 if this.import.is_some() {
                     if ks.key == "escape" {
                         this.import_close(cx);
@@ -3516,6 +3767,10 @@ impl Render for Root {
                 }
                 if ks.modifiers.control && ks.key == "l" {
                     this.toggle_lyrics(cx);
+                    return;
+                }
+                if ks.key == "escape" && this.view == ActiveView::Kaset {
+                    this.tutup_kaset(cx);
                     return;
                 }
                 if ks.key == "escape" {
@@ -3560,7 +3815,11 @@ impl Render for Root {
                             .pb_2()
                             .gap_3()
                             .child(self.render_search(window, cx))
-                            .child(if self.view == ActiveView::Settings {
+                            .child(if self.view == ActiveView::Kaset {
+                                kaset_mode::render(self, cx).into_any_element()
+                            } else if self.view == ActiveView::Stats {
+                                stats_view::render(self, cx).into_any_element()
+                            } else if self.view == ActiveView::Settings {
                                 settings_view::render(self, cx).into_any_element()
                             } else if matches!(self.search_state, SearchState::Idle) {
                                 self.render_library(cx).into_any_element()
@@ -3582,6 +3841,10 @@ impl Render for Root {
 
         if self.lyrics_fullscreen {
             root = root.child(lyrics_fullscreen::render(self, cx));
+        }
+
+        if self.mix.is_some() {
+            root = root.child(mix_dialog::render(self, cx));
         }
 
         if self.import.is_some() {
