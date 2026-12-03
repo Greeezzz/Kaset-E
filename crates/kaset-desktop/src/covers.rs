@@ -294,21 +294,34 @@ pub fn bracket(size: f32, inner: gpui::AnyElement) -> Div {
         })
 }
 
-/// Mosaik 2×2 dari maksimal 4 cover; sel kosong jadi placeholder.
+/// Cover playlist: 4+ cover berbeda yang sudah ada di cache → mosaik 2×2;
+/// 1–3 cover tersedia → satu cover penuh; 0 → satu emblem monogram. Input
+/// di-dedupe berdasarkan `video_id`, dan placeholder tidak pernah diulang 4×.
 pub fn mosaic(size: f32, video_ids: &[String], label: &str, cache: &CoverCache) -> Div {
-    let half = size / 2.0 - 1.0;
-    let mut grid = div().flex().flex_col().size(px(size)).flex_none();
-    for row in 0..2 {
-        let mut line = div().flex().flex_row();
-        for col in 0..2 {
-            let idx = row * 2 + col;
-            let cell = match video_ids.get(idx) {
-                Some(vid) => art(half, vid, label, cache),
-                None => placeholder(half, label),
-            };
-            line = line.child(cell);
+    let mut unik: Vec<&String> = Vec::new();
+    let mut sudah = HashSet::new();
+    for id in video_ids {
+        if sudah.insert(id.as_str()) && cache.path(id).is_some() {
+            unik.push(id);
         }
-        grid = grid.child(line);
     }
-    grid
+
+    if unik.len() >= 4 {
+        let half = size / 2.0 - 1.0;
+        let mut grid = div().flex().flex_col().size(px(size)).flex_none();
+        for row in 0..2 {
+            let mut line = div().flex().flex_row();
+            for col in 0..2 {
+                let idx = row * 2 + col;
+                line = line.child(art(half, unik[idx], label, cache));
+            }
+            grid = grid.child(line);
+        }
+        return grid;
+    }
+
+    if let Some(first) = unik.first() {
+        return art(size, first, label, cache);
+    }
+    placeholder(size, label)
 }

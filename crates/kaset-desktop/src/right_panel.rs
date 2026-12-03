@@ -22,14 +22,29 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> Div {
         .as_ref()
         .map(|t| (t.title.clone(), t.artist.clone()))
         .unwrap_or_else(|| ("STANDBY".into(), "Belum ada lagu diputar".into()));
-    let status = match root.audio_snap.status {
-        PlaybackStatus::Playing => "PLAYING",
-        PlaybackStatus::Paused => "PAUSED",
-        PlaybackStatus::Loading => "LOADING",
-        PlaybackStatus::Error(_) => "ERROR",
-        PlaybackStatus::Idle => "STANDBY",
+    let memuat = root
+        .selected_track
+        .as_ref()
+        .map(|t| root.resolving_track_id.as_deref() == Some(t.video_id.as_str()))
+        .unwrap_or(false);
+    let dots = match root.pulse_tick % 3 {
+        0 => "·  ",
+        1 => "·· ",
+        _ => "···",
     };
-    let aktif = root.audio_snap.status == PlaybackStatus::Playing;
+    let status: String = if memuat {
+        format!("MEMUAT{dots}")
+    } else {
+        match root.audio_snap.status {
+            PlaybackStatus::Playing => "PLAYING",
+            PlaybackStatus::Paused => "PAUSED",
+            PlaybackStatus::Loading => "LOADING",
+            PlaybackStatus::Error(_) => "ERROR",
+            PlaybackStatus::Idle => "STANDBY",
+        }
+        .to_string()
+    };
+    let aktif = root.audio_snap.status == PlaybackStatus::Playing || memuat;
     let is_fav = root
         .selected_track
         .as_ref()
@@ -41,16 +56,49 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> Div {
         .map(|t| root.saved_track_ids.contains(&t.video_id))
         .unwrap_or(false);
 
-    let mut cover = div().relative().w_full().h(px(272.0)).bg(theme::panel_2());
-    if let Some(trk) = &root.selected_track {
-        cover = cover.child(covers::bracket(
-            272.0,
-            div()
-                .size_full()
-                .child(covers::art(272.0, &trk.video_id, &trk.title, &root.covers))
-                .into_any_element(),
-        ));
-    }
+    let cover = if root.selected_track.is_none() {
+        div()
+            .w_full()
+            .h(px(272.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .bg(theme::panel())
+            .border_1()
+            .border_color(theme::line())
+            .rounded_md()
+            .child(assets::icon("cassette", 46.0, theme::accent_text()))
+            .child(
+                div()
+                    .text_xs()
+                    .font_family(theme::font_mono())
+                    .text_color(theme::accent_text())
+                    .child("STANDBY // SIAP MEMUTAR"),
+            )
+            .child(
+                div()
+                    .px_4()
+                    .text_xs()
+                    .font_family(theme::font_body())
+                    .text_color(theme::muted())
+                    .text_center()
+                    .child("[CTRL+K] Cari lagu atau pilih dari koleksi"),
+            )
+    } else {
+        let mut box_cover = div().relative().w_full().h(px(272.0)).bg(theme::panel_2());
+        if let Some(trk) = &root.selected_track {
+            box_cover = box_cover.child(covers::bracket(
+                272.0,
+                div()
+                    .size_full()
+                    .child(covers::art(272.0, &trk.video_id, &trk.title, &root.covers))
+                    .into_any_element(),
+            ));
+        }
+        box_cover
+    };
 
     let mut aksi = div().w_full().flex().flex_row().items_center().gap_2();
     if let Some(trk) = root.selected_track.clone() {
@@ -215,7 +263,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> Div {
                                 } else {
                                     theme::muted()
                                 })
-                                .child(status),
+                                .child(SharedString::from(status)),
                         ),
                 )
                 .child(aksi),

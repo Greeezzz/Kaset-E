@@ -59,6 +59,12 @@ fn round_btn(
 
 pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
     let playing = matches!(root.audio_snap.status, PlaybackStatus::Playing);
+    let resolving = root.resolving_track_id.is_some();
+    let dots = match root.pulse_tick % 3 {
+        0 => "·  ",
+        1 => "·· ",
+        _ => "···",
+    };
     let muted = root.audio_snap.volume <= 0.001;
     let total_ms = root
         .selected_track
@@ -183,6 +189,19 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
     let preview = root.seek_preview.unwrap_or(frac);
     let lebar = f32::from(bounds.get().size.width).max(1.0);
 
+    let thumb = root.selected_track.as_ref().map(|_| {
+        let left = (preview as f32 * lebar - 6.0).clamp(0.0, (lebar - 12.0).max(0.0));
+        div()
+            .absolute()
+            .top(px(2.0))
+            .left(px(left))
+            .w(px(12.0))
+            .h(px(12.0))
+            .flex_shrink_0()
+            .rounded_full()
+            .bg(theme::accent())
+    });
+
     let track = div()
         .relative()
         .w_full()
@@ -240,17 +259,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .bg(theme::accent()),
                 ),
         )
-        .child(
-            div()
-                .absolute()
-                .top(px(2.0))
-                .left(px((preview as f32 * lebar - 6.0).max(0.0)))
-                .w(px(12.0))
-                .h(px(12.0))
-                .flex_shrink_0()
-                .rounded_full()
-                .bg(theme::accent()),
-        );
+        .when_some(thumb, |el, t| el.child(t));
 
     let tooltip = hover_frac.map(|f| {
         div()
@@ -354,11 +363,21 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .cursor_pointer()
                         .hover(|s| s.opacity(0.9))
                         .on_click(cx.listener(|this, _, _w, cx| this.toggle_pause(cx)))
-                        .child(assets::icon(
-                            if playing { "pause" } else { "play" },
-                            19.0,
-                            theme::accent_ink(),
-                        )),
+                        .child(if resolving {
+                            div()
+                                .text_size(px(11.0))
+                                .font_family(theme::font_mono())
+                                .text_color(theme::accent_ink())
+                                .child(SharedString::from(dots))
+                                .into_any_element()
+                        } else {
+                            assets::icon(
+                                if playing { "pause" } else { "play" },
+                                19.0,
+                                theme::accent_ink(),
+                            )
+                            .into_any_element()
+                        }),
                 )
                 .child(round_btn(
                     "pb-next",

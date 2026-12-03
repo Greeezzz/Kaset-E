@@ -5,25 +5,104 @@ use gpui::{div, prelude::*, px, Context, Div, SharedString};
 use crate::{assets, covers, theme, ui, ActiveView, Root, TrackRow};
 
 fn judul_seksi(kode: &str, judul: &str) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .child(
-            div()
-                .text_xs()
-                .font_family(theme::font_mono())
-                .text_color(theme::accent_text())
-                .child(SharedString::from(kode.to_string())),
-        )
-        .child(
+    let mut row = div().flex().flex_row().items_center().gap_2().child(
+        div()
+            .text_xs()
+            .font_family(theme::font_mono())
+            .text_color(theme::accent_text())
+            .child(SharedString::from(kode.to_string())),
+    );
+    if !judul.is_empty() {
+        row = row.child(
             div()
                 .text_lg()
                 .font_family(theme::font_display())
                 .text_color(theme::ink())
                 .child(SharedString::from(judul.to_string())),
+        );
+    }
+    row
+}
+
+/// Maksimal 4 cover lagu berbeda dari isi playlist lokal.
+fn cover_ids_playlist(root: &Root, pl: &crate::PlaylistRow) -> Vec<String> {
+    let mut ids = Vec::new();
+    let mut sudah = std::collections::HashSet::new();
+    if let Ok(tracks) = kaset_core::db::playlist::tracks(&root.state.db, pl.id) {
+        for t in tracks {
+            if sudah.insert(t.video_id.clone()) {
+                ids.push(t.video_id);
+                if ids.len() >= 4 {
+                    break;
+                }
+            }
+        }
+    }
+    ids
+}
+
+fn skeleton_card(root: &Root) -> Div {
+    let alpha = if root.pulse_tick % 2 == 0 { 0.55 } else { 0.9 };
+    div()
+        .w(px(0.0))
+        .min_w(px(220.0))
+        .flex_grow()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .p_2()
+        .rounded_md()
+        .bg(theme::panel_2())
+        .opacity(alpha)
+        .child(
+            div()
+                .size(px(44.0))
+                .flex_none()
+                .rounded_md()
+                .bg(theme::panel()),
         )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(
+                    div()
+                        .h(px(10.0))
+                        .w(gpui::relative(0.7))
+                        .rounded_full()
+                        .bg(theme::panel()),
+                )
+                .child(
+                    div()
+                        .h(px(8.0))
+                        .w(gpui::relative(0.45))
+                        .rounded_full()
+                        .bg(theme::panel()),
+                ),
+        )
+        .child(
+            div()
+                .size(px(24.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .bg(theme::panel())
+                .child(assets::icon("plus", 12.0, theme::accent_text())),
+        )
+}
+
+fn skeleton_saran(root: &Root) -> Div {
+    let mut grid = div().flex().flex_row().flex_wrap().gap_2();
+    for _ in 0..6 {
+        grid = grid.child(skeleton_card(root));
+    }
+    grid
 }
 
 pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
@@ -42,6 +121,19 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     for pl in urut {
         let pc = pl.clone();
         let pp = pl.clone();
+        let ids = cover_ids_playlist(root, &pl);
+        let nama_cover = pl.name.clone();
+        let cover = if pl.cover_path.is_some() {
+            covers::playlist_art(
+                170.0,
+                &nama_cover,
+                pl.cover_path.as_deref(),
+                None,
+                &root.covers,
+            )
+        } else {
+            covers::mosaic(170.0, &ids, &nama_cover, &root.covers)
+        };
         kartu = kartu.child(
             div()
                 .id(SharedString::from(format!("home-pl-{}", pl.id)))
@@ -56,7 +148,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::panel_2()))
                 .on_click(cx.listener(move |this, _, _w, cx| this.select_playlist(pc.clone(), cx)))
-                .child(covers::mosaic(170.0, &[], &pl.name, &root.covers))
+                .child(cover)
                 .child(
                     div()
                         .flex()
@@ -270,13 +362,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         );
     }
     if root.home_recs_loading {
-        saran_list = saran_list.child(
-            div()
-                .text_xs()
-                .font_family(theme::font_mono())
-                .text_color(theme::muted())
-                .child("MENCARI SARAN…"),
-        );
+        saran_list = skeleton_saran(root);
     }
     if root.home_recs.is_empty() && !root.home_recs_loading {
         saran_list = saran_list.child(
@@ -321,7 +407,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(judul_seksi("01 // BARU DIPUTAR", "LANJUTKAN"))
+                .child(judul_seksi("01 // LANJUTKAN", ""))
                 .child(if root.load.playlists.is_empty() {
                     ui::empty_state(
                         "BELUM ADA PLAYLIST",
@@ -342,7 +428,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .child(judul_seksi("02 // TERAKHIR DIPUTAR", "LAGU TERAKHIR"))
+                        .child(judul_seksi("02 // TERAKHIR DIPUTAR", ""))
                         .child(
                             div()
                                 .id("home-lihat-semua")
@@ -377,7 +463,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .child(judul_seksi("03 // SARAN UNTUKMU", "SARAN UNTUKMU"))
+                        .child(judul_seksi("03 // SARAN UNTUKMU", ""))
                         .child(
                             div()
                                 .id("home-reload")

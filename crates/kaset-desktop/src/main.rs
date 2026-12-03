@@ -349,6 +349,12 @@ struct Root {
     home_recs_loading: bool,
     home_recs_gen: Arc<AtomicU64>,
     home_recs_slot: Arc<Mutex<Option<(u64, Vec<Track>)>>>,
+    /// Lagu yang sedang di-resolve (klik putar → audio Playing/gagal).
+    resolving_track_id: Option<String>,
+    /// Baris track yang sedang di-hover (indikator play di cover/nomor).
+    hover_track: Option<String>,
+    /// Fase denyut skeleton; naik tiap tick poll 250 ms.
+    pulse_tick: u64,
     /// Panel kanan menampilkan NOW PLAYING (bukan antrean/lirik).
     right_now_playing: bool,
     /// Cache `saved_track_ids` perlu dihitung ulang.
@@ -417,6 +423,15 @@ impl Root {
                 .await;
 
             let alive = this.update(cx, |root, cx| {
+                root.pulse_tick = root.pulse_tick.wrapping_add(1);
+                let animating = root.home_recs_loading
+                    || matches!(root.search_state, SearchState::Loading)
+                    || root.resolving_track_id.is_some();
+                if animating {
+                    // Denyut skeleton/titik MEMUAT memakai tick poll 250 ms ini.
+                    cx.notify();
+                }
+
                 // Toast hilang sendiri setelah ~3 detik (tanpa timer baru).
                 if let Some(t) = &root.toast {
                     if t.at.elapsed() >= Duration::from_secs(3) {
@@ -551,6 +566,14 @@ impl Root {
                 }
 
                 let next_snap = root.audio.snapshot();
+                // Resolving selesai saat audio benar-benar mulai (Playing),
+                // gagal, atau kembali idle — bukan saat resolve selesai.
+                if root.resolving_track_id.is_some()
+                    && !matches!(next_snap.status, PlaybackStatus::Loading)
+                {
+                    root.resolving_track_id = None;
+                    cx.notify();
+                }
                 let finished = root.audio.take_finished();
 
                 let sec_changed =
@@ -669,6 +692,25 @@ impl Root {
                 }
                 if let SearchState::Ready(items) = &root.search_state {
                     ids.extend(items.iter().map(|t| t.video_id.clone()));
+                }
+                if root.view == ActiveView::Home {
+                    ids.extend(root.home_recs.iter().map(|t| t.video_id.clone()));
+                    if let Ok(hist) = db::library::list_history(&root.state.db, 6) {
+                        ids.extend(hist.into_iter().map(|t| t.video_id));
+                    }
+                    for pl in &root.load.playlists {
+                        let mut sudah = HashSet::new();
+                        if let Ok(tracks) = db::playlist::tracks(&root.state.db, pl.id) {
+                            for t in tracks {
+                                if sudah.insert(t.video_id.clone()) {
+                                    ids.push(t.video_id);
+                                }
+                                if sudah.len() >= 4 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
                 }
                 root.covers.prefetch(&root.rt, &ids);
                 if root.covers.drain() {
@@ -847,6 +889,9 @@ impl Root {
             home_recs_loading: false,
             home_recs_gen: Arc::new(AtomicU64::new(0)),
             home_recs_slot: Arc::new(Mutex::new(None)),
+            resolving_track_id: None,
+            hover_track: None,
+            pulse_tick: 0,
             right_now_playing: true,
             pl_filter: String::new(),
             pl_filter_open: false,
@@ -1239,6 +1284,64 @@ impl Root {
         wrap
     }
 
+    fn render_search_skeleton(&self) -> Div {
+        let alpha = if self.pulse_tick % 2 == 0 { 0.55 } else { 0.9 };
+        let mut list = div().w_full().flex().flex_col().gap_1();
+        for i in 0..6 {
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("search-skeleton-{i}")))
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(theme::line())
+                    .opacity(alpha)
+                    .child(
+                        div()
+                            .size(px(36.0))
+                            .flex_none()
+                            .rounded_md()
+                            .bg(theme::panel_2()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .h(px(10.0))
+                                    .w(gpui::relative(0.62))
+                                    .rounded_full()
+                                    .bg(theme::panel_2()),
+                            )
+                            .child(
+                                div()
+                                    .h(px(8.0))
+                                    .w(gpui::relative(0.38))
+                                    .rounded_full()
+                                    .bg(theme::panel_2()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(34.0))
+                            .h(px(8.0))
+                            .rounded_full()
+                            .bg(theme::panel_2()),
+                    ),
+            );
+        }
+        list
+    }
+
     fn render_search_results(&self, cx: &mut Context<Self>) -> Div {
         let mut list = div().w_full().flex().flex_col().gap_1();
 
@@ -1252,12 +1355,7 @@ impl Root {
                 );
             }
             SearchState::Loading => {
-                return list.child(
-                    div()
-                        .text_sm()
-                        .text_color(theme::accent_text())
-                        .child("Mencari di katalog…"),
-                );
+                return self.render_search_skeleton();
             }
             SearchState::Error(err) => {
                 return list.child(
@@ -1277,6 +1375,8 @@ impl Root {
                     let menu_row = trk.clone();
                     let fav_row = trk.clone();
                     let is_fav = self.fav_ids.contains(&trk.video_id);
+                    let is_resolving =
+                        self.resolving_track_id.as_deref() == Some(trk.video_id.as_str());
 
                     list = list.child(
                         div()
@@ -1311,7 +1411,11 @@ impl Root {
                                             .font_family(theme::font_body())
                                             .whitespace_nowrap()
                                             .overflow_hidden()
-                                            .text_color(theme::ink())
+                                            .text_color(if is_resolving {
+                                                theme::accent_text()
+                                            } else {
+                                                theme::ink()
+                                            })
                                             .child(SharedString::from(trk.title.clone())),
                                     )
                                     .child(
@@ -1777,6 +1881,7 @@ impl Root {
             .iter()
             .position(|t| t.video_id == track.video_id);
         self.selected_track = Some(track.clone());
+        self.resolving_track_id = Some(track.video_id.clone());
         // Ganti lagu = lirik lama tidak berlaku.
         self.lyrics_state = lyrics::LyricsState::Idle;
         self.lyrics_active = None;
@@ -3070,6 +3175,10 @@ impl Root {
                         continue;
                     };
                     let is_active = active_vid.as_deref() == Some(trk.video_id.as_str());
+                    let is_resolving =
+                        this.resolving_track_id.as_deref() == Some(trk.video_id.as_str());
+                    let is_hover = this.hover_track.as_deref() == Some(trk.video_id.as_str());
+                    let hover_vid = trk.video_id.clone();
                     let is_fav = this.fav_ids.contains(&trk.video_id);
                     let trk_fav = trk.clone();
                     let trk_menu = trk.clone();
@@ -3077,6 +3186,20 @@ impl Root {
                     items.push(
                         div()
                             .id(SharedString::from(format!("trk-{idx}-{}", trk.video_id)))
+                            .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
+                                let berubah = if *hovered {
+                                    this.hover_track = Some(hover_vid.clone());
+                                    true
+                                } else if this.hover_track.as_deref() == Some(hover_vid.as_str()) {
+                                    this.hover_track = None;
+                                    true
+                                } else {
+                                    false
+                                };
+                                if berubah {
+                                    cx.notify();
+                                }
+                            }))
                             .w_full()
                             .h(px(52.0))
                             .flex()
@@ -3086,13 +3209,17 @@ impl Root {
                             .pr_3()
                             .border_b_1()
                             .border_color(theme::line())
-                            .when(is_active, |el| el.bg(theme::panel_2()))
-                            .when(!is_active, |el| el.hover(|s| s.bg(theme::panel_2())))
-                            .child(div().w(px(3.0)).h_full().flex_none().bg(if is_active {
-                                theme::accent()
-                            } else {
-                                theme::line()
-                            }))
+                            .when(is_active || is_resolving, |el| el.bg(theme::panel_2()))
+                            .when(!is_active && !is_resolving, |el| {
+                                el.hover(|s| s.bg(theme::panel_2()))
+                            })
+                            .child(div().w(px(3.0)).h_full().flex_none().bg(
+                                if is_active || is_resolving {
+                                    theme::accent()
+                                } else {
+                                    theme::line()
+                                },
+                            ))
                             .child(
                                 div()
                                     .id(SharedString::from(format!("trk-play-{idx}")))
@@ -3109,25 +3236,59 @@ impl Root {
                                     .child(
                                         div()
                                             .w(px(32.0))
-                                            .text_xs()
-                                            .font_family(theme::font_mono())
-                                            .text_color(if is_active {
-                                                theme::accent_text()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(if is_hover || is_resolving {
+                                                assets::icon("play", 13.0, theme::accent_text())
+                                                    .into_any_element()
                                             } else {
-                                                theme::muted()
-                                            })
-                                            .child(SharedString::from(if is_active {
-                                                "▶".to_string()
-                                            } else {
-                                                format!("{:02}", idx + 1)
-                                            })),
+                                                div()
+                                                    .text_xs()
+                                                    .font_family(theme::font_mono())
+                                                    .text_color(if is_active {
+                                                        theme::accent_text()
+                                                    } else {
+                                                        theme::muted()
+                                                    })
+                                                    .child(SharedString::from(if is_active {
+                                                        "▶".to_string()
+                                                    } else {
+                                                        format!("{:02}", idx + 1)
+                                                    }))
+                                                    .into_any_element()
+                                            }),
                                     )
-                                    .child(covers::art(
-                                        36.0,
-                                        &trk.video_id,
-                                        &trk.title,
-                                        &this.covers,
-                                    ))
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .flex_none()
+                                            .child(covers::art(
+                                                36.0,
+                                                &trk.video_id,
+                                                &trk.title,
+                                                &this.covers,
+                                            ))
+                                            .when(is_hover || is_resolving, |el| {
+                                                el.child(
+                                                    div()
+                                                        .absolute()
+                                                        .top(px(8.0))
+                                                        .left(px(8.0))
+                                                        .size(px(20.0))
+                                                        .rounded_full()
+                                                        .bg(theme::accent())
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .child(assets::icon(
+                                                            "play",
+                                                            11.0,
+                                                            theme::accent_ink(),
+                                                        )),
+                                                )
+                                            }),
+                                    )
                                     .child(
                                         div()
                                             .flex_1()
@@ -3142,7 +3303,7 @@ impl Root {
                                                     .font_family(theme::font_body())
                                                     .whitespace_nowrap()
                                                     .overflow_hidden()
-                                                    .text_color(if is_active {
+                                                    .text_color(if is_active || is_resolving {
                                                         theme::accent_text()
                                                     } else {
                                                         theme::ink()
@@ -3981,6 +4142,27 @@ impl Render for Root {
                     }
                     this.root_focus.focus(window);
                     cx.notify();
+                    return;
+                }
+                if ks.modifiers.control && ks.key == "f" {
+                    if !typing
+                        && matches!(this.view, ActiveView::Playlist(_) | ActiveView::Favorites)
+                    {
+                        this.track_filter_open = true;
+                        cx.notify();
+                    }
+                    return;
+                }
+                if ks.modifiers.shift && ks.key == "left" {
+                    if !typing {
+                        this.play_prev(cx);
+                    }
+                    return;
+                }
+                if ks.modifiers.shift && ks.key == "right" {
+                    if !typing {
+                        this.play_next(cx);
+                    }
                     return;
                 }
                 if typing || ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform {
