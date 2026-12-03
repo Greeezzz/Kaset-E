@@ -1,0 +1,109 @@
+C:\Users\USER\kaset\assets\3d\build_kaset.py:88: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  m.use_nodes = True
+C:\Users\USER\kaset\assets\3d\build_kaset.py:594: DeprecationWarning: 'World.use_nodes' is expected to be removed in Blender 6.0
+  world.use_nodes = True
+01:19.125  render           | Saved: 'C:\Users\USER\kaset\assets\3d\check_v1_Cam_Front.png'
+01:33.469  render           | Saved: 'C:\Users\USER\kaset\assets\3d\check_v1_Cam_Top.png'
+01:46.609  render           | Saved: 'C:\Users\USER\kaset\assets\3d\check_v1_Cam_Side.png'
+02:42.125  render           | Saved: 'C:\Users\USER\kaset\assets\3d\check_v1_Cam_Hero.png'
+Info: Saved as "kaset_master.blend"
+INFO Draco is available, use library at C:\Program Files\Blender Foundation\Blender 5.2\5.2\scripts\addons_core\io_scene_gltf2\bf_intern_draco_bridge.dll
+INFO MeshOptimizer is available, use library at C:\Program Files\Blender Foundation\Blender 5.2\5.2\scripts\addons_core\io_scene_gltf2\bf_intern_meshopt_bridge.dll
+18:37:02 | INFO: Starting glTF 2.0 export
+18:37:02 | INFO: Extracting primitive: Corner_Screws_mesh
+18:37:02 | INFO: Primitives created: 1
+18:37:02 | INFO: Extracting primitive: Label_Main
+18:37:02 | INFO: Primitives created: 1
+18:37:02 | INFO: Extracting primitive: Label_TopStrip
+18:37:02 | INFO: Primitives created: 1
+18:37:02 | INFO: Extracting primitive: Reel_Left_mesh
+18:37:02 | INFO: Primitives created: 1
+18:37:02 | INFO: Extracting primitive: Reel_Right_mesh
+18:37:02 | INFO: Primitives created: 1
+18:37:02 | INFO: Extracting primitive: Shell_Body
+18:37:02 | INFO: Primitives created: 1
+18:37:02 | INFO: Extracting primitive: Tape_Spools_Visual_mesh
+18:37:02 | INFO: Primitives created: 3
+18:37:02 | INFO: Extracting primitive: Trapezoid_Bridge_mesh
+18:37:02 | INFO: Primitives created: 2
+18:37:02 | INFO: Extracting primitive: Window_Glass
+18:37:02 | INFO: Primitives created: 1
+18:37:02 | INFO: Draco encoder: Encoding mesh Corner_Screws.
+18:37:02 | INFO: Draco encoder: Encoding mesh Label_Main.
+18:37:02 | INFO: Draco encoder: Encoding mesh Label_TopStrip.
+18:37:02 | INFO: Draco encoder: Encoding mesh Reel_Left.
+18:37:02 | INFO: Draco encoder: Encoding mesh Reel_Right.
+18:37:02 | INFO: Draco encoder: Encoding mesh Shell_Body.
+18:37:02 | INFO: Draco encoder: Encoding mesh Tape_Spools_Visual.
+18:37:02 | INFO: Draco encoder: Encoding mesh Trapezoid_Bridge.
+18:37:02 | INFO: Draco encoder: Encoding mesh Window_Glass.
+18:37:02 | INFO: Finished glTF 2.0 export in 0.30956339836120605 s
+
+18:37:02 | INFO: Starting glTF 2.0 export
+18:37:02 | INFO: Extracting primitive: Corner_Screws_mesh
+18:37:02 | INFO: Primitives created: 1
+18:37:02 | INFO: Extracting primitive: Label_Main
+18:37:02 | INFO: Primitives created: 1
+18:37:02 | INFO: Extracting primitive: Label_TopStrip
+18:37:02 | INFO: Primitives created: 1
+18:37:02 | INFO: Extracting primitive: Reel_Left_mesh
+18:37:02 | INFO: Primitives created: 1
+18:37:02 | INFO: Extracting primitive: Reel_Right_mesh
+18:37:02 | INFO: Primitives created: 1
+18:37:02 | INFO: Extracting primitive: Shell_Body
+18:37:02 | INFO: Primitives created: 1
+18:37:02 | INFO: Extracting primitive: Tape_Spools_Visual_mesh
+18:37:02 | INFO: Primitives created: 3
+18:37:02 | INFO: Extracting primitive: Trapezoid_Bridge_mesh
+18:37:02 | INFO: Primitives created: 2
+18:37:02 | INFO: Extracting primitive: Window_Glass
+18:37:02 | INFO: Primitives created: 1
+18:37:02 | INFO: Finished glTF 2.0 export in 0.11351394653320312 s
+
+
+=== OBJECT REPORT ===
+  Shell_Body             verts=1804  tris=3604  origin=(0.0000, 0.0000, 0.0000)
+  Trapezoid_Bridge       verts=2244  tris=4444  origin=(0.0000, 0.0000, 0.0000)
+  Corner_Screws          verts=1548  tris=3080  origin=(0.0000, 0.0000, 0.0000)
+  Label_TopStrip         verts=120   tris=236   origin=(0.0000, 0.0000, 0.0000)
+  Label_Main             verts=588   tris=1176  origin=(0.0000, 0.0000, 0.0000)
+  Window_Glass           verts=420   tris=836   origin=(0.0000, 0.0000, 0.0000)
+  Tape_Spools_Visual     verts=2580  tris=5148  origin=(0.0000, 0.0000, 0.0000)
+  Reel_Left              verts=1364  tris=2716  origin=(-0.1979, 0.0000, 0.0088)
+  Reel_Right             verts=1364  tris=2716  origin=(0.1979, 0.0000, 0.0088)
+  TOTAL TRIANGLES: 23956  (budget 25000)
+  FILE kaset_master.blend                334.2 KB
+  FILE kaset_web.glb                      81.0 KB
+  FILE kaset_web_uncompressed.glb        562.0 KB
+  FILE check_v1_Cam_Front.png           1280.2 KB
+  FILE check_v1_Cam_Top.png             1003.2 KB
+  FILE check_v1_Cam_Side.png            1038.0 KB
+  FILE check_v1_Cam_Hero.png            1438.0 KB
+DONE
+Blender 5.2.0 LTS (hash fbe6228777e7 built 2026-07-14 01:35:40)
+DracoEncoder | Preserve triangle order: no
+DracoEncoder | Encoded 2284 vertices, 9240 indices, raw size: 72312, encoded size: 9645, compression ratio: 7.50
+DracoEncoder | Preserve triangle order: no
+DracoEncoder | Encoded 784 vertices, 3528 indices, raw size: 25872, encoded size: 3986, compression ratio: 6.49
+DracoEncoder | Preserve triangle order: no
+DracoEncoder | Encoded 160 vertices, 708 indices, raw size: 5256, encoded size: 920, compression ratio: 5.71
+DracoEncoder | Preserve triangle order: no
+DracoEncoder | Encoded 1784 vertices, 8148 indices, raw size: 58296, encoded size: 10112, compression ratio: 5.77
+DracoEncoder | Preserve triangle order: no
+DracoEncoder | Encoded 1784 vertices, 8148 indices, raw size: 58296, encoded size: 10112, compression ratio: 5.77
+DracoEncoder | Preserve triangle order: no
+DracoEncoder | Encoded 2266 vertices, 10812 indices, raw size: 75912, encoded size: 10721, compression ratio: 7.08
+DracoEncoder | Preserve triangle order: no
+DracoEncoder | Encoded 4728 vertices, 14172 indices, raw size: 141816, encoded size: 9505, compression ratio: 14.92
+DracoEncoder | Preserve triangle order: no
+DracoEncoder | Encoded 372 vertices, 732 indices, raw size: 10392, encoded size: 1261, compression ratio: 8.24
+DracoEncoder | Preserve triangle order: no
+DracoEncoder | Encoded 276 vertices, 540 indices, raw size: 7704, encoded size: 1005, compression ratio: 7.67
+DracoEncoder | Preserve triangle order: no
+DracoEncoder | Encoded 2458 vertices, 11052 indices, raw size: 81048, encoded size: 11361, compression ratio: 7.13
+DracoEncoder | Preserve triangle order: no
+DracoEncoder | Encoded 800 vertices, 2280 indices, raw size: 23760, encoded size: 2506, compression ratio: 9.48
+DracoEncoder | Preserve triangle order: no
+DracoEncoder | Encoded 680 vertices, 2508 indices, raw size: 21336, encoded size: 2958, compression ratio: 7.21
+
+Blender quit

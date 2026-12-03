@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { DiamondBand } from "@/components/graphics/DiamondBand";
 import { Act1Hero } from "@/components/sections/Act1Hero";
 import { Act2ControlDeck } from "@/components/sections/Act2ControlDeck";
+import { KasetHardware } from "@/components/sections/KasetHardware";
 import { Act3ManifestoSpecs } from "@/components/sections/Act3ManifestoSpecs";
 import { Act4TelemetryRoadmap } from "@/components/sections/Act4TelemetryRoadmap";
 import { Act5ReleaseFooter } from "@/components/sections/Act5ReleaseFooter";
@@ -48,6 +49,8 @@ export default async function HomePage() {
 
       <Act1Hero />
       <DiamondBand patternId="seam-01" direction="left" />
+      <KasetHardware />
+      <DiamondBand patternId="seam-hardware" direction="right" />
       <Act2ControlDeck />
       <DiamondBand patternId="seam-02" direction="right" />
       <Act3ManifestoSpecs />

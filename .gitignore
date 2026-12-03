@@ -11,6 +11,10 @@ website/node_modules/
 website/next-env.d.ts
 website/*.tsbuildinfo
 
+# 3D model build artifacts: keep scripts + master + web GLBs, skip review renders & backup
+assets/3d/check_*.png
+assets/3d/*.blend1
+
 # Rust / Tauri
 # Workspace: `target/` sekarang ada di root, bukan cuma di src-tauri/.
 /target/
