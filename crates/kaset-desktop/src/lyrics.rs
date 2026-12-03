@@ -12,7 +12,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, uniform_list, Context, Div, SharedString};
+use gpui::{div, prelude::*, px, Context, Div, SharedString};
 
 use kaset_core::db::lyrics as db_lyrics;
 use kaset_core::lyrics::lrc::{parse_lrc, ParsedLyrics};
@@ -102,9 +102,23 @@ pub fn render_panel(root: &Root, cx: &mut Context<Root>) -> Div {
             .justify_between()
             .child(
                 div()
-                    .text_xs()
-                    .text_color(theme::muted())
-                    .child("LIRIK // LRCLIB"),
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_family(theme::font_mono())
+                            .text_color(theme::accent())
+                            .child("02 // LYRICS"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_family(theme::font_mono())
+                            .text_color(theme::muted())
+                            .child("LRCLIB"),
+                    ),
             )
             .child(
                 div()
@@ -112,16 +126,17 @@ pub fn render_panel(root: &Root, cx: &mut Context<Root>) -> Div {
                     .cursor_pointer()
                     .px_2()
                     .py_1()
-                    .text_xs()
+                    .text_sm()
+                    .font_family(theme::font_mono())
                     .border_1()
                     .border_color(theme::line())
                     .text_color(theme::muted())
-                    .hover(|s| s.bg(theme::panel_2()))
+                    .hover(|s| s.bg(theme::panel_2()).text_color(theme::ink()))
                     .on_click(cx.listener(|this, _, _window, cx| {
                         this.lyrics_visible = false;
                         cx.notify();
                     }))
-                    .child("TUTUP"),
+                    .child("×"),
             ),
     );
 
@@ -165,52 +180,58 @@ pub fn render_panel(root: &Root, cx: &mut Context<Root>) -> Div {
             panel.child(body)
         }
         LyricsState::Ready(parsed) => {
-            let lines = parsed.lines.clone();
-            let count = lines.len();
+            // Baris lirik wrap 2–3 baris, jadi tinggi tiap baris TIDAK seragam.
+            // `uniform_list` memaksa tinggi sama dan membuat teks panjang saling
+            // tindih; container scroll biasa + ScrollHandle aman untuk wrap.
             let active = root.lyrics_active;
             let scroll = root.lyrics_scroll.clone();
 
-            let list = uniform_list(
-                "lyrics-synced",
-                count,
-                cx.processor(move |_this, range: std::ops::Range<usize>, _window, cx| {
-                    let mut items = Vec::with_capacity(range.len());
-                    for idx in range {
-                        let Some(line) = lines.get(idx) else {
-                            continue;
-                        };
-                        let is_active = active == Some(idx);
-                        let ts = line.time_ms;
-                        items.push(
-                            div()
-                                .id(SharedString::from(format!("lyr-{idx}")))
-                                .w_full()
-                                .px_2()
-                                .py_1()
-                                .cursor_pointer()
-                                .text_sm()
-                                .when(is_active, |el| {
-                                    el.text_color(theme::accent()).bg(theme::panel_2())
-                                })
-                                .when(!is_active, |el| {
-                                    el.text_color(theme::muted())
-                                        .hover(|s| s.text_color(theme::ink()))
-                                })
-                                .on_click(cx.listener(move |this, _, _window, cx| {
-                                    this.seek_to_ms(ts, cx);
-                                }))
-                                .child(SharedString::from(line.text.clone())),
-                        );
-                    }
-                    items
-                }),
-            )
-            .track_scroll(scroll)
-            .flex_1()
-            .min_h(px(0.0))
-            .w_full();
+            let mut body = div()
+                .id("lyrics-synced")
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .overflow_y_scroll()
+                .track_scroll(&scroll)
+                .flex()
+                .flex_col()
+                .gap_1()
+                .py_2();
 
-            panel.child(list)
+            for (idx, line) in parsed.lines.iter().enumerate() {
+                let is_active = active == Some(idx);
+                let ts = line.time_ms;
+                body = body.child(
+                    div()
+                        .id(SharedString::from(format!("lyr-{idx}")))
+                        .w_full()
+                        .px_3()
+                        .py_2()
+                        .border_l(px(3.0))
+                        .border_color(if is_active {
+                            theme::accent()
+                        } else {
+                            theme::panel()
+                        })
+                        .cursor_pointer()
+                        .text_sm()
+                        .font_family(theme::font_body())
+                        .line_height(px(20.0))
+                        .when(is_active, |el| {
+                            el.text_color(theme::accent()).bg(theme::panel_2())
+                        })
+                        .when(!is_active, |el| {
+                            el.text_color(theme::muted())
+                                .hover(|s| s.text_color(theme::ink()))
+                        })
+                        .on_click(cx.listener(move |this, _, _window, cx| {
+                            this.seek_to_ms(ts, cx);
+                        }))
+                        .child(SharedString::from(line.text.clone())),
+                );
+            }
+
+            panel.child(body)
         }
     }
 }

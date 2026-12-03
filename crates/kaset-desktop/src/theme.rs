@@ -1,85 +1,262 @@
-//! Token warna UI native Kaset.
+//! Token visual runtime Kaset (Tahap 5A, arah `DESIGN-ENDFIELD`).
 //!
-//! Nilai diambil dari spesifikasi Tahap 0 (tema gelap):
+//! Dua tema dengan nilai identik `src/styles/tokens.css`:
+//! - `Mode::Dark`  = "Terminal Malam" (default)
+//! - `Mode::Light` = "Terminal Kertas"
 //!
-//! | Token   | Hex       | Pemakaian                        |
-//! |---------|-----------|----------------------------------|
-//! | `bg`    | `#0A0A0A` | latar jendela                    |
-//! | `panel` | `#121212` | sidebar, kartu, player bar       |
-//! | `line`  | `#262626` | garis 1px pemisah                |
-//! | `accent`| `#F5D000` | sorotan, item aktif, angka       |
-//! | `ink`   | `#EEEEE8` | teks utama                       |
-//! | `muted` | `#9A9A94` | teks sekunder / label mono       |
+//! Warna disimpan di `Theme` (struct biasa), mode aktif di `AtomicU8` supaya
+//! tombol tema mengganti seluruh UI tanpa restart dan tanpa meneruskan
+//! `&Theme` ke setiap fungsi render. Accessor lama (`theme::bg()`,
+//! `accent()`, …) tetap ada sebagai pembungkus tipis agar diff kecil.
 //!
-//! ## Catatan yang perlu keputusan pemilik proyek
+//! ## Font
 //!
-//! Palet di atas TIDAK identik dengan token `DESIGN-ENDFIELD.md` yang dipakai
-//! aplikasi Tauri dan landing page:
-//!
-//! | Token  | GPUI (Tahap 0) | DESIGN-ENDFIELD |
-//! |--------|----------------|-----------------|
-//! | bg     | `#0A0A0A`      | `#0F1011`       |
-//! | panel  | `#121212`      | `#171819`       |
-//! | line   | `#262626`      | `rgba(238,238,232,0.14)` |
-//! | accent | `#F5D000`      | `#FFE600`       |
-//!
-//! Perbedaan bg/panel/line sangat kecil dan sulit dilihat berdampingan, tapi
-//! `#F5D000` vs `#FFE600` terlihat jelas kalau kedua UI disandingkan: yang satu
-//! kuning sedikit kehijauan, yang lain kuning murni. Kalau UI native dimaksudkan
-//! sebagai pengganti aplikasi Tauri, sebaiknya disatukan ke token
-//! `DESIGN-ENDFIELD` supaya tidak ada dua identitas visual.
-//!
-//! Kedua-duanya tetap aman untuk kontras: di atas `#0A0A0A`, `#F5D000`
-//! berkontras ~11:1 dan `#EEEEE8` ~18:1 — jauh di atas ambang WCAG AA.
-//! Yang TIDAK boleh dilakukan (aturan yang sama dengan web): teks kuning di atas
-//! permukaan terang. Tema ini gelap seluruhnya, jadi risikonya tidak ada.
+//! Repo hanya menyimpan font versi web (`.woff2` di `dist/assets`). DirectWrite
+//! di Windows butuh `.ttf`/`.otf`, jadi `register_fonts` memindai `public/fonts`
+//! dan `assets/fonts` saat startup: kalau file ttf/otf ditaruh di sana, font
+//! ikut terdaftar tanpa perubahan kode; kalau tidak ada, UI memakai font sistem
+//! yang bersih (Segoe UI / Consolas) dan tidak gagal compile.
 
-use gpui::rgb;
-use gpui::Hsla;
+use std::path::Path;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::OnceLock;
 
-/// Konversi `u32` 0xRRGGBB ke `Hsla` sekali di awal.
-///
-/// Dibuat sebagai fungsi, bukan konstanta, karena `rgb()` GPUI mengembalikan
-/// `Rgba` dan `Hsla::from` adalah konversi trait yang tidak bisa dipakai dalam
-/// `const`. Nilainya tetap dihitung sekali saat init.
-#[inline]
+use gpui::{rgb, rgba, App, Hsla};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Mode {
+    #[default]
+    Dark,
+    Light,
+}
+
+impl Mode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Mode::Dark => "GELAP",
+            Mode::Light => "TERANG",
+        }
+    }
+
+    pub fn toggle(self) -> Self {
+        match self {
+            Mode::Dark => Mode::Light,
+            Mode::Light => Mode::Dark,
+        }
+    }
+}
+
+/// Token warna satu tema. Semua permukaan UI mengambil warna dari sini.
+#[derive(Clone, Copy)]
+pub struct Theme {
+    pub bg: Hsla,
+    pub panel: Hsla,
+    pub panel_2: Hsla,
+    pub ink: Hsla,
+    pub ink_muted: Hsla,
+    pub line: Hsla,
+    pub line_strong: Hsla,
+    pub accent: Hsla,
+    pub accent_ink: Hsla,
+    pub danger: Hsla,
+    pub ok: Hsla,
+    pub seg_fill: Hsla,
+    pub seg_empty: Hsla,
+}
+
 fn warna(hex: u32) -> Hsla {
     rgb(hex).into()
 }
 
+/// `0xRRGGBBAA` — dipakai untuk `line`/`seg_empty` yang butuh alpha.
+fn warna_a(hex: u32) -> Hsla {
+    rgba(hex).into()
+}
+
+fn tema_gelap() -> Theme {
+    Theme {
+        bg: warna(0x0F1011),
+        panel: warna(0x171819),
+        panel_2: warna(0x212325),
+        ink: warna(0xEEEEE8),
+        ink_muted: warna(0x9A9A94),
+        line: warna_a(0xEEEEE829),
+        line_strong: warna(0xEEEEE8),
+        accent: warna(0xFFE600),
+        accent_ink: warna(0x111111),
+        danger: warna(0xFF5C52),
+        ok: warna(0x4CC27A),
+        seg_fill: warna(0xFFE600),
+        seg_empty: warna_a(0xEEEEE829),
+    }
+}
+
+fn tema_terang() -> Theme {
+    Theme {
+        bg: warna(0xE8E8E2),
+        panel: warna(0xF4F4EF),
+        panel_2: warna(0xDADAD3),
+        ink: warna(0x111111),
+        ink_muted: warna(0x55554F),
+        line: warna_a(0x11111124),
+        line_strong: warna(0x111111),
+        accent: warna(0xFFE600),
+        accent_ink: warna(0x111111),
+        danger: warna(0xE5372E),
+        ok: warna(0x2F8F4E),
+        seg_fill: warna(0x111111),
+        seg_empty: warna_a(0x11111124),
+    }
+}
+
+static MODE: AtomicU8 = AtomicU8::new(0);
+
+pub fn mode() -> Mode {
+    if MODE.load(Ordering::Relaxed) == 1 {
+        Mode::Light
+    } else {
+        Mode::Dark
+    }
+}
+
+pub fn set_mode(m: Mode) {
+    MODE.store(
+        match m {
+            Mode::Dark => 0,
+            Mode::Light => 1,
+        },
+        Ordering::Relaxed,
+    );
+}
+
+pub fn toggle_mode() -> Mode {
+    let next = mode().toggle();
+    set_mode(next);
+    next
+}
+
+/// Tema aktif. `Theme` adalah `Copy` berisi `Hsla`, jadi aman dipanggil per
+/// frame; nilainya dibangun sekali per mode.
+pub fn current() -> Theme {
+    static GELAP: OnceLock<Theme> = OnceLock::new();
+    static TERANG: OnceLock<Theme> = OnceLock::new();
+    match mode() {
+        Mode::Dark => *GELAP.get_or_init(tema_gelap),
+        Mode::Light => *TERANG.get_or_init(tema_terang),
+    }
+}
+
+// ---------- Accessor lama (dipertahankan agar diff kecil) ----------
 pub fn bg() -> Hsla {
-    warna(0x0A0A0A)
+    current().bg
 }
-
 pub fn panel() -> Hsla {
-    warna(0x121212)
+    current().panel
 }
-
-/// Panel sedikit lebih terang, untuk baris yang disorot/hover.
 pub fn panel_2() -> Hsla {
-    warna(0x1A1A1A)
+    current().panel_2
 }
-
 pub fn line() -> Hsla {
-    warna(0x262626)
+    current().line
 }
-
-/// Aksen kuning. Selalu dipasangkan dengan teks `#111111` (bukan putih) saat
-/// dipakai sebagai isian: kuning + putih gagal WCAG AA (~1.2:1), kuning + ink
-/// ~11:1. Aturan ini sama dengan aplikasi Tauri dan landing page.
+pub fn line_strong() -> Hsla {
+    current().line_strong
+}
 pub fn accent() -> Hsla {
-    warna(0xF5D000)
+    current().accent
 }
-
 pub fn ink() -> Hsla {
-    warna(0xEEEEE8)
+    current().ink
 }
-
 pub fn muted() -> Hsla {
-    warna(0x9A9A94)
+    current().ink_muted
+}
+pub fn accent_ink() -> Hsla {
+    current().accent_ink
+}
+pub fn danger() -> Hsla {
+    current().danger
+}
+pub fn ok() -> Hsla {
+    current().ok
+}
+pub fn seg_fill() -> Hsla {
+    current().seg_fill
+}
+pub fn seg_empty() -> Hsla {
+    current().seg_empty
 }
 
-/// Teks gelap di atas latar aksen kuning.
-pub fn accent_ink() -> Hsla {
-    warna(0x111111)
+// ---------- Font ----------
+pub fn font_display() -> &'static str {
+    if fonts_registered() {
+        "Barlow Condensed"
+    } else {
+        "Segoe UI Semibold"
+    }
+}
+
+pub fn font_body() -> &'static str {
+    if fonts_registered() {
+        "IBM Plex Sans"
+    } else {
+        "Segoe UI"
+    }
+}
+
+pub fn font_mono() -> &'static str {
+    if fonts_registered() {
+        "IBM Plex Mono"
+    } else {
+        "Consolas"
+    }
+}
+
+static FONTS_OK: AtomicU8 = AtomicU8::new(0);
+
+pub fn fonts_registered() -> bool {
+    FONTS_OK.load(Ordering::Relaxed) == 1
+}
+
+/// Daftarkan font self-host bila ada di disk (`public/fonts`, `assets/fonts`).
+/// `.woff2` dilewati karena DirectWrite butuh ttf/otf.
+pub fn register_fonts(cx: &mut App) {
+    let mut kandidat: Vec<Vec<u8>> = Vec::new();
+    for dir in [
+        "public/fonts",
+        "assets/fonts",
+        "crates/kaset-desktop/assets/fonts",
+    ] {
+        let Ok(entries) = std::fs::read_dir(Path::new(dir)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase());
+            if !matches!(ext.as_deref(), Some("ttf" | "otf")) {
+                continue;
+            }
+            if let Ok(bytes) = std::fs::read(&p) {
+                kandidat.push(bytes);
+            }
+        }
+    }
+
+    if kandidat.is_empty() {
+        tracing::info!("font self-host ttf/otf tidak ada; memakai font sistem");
+        return;
+    }
+
+    let jumlah = kandidat.len();
+    let fonts = kandidat.into_iter().map(std::borrow::Cow::Owned).collect();
+    match cx.text_system().add_fonts(fonts) {
+        Ok(()) => {
+            FONTS_OK.store(1, Ordering::Relaxed);
+            tracing::info!(jumlah, "font self-host terdaftar");
+        }
+        Err(e) => tracing::warn!(error = %e, "gagal mendaftarkan font self-host"),
+    }
 }
