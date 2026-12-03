@@ -227,5 +227,12 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 - `openUpdateDownload()` memakai helper ini untuk `downloadUrl` dan `releaseUrl`. Kalau keduanya tidak valid, unduhan dibatalkan dengan pesan galat — tidak ada fallback ke `window.open` mentah.
 - `file:`, `smb:`, `javascript:`, `data:` tertolak karena skemanya bukan `https:`.
 
+### #10 Dependency
+
+- `npm audit fix` dinaikkan menjadi `typescript-eslint@8.74.0` (dev). `cross-spawn` kini 7.1.2 (>= 7.1.0) lewat `eslint` 10.
+- Hasil akhir: `npm audit` → **0 vulnerabilities** (production dan dev).
+- Tidak ada `--force` dan tidak ada penurunan versi mayor.
+- `npm audit --omit=dev` di CI wajib bersih; audit penuh masih `continue-on-error` sampai kebijakan dev-deps diputuskan.
+
 
 
