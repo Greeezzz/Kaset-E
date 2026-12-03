@@ -254,5 +254,18 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 - **Deviasi kecil dari spesifikasi audit:** tidak ada "kartu terjemahan" di halaman Settings — pengaturan bahasa terjemahan tinggal di toolbar lirik, jadi catatan itu ditempatkan di sana (dekat kontrol yang dimaksud), bukan membuat kartu baru.
 - Pesan gagal (`lirikTerjemahGagal` dan `pesan_endpoint_gagal()` di Rust) tidak lagi menyalahkan koneksi pengguna; keduanya menyebut layanan tidak resmi yang bisa berubah.
 
+### #13 Proxy audio & single-instance
+
+- **Validasi `Host` di `crates/kaset-core/src/audio_proxy.rs`.** Proxy hanya mendengarkan `127.0.0.1` dengan port acak, tapi itu tidak cukup: DNS rebinding memungkinkan situs jahat membuat nama host yang menunjuk ke loopback, lalu browser mengirim request ke proxy. `host_diizinkan()` mensyaratkan `Host` = `127.0.0.1:<port>` atau `localhost:<port>` (port harus port proxy itu sendiri); selain itu dibalas `403` sebelum request dicatat atau diteruskan.
+- **Deviasi dari spesifikasi audit — CORP:** header `Cross-Origin-Resource-Policy` disetel `cross-origin`, bukan `same-site`. `same-site` akan memblokir pemutaran karena origin WebView Tauri adalah `http://tauri.localhost`, yang bukan same-site dengan `127.0.0.1`. Perlindungan terhadap situs lain bertumpu pada validasi `Host` di atas, ditambah id stream berupa UUID yang tidak bisa ditebak. Header dipasang konsisten di semua respons proxy (OPTIONS, 403/404/405, 206, 416).
+- **Single-instance (`tauri-plugin-single-instance`).** Didaftarkan sebagai plugin **pertama** di `src-tauri/src/lib.rs` (khusus desktop). Proses kedua tidak dijalankan; callback memfokuskan kembali window utama. Tanpa ini dua instance berebut `kaset.db` (SQLite lock) dan berkas `bin/yt-dlp-*` saat update, yang bisa berujung pada database rusak atau binary setengah tertulis.
+- **TOCTOU pemilih berkas** sudah ditutup di #2: UI tidak lagi mengirim path bebas, melainkan token sekali pakai berumur 5 menit, dan sisi Rust memilih path dari store internal.
+- **Residual risk yang tersisa setelah #1–#13:**
+  - Terjemahan tetap memakai endpoint `gtx` tidak resmi (lihat #12); tidak ada jaminan ketersediaan.
+  - Token sesi Supabase di `localStorage` masih bisa dicuri lewat XSS yang lolos dari CSP dan `freezePrototype`.
+  - Anon key tidak bisa dirahasiakan; keselamatan data sepenuhnya bergantung pada RLS di dashboard (lihat #11).
+  - `yt-dlp` adalah binary pihak ketiga; pinning versi + hash (#7) membatasi, tapi kerentanan di upstream tetap mungkin ada sampai versi baru dipin.
+  - Updater bergantung pada hash `.sha256` yang disediakan server rilis (#6); kalau server itu disusupi, hash dan artefak bisa diganti bersamaan. Tanda tangan rilis belum ada.
+
 
 

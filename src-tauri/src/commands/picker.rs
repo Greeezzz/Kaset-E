@@ -17,7 +17,6 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::Manager;
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};

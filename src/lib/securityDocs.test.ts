@@ -14,8 +14,8 @@ const supabaseTs = readFileSync(resolve(__dirname, "./supabase.ts"), "utf8");
 
 describe("REVIEW-V2 Security Hardening", () => {
   it("memuat semua temuan", () => {
-    // Dinaikkan bertahap mengikuti commit; #13 memperbarui batas ini ke 13.
-    for (let n = 1; n <= 11; n += 1) {
+    // Batas ini naik mengikuti commit; #13 menutup daftar.
+    for (let n = 1; n <= 13; n += 1) {
       expect(review).toContain(`### #${n} `);
     }
   });

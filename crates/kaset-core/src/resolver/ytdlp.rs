@@ -187,7 +187,8 @@ fn pilih_dari_env(nilai: Option<String>) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-/// Varian yang bisa dipaksa mengabaikan env — dipakai unit test untuk menguji
+#[cfg(test)]
+/// Varian yang bisa dipaksa mengabaikan env - dipakai unit test untuk menguji
 /// perilaku build rilis tanpa mengubah profil kompilasi.
 fn pilih_dari_env_dengan_izin(nilai: Option<String>, izin: bool) -> Option<PathBuf> {
     if !izin {
