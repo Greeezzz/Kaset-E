@@ -1,6 +1,6 @@
 //! Top bar: profil (kiri), Home + Search (tengah), ruang kosong (kanan).
 
-use gpui::{div, prelude::*, px, Context, Div, Stateful, Window};
+use gpui::{div, prelude::*, px, Context, Div, SharedString, Stateful, Window};
 
 use crate::{assets, theme, ui, ActiveView, Root, SidebarForm};
 
@@ -29,10 +29,23 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                     .w(px(30.0))
                     .h(px(30.0))
                     .flex()
+                    .flex_none()
                     .items_center()
                     .justify_center()
+                    .rounded_full()
+                    .overflow_hidden()
                     .bg(theme::panel_2())
-                    .child(assets::icon("user", 16.0, theme::accent_text())),
+                    .when_some(root.auth.avatar(), |el, path| {
+                        el.child(
+                            gpui::img(path)
+                                .w_full()
+                                .h_full()
+                                .object_fit(gpui::ObjectFit::Cover),
+                        )
+                    })
+                    .when(root.auth.avatar().is_none(), |el| {
+                        el.child(assets::icon("user", 16.0, theme::accent_text()))
+                    }),
             )
             .child(assets::icon(
                 "sort",
@@ -129,11 +142,68 @@ fn baris(
 
 /// Tombol create popover di header sidebar (dipakai sidebar).
 /// Isi dropdown profil; diposisikan oleh layer overlay di `Root::render`.
-pub fn profile_menu(_root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
+pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     let gelap = theme::mode() == theme::Mode::Dark;
+    let masuk = root.auth.masuk();
+    let mut head = div()
+        .px_2()
+        .py_2()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .text_xs()
+                .font_family(theme::font_mono())
+                .text_color(theme::accent_text())
+                .child(if masuk {
+                    "PROFIL // GOOGLE"
+                } else {
+                    "PROFIL // KASET"
+                }),
+        )
+        .child(
+            div()
+                .text_sm()
+                .font_family(theme::font_body())
+                .text_color(theme::ink())
+                .child(SharedString::from(root.auth.nama().to_string())),
+        );
+    if let Some(email) = root.auth.email() {
+        head = head.child(
+            div()
+                .text_xs()
+                .font_family(theme::font_mono())
+                .text_color(theme::muted())
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .child(SharedString::from(email.to_string())),
+        );
+    }
+    head = head.child(
+        div()
+            .text_xs()
+            .font_family(theme::font_mono())
+            .text_color(if let Some(e) = root.auth.error.as_deref() {
+                let _ = e;
+                theme::danger()
+            } else {
+                theme::muted()
+            })
+            .child(SharedString::from(if root.auth.syncing {
+                "SINKRONISASI…".to_string()
+            } else if let Some(t) = &root.auth.last_sync {
+                format!("TERSINKRON {t}")
+            } else if let Some(n) = &root.auth.notice {
+                n.clone()
+            } else {
+                "BELUM SINKRON".to_string()
+            })),
+    );
+
     div()
         .id("profile-menu")
-        .w(px(240.0))
+        .w(px(260.0))
         .flex()
         .flex_col()
         .p_1()
@@ -142,29 +212,23 @@ pub fn profile_menu(_root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         .border_color(theme::line())
         .shadow_lg()
         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-        .child(
-            div()
-                .px_2()
-                .py_2()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::accent_text())
-                        .child("PROFIL // KASET"),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .font_family(theme::font_body())
-                        .text_color(theme::ink())
-                        .child("Pemilik Lokal"),
-                ),
-        )
+        .child(head)
         .child(ui::divider())
+        .child(if masuk {
+            baris(
+                "pm-sync",
+                "history",
+                "SINKRONKAN SEKARANG",
+                cx,
+                |this, cx| {
+                    this.sinkron_sekarang(cx);
+                },
+            )
+        } else {
+            baris("pm-login", "user", "MASUK DENGAN GOOGLE", cx, |this, cx| {
+                this.mulai_login_google(cx);
+            })
+        })
         .child(baris("pm-stats", "stats", "STATISTIK", cx, |this, cx| {
             this.profile_menu = false;
             this.set_view(ActiveView::Stats, cx);
@@ -195,6 +259,17 @@ pub fn profile_menu(_root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
             cx,
             |this, cx| this.toggle_theme(cx),
         ))
+        .when(masuk, |el| {
+            el.child(baris(
+                "pm-logout",
+                "close",
+                "KELUAR AKUN",
+                cx,
+                |this, cx| {
+                    this.keluar_akun(cx);
+                },
+            ))
+        })
 }
 
 pub fn menu_buat(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {

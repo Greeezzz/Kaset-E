@@ -30,6 +30,14 @@ tempfile = "3"
 # Sudah ada di Cargo.lock (transitif); dipakai ekspor/impor statistik & backfill.
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# OAuth PKCE + sync Supabase (Tahap 7B). Semua sudah ada di Cargo.lock.
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.2"
+url = "2"
+open = "5"
+rusqlite = { version = "0.43", features = ["bundled"] }
 # Integrasi OS Windows (Tahap 5E). Semua kode pemakaian di-gate
 # `#[cfg(target_os = "windows")]`; di OS lain crate ini tidak dipakai.
 tray-icon = "0.27"

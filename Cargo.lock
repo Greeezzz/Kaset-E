@@ -3914,15 +3914,21 @@ name = "kaset-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
+ "getrandom 0.2.17",
  "gpui",
  "image",
  "kaset-core",
+ "open",
  "reqwest",
  "rfd 0.15.4",
  "rodio",
+ "rusqlite",
  "rustls",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "souvlaki",
  "symphonia",
  "tempfile",
@@ -3930,6 +3936,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tray-icon",
+ "url",
  "windows-sys 0.59.0",
 ]
 

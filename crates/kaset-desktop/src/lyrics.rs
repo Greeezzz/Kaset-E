@@ -220,8 +220,13 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
     }
 }
 
+fn ts_label(ms: i64) -> String {
+    let s = (ms.max(0) as u64) / 1000;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
 fn render_line(
-    _root: &Root,
+    root: &Root,
     cx: &mut Context<Root>,
     idx: usize,
     text: String,
@@ -233,20 +238,12 @@ fn render_line(
         None => (None, None, None),
     };
 
-    let mut line = div()
-        .id(SharedString::from(format!("lyr-{idx}")))
-        .w_full()
-        .px_3()
-        .py_2()
+    let mut content = div()
+        .flex_1()
+        .min_w(px(0.0))
         .flex()
         .flex_col()
         .gap_1()
-        .border_l(px(3.0))
-        .border_color(if is_active {
-            theme::accent()
-        } else {
-            theme::panel()
-        })
         .text_lg()
         .font_family(theme::font_body())
         .line_height(px(30.0))
@@ -260,7 +257,7 @@ fn render_line(
         .child(SharedString::from(text));
 
     if let Some(r) = roman {
-        line = line.child(
+        content = content.child(
             div()
                 .text_xs()
                 .text_color(if is_active {
@@ -272,7 +269,7 @@ fn render_line(
         );
     }
     if let Some(t) = terjemah {
-        line = line.child(
+        content = content.child(
             div()
                 .text_xs()
                 .text_color(if is_active {
@@ -284,132 +281,48 @@ fn render_line(
         );
     }
 
-    if let Some(ts) = ts {
-        line = line
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _window, cx| {
-                this.seek_to_ms(ts, cx);
-            }));
-    }
-    line
-}
-
-/// Strip kontrol lirik yang bisa dilipat (`ALAT`).
-pub fn render_tools(root: &Root, cx: &mut Context<Root>, selalu: bool) -> Div {
-    if !selalu && !root.lyrics_tools {
-        return div().h(px(0.0));
-    }
-
-    let mut bar = div()
+    let mut row = div()
+        .id(SharedString::from(format!("lyr-{idx}")))
         .w_full()
         .flex()
-        .flex_col()
+        .flex_row()
+        .items_start()
         .gap_2()
-        .p_3()
-        .bg(theme::panel_2())
-        .border_b_1()
-        .border_color(theme::line());
+        .pl_3()
+        .pr_2()
+        .py_2()
+        .border_l(px(3.0))
+        .border_color(if is_active {
+            theme::accent()
+        } else {
+            theme::panel()
+        })
+        .when(is_active, |el| el.bg(theme::panel_2()));
 
-    // Baris 1: offset sinkronisasi.
-    bar = bar.child(
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .child(ui::label("OFFSET"))
+    if let Some(ts) = ts {
+        let target = (ts - root.lyrics_offset).max(0);
+        row = row
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _window, cx| {
+                this.seek_to_ms(target, cx);
+            }))
             .child(
                 div()
-                    .px_2()
+                    .w(px(48.0))
+                    .flex_none()
+                    .pt(px(4.0))
                     .text_xs()
                     .font_family(theme::font_mono())
-                    .text_color(theme::accent_text())
-                    .child(SharedString::from(label_offset(root.lyrics_offset))),
-            )
-            .child(
-                ui::ghost("off-m1", "-1s")
-                    .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(-1000, cx))),
-            )
-            .child(
-                ui::ghost("off-m01", "-.1")
-                    .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(-100, cx))),
-            )
-            .child(
-                ui::ghost("off-reset", "0")
-                    .on_click(cx.listener(|this, _, _w, cx| this.reset_lyrics_offset(cx))),
-            )
-            .child(
-                ui::ghost("off-p01", "+.1")
-                    .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(100, cx))),
-            )
-            .child(
-                ui::ghost("off-p1", "+1s")
-                    .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(1000, cx))),
-            ),
-    );
-
-    // Baris 2: romanisasi, terjemahan, sumber lirik.
-    bar = bar.child(
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_1()
-            .child(
-                ui::toggle("lyr-latin", "LATIN", root.lyrics_roman)
-                    .on_click(cx.listener(|this, _, _window, cx| this.toggle_roman(cx))),
-            )
-            .child(
-                ui::toggle("lyr-id", "TERJEMAH", root.lyrics_trans)
-                    .on_click(cx.listener(|this, _, _window, cx| this.toggle_terjemahan(cx))),
-            )
-            .when(root.lyrics_trans_loading, |el| {
-                el.child(
-                    div()
-                        .px_1()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::accent_text())
-                        .child("…"),
-                )
-            })
-            .child(
-                ui::ghost("lyr-search", "CARI").on_click(cx.listener(|this, _, _window, cx| {
-                    this.lyrics_search_open = !this.lyrics_search_open;
-                    if this.lyrics_search_open && this.lyrics_search_input.is_empty() {
-                        if let Some(t) = &this.selected_track {
-                            this.lyrics_search_input = format!("{} {}", t.title, t.artist);
-                        }
-                    }
-                    cx.notify();
-                })),
-            )
-            .child(
-                ui::ghost("lyr-import", "IMPOR .LRC")
-                    .on_click(cx.listener(|this, _, _window, cx| this.pick_lyrics_file(cx))),
-            )
-            .child(
-                ui::ghost("lyr-delete", "HAPUS")
-                    .on_click(cx.listener(|this, _, _window, cx| this.hapus_lirik(cx))),
-            ),
-    );
-
-    // Baris 3: status sumber.
-    bar.child(
-        div()
-            .text_xs()
-            .font_family(theme::font_mono())
-            .text_color(theme::muted())
-            .child(SharedString::from(match &root.lyrics_state {
-                LyricsState::Ready(p) => {
-                    if p.is_synced {
-                        "SUMBER: LRCLIB - SYNCED".to_string()
+                    .text_color(if is_active {
+                        theme::accent_text()
                     } else {
-                        "SUMBER: LRCLIB - PLAIN".to_string()
-                    }
-                }
-                _ => "SUMBER: -".to_string(),
-            })),
-    )
+                        theme::muted()
+                    })
+                    .child(SharedString::from(ts_label(ts))),
+            );
+    }
+
+    row.child(content)
 }
 
 /// Input + hasil pencarian manual LRCLIB.
@@ -666,6 +579,20 @@ impl Root {
         cx.notify();
     }
 
+    /// Ganti bahasa terjemahan; muat ulang bila panel terjemahan aktif.
+    pub(crate) fn set_lyrics_lang(&mut self, lang: &str, cx: &mut Context<Self>) {
+        let lang = if lang == "en" { "en" } else { "id" };
+        if self.lyrics_lang == lang {
+            return;
+        }
+        self.lyrics_lang = lang.to_string();
+        self.lyrics_trans_lines.clear();
+        if self.lyrics_trans {
+            self.muat_terjemahan(cx);
+        }
+        cx.notify();
+    }
+
     /// Terjemahan per baris: cache SQLite -> Google Translate (async).
     pub(crate) fn muat_terjemahan(&mut self, cx: &mut Context<Self>) {
         let LyricsState::Ready(p) = &self.lyrics_state else {
@@ -679,9 +606,10 @@ impl Root {
             return;
         }
         let hash = calculate_lyrics_hash(&lines);
+        let lang = self.lyrics_lang.clone();
 
         if let Ok(Some(cached)) =
-            get_cached_translation(&self.state.db, &track.video_id, "id", &hash)
+            get_cached_translation(&self.state.db, &track.video_id, &lang, &hash)
         {
             self.lyrics_trans_lines = cached.lines;
             self.lyrics_trans_loading = false;
@@ -697,11 +625,12 @@ impl Root {
         cx.notify();
 
         self.rt.spawn(async move {
-            let hasil = translate_lyrics_lines(lines, "id")
+            let hasil = translate_lyrics_lines(lines, &lang)
                 .await
                 .map_err(|e| e.to_string());
             if let Ok(result) = &hasil {
-                if let Err(e) = save_cached_translation(&state.db, &video_id, "id", &hash, result) {
+                if let Err(e) = save_cached_translation(&state.db, &video_id, &lang, &hash, result)
+                {
                     tracing::warn!(error = %e, "gagal menyimpan cache terjemahan");
                 }
             }

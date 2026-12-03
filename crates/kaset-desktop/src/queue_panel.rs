@@ -118,7 +118,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                         .text_xs()
                         .font_family(theme::font_mono())
                         .text_color(theme::accent_text())
-                        .child("NOW PLAYING"),
+                        .child("SEDANG DIPUTAR"),
                 )
                 .child(
                     div()
@@ -144,15 +144,37 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
         ));
     }
 
+    let start = root.queue_active.map(|c| (c + 1).min(count)).unwrap_or(0);
+    let sisa = count.saturating_sub(start);
+    body = body.child(
+        div()
+            .pt_1()
+            .text_xs()
+            .font_family(theme::font_mono())
+            .text_color(theme::muted())
+            .child("SELANJUTNYA"),
+    );
+    if sisa == 0 {
+        return body.child(
+            div()
+                .p_2()
+                .text_xs()
+                .font_family(theme::font_body())
+                .text_color(theme::muted())
+                .child("Tidak ada lagu berikutnya."),
+        );
+    }
+
     let items = root.queue_items.clone();
     let saran = root.saran_ids.clone();
     let list =
         uniform_list(
             "queue-list",
-            items.len(),
+            sisa,
             cx.processor(move |_this, range: std::ops::Range<usize>, _window, cx| {
                 let mut rows = Vec::with_capacity(range.len());
-                for pos in range {
+                for slot in range {
+                    let pos = start + slot;
                     let Some(trk) = items.get(pos) else {
                         continue;
                     };

@@ -1,26 +1,52 @@
 //! Mode Lirik Lebar: mengambil alih area Sidebar + Area Tengah.
-//! Header kaya kontrol Lirik Pro, area baca besar & lapang.
+//! Header tipis satu baris, area baca lega, alat lipat.
 
 use gpui::{div, prelude::*, px, Context, Div, SharedString, Window};
 
 use crate::audio::PlaybackStatus;
 use crate::lyrics::LyricsState;
-use crate::{assets, covers, lyrics, theme, Root};
+use crate::{assets, covers, lyrics, theme, ui, Root};
+
+fn lang_chip(
+    id: &'static str,
+    label: &str,
+    active: bool,
+    lang: &'static str,
+    cx: &mut Context<Root>,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .px_2()
+        .py_1()
+        .text_xs()
+        .font_family(theme::font_mono())
+        .when(active, |el| {
+            el.bg(theme::accent()).text_color(theme::accent_ink())
+        })
+        .when(!active, |el| {
+            el.text_color(theme::muted())
+                .hover(|s| s.bg(theme::panel_2()).text_color(theme::ink()))
+        })
+        .on_click(cx.listener(move |this, _, _w, cx| this.set_lyrics_lang(lang, cx)))
+        .child(SharedString::from(label.to_string()))
+}
 
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
+    let _ = window;
     let (judul, artis) = root
         .selected_track
         .as_ref()
         .map(|t| (t.title.clone(), t.artist.clone()))
         .unwrap_or_else(|| ("Belum ada lagu".into(), "-".into()));
-    let sumber = match &root.lyrics_state {
-        LyricsState::Ready(p) if p.is_synced => "LRCLIB // SYNCED",
-        LyricsState::Ready(_) => "LRCLIB // PLAIN",
-        LyricsState::Loading => "MEMUAT…",
-        LyricsState::Empty(_) => "TIDAK ADA LIRIK",
-        LyricsState::Idle => "STANDBY",
+    let (status, sumber, badge_warna) = match &root.lyrics_state {
+        LyricsState::Ready(p) if p.is_synced => ("SYNCED", "LRCLIB", theme::accent_text()),
+        LyricsState::Ready(_) => ("PLAIN", "LRCLIB", theme::muted()),
+        LyricsState::Loading => ("MEMUAT", "LRCLIB", theme::accent_text()),
+        LyricsState::Empty(_) => ("KOSONG", "-", theme::muted()),
+        LyricsState::Idle => ("STANDBY", "-", theme::muted()),
     };
-    let status = match root.audio_snap.status {
+    let play_status = match root.audio_snap.status {
         PlaybackStatus::Playing => "PLAYING",
         PlaybackStatus::Paused => "PAUSED",
         _ => "STANDBY",
@@ -28,16 +54,17 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
 
     let mut head = div()
         .w_full()
-        .px_6()
-        .py_4()
+        .px_4()
+        .py_2()
         .flex()
         .flex_row()
         .items_center()
         .gap_3()
         .border_b_1()
         .border_color(theme::line());
+
     if let Some(trk) = &root.selected_track {
-        head = head.child(covers::art(56.0, &trk.video_id, &trk.title, &root.covers));
+        head = head.child(covers::art(40.0, &trk.video_id, &trk.title, &root.covers));
     }
     head = head
         .child(
@@ -48,7 +75,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 .flex_1()
                 .child(
                     div()
-                        .text_xl()
+                        .text_lg()
                         .font_family(theme::font_display())
                         .text_color(theme::ink())
                         .whitespace_nowrap()
@@ -61,45 +88,134 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                         .flex_row()
                         .items_center()
                         .gap_2()
+                        .text_xs()
+                        .font_family(theme::font_body())
+                        .text_color(theme::muted())
+                        .child(SharedString::from(artis))
                         .child(
                             div()
-                                .text_xs()
-                                .font_family(theme::font_body())
-                                .text_color(theme::muted())
-                                .child(SharedString::from(artis)),
+                                .font_family(theme::font_mono())
+                                .text_color(badge_warna)
+                                .child(SharedString::from(status)),
                         )
                         .child(
                             div()
-                                .text_xs()
                                 .font_family(theme::font_mono())
-                                .text_color(theme::accent_text())
+                                .text_color(theme::muted())
                                 .child(SharedString::from(sumber)),
                         )
                         .child(
                             div()
-                                .text_xs()
                                 .font_family(theme::font_mono())
-                                .text_color(theme::muted())
-                                .child(SharedString::from(status)),
+                                .child(SharedString::from(play_status)),
                         ),
                 ),
         )
         .child(
             div()
-                .id("lyr-wide-close")
-                .w(px(30.0))
-                .h(px(30.0))
                 .flex()
+                .flex_row()
                 .items_center()
-                .justify_center()
-                .rounded_md()
-                .cursor_pointer()
-                .hover(|s| s.bg(theme::panel_2()))
-                .on_click(cx.listener(|this, _, _w, cx| this.tutup_lirik_lebar(cx)))
-                .child(assets::icon("close", 16.0, theme::muted())),
+                .gap_1()
+                .child(
+                    div()
+                        .id("lyr-translate")
+                        .cursor_pointer()
+                        .px_2()
+                        .py_1()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .when(root.lyrics_trans, |el| {
+                            el.bg(theme::accent()).text_color(theme::accent_ink())
+                        })
+                        .when(!root.lyrics_trans, |el| {
+                            el.text_color(theme::muted())
+                                .hover(|s| s.bg(theme::panel_2()))
+                        })
+                        .on_click(cx.listener(|this, _, _w, cx| this.toggle_terjemahan(cx)))
+                        .child(if root.lyrics_trans_loading {
+                            "MENERJEMAHKAN…"
+                        } else {
+                            "TRANSLATE"
+                        }),
+                )
+                .child(lang_chip(
+                    "lyr-lang-id",
+                    "ID",
+                    root.lyrics_lang == "id",
+                    "id",
+                    cx,
+                ))
+                .child(lang_chip(
+                    "lyr-lang-en",
+                    "EN",
+                    root.lyrics_lang == "en",
+                    "en",
+                    cx,
+                ))
+                .child(
+                    div()
+                        .id("lyr-sync-tools")
+                        .cursor_pointer()
+                        .px_2()
+                        .py_1()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .when(root.lyrics_tools, |el| el.bg(theme::panel_2()))
+                        .text_color(theme::muted())
+                        .hover(|s| s.bg(theme::panel_2()))
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            this.lyrics_tools = !this.lyrics_tools;
+                            cx.notify();
+                        }))
+                        .child("SYNC TOOLS"),
+                )
+                .child(
+                    div()
+                        .id("lyr-fullscreen")
+                        .cursor_pointer()
+                        .px_2()
+                        .py_1()
+                        .text_sm()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::muted())
+                        .hover(|s| s.bg(theme::panel_2()).text_color(theme::ink()))
+                        .on_click(cx.listener(|this, _, _w, cx| this.toggle_fullscreen_lyrics(cx)))
+                        .child("↗↙"),
+                )
+                .child(
+                    div()
+                        .id("lyr-menu")
+                        .cursor_pointer()
+                        .px_2()
+                        .py_1()
+                        .text_sm()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::muted())
+                        .hover(|s| s.bg(theme::panel_2()).text_color(theme::ink()))
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            this.lyrics_menu_open = !this.lyrics_menu_open;
+                            cx.notify();
+                        }))
+                        .child("⋯"),
+                )
+                .child(
+                    div()
+                        .id("lyr-wide-close")
+                        .w(px(30.0))
+                        .h(px(30.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme::panel_2()))
+                        .on_click(cx.listener(|this, _, _w, cx| this.tutup_lirik_lebar(cx)))
+                        .child(assets::icon("close", 16.0, theme::muted())),
+                ),
         );
 
-    div()
+    let mut body = div()
         .id("wide-lyrics")
         .flex_1()
         .min_w(px(0.0))
@@ -107,25 +223,108 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
         .flex()
         .flex_col()
         .bg(theme::bg())
-        .child(head)
-        .child(lyrics::render_tools(root, cx, true))
-        .child(
+        .child(head);
+
+    // Laci offset tipis; tersembunyi default.
+    if root.lyrics_tools {
+        body = body.child(
             div()
-                .flex_1()
-                .min_h(px(0.0))
                 .w_full()
+                .px_4()
+                .py_1()
                 .flex()
-                .flex_col()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .bg(theme::panel_2())
                 .child(
                     div()
-                        .w_full()
-                        .max_w(px(900.0))
-                        .flex_1()
-                        .min_h(px(0.0))
-                        .mx_auto()
-                        .px_10()
-                        .py_4()
-                        .child(lyrics::render_lines(root, window, cx)),
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::muted())
+                        .child(SharedString::from(lyrics::label_offset(root.lyrics_offset))),
+                )
+                .child(
+                    ui::ghost("lyr-off-m1", "-1s")
+                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(-1000, cx))),
+                )
+                .child(
+                    ui::ghost("lyr-off-m01", "-0.1s")
+                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(-100, cx))),
+                )
+                .child(
+                    ui::ghost("lyr-off-0", "0")
+                        .on_click(cx.listener(|this, _, _w, cx| this.reset_lyrics_offset(cx))),
+                )
+                .child(
+                    ui::ghost("lyr-off-p01", "+0.1s")
+                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(100, cx))),
+                )
+                .child(
+                    ui::ghost("lyr-off-p1", "+1s")
+                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(1000, cx))),
                 ),
-        )
+        );
+    }
+
+    // Menu tambahan.
+    if root.lyrics_menu_open {
+        body = body.child(
+            div()
+                .w_full()
+                .px_4()
+                .py_1()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .border_b_1()
+                .border_color(theme::line())
+                .child(
+                    ui::ghost("lyr-menu-roman", "LATIN / ROMAJI")
+                        .on_click(cx.listener(|this, _, _w, cx| this.toggle_roman(cx))),
+                )
+                .child(
+                    ui::ghost("lyr-menu-search", "CARI LRCLIB").on_click(cx.listener(
+                        |this, _, _w, cx| {
+                            this.lyrics_search_open = true;
+                            if this.lyrics_search_input.is_empty() {
+                                if let Some(t) = &this.selected_track {
+                                    this.lyrics_search_input = format!("{} {}", t.title, t.artist);
+                                }
+                            }
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    ui::ghost("lyr-menu-import", "IMPOR .LRC")
+                        .on_click(cx.listener(|this, _, _w, cx| this.pick_lyrics_file(cx))),
+                )
+                .child(
+                    ui::ghost("lyr-menu-delete", "HAPUS")
+                        .on_click(cx.listener(|this, _, _w, cx| this.hapus_lirik(cx))),
+                ),
+        );
+    }
+
+    body.child(
+        div()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(980.0))
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .mx_auto()
+                    .px_8()
+                    .py_3()
+                    .child(lyrics::render_lines(root, window, cx)),
+            ),
+    )
 }

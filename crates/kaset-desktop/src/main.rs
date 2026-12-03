@@ -2,6 +2,7 @@
 mod appdata;
 mod assets;
 mod audio;
+mod auth_sync;
 mod covers;
 mod files;
 mod home_view;
@@ -61,6 +62,14 @@ struct PlaylistRow {
 /// jadi tidak mungkin lagi header koleksi tampil sementara daftarnya playlist
 /// (bug yang terjadi saat `Collection` lama tidak ikut diubah `select_playlist`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TrackSort {
+    Original,
+    Title,
+    Artist,
+    Duration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ActiveView {
     /// Ringkasan Home (default saat aplikasi dibuka).
     Home,
@@ -75,15 +84,15 @@ enum ActiveView {
 }
 
 impl ActiveView {
-    fn is_playlist(self) -> bool {
+    fn is_playlist(&self) -> bool {
         matches!(self, ActiveView::Playlist(_))
     }
 
-    fn is_favorites(self) -> bool {
+    fn is_favorites(&self) -> bool {
         matches!(self, ActiveView::Favorites)
     }
 
-    fn is_history(self) -> bool {
+    fn is_history(&self) -> bool {
         matches!(self, ActiveView::History)
     }
 
@@ -318,6 +327,7 @@ struct Root {
     lyrics_search_result: lyrics::SearchSlot,
     lyrics_fullscreen: bool,
     lyrics_fullscreen_scroll: ScrollHandle,
+    fs_seek_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     // Tahap 5D-1: settings, review impor, smart shuffle, sleep timer.
     accent_visual: bool,
     settings_diag: Option<settings_view::Diag>,
@@ -336,6 +346,10 @@ struct Root {
     /// Riwayat pencarian (DB) untuk dropdown.
     /// Dropdown profil di top bar.
     profile_menu: bool,
+    /// Sesi Google + status sinkronisasi Supabase (Tahap 7B).
+    pub auth: auth_sync::AuthState,
+    pub auth_rx: Option<std::sync::mpsc::Receiver<auth_sync::AuthEvent>>,
+    auth_boot: bool,
     /// Backdrop popover ditutup paksa (dropdown cari disembunyikan).
     search_force_closed: bool,
     /// Popover create di header sidebar.
@@ -365,6 +379,15 @@ struct Root {
     /// Filter judul/artis di dalam halaman playlist.
     track_filter: String,
     track_filter_open: bool,
+    /// Urutan tampilan lagu di playlist/favorit.
+    track_sort: TrackSort,
+    track_sort_desc: bool,
+    /// Bahasa terjemahan lirik (id/en) dan menu ⋯ lirik.
+    lyrics_lang: String,
+    lyrics_menu_open: bool,
+    /// Ukuran teks fullscreen (0=S, 1=M, 2=L) dan mode redup.
+    lyrics_fs_size: usize,
+    lyrics_dim: bool,
     /// Urutkan playlist: true = terbaru diputar dulu.
     sort_recent: bool,
     /// Timestamp putar terakhir per playlist (persist di settings JSON).
@@ -452,6 +475,10 @@ impl Root {
                 }
 
                 if import_dialog::poll(root) {
+                    cx.notify();
+                }
+
+                if root.poll_auth(cx) {
                     cx.notify();
                 }
 
@@ -868,6 +895,7 @@ impl Root {
             lyrics_search_result: Arc::new(Mutex::new(None)),
             lyrics_fullscreen: false,
             lyrics_fullscreen_scroll: ScrollHandle::new(),
+            fs_seek_bounds: player_bar::bounds_slot(),
             accent_visual: aksen,
             settings_diag: None,
             stats: None,
@@ -881,6 +909,9 @@ impl Root {
             os: os_integration::start(),
             os_last: None,
             profile_menu: false,
+            auth: auth_sync::AuthState::load(),
+            auth_rx: None,
+            auth_boot: false,
             search_force_closed: false,
             create_menu: false,
             lyrics_open: false,
@@ -897,6 +928,12 @@ impl Root {
             pl_filter_open: false,
             track_filter: String::new(),
             track_filter_open: false,
+            track_sort: TrackSort::Original,
+            track_sort_desc: false,
+            lyrics_lang: "id".to_string(),
+            lyrics_menu_open: false,
+            lyrics_fs_size: 1,
+            lyrics_dim: false,
             sort_recent: false,
             last_played: std::collections::HashMap::new(),
             saved_track_ids: std::collections::HashSet::new(),
@@ -2844,7 +2881,7 @@ impl Root {
         )
     }
 
-    fn render_library(&self, cx: &mut Context<Self>) -> Div {
+    fn render_library(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         let (label, title, subtitle) = match self.view {
             ActiveView::Playlist(_) | ActiveView::Standby => match &self.selected_playlist {
                 Some(pl) => (
@@ -2896,6 +2933,7 @@ impl Root {
         };
 
         let mut container = div().flex_1().min_h(px(0.0)).flex().flex_col().gap_2();
+        let pl_id = self.selected_playlist.as_ref().map(|p| p.id);
 
         let mut head = div()
             .flex()
@@ -2912,14 +2950,40 @@ impl Root {
                     .gap_1()
                     .child(
                         div()
-                            .text_xs()
-                            .font_family(theme::font_mono())
-                            .text_color(theme::accent_text())
-                            .child(SharedString::from(label)),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_family(theme::font_mono())
+                                    .text_color(theme::accent_text())
+                                    .child(SharedString::from(label)),
+                            )
+                            .when(self.view.is_playlist() && pl_id.is_some(), |el| {
+                                el.child(
+                                    div()
+                                        .id("pl-edit-icon")
+                                        .cursor_pointer()
+                                        .px_1()
+                                        .text_xs()
+                                        .font_family(theme::font_mono())
+                                        .text_color(theme::muted())
+                                        .hover(|s| s.text_color(theme::accent_text()))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            if let Some(id) = pl_id {
+                                                this.open_edit_playlist(id, window, cx);
+                                            }
+                                        }))
+                                        .child("EDIT"),
+                                )
+                            }),
                     )
                     .child(
                         div()
-                            .text_2xl()
+                            .text_size(px(38.0))
+                            .line_height(px(44.0))
                             .font_family(theme::font_display())
                             .text_color(theme::ink())
                             .child(SharedString::from(title.clone())),
@@ -2962,6 +3026,36 @@ impl Root {
             }
         }
 
+        if let Some(id) = pl_id.filter(|_| self.view.is_playlist()) {
+            let bio = self
+                .selected_playlist
+                .as_ref()
+                .and_then(|p| p.description.clone())
+                .unwrap_or_default();
+            let kosong = bio.trim().is_empty();
+            container = container.child(
+                div()
+                    .id("pl-bio")
+                    .w_full()
+                    .cursor_pointer()
+                    .rounded_md()
+                    .px_1()
+                    .py_1()
+                    .text_sm()
+                    .font_family(theme::font_body())
+                    .text_color(if kosong { theme::muted() } else { theme::ink() })
+                    .hover(|s| s.bg(theme::panel_2()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_edit_playlist(id, window, cx);
+                    }))
+                    .child(SharedString::from(if kosong {
+                        "+ Tambah bio / deskripsi...".to_string()
+                    } else {
+                        bio
+                    })),
+            );
+        }
+
         let cover = match self.view {
             ActiveView::Playlist(_) if self.selected_playlist.is_some() => {
                 let custom = self
@@ -2971,7 +3065,7 @@ impl Root {
                     .and_then(covers::playlist_cover_path);
                 match custom {
                     Some(path) => div()
-                        .size(px(96.0))
+                        .size(px(152.0))
                         .flex_none()
                         .overflow_hidden()
                         .border_1()
@@ -2990,14 +3084,14 @@ impl Root {
                             .map(|t| t.video_id.clone())
                             .collect();
                         if ids.is_empty() {
-                            covers::placeholder(96.0, &title)
+                            covers::placeholder(152.0, &title)
                         } else {
-                            covers::mosaic(96.0, &ids, &title, &self.covers)
+                            covers::mosaic(152.0, &ids, &title, &self.covers)
                         }
                     }
                 }
             }
-            _ => covers::placeholder(96.0, &title),
+            _ => covers::placeholder(152.0, &title),
         };
         container = container.child(
             div()
@@ -3022,32 +3116,127 @@ impl Root {
                 .items_center()
                 .gap_2()
                 .child(
-                    ui::primary("pl-play-all", "PLAY  PUTAR").on_click(cx.listener(
-                        |this, _, _w, cx| {
+                    div()
+                        .id("pl-play-all")
+                        .cursor_pointer()
+                        .px_4()
+                        .py_2()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .bg(theme::accent())
+                        .text_color(theme::accent_ink())
+                        .hover(|s| s.opacity(0.85))
+                        .on_click(cx.listener(|this, _, _w, cx| {
                             if let Some(first) = this.tracks.first().cloned() {
                                 this.start_playback(first, cx);
                             }
-                        },
-                    )),
+                        }))
+                        .child(assets::icon("play", 14.0, theme::accent_ink()))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_family(theme::font_mono())
+                                .child("PUTAR"),
+                        ),
                 )
-                .child(ui::ghost("pl-shuffle-all", "ACAK").on_click(cx.listener(
-                    |this, _, _w, cx| {
-                        if !this.shuffle_on {
-                            this.toggle_shuffle(cx);
-                        }
-                        let n = this.tracks.len();
-                        if n > 0 {
-                            let jitter = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.subsec_nanos() as usize)
-                                .unwrap_or(0);
-                            if let Some(t) = this.tracks.get(jitter % n).cloned() {
-                                this.start_playback(t, cx);
+                .child(
+                    div()
+                        .id("pl-shuffle-all")
+                        .cursor_pointer()
+                        .px_3()
+                        .py_2()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .border_1()
+                        .border_color(theme::line())
+                        .hover(|s| s.bg(theme::panel_2()))
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            if !this.shuffle_on {
+                                this.toggle_shuffle(cx);
                             }
-                        }
-                    },
-                )))
+                            let n = this.tracks.len();
+                            if n > 0 {
+                                let jitter = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.subsec_nanos() as usize)
+                                    .unwrap_or(0);
+                                if let Some(t) = this.tracks.get(jitter % n).cloned() {
+                                    this.start_playback(t, cx);
+                                }
+                            }
+                        }))
+                        .child(assets::icon("shuffle", 14.0, theme::accent_text()))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_family(theme::font_mono())
+                                .text_color(theme::ink())
+                                .child("ACAK"),
+                        ),
+                )
                 .child(div().flex_1())
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_family(theme::font_mono())
+                                .text_color(theme::muted())
+                                .child("SORT"),
+                        )
+                        .child(sort_chip(
+                            "sort-asli",
+                            "ASLI",
+                            self.track_sort == TrackSort::Original,
+                            TrackSort::Original,
+                            cx,
+                        ))
+                        .child(sort_chip(
+                            "sort-judul",
+                            "JUDUL",
+                            self.track_sort == TrackSort::Title,
+                            TrackSort::Title,
+                            cx,
+                        ))
+                        .child(sort_chip(
+                            "sort-artis",
+                            "ARTIS",
+                            self.track_sort == TrackSort::Artist,
+                            TrackSort::Artist,
+                            cx,
+                        ))
+                        .child(sort_chip(
+                            "sort-durasi",
+                            "DURASI",
+                            self.track_sort == TrackSort::Duration,
+                            TrackSort::Duration,
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .id("sort-dir")
+                                .cursor_pointer()
+                                .px_2()
+                                .py_1()
+                                .text_xs()
+                                .font_family(theme::font_mono())
+                                .text_color(theme::accent_text())
+                                .hover(|s| s.bg(theme::panel_2()))
+                                .on_click(cx.listener(|this, _, _w, cx| {
+                                    this.track_sort_desc = !this.track_sort_desc;
+                                    cx.notify();
+                                }))
+                                .child(if self.track_sort_desc { "↓" } else { "↑" }),
+                        ),
+                )
                 .child(
                     div()
                         .when(self.track_filter_open, |el| el.bg(theme::panel_2()))
@@ -3141,18 +3330,7 @@ impl Root {
             self.selected_playlist.as_ref().map(|p| p.id).unwrap_or(0),
             self.view.list_key()
         ));
-        let filter = self.track_filter.to_lowercase();
-        let tampil: Vec<usize> = self
-            .tracks
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| {
-                filter.is_empty()
-                    || t.title.to_lowercase().contains(&filter)
-                    || t.artist.to_lowercase().contains(&filter)
-            })
-            .map(|(i, _)| i)
-            .collect();
+        let tampil = self.track_indices();
         let item_count = tampil.len();
         let playlist_id = if self.view.is_playlist() {
             self.selected_playlist.as_ref().map(|p| p.id)
@@ -3179,6 +3357,7 @@ impl Root {
                         this.resolving_track_id.as_deref() == Some(trk.video_id.as_str());
                     let is_hover = this.hover_track.as_deref() == Some(trk.video_id.as_str());
                     let hover_vid = trk.video_id.clone();
+                    let play_vid = trk.video_id.clone();
                     let is_fav = this.fav_ids.contains(&trk.video_id);
                     let trk_fav = trk.clone();
                     let trk_menu = trk.clone();
@@ -3231,7 +3410,7 @@ impl Root {
                                     .items_center()
                                     .gap_3()
                                     .on_click(cx.listener(move |this, _, _window, cx| {
-                                        this.play_view_index(idx, cx);
+                                        this.play_view_track(&play_vid, cx);
                                     }))
                                     .child(
                                         div()
@@ -3239,10 +3418,7 @@ impl Root {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .child(if is_hover || is_resolving {
-                                                assets::icon("play", 13.0, theme::accent_text())
-                                                    .into_any_element()
-                                            } else {
+                                            .child(
                                                 div()
                                                     .text_xs()
                                                     .font_family(theme::font_mono())
@@ -3255,9 +3431,8 @@ impl Root {
                                                         "▶".to_string()
                                                     } else {
                                                         format!("{:02}", idx + 1)
-                                                    }))
-                                                    .into_any_element()
-                                            }),
+                                                    })),
+                                            ),
                                     )
                                     .child(
                                         div()
@@ -3921,20 +4096,102 @@ impl Root {
         }
     }
 
-    /// Putar lagu dari daftar yang sedang tampil, sekaligus jadikan daftar itu
-    /// antrean (favorit/riwayat tidak boleh mewarisi antrean playlist lama).
-    fn play_view_index(&mut self, idx: usize, cx: &mut Context<Self>) {
-        let Some(trk) = self.tracks.get(idx).cloned() else {
+    /// Indeks `tracks` dalam urutan tampilan aktif: filter teks lalu sort.
+    fn track_indices(&self) -> Vec<usize> {
+        let filter = self.track_filter.to_lowercase();
+        let mut out: Vec<usize> = self
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| {
+                filter.is_empty()
+                    || t.title.to_lowercase().contains(&filter)
+                    || t.artist.to_lowercase().contains(&filter)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        match self.track_sort {
+            TrackSort::Original => {}
+            TrackSort::Title => out.sort_by(|&a, &b| {
+                self.tracks[a]
+                    .title
+                    .to_lowercase()
+                    .cmp(&self.tracks[b].title.to_lowercase())
+            }),
+            TrackSort::Artist => out.sort_by(|&a, &b| {
+                let aa = self.tracks[a].artist.to_lowercase();
+                let bb = self.tracks[b].artist.to_lowercase();
+                aa.cmp(&bb).then_with(|| {
+                    self.tracks[a]
+                        .title
+                        .to_lowercase()
+                        .cmp(&self.tracks[b].title.to_lowercase())
+                })
+            }),
+            TrackSort::Duration => out.sort_by_key(|&i| self.tracks[i].duration_ms.unwrap_or(0)),
+        }
+        if self.track_sort_desc && self.track_sort != TrackSort::Original {
+            out.reverse();
+        }
+        out
+    }
+
+    fn set_track_sort(&mut self, sort: TrackSort, cx: &mut Context<Self>) {
+        if self.track_sort == sort {
+            self.track_sort_desc = !self.track_sort_desc;
+        } else {
+            self.track_sort = sort;
+            self.track_sort_desc = false;
+        }
+        cx.notify();
+    }
+
+    /// Putar lagu berdasarkan `video_id` dari daftar yang sedang tampil,
+    /// sehingga filter/sort tetap menjadi urutan antrean yang benar.
+    fn play_view_track(&mut self, video_id: &str, cx: &mut Context<Self>) {
+        let order = self.track_indices();
+        let Some(pos) = order
+            .iter()
+            .position(|&i| self.tracks[i].video_id == video_id)
+        else {
             return;
         };
-        let tracks: Vec<Track> = self.tracks.iter().map(|t| t.to_track()).collect();
-        self.state.with_queue(|q| q.replace(tracks, idx));
+        let Some(trk) = self.tracks.get(order[pos]).cloned() else {
+            return;
+        };
+        let tracks: Vec<Track> = order.iter().map(|&i| self.tracks[i].to_track()).collect();
+        self.state.with_queue(|q| q.replace(tracks, pos));
         let snap = self.state.queue_snapshot();
         if let Err(e) = db::queue::save(&self.state.db, &snap) {
             tracing::warn!(error = %e, "gagal menyimpan antrean");
         }
         self.start_playback(trk, cx);
     }
+}
+
+fn sort_chip(
+    id: &'static str,
+    label: &'static str,
+    active: bool,
+    sort: TrackSort,
+    cx: &mut Context<Root>,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .px_2()
+        .py_1()
+        .text_xs()
+        .font_family(theme::font_mono())
+        .when(active, |el| {
+            el.bg(theme::accent()).text_color(theme::accent_ink())
+        })
+        .when(!active, |el| {
+            el.text_color(theme::muted())
+                .hover(|s| s.bg(theme::panel_2()).text_color(theme::ink()))
+        })
+        .on_click(cx.listener(move |this, _, _w, cx| this.set_track_sort(sort, cx)))
+        .child(label)
 }
 
 /// Ambil karakter cetak dari keystroke (fallback Windows saat `key_char` kosong).
@@ -4123,6 +4380,10 @@ impl Render for Root {
                     cx.notify();
                     return;
                 }
+                if ks.key == "escape" && this.lyrics_fullscreen {
+                    this.toggle_fullscreen_lyrics(cx);
+                    return;
+                }
                 if ks.key == "escape" && this.lyrics_open {
                     this.tutup_lirik_lebar(cx);
                     return;
@@ -4209,7 +4470,11 @@ impl Render for Root {
                             }
                         }),
                     )
-                    .child(self.render_sidebar(window, cx))
+                    .child(if self.lyrics_open {
+                        div().into_any_element()
+                    } else {
+                        self.render_sidebar(window, cx).into_any_element()
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -4233,7 +4498,7 @@ impl Render for Root {
                             } else if self.view == ActiveView::Settings {
                                 settings_view::render(self, cx).into_any_element()
                             } else if matches!(self.search_state, SearchState::Idle) {
-                                self.render_library(cx).into_any_element()
+                                self.render_library(window, cx).into_any_element()
                             } else {
                                 div()
                                     .id("search-results-scroll")
