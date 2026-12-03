@@ -99,15 +99,20 @@ export function cariChecksumUrl(
   namaAset: string,
 ): string | null {
   if (!assets?.length) return null;
-  const target = `${namaAset.toLowerCase()}.sha256`;
+  const dasar = namaAset.toLowerCase();
   const berkasSha = assets.filter((a) => a.name.toLowerCase().endsWith(".sha256"));
 
-  const persis = berkasSha.find((a) => a.name.toLowerCase() === target);
-  // Fallback aman hanya untuk satu berkas checksum, atau berkas daftar umum
-  // (`SHA256SUMS`) yang memang memuat banyak entri; sisi Rust mencocokkan nama
-  // berkas, jadi entri milik platform lain tidak akan dipakai.
+  const persis = berkasSha.find((a) => a.name.toLowerCase() === `${dasar}.sha256`);
+  // Fallback aman hanya untuk satu berkas checksum milik aset ini (nama berawalan
+  // nama aset), atau berkas daftar umum (`SHA256SUMS`) yang memang memuat banyak
+  // entri; sisi Rust mencocokkan nama berkas, jadi entri milik platform lain
+  // tidak akan dipakai.
+  const tunggal =
+    berkasSha.length === 1 && berkasSha[0].name.toLowerCase().startsWith(`${dasar}.`)
+      ? berkasSha[0]
+      : undefined;
   const umum = berkasSha.find((a) => /^sha256sums?\.sha256$/i.test(a.name));
-  const kandidat = persis ?? (berkasSha.length === 1 ? berkasSha[0] : umum);
+  const kandidat = persis ?? tunggal ?? umum;
   if (!kandidat) return null;
 
   return safeAssetUrl(kandidat.browser_download_url);

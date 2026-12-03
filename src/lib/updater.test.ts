@@ -121,6 +121,52 @@ describe("cariChecksumUrl", () => {
     ).toBeNull();
   });
 
+  it("menolak checksum tunggal milik aset lain", () => {
+    expect(
+      cariChecksumUrl(
+        [
+          {
+            name: "kaset-android-release.apk.sha256",
+            browser_download_url: `${dasar}/kaset-android-release.apk.sha256`,
+          },
+        ],
+        "Kaset_0.2.0_x64-setup.exe",
+      ),
+    ).toBeNull();
+  });
+
+  it("menerima checksum tunggal yang berawalan nama aset", () => {
+    expect(
+      cariChecksumUrl(
+        [
+          {
+            name: "Kaset.exe.sha256",
+            browser_download_url: `${dasar}/Kaset.exe.sha256`,
+          },
+        ],
+        "Kaset.exe",
+      ),
+    ).toBe(`${dasar}/Kaset.exe.sha256`);
+  });
+
+  it("menolak bila beberapa checksum tidak ada yang cocok", () => {
+    expect(
+      cariChecksumUrl(
+        [
+          {
+            name: "kaset-android-release.apk.sha256",
+            browser_download_url: `${dasar}/kaset-android-release.apk.sha256`,
+          },
+          {
+            name: "Kaset_0.2.0.dmg.sha256",
+            browser_download_url: `${dasar}/Kaset_0.2.0.dmg.sha256`,
+          },
+        ],
+        "Kaset_0.2.0_x64-setup.exe",
+      ),
+    ).toBeNull();
+  });
+
   it("memakai daftar SHA256SUMS tunggal dan mengembalikan null tanpa asset", () => {
     expect(
       cariChecksumUrl(
