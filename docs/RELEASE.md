@@ -20,82 +20,28 @@ Distribusi **hanya lewat GitHub Releases**. Tidak ke Play Store.
 
 ## 3. Workflow CI (`.github/workflows/ci.yml`)
 
-```yaml
-name: CI
-on:
-  push:
-    branches: [main]
-  pull_request:
+Tiga job, semuanya `permissions: contents: read`:
 
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 20, cache: npm }
-      - uses: dtolnay/rust-toolchain@stable
-        with: { components: clippy, rustfmt }
-      - uses: swatinem/rust-cache@v2
-        with: { workspaces: src-tauri }
-      - name: Install Linux deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
-            librsvg2-dev patchelf libasound2-dev
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
-      - run: cargo test --manifest-path src-tauri/Cargo.toml
-```
+| Job | Isi |
+|-----|-----|
+| `Frontend (lint, typecheck, build)` | `npm ci --ignore-scripts`, `npm run lint`, `npm run typecheck`, `npm run format`, `npm test`, `npm run build` |
+| `Rust (fmt, clippy, test)` | `cargo fmt --check` untuk `src-tauri` dan `crates/kaset-core`, `cargo clippy -p kaset-core -p kaset --all-targets -- -D warnings`, `cargo test -p kaset-core -p kaset` |
+| `Dependency audit` | `npm audit --omit=dev` (wajib lulus), `npm audit` dan `cargo audit` (informasional) |
 
-## 4. Workflow Rilis Desktop (`.github/workflows/release.yml`)
+`--workspace` sengaja tidak dipakai karena `kaset-desktop` (GPUI) belum dibangun di Linux.
 
-```yaml
-name: Release
-on:
-  push:
-    tags: ["v*"]
+## 4. Workflow Rilis Desktop (`.github/workflows/release-desktop.yml`)
 
-jobs:
-  desktop:
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: ubuntu-22.04
-          - platform: windows-latest
-          - platform: macos-latest
-    runs-on: ${{ matrix.platform }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 20, cache: npm }
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
-        with: { workspaces: src-tauri }
-      - name: Install Linux deps
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
-            librsvg2-dev patchelf libasound2-dev
-      - run: npm ci
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "Kaset ${{ github.ref_name }}"
-          releaseDraft: true
-          prerelease: false
-```
+- Trigger: push tag `v*`, plus `workflow_dispatch` (isi `tag` dengan tag yang rilisnya sudah ada).
+- Matrix: `ubuntu-22.04`, `windows-latest`, `macos-latest`; `fail-fast: false`.
+- Langkah: checkout → Node 22 (cache npm) → Rust stable → cache → dependensi Linux (khusus Ubuntu) → `npm ci --ignore-scripts` → `tauri-apps/tauri-action` dengan `releaseDraft: true`.
+- Setelah build, workflow membuat `<installer>.sha256` untuk setiap `.msi`, `.exe`, `.dmg`, `.AppImage`, dan `.deb` di `src-tauri/target/release/bundle`, lalu mengunggahnya ke rilis draft dengan `gh release upload`.
 
-> Versi action dan nama paket sistem bisa berubah. Agent harus memverifikasi terhadap dokumentasi Tauri 2 terbaru sebelum dipakai.
+**Kewajiban:** setiap installer desktop yang diunggah harus punya pasangan `<nama-aset>.sha256`. Updater di aplikasi hanya memakai checksum yang namanya berawalan nama aset (atau berkas daftar `SHA256SUMS`), jadi checksum milik platform lain tidak akan dipakai.
+
+> Versi action dipin ke commit SHA, bukan tag. Perbarui SHA dan komentarnya saat memperbarui action.
+
+APK Android dibangun oleh workflow terpisah, `.github/workflows/build-android.yml`, dan diunggah ke rilis yang sama (lihat bagian 5).
 
 ## 5. Build Android
 
