@@ -15,11 +15,13 @@ function baca(nama: string): string {
 
 const ANDROID = baca("build-android.yml");
 const CI = baca("ci.yml");
-const SEMUA = [ANDROID, CI];
+const RELEASE_DESKTOP = baca("release-desktop.yml");
+const SEMUA = [ANDROID, CI, RELEASE_DESKTOP];
 
 describe.each([
   ["build-android.yml", ANDROID],
   ["ci.yml", CI],
+  ["release-desktop.yml", RELEASE_DESKTOP],
 ])("%s", (_nama, isi) => {
   it("memberi izin baca di level workflow", () => {
     expect(isi).toMatch(/^permissions:\n {2}contents: read$/m);
@@ -73,5 +75,20 @@ describe("ci.yml", () => {
     expect(CI).toMatch(/^ {2}audit:/m);
     expect(CI).toContain("cargo audit");
     expect(CI).toContain("npm audit");
+  });
+});
+
+describe("release-desktop.yml", () => {
+  it("menulis checksum dengan nama berkas dasar, bukan path hasil find", () => {
+    // `find .` menghasilkan `./nsis/Kaset.exe`; checksum berisi path seperti itu
+    // tidak pernah cocok dengan nama aset yang diunggah, sehingga verifikasi
+    // pembaruan desktop selalu gagal.
+    expect(RELEASE_DESKTOP).toContain('nama=$(basename "$installer")');
+    expect(RELEASE_DESKTOP).toContain('sha256sum "$nama"');
+    expect(RELEASE_DESKTOP).not.toMatch(/sha256sum "\$installer"/);
+  });
+
+  it("checkout memakai tag input saat workflow_dispatch", () => {
+    expect(RELEASE_DESKTOP).toContain("ref: ${{ inputs.tag || github.ref }}");
   });
 });
