@@ -564,6 +564,9 @@ import androidx.activity.OnBackPressedCallback
 
 class MainActivity : TauriActivity() {{
   companion object {{
+    /** Batas panjang URL media; URL googlevideo normal jauh di bawah ini. */
+    private const val MaxMediaUrlLength = 4096
+
     @Volatile
     private var activeWebView: WebView? = null
 
@@ -583,7 +586,11 @@ class MainActivity : TauriActivity() {{
 
     fun dispatchAudioEvent(jsonPayload: String) {{
       val wv = activeWebView ?: return
-      val js = "window.dispatchEvent(new CustomEvent('kaset:native-audio', {{ detail: $jsonPayload }}));"
+      // Quote dulu, parse di JS. Sebelumnya payload ditempel mentah ke source
+      // JavaScript, jadi pesan error yang memuat tanda kutip bisa menyuntikkan
+      // kode ke konteks WebView.
+      val quoted = JSONObject.quote(jsonPayload)
+      val js = "window.dispatchEvent(new CustomEvent('kaset:native-audio', {{ detail: JSON.parse($quoted) }}));"
       val needsWake = jsonPayload.contains("\\"ended\\"") || jsonPayload.contains("\\"error\\"")
       wv.post {{
         if (needsWake) {{
@@ -631,7 +638,16 @@ class MainActivity : TauriActivity() {{
     super.onWebViewCreate(webView)
     webViewRef = webView
     activeWebView = webView
-    webView.settings.mediaPlaybackRequiresUserGesture = false
+    // WebView ini hanya memuat aset aplikasi + stream audio; akses berkas dan
+    // popup tidak dibutuhkan sama sekali. Tanpa ini, konten yang berhasil
+    // dieksekusi bisa membaca berkas lokal lewat `file://`.
+    webView.settings.apply {{
+      mediaPlaybackRequiresUserGesture = false
+      allowFileAccess = false
+      allowContentAccess = false
+      javaScriptCanOpenWindowsAutomatically = false
+      setSupportMultipleWindows(false)
+    }}
     webView.addJavascriptInterface(AndroidMediaBridge(), "KasetAndroidMedia")
     pendingOAuthUrl?.let {{ url ->
       deliverOAuthUrl(webView, url, 1200L)
@@ -667,6 +683,23 @@ class MainActivity : TauriActivity() {{
   private fun isAllowedOAuthUrl(raw: String): Boolean {{
     val u = android.net.Uri.parse(raw)
     return u.scheme == "kaset" && u.host == "auth" && u.path == "/callback"
+  }}
+
+  /**
+   * Jembatan JS menerima URL dari WebView. Hanya stream audio yang sah:
+   * proxy lokal Kaset (loopback, http) atau CDN googlevideo (https).
+   * Selain itu ditolak, supaya MediaPlayer tidak dibuat memutar `file://`
+   * atau URL sembarang.
+   */
+  private fun isAllowedMediaUrl(raw: String): Boolean {{
+    if (raw.isEmpty() || raw.length > MaxMediaUrlLength) return false
+    val u = android.net.Uri.parse(raw)
+    val host = u.host ?: return false
+    if (host == "127.0.0.1" || host == "localhost") {{
+      // Proxy audio Kaset berjalan di loopback tanpa TLS.
+      return u.scheme == "http" || u.scheme == "https"
+    }}
+    return u.scheme == "https" && host.endsWith(".googlevideo.com")
   }}
 
   private fun captureOAuthIntent(intent: Intent?) {{
@@ -717,10 +750,13 @@ class MainActivity : TauriActivity() {{
 
     @JavascriptInterface
     fun loadUrl(url: String, startMs: Int) {{
+      if (!isAllowedMediaUrl(url)) {{
+        return
+      }}
       val i = Intent(this@MainActivity, KasetPlaybackService::class.java).apply {{
         action = KasetPlaybackService.ACTION_LOAD
         putExtra(KasetPlaybackService.EXTRA_URL, url)
-        putExtra(KasetPlaybackService.EXTRA_START_MS, startMs)
+        putExtra(KasetPlaybackService.EXTRA_START_MS, startMs.coerceAtLeast(0))
       }}
       startMediaService(i)
     }}
@@ -745,7 +781,7 @@ class MainActivity : TauriActivity() {{
     fun seek(posMs: Int) {{
       val i = Intent(this@MainActivity, KasetPlaybackService::class.java).apply {{
         action = KasetPlaybackService.ACTION_SEEK
-        putExtra(KasetPlaybackService.EXTRA_POSITION_MS, posMs)
+        putExtra(KasetPlaybackService.EXTRA_POSITION_MS, posMs.coerceAtLeast(0))
       }}
       startMediaService(i)
     }}

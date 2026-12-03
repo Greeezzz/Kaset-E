@@ -189,5 +189,12 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
   - `connect-src`: `self`, `ipc:`, `http://ipc.localhost`, `http://127.0.0.1:*`, `http://localhost:*`, `https://*.supabase.co`, `wss://*.supabase.co`, `https://api.github.com`, `https://lrclib.net`, `https://translate.googleapis.com`
 - Kalau ada host baru yang terblokir saat smoke test, **tambahkan host spesifik itu**; jangan pernah mengembalikan `https:`.
 
+### #5 Jembatan JS Android
+
+- `onWebViewCreate` mematikan `allowFileAccess`, `allowContentAccess`, popup, dan multi-window.
+- `AndroidMediaBridge.loadUrl` menolak URL yang bukan stream sah (`isAllowedMediaUrl`), `seek` men-clamp posisi ke `>= 0`, `startMs` juga di-clamp.
+- **Catatan deviasi dari spesifikasi audit:** proxy audio Kaset berjalan di loopback **http** (`http://127.0.0.1:<port>/stream/<id>`), jadi aturan "wajib https" akan mematikan pemutaran Android. Aturannya: loopback boleh `http`/`https`, host lain wajib `https` + berakhiran `.googlevideo.com`. Panjang URL dibatasi 4096 karakter.
+- `dispatchAudioEvent` sekarang meng-quote payload (`JSONObject.quote`) lalu JS mem-parse-nya (`JSON.parse`), bukan menempelkan JSON mentah ke source JavaScript. Frontend (`src/lib/nativeAudioEvent.ts`) menerima objek maupun string JSON, dan menolak string yang bukan JSON.
+
 
 

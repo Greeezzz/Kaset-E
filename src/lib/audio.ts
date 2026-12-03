@@ -16,6 +16,7 @@ interface NativeAudioBridge {
 }
 
 import { T } from "./strings";
+import { parseNativeAudioDetail } from "./nativeAudioEvent";
 
 function getNativeBridge(): NativeAudioBridge | null {
   if (typeof window === "undefined") return null;
@@ -96,12 +97,10 @@ export class AudioEngine {
 
     if (typeof window !== "undefined") {
       window.addEventListener("kaset:native-audio", (e: Event) => {
-        const d = (e as CustomEvent<{
-          type: string;
-          pos?: number;
-          dur?: number;
-          message?: string;
-        }>).detail;
+        // Android mengirim payload JSON sebagai string yang sudah di-quote
+        // (aman dari injeksi); desktop mengirim objek. Parse lewat helper murni
+        // supaya payload rusak/injeksi tidak pernah dieksekusi.
+        const d = parseNativeAudioDetail((e as CustomEvent<unknown>).detail);
         if (!d) return;
 
         if (typeof d.pos === "number") this.nativePosMs = d.pos;
