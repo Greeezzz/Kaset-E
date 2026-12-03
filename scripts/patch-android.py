@@ -49,7 +49,12 @@ if manifest_path.exists():
 
 java_root = Path("src-tauri/gen/android/app/src/main/java")
 main_activities = list(java_root.rglob("MainActivity.kt"))
-assert main_activities, "MainActivity.kt tidak ditemukan"
+if not main_activities:
+    # `src-tauri/gen/android` hanya ada setelah `tauri android init` (butuh
+    # Android SDK) dan tidak di-commit. Tanpa proyek Android tidak ada yang
+    # bisa dipatch; keluar sukses supaya verifikasi desktop tidak gagal.
+    print("Lewati: proyek Android belum di-generate (src-tauri/gen/android tidak ada).")
+    raise SystemExit(0)
 main_act = main_activities[0]
 pkg_dir = main_act.parent
 
