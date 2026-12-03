@@ -114,26 +114,12 @@ pub fn nama_berkas_aman(url: &str) -> Option<String> {
     Some(nama.to_string())
 }
 
-/// Unduh checksum lalu aset, verifikasi SHA-256, tulis atomik ke `tujuan`.
+/// Klien HTTP untuk unduhan pembaruan: batas waktu, allowlist redirect.
 ///
-/// `batas` bisa diinjeksi dari test (mis. 1 KB) supaya batas ukuran teruji
-/// tanpa mengunduh ratusan MB.
-pub async fn unduh_terverifikasi(
-    url_aset: &str,
-    url_checksum: &str,
-    tujuan: &Path,
-    batas: u64,
-) -> AppResult<()> {
-    if !url_aset_sah(url_aset) {
-        return Err(AppError::invalid("URL aset pembaruan tidak sah"));
-    }
-    if !url_aset_sah(url_checksum) {
-        return Err(AppError::invalid("URL checksum pembaruan tidak sah"));
-    }
-    let nama = nama_berkas_aman(url_aset)
-        .ok_or_else(|| AppError::invalid("nama berkas pembaruan tidak aman"))?;
-
-    let client = new_client_builder()
+/// Dipakai jalur produksi dan test, supaya test redirect benar-benar menguji
+/// kebijakan yang sama dengan yang berjalan saat unduhan.
+fn klien_pembaruan() -> AppResult<reqwest::Client> {
+    new_client_builder()
         // Tanpa batas ini, server yang berhenti mengirim byte di tengah aset
         // menggantung unduhan selamanya. `read_timeout` adalah jeda antar-byte,
         // bukan total unduhan, jadi 300 MB di koneksi lambat tetap boleh.
@@ -155,7 +141,29 @@ pub async fn unduh_terverifikasi(
             }
         }))
         .build()
-        .map_err(|e| AppError::Network(format!("gagal membuat HTTP client pembaruan: {e}")))?;
+        .map_err(|e| AppError::Network(format!("gagal membuat HTTP client pembaruan: {e}")))
+}
+
+/// Unduh checksum lalu aset, verifikasi SHA-256, tulis atomik ke `tujuan`.
+///
+/// `batas` bisa diinjeksi dari test (mis. 1 KB) supaya batas ukuran teruji
+/// tanpa mengunduh ratusan MB.
+pub async fn unduh_terverifikasi(
+    url_aset: &str,
+    url_checksum: &str,
+    tujuan: &Path,
+    batas: u64,
+) -> AppResult<()> {
+    if !url_aset_sah(url_aset) {
+        return Err(AppError::invalid("URL aset pembaruan tidak sah"));
+    }
+    if !url_aset_sah(url_checksum) {
+        return Err(AppError::invalid("URL checksum pembaruan tidak sah"));
+    }
+    let nama = nama_berkas_aman(url_aset)
+        .ok_or_else(|| AppError::invalid("nama berkas pembaruan tidak aman"))?;
+
+    let client = klien_pembaruan()?;
 
     let checksum = ambil_terbatas(&client, url_checksum, MAKS_CHECKSUM).await?;
     let isi = String::from_utf8(checksum)
@@ -517,8 +525,23 @@ mod tests {
         let alamat = listener.local_addr().expect("alamat");
         tokio::spawn(async move {
             if let Ok((mut stream, _)) = listener.accept().await {
-                let mut buf = [0u8; 1024];
-                let _ = stream.read(&mut buf).await;
+                // Baca sampai akhir header, bukan satu `read`: request bisa
+                // datang terpotong, dan menutup socket sebelum semua data
+                // dibaca membuat Windows mengirim RST.
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 1024];
+                loop {
+                    match stream.read(&mut chunk).await {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.len() >= 64 * 1024 {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
                 let header = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     isi.len()
@@ -529,6 +552,42 @@ mod tests {
             }
         });
         format!("http://{alamat}/aset")
+    }
+
+    /// Server HTTP mini yang membalas `302` ke `tujuan`, lalu tutup.
+    async fn layani_redirect_sekali(tujuan: String) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let alamat = listener.local_addr().expect("alamat");
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf).await;
+                let header = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {tujuan}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(header.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        format!("http://{alamat}/x")
+    }
+
+    #[tokio::test]
+    async fn klien_pembaruan_menolak_redirect_ke_host_tidak_diizinkan() {
+        let tujuan = layani_sekali(Vec::new()).await;
+        let url = layani_redirect_sekali(tujuan).await;
+        let client = klien_pembaruan().expect("klien");
+
+        let err = client
+            .get(&url)
+            .send()
+            .await
+            .expect_err("redirect ke host lain harus ditolak");
+        assert!(err.to_string().contains("redirect"), "{err}");
     }
 
     #[tokio::test]
