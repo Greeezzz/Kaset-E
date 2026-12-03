@@ -24,6 +24,32 @@ impl Track {
     }
 }
 
+/// Satu baris riwayat dengan `played_at` eksplisit, dipakai untuk sinkronisasi.
+/// Berbeda dari `list_history` yang menggabungkan lagu unik untuk UI.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntry {
+    pub video_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub played_at: i64,
+}
+
+impl HistoryEntry {
+    pub fn as_track(&self) -> Track {
+        Track {
+            video_id: self.video_id.clone(),
+            title: self.title.clone(),
+            artist: self.artist.clone(),
+            album: self.album.clone(),
+            duration_ms: self.duration_ms,
+            cover_key: Track::cover_key_for(&self.video_id),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Collection {

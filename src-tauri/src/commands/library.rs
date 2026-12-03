@@ -2,7 +2,7 @@ use tauri::State;
 
 use crate::db::library;
 use crate::error::{AppError, AppResult};
-use crate::models::Track;
+use crate::models::{HistoryEntry, Track};
 use crate::state::AppState;
 
 /// Favorit: tambah kalau belum ada, hapus kalau sudah ada.
@@ -114,6 +114,21 @@ pub async fn list_history(
     limit: Option<usize>,
 ) -> AppResult<Vec<Track>> {
     library::list_history(&state.db, limit.unwrap_or(100))
+}
+
+/// Setiap pemutaran (tidak digabung) dengan `played_at` asli, untuk push sync.
+#[tauri::command]
+pub async fn history_entries(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> AppResult<Vec<HistoryEntry>> {
+    library::history_entries(&state.db, limit.unwrap_or(1000))
+}
+
+/// Impor satu pemutaran dari cloud tanpa mengubah `played_at`.
+#[tauri::command]
+pub async fn import_history(state: State<'_, AppState>, entry: HistoryEntry) -> AppResult<bool> {
+    library::import_history(&state.db, &entry)
 }
 
 #[tauri::command]
@@ -335,6 +350,57 @@ pub async fn play_playlist(
         q.replace(tracks, 0);
         crate::commands::queue::view(q)
     }))
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncTombstones {
+    pub playlists: Vec<crate::db::playlist::PlaylistTombstone>,
+    pub playlist_tracks: Vec<crate::db::playlist::PlaylistTrackTombstone>,
+    pub favorites: Vec<crate::db::library::FavoriteTombstone>,
+}
+
+/// Tombstone lokal untuk dikirim ke cloud. Bukan tombol UI.
+#[tauri::command]
+pub async fn sync_tombstones(state: State<'_, AppState>) -> AppResult<SyncTombstones> {
+    Ok(SyncTombstones {
+        playlists: crate::db::playlist::list_tombstones(&state.db)?,
+        playlist_tracks: crate::db::playlist::list_track_tombstones(&state.db)?,
+        favorites: crate::db::library::list_tombstones(&state.db)?,
+    })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistTrackRef {
+    pub playlist_uuid: String,
+    pub video_id: String,
+}
+
+/// Terapkan tombstone dari cloud ke lokal. Baris yang masih hidup
+/// di-soft-delete dulu, lalu hard-delete; baris tanpa tombstone tidak disentuh.
+#[tauri::command]
+pub async fn sync_apply_tombstones(
+    state: State<'_, AppState>,
+    playlist_uuids: Vec<String>,
+    playlist_tracks: Vec<PlaylistTrackRef>,
+    favorite_video_ids: Vec<String>,
+) -> AppResult<()> {
+    for uuid in playlist_uuids {
+        crate::db::playlist::soft_delete_by_uuid(&state.db, &uuid)?;
+        crate::db::playlist::hard_delete_by_uuid(&state.db, &uuid)?;
+    }
+    for item in playlist_tracks {
+        if let Some(id) = crate::db::playlist::id_by_uuid(&state.db, &item.playlist_uuid)? {
+            crate::db::playlist::remove_track(&state.db, id, &item.video_id)?;
+            crate::db::playlist::hard_delete_track(&state.db, id, &item.video_id)?;
+        }
+    }
+    for video_id in favorite_video_ids {
+        crate::db::library::remove_favorite(&state.db, &video_id)?;
+        crate::db::library::hard_delete_favorite(&state.db, &video_id)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]

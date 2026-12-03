@@ -478,7 +478,12 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
         isSyncing: false,
         lastSyncAt: now,
       }));
-      setAuthMsg({ text: T.syncSelesai(res.playlistsSynced, res.favoritesSynced) });
+      const base = T.syncSelesai(res.playlistsSynced, res.favoritesSynced);
+      setAuthMsg({
+        text: res.warnings.length
+          ? `${base} ${T.syncPeringatan(res.warnings.length, res.warnings[0])}`
+          : base,
+      });
       if (onLibraryChanged) onLibraryChanged();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : T.syncGagalUmum;

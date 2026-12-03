@@ -77,16 +77,34 @@ pub fn create_with_uuid(
     if trimmed_uuid.is_empty() {
         return create(db, name);
     }
-    let existing_id: Option<i64> = db.with(|c| {
-        let mut stmt = c.prepare("SELECT id FROM playlists WHERE uuid = ?1 LIMIT 1")?;
+    let existing: Option<(i64, Option<i64>)> = db.with(|c| {
+        let mut stmt = c.prepare("SELECT id, deleted_at FROM playlists WHERE uuid = ?1 LIMIT 1")?;
         let mut rows = stmt.query([trimmed_uuid])?;
         if let Some(row) = rows.next()? {
-            Ok(Some(row.get(0)?))
+            Ok(Some((row.get(0)?, row.get(1)?)))
         } else {
             Ok(None)
         }
     })?;
-    if let Some(id) = existing_id {
+    if let Some((id, deleted_at)) = existing {
+        if deleted_at.is_some() {
+            // Playlist yang pernah dihapus bisa hidup lagi kalau cloud masih
+            // menganggapnya ada. Kosongkan tombstone, jangan buat baris baru.
+            let now = now_ms();
+            let desc = description
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            db.with(|c| {
+                c.execute(
+                    "UPDATE playlists
+                     SET name = ?1, description = ?2, deleted_at = NULL, updated_at = ?3
+                     WHERE id = ?4 AND deleted_at IS NOT NULL",
+                    params![name, desc, now, id],
+                )?;
+                Ok(())
+            })?;
+        }
         return get(db, id);
     }
 
@@ -134,14 +152,27 @@ pub fn rename(db: &crate::db::Db, id: i64, name: &str) -> AppResult<Playlist> {
     get(db, id)
 }
 
-/// Hapus playlist. `playlist_tracks` ikut terhapus lewat `ON DELETE CASCADE`,
-/// jadi tidak perlu pembersihan manual yang bisa lupa.
+/// Hapus playlist secara lunak. Baris tetap ada sebagai tombstone supaya
+/// penghapusan bisa dikirim ke cloud dan tidak dihidupkan lagi oleh perangkat
+/// lain. `playlist_tracks` tidak ikut dihapus; query baca menyaring tombstone.
 pub fn delete(db: &crate::db::Db, id: i64) -> AppResult<()> {
+    let now = now_ms();
     db.with(|c| {
-        let n = c.execute("DELETE FROM playlists WHERE id = ?1", [id])?;
-        if n == 0 {
+        let ada: Option<Option<i64>> = {
+            let mut stmt = c.prepare("SELECT deleted_at FROM playlists WHERE id = ?1")?;
+            let mut rows = stmt.query([id])?;
+            rows.next()?.map(|r| r.get(0)).transpose()?
+        };
+        let Some(deleted_at) = ada else {
             return Err(AppError::NotFound(format!("playlist {id} tidak ada")));
+        };
+        if deleted_at.is_some() {
+            return Ok(());
         }
+        c.execute(
+            "UPDATE playlists SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2",
+            params![now, id],
+        )?;
         Ok(())
     })
 }
@@ -189,10 +220,48 @@ pub fn update_details(
     })
 }
 
+/// Rapikan posisi baris hidup menjadi 0..n-1.
+///
+/// Tombstone dipindah ke posisi negatif saat dihapus, jadi tidak bentrok dengan
+/// `(playlist_id, position)`. Dua langkah dipakai supaya update posisi tidak
+/// bertabrakan dengan baris hidup lain yang masih memakai posisi lama.
+fn compact_positions(c: &rusqlite::Connection, playlist_id: i64) -> rusqlite::Result<()> {
+    // Snapshot urutan hidup sebelum posisi diubah. Update berurutan tanpa
+    // snapshot bisa memberi dua baris nomor yang sama karena baris yang sudah
+    // diubah tidak lagi terhitung oleh subquery baris berikutnya.
+    c.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS _kaset_compact (rid INTEGER PRIMARY KEY, pos INTEGER);
+         DELETE FROM _kaset_compact;",
+    )?;
+    c.execute(
+        "INSERT INTO _kaset_compact (rid, pos)
+         SELECT rowid, ROW_NUMBER() OVER (ORDER BY position) - 1
+         FROM playlist_tracks
+         WHERE playlist_id = ?1 AND deleted_at IS NULL",
+        [playlist_id],
+    )?;
+    // Pindahkan dulu ke posisi negatif yang unik supaya update ke 0..n-1 tidak
+    // bertabrakan dengan posisi lama.
+    c.execute(
+        "UPDATE playlist_tracks
+         SET position = -1000000000 + position
+         WHERE playlist_id = ?1 AND deleted_at IS NULL",
+        [playlist_id],
+    )?;
+    c.execute(
+        "UPDATE playlist_tracks
+         SET position = (SELECT pos FROM _kaset_compact WHERE rid = playlist_tracks.rowid)
+         WHERE playlist_id = ?1 AND deleted_at IS NULL",
+        [playlist_id],
+    )?;
+    c.execute("DROP TABLE _kaset_compact", [])?;
+    Ok(())
+}
+
 fn cover_keys_for(c: &rusqlite::Connection, playlist_id: i64) -> rusqlite::Result<Vec<String>> {
     let mut stmt = c.prepare(
         "SELECT video_id FROM playlist_tracks
-         WHERE playlist_id = ?1 AND position < 4
+         WHERE playlist_id = ?1 AND deleted_at IS NULL AND position < 4
          ORDER BY position",
     )?;
     let rows = stmt.query_map([playlist_id], |r| {
@@ -211,9 +280,10 @@ pub fn get(db: &crate::db::Db, id: i64) -> AppResult<Playlist> {
         let mut pl = {
             let mut stmt = c.prepare(
                 "SELECT p.id, p.name, p.created_at, p.updated_at,
-                        (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id),
+                        (SELECT COUNT(*) FROM playlist_tracks pt
+                         WHERE pt.playlist_id = p.id AND pt.deleted_at IS NULL),
                         p.description, p.cover_mode, p.cover_path, p.uuid
-                 FROM playlists p WHERE p.id = ?1",
+                 FROM playlists p WHERE p.id = ?1 AND p.deleted_at IS NULL",
             )?;
             let mut rows = stmt.query([id])?;
             match rows.next()? {
@@ -241,9 +311,11 @@ pub fn list(db: &crate::db::Db) -> AppResult<Vec<Playlist>> {
     db.with(|c| {
         let mut stmt = c.prepare(
             "SELECT p.id, p.name, p.created_at, p.updated_at,
-                    (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id),
+                    (SELECT COUNT(*) FROM playlist_tracks pt
+                     WHERE pt.playlist_id = p.id AND pt.deleted_at IS NULL),
                     p.description, p.cover_mode, p.cover_path, p.uuid
-             FROM playlists p ORDER BY p.updated_at DESC, p.id DESC",
+             FROM playlists p WHERE p.deleted_at IS NULL
+             ORDER BY p.updated_at DESC, p.id DESC",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(Playlist {
@@ -269,7 +341,7 @@ pub fn list(db: &crate::db::Db) -> AppResult<Vec<Playlist>> {
         if !out.is_empty() {
             let mut cov = c.prepare(
                 "SELECT playlist_id, video_id FROM playlist_tracks
-                 WHERE position < 4 ORDER BY playlist_id, position",
+                 WHERE deleted_at IS NULL AND position < 4 ORDER BY playlist_id, position",
             )?;
             let mut rows = cov.query([])?;
             while let Some(r) = rows.next()? {
@@ -294,9 +366,9 @@ pub fn add_track(db: &crate::db::Db, playlist_id: i64, track: &Track) -> AppResu
     crate::db::ensure_track(db, track)?;
     db.with(|c| {
         // Pastikan playlist ada — kalau tidak, FK akan memberi pesan yang
-        // membingungkan.
+        // membingungkan. Playlist yang sudah bertombstone juga dianggap tidak ada.
         let ada: bool = c
-            .prepare("SELECT 1 FROM playlists WHERE id = ?1")?
+            .prepare("SELECT 1 FROM playlists WHERE id = ?1 AND deleted_at IS NULL")?
             .exists([playlist_id])?;
         if !ada {
             return Err(AppError::NotFound(format!(
@@ -304,23 +376,46 @@ pub fn add_track(db: &crate::db::Db, playlist_id: i64, track: &Track) -> AppResu
             )));
         }
 
-        let sudah: bool = c
-            .prepare("SELECT 1 FROM playlist_tracks WHERE playlist_id = ?1 AND video_id = ?2")?
-            .exists(params![playlist_id, track.video_id])?;
-        if sudah {
-            return Ok(());
+        let lama: Option<Option<i64>> = {
+            let mut stmt = c.prepare(
+                "SELECT deleted_at FROM playlist_tracks
+                 WHERE playlist_id = ?1 AND video_id = ?2 LIMIT 1",
+            )?;
+            let mut rows = stmt.query(params![playlist_id, track.video_id])?;
+            rows.next()?.map(|r| r.get(0)).transpose()?
+        };
+        if let Some(deleted_at) = lama {
+            if deleted_at.is_none() {
+                return Ok(());
+            }
+            // Hidupkan kembali tombstone di posisi akhir, bukan INSERT yang
+            // gagal karena baris lama masih memegang video_id ini.
+            let next: i64 = c.query_row(
+                "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks
+                 WHERE playlist_id = ?1 AND deleted_at IS NULL",
+                [playlist_id],
+                |r| r.get(0),
+            )?;
+            c.execute(
+                "UPDATE playlist_tracks
+                 SET deleted_at = NULL, updated_at = ?1, added_at = ?1, position = ?2
+                 WHERE playlist_id = ?3 AND video_id = ?4 AND deleted_at IS NOT NULL",
+                params![now_ms(), next, playlist_id, track.video_id],
+            )?;
+        } else {
+            let next: i64 = c.query_row(
+                "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks
+                 WHERE playlist_id = ?1 AND deleted_at IS NULL",
+                [playlist_id],
+                |r| r.get(0),
+            )?;
+            c.execute(
+                "INSERT INTO playlist_tracks
+                   (playlist_id, video_id, position, added_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?4)",
+                params![playlist_id, track.video_id, next, now_ms()],
+            )?;
         }
-
-        let next: i64 = c.query_row(
-            "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?1",
-            [playlist_id],
-            |r| r.get(0),
-        )?;
-        c.execute(
-            "INSERT INTO playlist_tracks (playlist_id, video_id, position, added_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![playlist_id, track.video_id, next, now_ms()],
-        )?;
         c.execute(
             "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
             params![now_ms(), playlist_id],
@@ -329,32 +424,24 @@ pub fn add_track(db: &crate::db::Db, playlist_id: i64, track: &Track) -> AppResu
     })
 }
 
-/// Hapus lagu dari playlist, lalu rapikan posisi supaya tetap rapat.
+/// Hapus lagu dari playlist secara lunak, lalu rapikan posisi baris hidup.
 pub fn remove_track(db: &crate::db::Db, playlist_id: i64, video_id: &str) -> AppResult<bool> {
+    let now = now_ms();
     db.with(|c| {
         let tx = c.unchecked_transaction()?;
         let n = tx.execute(
-            "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND video_id = ?2",
-            params![playlist_id, video_id],
+            "UPDATE playlist_tracks
+             SET deleted_at = ?1, updated_at = ?1, position = -rowid
+             WHERE playlist_id = ?2 AND video_id = ?3 AND deleted_at IS NULL",
+            params![now, playlist_id, video_id],
         )?;
         if n == 0 {
             return Ok(false);
         }
-        // Rapatkan posisi. Tanpa ini, setelah beberapa kali hapus akan ada
-        // lubang dan urutan tidak lagi bisa diandalkan.
+        compact_positions(&tx, playlist_id)?;
         tx.execute(
-            "UPDATE playlist_tracks
-             SET position = (
-               SELECT COUNT(*) FROM playlist_tracks p2
-               WHERE p2.playlist_id = playlist_tracks.playlist_id
-                 AND p2.position < playlist_tracks.position
-             )
-             WHERE playlist_id = ?1",
-            [playlist_id],
-        )?;
-        tx.execute(
-            "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
-            params![now_ms(), playlist_id],
+            "UPDATE playlists SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+            params![now, playlist_id],
         )?;
         tx.commit()?;
         Ok(true)
@@ -368,6 +455,7 @@ pub fn tracks(db: &crate::db::Db, playlist_id: i64) -> AppResult<Vec<Track>> {
              FROM playlist_tracks pt
              JOIN tracks t ON t.video_id = pt.video_id
              WHERE pt.playlist_id = ?1
+             AND pt.deleted_at IS NULL
              ORDER BY pt.position",
         )?;
         let rows = stmt.query_map([playlist_id], |r| {
@@ -386,6 +474,137 @@ pub fn tracks(db: &crate::db::Db, playlist_id: i64) -> AppResult<Vec<Track>> {
             out.push(row?);
         }
         Ok(out)
+    })
+}
+
+/// Hard-delete playlist yang sudah bertombstone. Hanya dipakai menerapkan
+/// tombstone dari cloud; tidak pernah diekspos sebagai tombol UI.
+pub fn hard_delete_by_uuid(db: &crate::db::Db, uuid: &str) -> AppResult<usize> {
+    db.with(|c| {
+        Ok(c.execute(
+            "DELETE FROM playlists WHERE uuid = ?1 AND deleted_at IS NOT NULL",
+            [uuid],
+        )?)
+    })
+}
+
+/// Tandai playlist berdasarkan UUID sebagai tombstone.
+pub fn soft_delete_by_uuid(db: &crate::db::Db, uuid: &str) -> AppResult<usize> {
+    let now = now_ms();
+    db.with(|c| {
+        Ok(c.execute(
+            "UPDATE playlists SET deleted_at = ?1, updated_at = ?1
+             WHERE uuid = ?2 AND deleted_at IS NULL",
+            params![now, uuid],
+        )?)
+    })
+}
+
+/// ID playlist dari UUID, termasuk yang sudah bertombstone (dipakai sync).
+pub fn id_by_uuid(db: &crate::db::Db, uuid: &str) -> AppResult<Option<i64>> {
+    db.with(|c| {
+        let mut stmt = c.prepare("SELECT id FROM playlists WHERE uuid = ?1 LIMIT 1")?;
+        let mut rows = stmt.query([uuid])?;
+        Ok(rows.next()?.map(|r| r.get(0)).transpose()?)
+    })
+}
+
+/// Tombstone playlist untuk dikirim ke cloud.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistTombstone {
+    pub uuid: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub cover_mode: String,
+    pub deleted_at: i64,
+}
+
+pub fn list_tombstones(db: &crate::db::Db) -> AppResult<Vec<PlaylistTombstone>> {
+    db.with(|c| {
+        let mut stmt = c.prepare(
+            "SELECT uuid, name, description, cover_mode, deleted_at
+             FROM playlists
+             WHERE deleted_at IS NOT NULL AND uuid IS NOT NULL
+             ORDER BY deleted_at DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(PlaylistTombstone {
+                uuid: r.get(0)?,
+                name: r.get(1)?,
+                description: r.get(2)?,
+                cover_mode: r.get(3)?,
+                deleted_at: r.get(4)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    })
+}
+
+/// Tombstone lagu playlist untuk dikirim ke cloud.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistTrackTombstone {
+    pub playlist_uuid: String,
+    pub video_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration_ms: i64,
+    pub position: i64,
+    pub deleted_at: i64,
+}
+
+pub fn list_track_tombstones(db: &crate::db::Db) -> AppResult<Vec<PlaylistTrackTombstone>> {
+    db.with(|c| {
+        let mut stmt = c.prepare(
+            "SELECT p.uuid, pt.video_id, t.title, t.artist, t.album,
+                    COALESCE(t.duration_ms, 0), pt.position, pt.deleted_at
+             FROM playlist_tracks pt
+             JOIN playlists p ON p.id = pt.playlist_id
+             JOIN tracks t ON t.video_id = pt.video_id
+             WHERE pt.deleted_at IS NOT NULL AND p.uuid IS NOT NULL
+             ORDER BY pt.deleted_at DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(PlaylistTrackTombstone {
+                playlist_uuid: r.get(0)?,
+                video_id: r.get(1)?,
+                title: r.get(2)?,
+                artist: r.get(3)?,
+                album: r.get(4)?,
+                duration_ms: r.get(5)?,
+                position: r.get(6)?,
+                deleted_at: r.get(7)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    })
+}
+
+/// Hard-delete satu lagu yang sudah bertombstone, lalu rapatkan posisi hidup.
+pub fn hard_delete_track(db: &crate::db::Db, playlist_id: i64, video_id: &str) -> AppResult<bool> {
+    db.with(|c| {
+        let tx = c.unchecked_transaction()?;
+        let n = tx.execute(
+            "DELETE FROM playlist_tracks
+             WHERE playlist_id = ?1 AND video_id = ?2 AND deleted_at IS NOT NULL",
+            params![playlist_id, video_id],
+        )?;
+        if n == 0 {
+            return Ok(false);
+        }
+        compact_positions(&tx, playlist_id)?;
+        tx.commit()?;
+        Ok(true)
     })
 }
 
@@ -581,7 +800,8 @@ mod tests {
         let posisi: Vec<i64> = db
             .with(|c| {
                 let mut stmt = c.prepare(
-                    "SELECT position FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position",
+                    "SELECT position FROM playlist_tracks
+                     WHERE playlist_id = ?1 AND deleted_at IS NULL ORDER BY position",
                 )?;
                 let rows = stmt.query_map([p.id], |r| r.get(0))?;
                 let mut v = Vec::new();
@@ -599,16 +819,132 @@ mod tests {
     }
 
     #[test]
-    fn hapus_playlist_ikut_menghapus_isinya() {
+    fn hapus_playlist_membuat_tombstone_dan_hard_delete_menghapus_baris() {
         let db = Db::open_in_memory().unwrap();
         let p = create(&db, "Sementara").unwrap();
         add_track(&db, p.id, &track("a", "A")).unwrap();
         delete(&db, p.id).unwrap();
 
-        let sisa: i64 = db
-            .with(|c| Ok(c.query_row("SELECT COUNT(*) FROM playlist_tracks", [], |r| r.get(0))?))
+        assert!(
+            list(&db).unwrap().is_empty(),
+            "playlist terhapus tidak terlihat"
+        );
+        assert!(
+            matches!(get(&db, p.id), Err(AppError::NotFound(_))),
+            "playlist tombstone tidak boleh bisa dibaca"
+        );
+        // Hapus kedua harus idempoten.
+        delete(&db, p.id).unwrap();
+
+        let tombstone: i64 = db
+            .with(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM playlists WHERE id = ?1 AND deleted_at IS NOT NULL",
+                    [p.id],
+                    |r| r.get(0),
+                )?)
+            })
             .unwrap();
-        assert_eq!(sisa, 0, "ON DELETE CASCADE harus membersihkan isi playlist");
+        assert_eq!(tombstone, 1, "baris tombstone harus tetap ada untuk sync");
+
+        assert_eq!(
+            hard_delete_by_uuid(&db, &p.uuid.clone().unwrap()).unwrap(),
+            1,
+            "hard-delete hanya boleh menghapus baris bertombstone"
+        );
+        let sisa: i64 = db
+            .with(|c| Ok(c.query_row("SELECT COUNT(*) FROM playlists", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(sisa, 0, "ON DELETE CASCADE membersihkan playlist_tracks");
+    }
+
+    #[test]
+    fn hard_delete_tidak_menyentuh_baris_hidup() {
+        let db = Db::open_in_memory().unwrap();
+        let p = create(&db, "Hidup").unwrap();
+        assert_eq!(
+            hard_delete_by_uuid(&db, &p.uuid.clone().unwrap()).unwrap(),
+            0
+        );
+        assert_eq!(list(&db).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn hapus_lagu_soft_delete_lalu_tambah_lagi_mengosongkan_tombstone() {
+        let db = Db::open_in_memory().unwrap();
+        let p = create(&db, "Tombstone").unwrap();
+        add_track(&db, p.id, &track("a", "A")).unwrap();
+        add_track(&db, p.id, &track("b", "B")).unwrap();
+
+        assert!(remove_track(&db, p.id, "a").unwrap());
+        assert!(
+            !remove_track(&db, p.id, "a").unwrap(),
+            "hapus kedua bukan error"
+        );
+        let tombstone: i64 = db
+            .with(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM playlist_tracks
+                     WHERE playlist_id = ?1 AND deleted_at IS NOT NULL",
+                    [p.id],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(tombstone, 1, "baris tombstone dipertahankan");
+
+        // Tambah lagi: baris lama harus hidup kembali, bukan INSERT yang gagal.
+        add_track(&db, p.id, &track("a", "A")).unwrap();
+        let isi = tracks(&db, p.id).unwrap();
+        assert_eq!(
+            isi.iter().map(|t| t.video_id.as_str()).collect::<Vec<_>>(),
+            vec!["b", "a"]
+        );
+        let baris: i64 = db
+            .with(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id = ?1",
+                    [p.id],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(baris, 2, "tambah lagi tidak boleh membuat baris ganda");
+    }
+
+    #[test]
+    fn hard_delete_track_hanya_menghapus_tombstone() {
+        let db = Db::open_in_memory().unwrap();
+        let p = create(&db, "Hard").unwrap();
+        add_track(&db, p.id, &track("a", "A")).unwrap();
+        assert!(!hard_delete_track(&db, p.id, "a").unwrap());
+        assert_eq!(tracks(&db, p.id).unwrap().len(), 1);
+
+        assert!(remove_track(&db, p.id, "a").unwrap());
+        assert!(hard_delete_track(&db, p.id, "a").unwrap());
+        let baris: i64 = db
+            .with(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id = ?1",
+                    [p.id],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(baris, 0);
+    }
+
+    #[test]
+    fn create_with_uuid_menghidupkan_playlist_tombstone() {
+        let db = Db::open_in_memory().unwrap();
+        let p = create(&db, "Lama").unwrap();
+        let uuid = p.uuid.clone().unwrap();
+        delete(&db, p.id).unwrap();
+        assert!(list(&db).unwrap().is_empty());
+
+        let hidup = create_with_uuid(&db, "Baru", &uuid, Some("deskripsi")).unwrap();
+        assert_eq!(hidup.name, "Baru");
+        assert_eq!(list(&db).unwrap().len(), 1);
     }
 
     #[test]
