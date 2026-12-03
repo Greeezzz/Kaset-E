@@ -50,6 +50,44 @@ export function cloudLebihBaru(lokalMs: number, cloudIso: string | null | undefi
   return cloud > lokalMs;
 }
 
+export interface PreferensiLokal {
+  theme: string | null;
+  accent: string | null;
+  lang: string | null;
+  quality: string | null;
+}
+
+/** Snapshot stabil untuk mendeteksi perubahan setting lokal. */
+export function snapshotPreferensi(p: PreferensiLokal): string {
+  return JSON.stringify({
+    theme: p.theme,
+    accent: p.accent,
+    lang: p.lang,
+    quality: p.quality,
+  });
+}
+
+/** Bandingkan preferensi lokal dengan snapshot terakhir yang disinkronkan. */
+export function prefsBerubah(p: PreferensiLokal, snapshot: string | null | undefined): boolean {
+  if (!snapshot) return false;
+  try {
+    const lama = JSON.parse(snapshot) as Partial<PreferensiLokal>;
+    return (
+      lama.theme !== p.theme ||
+      lama.accent !== p.accent ||
+      lama.lang !== p.lang ||
+      lama.quality !== p.quality
+    );
+  } catch {
+    return true;
+  }
+}
+
+/** Identitas satu pemutaran; dua putar lagu sama di waktu berbeda tetap dua. */
+export function kunciRiwayat(videoId: string, playedAt: number): string {
+  return `${videoId}:${playedAt}`;
+}
+
 /** Cocokkan hanya lewat UUID; nama tidak pernah menjadi identitas. */
 export function cocokkanPlaylist(lokal: PlaylistLokal, cloud: PlaylistCloud): boolean {
   const uuid = lokal.uuid?.trim();

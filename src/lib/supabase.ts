@@ -5,7 +5,10 @@ import {
   cloudLebihBaru,
   cocokkanPlaylist,
   kelompokPlaylistSenama,
+  kunciRiwayat,
   pilihKeeper,
+  prefsBerubah,
+  snapshotPreferensi,
   tombstoneMasihBerlaku,
   uuidLokal,
   waktuIso,
@@ -251,6 +254,15 @@ export interface FullSyncResult {
   historySynced: number;
   statsSynced: number;
   preferencesSynced: boolean;
+  playlistsPushed: number;
+  playlistsPulled: number;
+  favoritesPushed: number;
+  favoritesPulled: number;
+  historyPushed: number;
+  historyPulled: number;
+  statsPushed: number;
+  statsPulled: number;
+  warnings: string[];
 }
 
 interface ListenEventSync {
@@ -369,6 +381,7 @@ async function bersihkanDuplikatPlaylistLama(
   userId: string,
   lokal: LocalPlaylist[],
   nowIso: string,
+  warnings: string[],
 ): Promise<void> {
   const penanda = await invoke<string | null>("setting_get", { key: "sync_dedupe_v1" }).catch(
     () => null,
@@ -382,7 +395,10 @@ async function bersihkanDuplikatPlaylistLama(
     .is("deleted_at", null);
   // Jangan tandai selesai kalau query gagal: percobaan berikutnya masih perlu
   // membersihkan duplikat yang belum terlihat.
-  if (error || !data) return;
+  if (error || !data) {
+    warnings.push(`dedupe: ${error?.message ?? "data kosong"}`);
+    return;
+  }
 
   const duplikat: string[] = [];
   const lokalUuids = uuidLokal(lokal);
@@ -400,7 +416,10 @@ async function bersihkanDuplikatPlaylistLama(
       .update({ deleted_at: nowIso })
       .eq("user_id", userId)
       .in("client_uuid", duplikat);
-    if (err) return;
+    if (err) {
+      warnings.push(`dedupe: ${err.message}`);
+      return;
+    }
   }
 
   await invoke("setting_set", { key: "sync_dedupe_v1", value: "1" }).catch(() => {});
@@ -425,14 +444,27 @@ export async function performFullSync(): Promise<FullSyncResult> {
   let historySynced = 0;
   let statsSynced = 0;
   let preferencesSynced = false;
+  let playlistsPushed = 0;
+  let playlistsPulled = 0;
+  let favoritesPushed = 0;
+  let favoritesPulled = 0;
+  let historyPushed = 0;
+  let historyPulled = 0;
+  let statsPushed = 0;
+  let statsPulled = 0;
+  const warnings: string[] = [];
 
   // 1. Sinkronisasi PLAYLISTS & TRACKS (Batch + identitas UUID)
-  await terapkanTombstoneDariCloud(userId);
+  try {
+    await terapkanTombstoneDariCloud(userId);
+  } catch (e) {
+    warnings.push(`tombstone: ${e instanceof Error ? e.message : String(e)}`);
+  }
   const localPlaylists = await invoke<LocalPlaylist[]>("list_playlists");
 
   // Pembersihan duplikat nama hanya sekali, bukan setiap sync. Setelah ini
   // nama tidak pernah dipakai untuk mencocokkan atau menghapus playlist.
-  await bersihkanDuplikatPlaylistLama(userId, localPlaylists, nowIso);
+  await bersihkanDuplikatPlaylistLama(userId, localPlaylists, nowIso, warnings);
 
   const pushablePlaylists = localPlaylists.filter((pl) => Boolean(pl.uuid));
 
@@ -454,6 +486,9 @@ export async function performFullSync(): Promise<FullSyncResult> {
 
     if (!plBatchErr) {
       playlistsSynced += pushablePlaylists.length;
+      playlistsPushed += pushablePlaylists.length;
+    } else {
+      warnings.push(`playlist push: ${plBatchErr.message}`);
     }
 
     // 1b. Kumpulkan seluruh track dari semua playlist lalu batch upsert sekaligus
@@ -480,9 +515,10 @@ export async function performFullSync(): Promise<FullSyncResult> {
     // Kirim dalam chunk 200 items per request agar aman & super cepat
     for (let i = 0; i < allTrackPayloads.length; i += 200) {
       const chunk = allTrackPayloads.slice(i, i + 200);
-      await supabase
+      const { error: trPushErr } = await supabase
         .from("cloud_playlist_tracks")
         .upsert(chunk, { onConflict: "user_id,playlist_client_uuid,video_id" });
+      if (trPushErr) warnings.push(`track push: ${trPushErr.message}`);
     }
   }
 
@@ -503,7 +539,10 @@ export async function performFullSync(): Promise<FullSyncResult> {
         deleted_at: iso(t.deletedAt),
         updated_at: iso(t.deletedAt),
       }));
-      await supabase.from("cloud_playlists").upsert(chunk, { onConflict: "user_id,client_uuid" });
+      const { error: plTombErr } = await supabase
+        .from("cloud_playlists")
+        .upsert(chunk, { onConflict: "user_id,client_uuid" });
+      if (plTombErr) warnings.push(`tombstone playlist: ${plTombErr.message}`);
     }
 
     const trTomb = tombstones.playlistTracks.filter((t) => tombstoneMasihBerlaku(t.deletedAt));
@@ -520,9 +559,10 @@ export async function performFullSync(): Promise<FullSyncResult> {
         deleted_at: iso(t.deletedAt),
         updated_at: iso(t.deletedAt),
       }));
-      await supabase
+      const { error: trTombErr } = await supabase
         .from("cloud_playlist_tracks")
         .upsert(chunk, { onConflict: "user_id,playlist_client_uuid,video_id" });
+      if (trTombErr) warnings.push(`tombstone track: ${trTombErr.message}`);
     }
 
     const favTomb = tombstones.favorites.filter((t) => tombstoneMasihBerlaku(t.deletedAt));
@@ -537,17 +577,22 @@ export async function performFullSync(): Promise<FullSyncResult> {
         deleted_at: iso(t.deletedAt),
         updated_at: iso(t.deletedAt),
       }));
-      await supabase.from("cloud_favorites").upsert(chunk, { onConflict: "user_id,video_id" });
+      const { error: favTombErr } = await supabase
+        .from("cloud_favorites")
+        .upsert(chunk, { onConflict: "user_id,video_id" });
+      if (favTombErr) warnings.push(`tombstone favorit: ${favTombErr.message}`);
     }
   }
 
   // 1c. Pull cloud playlists dan merge lagu yang belum ada di lokal.
   // Identitas hanya UUID; playlist lokal senama tidak pernah dihapus atau
   // digabung di sini.
-  const { data: cloudPlaylists } = await supabase
+  const { data: cloudPlaylists, error: cloudPlErr } = await supabase
     .from("cloud_playlists")
     .select("*")
     .eq("user_id", userId);
+
+  if (cloudPlErr) warnings.push(`playlist pull: ${cloudPlErr.message}`);
 
   if (cloudPlaylists && cloudPlaylists.length > 0) {
     for (const cp of cloudPlaylists) {
@@ -569,6 +614,7 @@ export async function performFullSync(): Promise<FullSyncResult> {
           baru = true;
         }
         playlistsSynced++;
+        playlistsPulled++;
       }
 
       if (targetLocal?.id) {
@@ -586,12 +632,14 @@ export async function performFullSync(): Promise<FullSyncResult> {
           if (!baru && Number.isFinite(ms)) targetLocal.updatedAt = ms;
         }
 
-        const { data: cloudTracks } = await supabase
+        const { data: cloudTracks, error: cloudTrErr } = await supabase
           .from("cloud_playlist_tracks")
           .select("*")
           .eq("user_id", userId)
           .eq("playlist_client_uuid", cp.client_uuid)
           .order("position", { ascending: true });
+
+        if (cloudTrErr) warnings.push(`track pull (${cp.name}): ${cloudTrErr.message}`);
 
         if (cloudTracks && cloudTracks.length > 0) {
           const existingTracks = await invoke<Track[]>("playlist_tracks", { id: targetLocal.id });
@@ -640,15 +688,20 @@ export async function performFullSync(): Promise<FullSyncResult> {
         .upsert(chunk, { onConflict: "user_id,video_id" });
       if (!fErr) {
         favoritesSynced += chunk.length;
+        favoritesPushed += chunk.length;
+      } else {
+        warnings.push(`favorit push: ${fErr.message}`);
       }
     }
   }
 
   // Pull cloud favorites yang belum ada di lokal
-  const { data: cloudFavorites } = await supabase
+  const { data: cloudFavorites, error: cloudFavErr } = await supabase
     .from("cloud_favorites")
     .select("*")
     .eq("user_id", userId);
+
+  if (cloudFavErr) warnings.push(`favorit pull: ${cloudFavErr.message}`);
 
   if (cloudFavorites && cloudFavorites.length > 0) {
     for (const cf of cloudFavorites) {
@@ -666,30 +719,37 @@ export async function performFullSync(): Promise<FullSyncResult> {
           },
         });
         favoritesSynced++;
+        favoritesPulled++;
       }
     }
   }
 
-  // 3. Sinkronisasi PLAY HISTORY (graceful fallback bila migrasi cloud_play_history belum dijalankan)
+  // 3. Sinkronisasi PLAY HISTORY (setiap pemutaran, played_at asli)
   try {
-    const localHistory = await invoke<LocalHistoryItem[]>("list_history", { limit: 150 });
+    const localHistory = await invoke<LocalHistoryItem[]>("history_entries", { limit: 1000 });
     if (localHistory.length > 0) {
-      const baseTs = Date.now();
-      const historyPayloads = localHistory.map((h, idx) => ({
-        user_id: userId,
-        video_id: h.videoId,
-        title: h.title,
-        artist: h.artist,
-        album: h.album || null,
-        duration_ms: h.durationMs || 0,
-        played_at: h.playedAt && h.playedAt > 0 ? h.playedAt : baseTs - idx * 1000,
-        updated_at: nowIso,
-      }));
-      const { error: histErr } = await supabase
-        .from("cloud_play_history")
-        .upsert(historyPayloads, { onConflict: "user_id,video_id,played_at" });
-      if (!histErr) {
-        historySynced += historyPayloads.length;
+      const historyPayloads = localHistory
+        .filter((h) => Number(h.playedAt) > 0)
+        .map((h) => ({
+          user_id: userId,
+          video_id: h.videoId,
+          title: h.title,
+          artist: h.artist,
+          album: h.album || null,
+          duration_ms: h.durationMs || 0,
+          played_at: Number(h.playedAt),
+          updated_at: nowIso,
+        }));
+      if (historyPayloads.length > 0) {
+        const { error: histErr } = await supabase
+          .from("cloud_play_history")
+          .upsert(historyPayloads, { onConflict: "user_id,video_id,played_at" });
+        if (!histErr) {
+          historySynced += historyPayloads.length;
+          historyPushed += historyPayloads.length;
+        } else {
+          warnings.push(`history push: ${histErr.message}`);
+        }
       }
     }
 
@@ -698,28 +758,44 @@ export async function performFullSync(): Promise<FullSyncResult> {
       .select("*")
       .eq("user_id", userId)
       .order("played_at", { ascending: false })
-      .limit(100);
+      .limit(1000);
+
+    if (pullHistErr) warnings.push(`history pull: ${pullHistErr.message}`);
 
     if (!pullHistErr && cloudHistory && cloudHistory.length > 0) {
-      const localHistIds = new Set(localHistory.map((h) => h.videoId));
+      const localKeys = new Set(
+        localHistory
+          .filter((h) => Number(h.playedAt) > 0)
+          .map((h) => kunciRiwayat(h.videoId, Number(h.playedAt))),
+      );
       for (const ch of cloudHistory) {
-        if (!localHistIds.has(ch.video_id)) {
-          await invoke("record_play", {
-            track: {
+        const playedAt = Number(ch.played_at);
+        if (!Number.isFinite(playedAt) || playedAt <= 0) continue;
+        const key = kunciRiwayat(ch.video_id, playedAt);
+        if (localKeys.has(key)) continue;
+        try {
+          const inserted = await invoke<boolean>("import_history", {
+            entry: {
               videoId: ch.video_id,
               title: ch.title,
               artist: ch.artist,
-              album: ch.album || undefined,
+              album: ch.album || null,
               durationMs: ch.duration_ms || 0,
-              coverKey: `v:${ch.video_id}`,
+              playedAt,
             },
-          }).catch(() => {});
-          localHistIds.add(ch.video_id);
-          historySynced++;
+          });
+          if (inserted) {
+            historySynced++;
+            historyPulled++;
+          }
+          localKeys.add(key);
+        } catch (e) {
+          warnings.push(`history impor: ${e instanceof Error ? e.message : String(e)}`);
         }
       }
     }
-  } catch {
+  } catch (e) {
+    warnings.push(`history: ${e instanceof Error ? e.message : String(e)}`);
     // Tabel cloud_play_history opsional: jangan gagalkan sync utama jika belum dimigrasi.
   }
 
@@ -745,6 +821,9 @@ export async function performFullSync(): Promise<FullSyncResult> {
           .upsert(chunk, { onConflict: "user_id,video_id,started_at" });
         if (!evErr) {
           statsSynced += chunk.length;
+          statsPushed += chunk.length;
+        } else {
+          warnings.push(`stats push: ${evErr.message}`);
         }
       }
     }
@@ -755,6 +834,8 @@ export async function performFullSync(): Promise<FullSyncResult> {
       .eq("user_id", userId)
       .order("started_at", { ascending: false })
       .limit(500);
+
+    if (pullEvErr) warnings.push(`stats pull: ${pullEvErr.message}`);
 
     if (!pullEvErr && cloudEvents && cloudEvents.length > 0) {
       const mapped: ListenEventSync[] = cloudEvents.map((ce) => ({
@@ -768,37 +849,85 @@ export async function performFullSync(): Promise<FullSyncResult> {
       }));
       const imported = await invoke<number>("listen_import_events", { events: mapped });
       statsSynced += imported;
+      statsPulled += imported;
     }
-  } catch {
+  } catch (e) {
+    warnings.push(`stats: ${e instanceof Error ? e.message : String(e)}`);
     // Tabel cloud_listen_events opsional: jangan gagalkan sync utama jika belum dimigrasi.
   }
 
-  // 5. Sinkronisasi PREFERENCES & LISTENING SNAPSHOT (last-write-wins berbasis updated_at)
+  // 5. Sinkronisasi PREFERENCES (last-write-wins berbasis timestamp lokal)
   try {
-    const [theme, accent, lang, quality, summary] = await Promise.all([
+    const [theme, accent, lang, quality, summary, prefStamp, prefSnap] = await Promise.all([
       invoke<string | null>("setting_get", { key: "theme" }).catch(() => null),
       invoke<string | null>("setting_get", { key: "accent" }).catch(() => null),
       invoke<string | null>("setting_get", { key: "lang" }).catch(() => null),
       invoke<string | null>("setting_get", { key: "quality" }).catch(() => null),
       invoke<ListenSummary | null>("listen_summary").catch(() => null),
+      invoke<string | null>("setting_get", { key: "prefs_updated_at" }).catch(() => null),
+      invoke<string | null>("setting_get", { key: "prefs_snapshot" }).catch(() => null),
     ]);
 
-    const { error: prefErr } = await supabase.from("cloud_user_preferences").upsert(
-      {
-        user_id: userId,
-        theme,
-        accent,
-        lang,
-        quality,
-        total_listen_ms: summary?.totalMs ?? 0,
-        updated_at: nowIso,
-      },
-      { onConflict: "user_id" },
-    );
-    if (!prefErr) {
+    const lokal = { theme, accent, lang, quality };
+    const stampMs = Number(prefStamp ?? 0);
+    const validStamp = Number.isFinite(stampMs) && stampMs > 0 ? stampMs : 0;
+    // Setting lokal dianggap berubah hanya kalau berbeda dari snapshot terakhir
+    // yang kita sinkronkan; tanpa snapshot, timestamp tersimpan yang dipakai.
+    const lokalMs = prefsBerubah(lokal, prefSnap) ? Date.now() : validStamp;
+
+    const { data: cloudPref, error: pullPrefErr } = await supabase
+      .from("cloud_user_preferences")
+      .select("theme,accent,lang,quality,updated_at")
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    if (pullPrefErr) throw new Error(pullPrefErr.message);
+
+    const cloudMs = cloudPref?.updated_at ? Date.parse(cloudPref.updated_at) : NaN;
+    const cloudValid = Number.isFinite(cloudMs) && cloudMs > 0;
+
+    if (cloudPref && cloudValid && cloudMs > lokalMs) {
+      const nilai = {
+        theme: cloudPref.theme ?? null,
+        accent: cloudPref.accent ?? null,
+        lang: cloudPref.lang ?? null,
+        quality: cloudPref.quality ?? null,
+      };
+      await Promise.all(
+        Object.entries(nilai)
+          .filter(([, value]) => value != null)
+          .map(([key, value]) => invoke("setting_set", { key, value })),
+      );
+      await invoke("setting_set", { key: "prefs_updated_at", value: String(cloudMs) });
+      await invoke("setting_set", {
+        key: "prefs_snapshot",
+        value: snapshotPreferensi(nilai),
+      });
       preferencesSynced = true;
+    } else {
+      const updatedMs = lokalMs || Date.now();
+      const { error: prefErr } = await supabase.from("cloud_user_preferences").upsert(
+        {
+          user_id: userId,
+          ...lokal,
+          total_listen_ms: summary?.totalMs ?? 0,
+          updated_at: new Date(updatedMs).toISOString(),
+        },
+        { onConflict: "user_id" },
+      );
+      if (!prefErr) {
+        await invoke("setting_set", { key: "prefs_updated_at", value: String(updatedMs) });
+        await invoke("setting_set", {
+          key: "prefs_snapshot",
+          value: snapshotPreferensi(lokal),
+        });
+        preferencesSynced = true;
+      } else {
+        warnings.push(`preferensi push: ${prefErr.message}`);
+      }
     }
-  } catch {
+  } catch (e) {
+    warnings.push(`preferensi: ${e instanceof Error ? e.message : String(e)}`);
     // Tabel cloud_user_preferences opsional: jangan gagalkan sync utama jika belum dimigrasi.
   }
 
@@ -806,5 +935,20 @@ export async function performFullSync(): Promise<FullSyncResult> {
   const now = Date.now();
   await invoke("setting_set", { key: "last_sync_at", value: String(now) }).catch(() => {});
 
-  return { playlistsSynced, favoritesSynced, historySynced, statsSynced, preferencesSynced };
+  return {
+    playlistsSynced,
+    favoritesSynced,
+    historySynced,
+    statsSynced,
+    preferencesSynced,
+    playlistsPushed,
+    playlistsPulled,
+    favoritesPushed,
+    favoritesPulled,
+    historyPushed,
+    historyPulled,
+    statsPushed,
+    statsPulled,
+    warnings,
+  };
 }

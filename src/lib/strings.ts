@@ -487,6 +487,8 @@ export const ID_STRINGS = {
     `Sinkronisasi selesai! (${pl} playlist, ${fav} favorit disinkronkan)`,
   syncGagalUmum: "Gagal sinkronisasi",
   syncGagal: (pesan: string) => `Sinkronisasi gagal: ${pesan}`,
+  syncPeringatan: (jumlah: number, detail: string) =>
+    `${jumlah} peringatan (${detail}) — data lain tetap tersinkron.`,
 
   // Pemutar, panel kanan, dan mode kaset
   audioGagalPutar: "Gagal memutar audio",
@@ -1037,6 +1039,8 @@ export const EN_STRINGS: typeof ID_STRINGS = {
     `Sync complete! (${pl} ${pl === 1 ? "playlist" : "playlists"}, ${fav} ${fav === 1 ? "favorite" : "favorites"} synced)`,
   syncGagalUmum: "Sync failed",
   syncGagal: (pesan: string) => `Sync failed: ${pesan}`,
+  syncPeringatan: (jumlah: number, detail: string) =>
+    `${jumlah} warning${jumlah === 1 ? "" : "s"} (${detail}) — other data still synced.`,
 
   // Player, right panel, and cassette mode
   audioGagalPutar: "Audio playback failed",

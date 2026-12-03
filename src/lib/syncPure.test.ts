@@ -5,7 +5,10 @@ import {
   kelompokPlaylistSenama,
   pilihKeeper,
   pisahkanTombstone,
+  prefsBerubah,
+  snapshotPreferensi,
   tombstoneMasihBerlaku,
+  kunciRiwayat,
   uuidLokal,
   waktuIso,
   type PlaylistCloud,
@@ -110,5 +113,27 @@ describe("waktuIso dan cloudLebihBaru", () => {
     expect(cloudLebihBaru(lokal, "2026-01-01T00:00:00Z")).toBe(false);
     expect(cloudLebihBaru(lokal, null)).toBe(false);
     expect(cloudLebihBaru(lokal, "bukan-tanggal")).toBe(false);
+  });
+});
+
+describe("preferensi", () => {
+  const lokal = { theme: "gelap", accent: "kuning", lang: "id", quality: "high" };
+
+  it("snapshot mendeteksi perubahan setting", () => {
+    const snap = snapshotPreferensi(lokal);
+    expect(prefsBerubah(lokal, snap)).toBe(false);
+    expect(prefsBerubah({ ...lokal, theme: "terang" }, snap)).toBe(true);
+  });
+
+  it("snapshot kosong atau rusak dianggap belum tersinkron", () => {
+    expect(prefsBerubah(lokal, null)).toBe(false);
+    expect(prefsBerubah(lokal, "{rusak")).toBe(true);
+  });
+});
+
+describe("kunciRiwayat", () => {
+  it("membedakan dua putar lagu yang sama di waktu berbeda", () => {
+    expect(kunciRiwayat("abc", 100)).not.toBe(kunciRiwayat("abc", 200));
+    expect(kunciRiwayat("abc", 100)).toBe("abc:100");
   });
 });
