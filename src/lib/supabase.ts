@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { invoke } from "./tauri";
 import { T } from "./strings";
+import { cocokkanPlaylist, kelompokPlaylistSenama, pilihKeeper, uuidLokal } from "./syncPure";
 import type { Track } from "../types";
 
 // Anon key Supabase bersifat publik; keamanan bergantung pada RLS di server.
@@ -93,6 +94,7 @@ interface LocalPlaylist {
   name: string;
   description?: string;
   coverMode: string;
+  updatedAt: number;
 }
 
 export interface UserProfile {
@@ -267,6 +269,55 @@ interface ListenSummary {
 }
 
 /**
+ * Bersihkan duplikat playlist warisan lama di cloud, sekali saja.
+ *
+ * Versi lama mengelompokkan berdasarkan nama di setiap sync dan menghapus
+ * massal. Itu membuat dua playlist senama yang memang berbeda saling
+ * menghapus. Sekarang pembersihan hanya jalan saat penanda
+ * `sync_dedupe_v1` belum ada; identitas normal tetap UUID.
+ */
+async function bersihkanDuplikatPlaylistLama(
+  userId: string,
+  lokal: LocalPlaylist[],
+  nowIso: string,
+): Promise<void> {
+  const penanda = await invoke<string | null>("setting_get", { key: "sync_dedupe_v1" }).catch(
+    () => null,
+  );
+  if (penanda) return;
+
+  const { data, error } = await supabase
+    .from("cloud_playlists")
+    .select("client_uuid, name, updated_at")
+    .eq("user_id", userId)
+    .is("deleted_at", null);
+  // Jangan tandai selesai kalau query gagal: percobaan berikutnya masih perlu
+  // membersihkan duplikat yang belum terlihat.
+  if (error || !data) return;
+
+  const duplikat: string[] = [];
+  const lokalUuids = uuidLokal(lokal);
+  for (const group of kelompokPlaylistSenama(data)) {
+    if (group.length < 2) continue;
+    const keeper = pilihKeeper(group, lokalUuids);
+    for (const cp of group) {
+      if (cp.client_uuid !== keeper.client_uuid) duplikat.push(cp.client_uuid);
+    }
+  }
+
+  if (duplikat.length > 0) {
+    const { error: err } = await supabase
+      .from("cloud_playlists")
+      .update({ deleted_at: nowIso })
+      .eq("user_id", userId)
+      .in("client_uuid", duplikat);
+    if (err) return;
+  }
+
+  await invoke("setting_set", { key: "sync_dedupe_v1", value: "1" }).catch(() => {});
+}
+
+/**
  * Sinkronisasi dua arah (Two-way Sync) BATCH antara SQLite lokal dan Cloud Supabase.
  * Menggunakan batch upsert idempoten + conflict resolution berbasis UUID/video_id & updated_at.
  */
@@ -286,22 +337,18 @@ export async function performFullSync(): Promise<FullSyncResult> {
   let statsSynced = 0;
   let preferencesSynced = false;
 
-  // 1. Sinkronisasi PLAYLISTS & TRACKS (Batch + Anti-Duplikasi lintas perangkat)
+  // 1. Sinkronisasi PLAYLISTS & TRACKS (Batch + identitas UUID)
   const localPlaylists = await invoke<LocalPlaylist[]>("list_playlists");
 
-  // Deduplikasi lokal berdasarkan nama (ambil playlist pertama per nama agar duplikat lama tidak ikut di-push)
-  const seenLocalNames = new Set<string>();
-  const uniqueLocalPlaylists: LocalPlaylist[] = [];
-  for (const pl of localPlaylists) {
-    const key = pl.name.trim().toLowerCase();
-    if (!pl.uuid || seenLocalNames.has(key)) continue;
-    seenLocalNames.add(key);
-    uniqueLocalPlaylists.push(pl);
-  }
+  // Pembersihan duplikat nama hanya sekali, bukan setiap sync. Setelah ini
+  // nama tidak pernah dipakai untuk mencocokkan atau menghapus playlist.
+  await bersihkanDuplikatPlaylistLama(userId, localPlaylists, nowIso);
 
-  if (uniqueLocalPlaylists.length > 0) {
+  const pushablePlaylists = localPlaylists.filter((pl) => Boolean(pl.uuid));
+
+  if (pushablePlaylists.length > 0) {
     // 1a. Batch upsert playlists
-    const playlistPayloads = uniqueLocalPlaylists.map((pl) => ({
+    const playlistPayloads = pushablePlaylists.map((pl) => ({
       user_id: userId,
       client_uuid: pl.uuid!,
       name: pl.name,
@@ -315,12 +362,12 @@ export async function performFullSync(): Promise<FullSyncResult> {
       .upsert(playlistPayloads, { onConflict: "user_id,client_uuid" });
 
     if (!plBatchErr) {
-      playlistsSynced += uniqueLocalPlaylists.length;
+      playlistsSynced += pushablePlaylists.length;
     }
 
     // 1b. Kumpulkan seluruh track dari semua playlist lalu batch upsert sekaligus
     const allTrackPayloads = [];
-    for (const pl of uniqueLocalPlaylists) {
+    for (const pl of pushablePlaylists) {
       const localTracks = await invoke<Track[]>("playlist_tracks", { id: pl.id });
       for (let i = 0; i < localTracks.length; i++) {
         const t = localTracks[i];
@@ -347,7 +394,9 @@ export async function performFullSync(): Promise<FullSyncResult> {
     }
   }
 
-  // 1c. Pull cloud playlists, bersihkan duplikat lama di cloud, & merge lagu yang belum ada di lokal
+  // 1c. Pull cloud playlists dan merge lagu yang belum ada di lokal.
+  // Identitas hanya UUID; playlist lokal senama tidak pernah dihapus atau
+  // digabung di sini.
   const { data: cloudPlaylists } = await supabase
     .from("cloud_playlists")
     .select("*")
@@ -355,50 +404,12 @@ export async function performFullSync(): Promise<FullSyncResult> {
     .is("deleted_at", null);
 
   if (cloudPlaylists && cloudPlaylists.length > 0) {
-    // Kelompokkan berdasarkan nama (case-insensitive) untuk mendeteksi duplikat cloud lama
-    const byName = new Map<string, typeof cloudPlaylists>();
     for (const cp of cloudPlaylists) {
-      const k = String(cp.name || "")
-        .trim()
-        .toLowerCase();
-      if (!k) continue;
-      const list = byName.get(k) ?? [];
-      list.push(cp);
-      byName.set(k, list);
-    }
-
-    const dupCloudUuids: string[] = [];
-    const canonicalCloud: typeof cloudPlaylists = [];
-    for (const group of byName.values()) {
-      // Pilih 1 canonical: utamakan yang UUID-nya cocok dengan lokal
-      const matched = group.find((cp) => localPlaylists.some((lp) => lp.uuid === cp.client_uuid));
-      const keeper = matched ?? group[0];
-      canonicalCloud.push(keeper);
-      for (const cp of group) {
-        if (cp.client_uuid !== keeper.client_uuid) {
-          dupCloudUuids.push(cp.client_uuid);
-        }
-      }
-    }
-
-    // Soft-delete duplikat cloud lama agar tidak muncul lagi di perangkat lain
-    if (dupCloudUuids.length > 0) {
-      await supabase
-        .from("cloud_playlists")
-        .update({ deleted_at: nowIso })
-        .eq("user_id", userId)
-        .in("client_uuid", dupCloudUuids);
-    }
-
-    for (const cp of canonicalCloud) {
-      let targetLocal =
-        localPlaylists.find((p) => p.uuid === cp.client_uuid) ??
-        localPlaylists.find(
-          (p) => p.name.trim().toLowerCase() === String(cp.name).trim().toLowerCase(),
-        );
+      let targetLocal = localPlaylists.find((p) => cocokkanPlaylist(p, cp));
 
       if (!targetLocal) {
-        // WAJIB pakai client_uuid yang sama dari cloud agar sync berikutnya tidak membuat duplikat!
+        // WAJIB pakai client_uuid yang sama dari cloud agar sync berikutnya
+        // tidak membuat duplikat!
         targetLocal = await invoke<LocalPlaylist>("create_playlist_with_uuid", {
           name: cp.name,
           uuid: cp.client_uuid,
