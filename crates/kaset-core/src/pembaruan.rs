@@ -134,6 +134,11 @@ pub async fn unduh_terverifikasi(
         .ok_or_else(|| AppError::invalid("nama berkas pembaruan tidak aman"))?;
 
     let client = new_client_builder()
+        // Tanpa batas ini, server yang berhenti mengirim byte di tengah aset
+        // menggantung unduhan selamanya. `read_timeout` adalah jeda antar-byte,
+        // bukan total unduhan, jadi 300 MB di koneksi lambat tetap boleh.
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .read_timeout(std::time::Duration::from_secs(60))
         .redirect(Policy::custom(|attempt| {
             // Redirect GitHub menuju CDN aset. Hanya tiga host ini yang sah.
             const HOST_SAH: [&str; 3] = [
@@ -495,5 +500,65 @@ mod tests {
             .expect_err("entri berkas lain tidak boleh dipakai");
         assert!(err.to_string().contains("tidak memuat hash"), "{err}");
         assert_eq!(std::fs::read_dir(dir.path()).expect("dir").count(), 0);
+    }
+
+    /// Server HTTP mini di loopback: baca satu request, balas `200`, lalu tutup.
+    /// Dipakai menguji jalur jaringan `unduh_ke_part` tanpa menyentuh GitHub.
+    ///
+    /// Request harus dibaca dulu sebelum socket ditutup: menutup koneksi dengan
+    /// data masuk yang belum dibaca membuat Windows mengirim RST, bukan FIN,
+    /// dan reqwest melihat `ConnectionAborted`.
+    async fn layani_sekali(isi: Vec<u8>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let alamat = listener.local_addr().expect("alamat");
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf).await;
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    isi.len()
+                );
+                let _ = stream.write_all(header.as_bytes()).await;
+                let _ = stream.write_all(&isi).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        format!("http://{alamat}/aset")
+    }
+
+    #[tokio::test]
+    async fn unduh_ke_part_menulis_dan_menghitung_hash() {
+        let isi = b"isi installer dari server lokal".to_vec();
+        let url = layani_sekali(isi.clone()).await;
+        let client = crate::http_client::new_client().expect("klien");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let part = dir.path().join("aset.part");
+
+        let hex = unduh_ke_part(&client, &url, 1024, &part)
+            .await
+            .expect("unduhan harus berhasil");
+
+        assert_eq!(hex, sha256_hex(&isi));
+        assert_eq!(std::fs::read(&part).expect("baca part"), isi);
+    }
+
+    #[tokio::test]
+    async fn unduh_ke_part_menolak_batas_dan_tidak_meninggalkan_part() {
+        let isi = b"1234567890".to_vec();
+        let url = layani_sekali(isi).await;
+        let client = crate::http_client::new_client().expect("klien");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let part = dir.path().join("aset.part");
+
+        let err = unduh_ke_part(&client, &url, 4, &part)
+            .await
+            .expect_err("batas harus ditegakkan");
+        assert!(err.to_string().contains("batas"), "{err}");
+        assert!(!part.exists(), "berkas .part harus dibersihkan");
     }
 }

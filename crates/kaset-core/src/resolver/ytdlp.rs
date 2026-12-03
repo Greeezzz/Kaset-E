@@ -493,7 +493,10 @@ async fn versi_terbaru_jaringan() -> AppResult<String> {
     Ok(rilis.tag_name)
 }
 
-/// Epoch ms sekarang.
+/// Epoch ms sekarang. Hanya dipakai jalur pembaruan yt-dlp yang khusus Windows;
+/// di Linux/Android fungsi ini tidak punya pemanggil dan akan memicu
+/// `dead_code` di bawah `-D warnings`.
+#[cfg(windows)]
 fn sekarang_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

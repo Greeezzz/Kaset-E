@@ -12,12 +12,26 @@
 #![cfg(desktop)]
 
 use std::fs;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::error::{AppError, AppResult};
 use kaset_core::pembaruan::{nama_berkas_aman, unduh_terverifikasi, url_aset_sah, MAKS_UNDUHAN};
+
+/// Satu unduhan pada satu waktu. Dua klik cepat akan menulis ke `.part` yang
+/// sama dan saling menimpa; frontend sudah menjaga, ini lapisan keduanya.
+static SEDANG_UNDUH: AtomicBool = AtomicBool::new(false);
+
+/// Melepas status in-flight apa pun hasilnya (error, panic, atau sukses).
+struct PenjagaUnduh;
+
+impl Drop for PenjagaUnduh {
+    fn drop(&mut self) {
+        SEDANG_UNDUH.store(false, Ordering::SeqCst);
+    }
+}
 
 /// Unduh pembaruan desktop, verifikasi SHA-256, lalu buka berkas lokalnya.
 /// Hanya desktop: Android tetap memakai alur buka-URL di browser.
@@ -28,6 +42,14 @@ pub async fn unduh_dan_buka_pembaruan(
     url: String,
     checksum_url: String,
 ) -> AppResult<String> {
+    if SEDANG_UNDUH
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err(AppError::invalid("unduhan pembaruan sedang berjalan"));
+    }
+    let _penjaga = PenjagaUnduh;
+
     if !url_aset_sah(&url) {
         return Err(AppError::invalid("URL aset pembaruan tidak sah"));
     }

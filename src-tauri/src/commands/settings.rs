@@ -26,7 +26,7 @@ pub async fn setting_set(state: State<'_, AppState>, key: String, value: String)
 pub async fn start_oauth_server(
     app: tauri::AppHandle,
     lang: Option<String>,
-) -> Result<Option<crate::auth_server::InfoOAuth>, String> {
+) -> Result<Option<crate::oauth_types::InfoOAuth>, String> {
     #[cfg(desktop)]
     {
         crate::auth_server::set_callback_lang(lang.as_deref().unwrap_or("en")).await;

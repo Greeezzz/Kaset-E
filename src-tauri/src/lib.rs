@@ -44,6 +44,7 @@ pub mod auth_server;
 pub mod commands;
 #[cfg(desktop)]
 pub mod media_keys;
+pub mod oauth_types;
 #[cfg(desktop)]
 pub mod tray;
 
@@ -68,7 +69,8 @@ fn is_valid_oauth_deep_link(raw: &str) -> bool {
     let parameter = rest.trim_start_matches(['?', '#']);
     let mut ada_kode = false;
     let mut ada_galat = false;
-    for pasangan in parameter.split('&') {
+    let mut ada_token_mentah = false;
+    for pasangan in parameter.split(['&', '#']) {
         let (kunci, nilai) = pasangan.split_once('=').unwrap_or((pasangan, ""));
         if nilai.trim().is_empty() {
             continue;
@@ -76,10 +78,15 @@ fn is_valid_oauth_deep_link(raw: &str) -> bool {
         match kunci {
             "code" => ada_kode = true,
             "error" | "error_description" => ada_galat = true,
+            // Token mentah ditolak MESKI ada `code` di tautan yang sama.
+            // Frontend sudah menolak, tapi URL ini juga masuk lewat intent
+            // Android; validasi di Rust adalah lapisan yang tidak bisa
+            // dilewati.
+            "access_token" | "refresh_token" | "provider_token" => ada_token_mentah = true,
             _ => {}
         }
     }
-    ada_kode || ada_galat
+    !ada_token_mentah && (ada_kode || ada_galat)
 }
 
 /// Titik masuk yang dipanggil `main.rs`. Dipisah dari main supaya bisa diuji
@@ -410,6 +417,15 @@ mod tests {
         // memakai ini untuk menyuntikkan sesi ke akun penyerang.
         assert!(!super::is_valid_oauth_deep_link(
             "kaset://auth/callback#access_token=abc&refresh_token=def"
+        ));
+        // Token mentah ditolak walaupun ada `code` di tautan yang sama:
+        // frontend bisa saja hanya membaca `code`, tapi intent Android
+        // meneruskan URL mentah ke WebView.
+        assert!(!super::is_valid_oauth_deep_link(
+            "kaset://auth/callback?code=xyz&access_token=abc"
+        ));
+        assert!(!super::is_valid_oauth_deep_link(
+            "kaset://auth/callback?code=xyz#refresh_token=def"
         ));
         assert!(!super::is_valid_oauth_deep_link(
             "kaset://other/path#access_token=abc"

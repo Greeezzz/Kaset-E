@@ -19,17 +19,18 @@ use tokio::sync::Mutex;
 /// user menekan login dan mematikannya setelah satu callback sukses.
 pub const PORT_OAUTH: u16 = 3000;
 
-/// Batas keras satu sesi login: 10 koneksi atau 120 detik, lalu mati sendiri.
-const MAKS_KONEKSI: u32 = 10;
-const BATAS_UMUR: Duration = Duration::from_secs(120);
+/// Batas keras satu sesi login: 20 koneksi atau 5 menit, lalu mati sendiri.
+///
+/// Google 2FA / pemilih akun bisa makan waktu lebih dari dua menit; batas lama
+/// (10 koneksi / 120 detik) mematikan listener sebelum callback datang.
+const MAKS_KONEKSI: u32 = 20;
+const BATAS_UMUR: Duration = Duration::from_secs(300);
 
 /// Info sesi login yang dikembalikan ke frontend supaya `redirectTo` bisa
-/// dibangun eksplisit (port + nonce), bukan diasumsikan.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct InfoOAuth {
-    pub port: u16,
-    pub nonce: String,
-}
+/// dibangun eksplisit (port + nonce), bukan diasumsikan. Tipe ini tinggal di
+/// `oauth_types` supaya command lintas platform bisa menyebutnya tanpa
+/// menarik modul desktop ini.
+pub use crate::oauth_types::InfoOAuth;
 
 static RUNNING_SERVER: Mutex<Option<(tokio::sync::oneshot::Sender<()>, InfoOAuth)>> =
     Mutex::const_new(None);
@@ -277,8 +278,8 @@ fn validate_callback_post(
 
 /// Mulai loopback listener di port 3000 (jika belum berjalan).
 ///
-/// Hanya hidup selama satu sesi login: setelah callback sukses, batas 10
-/// koneksi, atau 120 detik, listener menutup diri. Tidak ada lagi server yang
+/// Hanya hidup selama satu sesi login: setelah callback sukses, batas 20
+/// koneksi, atau 5 menit, listener menutup diri. Tidak ada lagi server yang
 /// standby sejak aplikasi dibuka.
 pub async fn start_oauth_listener(app: AppHandle) -> Result<InfoOAuth, String> {
     let mut lock = RUNNING_SERVER.lock().await;
@@ -400,7 +401,7 @@ pub async fn start_oauth_listener(app: AppHandle) -> Result<InfoOAuth, String> {
                     let html = halaman_callback(lang, nonce_arc.as_str());
 
                     let resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                         html.len(),
                         html
                     );
