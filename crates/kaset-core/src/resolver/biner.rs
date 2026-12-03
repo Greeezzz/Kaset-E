@@ -348,6 +348,45 @@ pub fn hash_cocok(bytes: &[u8], diharapkan: &str) -> bool {
     hex == diharapkan
 }
 
+/// Versi yt-dlp yang diharapkan. `None` = belum dipin.
+///
+/// Jalur migrasi ke pinning penuh: isi dengan tag rilis (`"2026.01.15"`) setelah
+/// rilis diverifikasi manual, lalu `unduh_onedir_terverifikasi` menolak zip dari
+/// versi lain. Selama `None`, kepercayaan sepenuhnya pada `SHA2-256SUMS` yang
+/// diambil bersama zip — artinya penyerang yang bisa mengubah rilis yt-dlp bisa
+/// mengubah keduanya.
+pub const VERSI_DIHARAPKAN: Option<&str> = None;
+
+/// Hash SHA-256 zip onedir yang diharapkan. `None` = belum dipin.
+///
+/// Kalau `Some`, hash ini **menggantikan** nilai dari `SHA2-256SUMS`. Isi hanya
+/// setelah menghitung sendiri dari rilis resmi yang sudah diverifikasi.
+pub const HASH_ZIP_DIHARAPKAN: Option<&str> = None;
+
+/// Apakah hash unduhan diterima.
+///
+/// Pin (`HASH_ZIP_DIHARAPKAN`) selalu menang atas daftar hash, supaya
+/// menambal hash resmi tidak lagi cukup untuk mengganti biner.
+pub fn hash_diterima(bytes: &[u8], dari_daftar: &str) -> bool {
+    match HASH_ZIP_DIHARAPKAN {
+        Some(pin) => hash_cocok(bytes, pin),
+        None => hash_cocok(bytes, dari_daftar),
+    }
+}
+
+/// Apakah versi rilis cocok dengan pin. `None` pin = semua versi diterima.
+pub fn versi_cocok_pin(versi: &str, pin: Option<&str>) -> bool {
+    match pin {
+        Some(p) => p.trim() == versi.trim(),
+        None => true,
+    }
+}
+
+/// Versi yang sedang dipertimbangkan boleh dipakai menurut [`VERSI_DIHARAPKAN`].
+pub fn versi_pin_terpenuhi(versi: &str) -> bool {
+    versi_cocok_pin(versi, VERSI_DIHARAPKAN)
+}
+
 /// URL zip onedir Windows.
 ///
 /// Bisa ditimpa lewat `KASET_YTDLP_URL_UJI` **hanya untuk pengujian**. Nilainya
@@ -633,6 +672,25 @@ e8665ed64d6b9172773e812f891fb707a0cb1ee8d9ef4fc1acb00cabee4c5256  yt-dlp\n\
         assert!(!hash_cocok(b"abc", ""));
         assert!(!hash_cocok(b"abc", "terlalu-pendek"));
         assert!(!hash_cocok(b"abc", &"z".repeat(64)));
+    }
+
+    #[test]
+    fn hash_diterima_memakai_daftar_selama_belum_dipin() {
+        // Saat HASH_ZIP_DIHARAPKAN masih None, daftar hash resmi yang menilai.
+        let h = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(super::HASH_ZIP_DIHARAPKAN, None);
+        assert!(hash_diterima(b"abc", h));
+        assert!(!hash_diterima(b"abd", h));
+    }
+
+    #[test]
+    fn versi_pin_hanya_menerima_versi_yang_sama() {
+        assert!(versi_cocok_pin("2026.01.15", None));
+        assert!(versi_cocok_pin("2026.01.15", Some("2026.01.15")));
+        assert!(versi_cocok_pin(" 2026.01.15 ", Some("2026.01.15")));
+        assert!(!versi_cocok_pin("2026.02.01", Some("2026.01.15")));
+        // Pin global saat ini None → semua versi lolos.
+        assert!(versi_pin_terpenuhi("2026.01.15"));
     }
 
     #[test]

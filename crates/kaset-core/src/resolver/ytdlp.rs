@@ -147,12 +147,19 @@ impl YtDlpResolver {
 /// PERNAH dimigrasi ke onedir. Pemisahan ini yang membuat migrasi mungkin.
 ///
 /// Urutan: env `KASET_YTDLP_PATH` (pilihan eksplisit pengguna/dev) → PATH.
+/// Override env **hanya** di build debug. Di rilis, variabel lingkungan yang
+/// bisa disetel proses lain (mis. shell yang sudah dibajak) tidak boleh
+/// mengganti biner yang dipakai untuk resolve stream.
 fn which(name: &str) -> Option<PathBuf> {
-    if let Ok(explicit) = std::env::var("KASET_YTDLP_PATH") {
-        let p = PathBuf::from(explicit);
-        if p.is_file() {
-            return Some(p);
-        }
+    // `cfg!` bukan `#[cfg]` supaya fungsi pembaca env tetap terpakai (dan
+    // teruji) di semua profil, tapi di rilis nilainya selalu `None`.
+    let nilai_env = if cfg!(debug_assertions) {
+        std::env::var("KASET_YTDLP_PATH").ok()
+    } else {
+        None
+    };
+    if let Some(p) = pilih_dari_env(nilai_env) {
+        return Some(p);
     }
 
     let path = std::env::var_os("PATH")?;
@@ -163,6 +170,31 @@ fn which(name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Apakah override env `KASET_YTDLP_PATH` boleh dipakai.
+///
+/// Dipisah jadi konstanta supaya perilakunya bisa diuji tanpa mengubah build:
+/// `true` hanya di debug.
+const IZINKAN_ENV_OVERRIDE: bool = cfg!(debug_assertions);
+
+/// Terapkan override env kalau diizinkan dan path-nya berkas nyata.
+fn pilih_dari_env(nilai: Option<String>) -> Option<PathBuf> {
+    if !IZINKAN_ENV_OVERRIDE {
+        return None;
+    }
+    let p = PathBuf::from(nilai?);
+    p.is_file().then_some(p)
+}
+
+/// Varian yang bisa dipaksa mengabaikan env — dipakai unit test untuk menguji
+/// perilaku build rilis tanpa mengubah profil kompilasi.
+fn pilih_dari_env_dengan_izin(nilai: Option<String>, izin: bool) -> Option<PathBuf> {
+    if !izin {
+        return None;
+    }
+    let p = PathBuf::from(nilai?);
+    p.is_file().then_some(p)
 }
 
 /// URL rilis resmi yt-dlp. Dipakai untuk mengunduh binary di Windows/macOS
@@ -768,7 +800,7 @@ async fn unduh_onedir_terverifikasi() -> AppResult<Vec<u8>> {
 
     let bytes = unduh_bytes(&url_zip).await?;
 
-    if !biner::hash_cocok(&bytes, &diharapkan) {
+    if !biner::hash_diterima(&bytes, &diharapkan) {
         tracing::warn!(
             diharapkan = %diharapkan,
             ukuran = bytes.len(),
@@ -1329,5 +1361,26 @@ mod tests {
         assert!(validasi_video_id("dQw4w9WgXc&").is_err());
         assert!(validasi_video_id("dQw4w9WgXc/").is_err());
         assert!(validasi_video_id("--exec=evil").is_err());
+    }
+
+    #[test]
+    fn override_env_diabaikan_kalau_tidak_diizinkan() {
+        // Build rilis: `IZINKAN_ENV_OVERRIDE` false, jadi path dari env tidak
+        // pernah dipakai walau berkasnya ada.
+        let berkas = std::env::current_exe().expect("path exe uji");
+        let nilai = Some(berkas.to_string_lossy().into_owned());
+        assert!(pilih_dari_env_dengan_izin(nilai.clone(), true).is_some());
+        assert!(pilih_dari_env_dengan_izin(nilai, false).is_none());
+    }
+
+    #[test]
+    fn override_env_menolak_path_yang_tidak_ada() {
+        assert!(pilih_dari_env_dengan_izin(Some("C:/tidak/ada/yt-dlp.exe".into()), true).is_none());
+        assert!(pilih_dari_env_dengan_izin(None, true).is_none());
+    }
+
+    #[test]
+    fn izin_override_mengikuti_profil_build() {
+        assert_eq!(IZINKAN_ENV_OVERRIDE, cfg!(debug_assertions));
     }
 }

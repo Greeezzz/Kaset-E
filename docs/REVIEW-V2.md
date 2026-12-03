@@ -205,5 +205,12 @@ Bagian ini mencatat hasil audit keamanan dan hal-hal yang **harus dilakukan manu
 - `build-android.yml` menghasilkan `Kaset-android-<target>-<type>.apk.sha256` dan mengunggahnya bersama APK.
 - **Residual risk:** hash masih datang dari rilis GitHub yang sama, jadi penyerang yang bisa mengubah rilis juga bisa mengubah hash-nya. Ini bukan pengganti tanda tangan kode. Migrasi yang disarankan: `tauri-plugin-updater` dengan minisign, plus Authenticode untuk `.exe`/`.msi`. Selama belum ada, hash hanya menangkap unduhan yang rusak/di-mirror, bukan rilis yang dirusak di sumbernya.
 
+### #7 Permukaan yt-dlp
+
+- `KASET_YTDLP_PATH` hanya dibaca di build debug. Di rilis nilainya selalu diabaikan, jadi proses lain yang bisa menyetel lingkungan tidak bisa menunjuk biner yt-dlp sembarangan.
+- `VERSI_DIHARAPKAN` dan `HASH_ZIP_DIHARAPKAN` (`crates/kaset-core/src/resolver/biner.rs`) disiapkan sebagai jalur pinning. Keduanya masih `None`; selama `None`, verifikasi tetap memakai `SHA2-256SUMS`.
+- Kalau `HASH_ZIP_DIHARAPKAN` diisi, hash itu **menggantikan** daftar hash — bukan tambahan. Artinya penyerang yang bisa mengubah `SHA2-256SUMS` di rilis yt-dlp tidak lagi cukup.
+- **Residual risk:** selama pin belum diisi dan upstream yt-dlp belum memakai signing yang bisa diverifikasi terpisah, supply chain yt-dlp tetap di luar kendali aplikasi.
+
 
 
