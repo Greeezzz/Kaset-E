@@ -37,7 +37,9 @@ const TANGGA: &[&str] = &["maxresdefault", "sddefault", "hqdefault", "mqdefault"
 
 pub struct CoverCache {
     paths: HashMap<String, PathBuf>,
+    thumb_paths: HashMap<String, PathBuf>,
     pending: HashSet<String>,
+    thumbs: HashSet<String>,
     failed: HashSet<String>,
     done: Arc<Mutex<Vec<(String, Option<PathBuf>)>>>,
 }
@@ -52,7 +54,9 @@ impl CoverCache {
     pub fn new() -> Self {
         Self {
             paths: HashMap::new(),
+            thumb_paths: HashMap::new(),
             pending: HashSet::new(),
+            thumbs: HashSet::new(),
             failed: HashSet::new(),
             done: Arc::new(Mutex::new(Vec::new())),
         }
@@ -60,6 +64,15 @@ impl CoverCache {
 
     pub fn path(&self, video_id: &str) -> Option<&Path> {
         self.paths.get(video_id).map(|p| p.as_path())
+    }
+
+    /// Varian kecil (96 px) untuk baris/sidebar; fallback ke cover penuh.
+    /// Stat file TIDAK dicek di sini — hasilnya di-cache saat download/drain.
+    pub fn path_thumb(&self, video_id: &str) -> Option<PathBuf> {
+        self.thumb_paths
+            .get(video_id)
+            .cloned()
+            .or_else(|| self.paths.get(video_id).cloned())
     }
 
     /// Antre unduhan untuk id yang belum punya cover. Aman dipanggil tiap tick.
@@ -79,7 +92,22 @@ impl CoverCache {
                 continue;
             }
             if let Some(existing) = cover_file(&dir, id) {
-                self.paths.insert(id.clone(), existing);
+                self.paths.insert(id.clone(), existing.clone());
+                // Migrasi cache lama: kecilkan cover > 480 px dan buat thumb 96 px.
+                let thumb = existing.with_file_name(thumb_file_name(id));
+                if thumb.is_file() {
+                    self.thumb_paths.insert(id.clone(), thumb.clone());
+                } else if self.thumbs.insert(id.clone()) {
+                    self.pending.insert(id.clone());
+                    let id_thumb = id.clone();
+                    let slot = Arc::clone(&self.done);
+                    rt.spawn(async move {
+                        kecilkan(&existing, &thumb);
+                        if let Ok(mut g) = slot.lock() {
+                            g.push((id_thumb, Some(existing)));
+                        }
+                    });
+                }
                 continue;
             }
             self.pending.insert(id.clone());
@@ -109,6 +137,10 @@ impl CoverCache {
             self.pending.remove(&id);
             match path {
                 Some(p) => {
+                    let thumb = p.with_file_name(thumb_file_name(&id));
+                    if thumb.is_file() {
+                        self.thumb_paths.insert(id.clone(), thumb);
+                    }
                     self.paths.insert(id, p);
                 }
                 None => {
@@ -136,6 +168,68 @@ pub fn file_name(video_id: &str) -> String {
 fn cover_file(dir: &Path, video_id: &str) -> Option<PathBuf> {
     let p = dir.join(file_name(video_id));
     p.is_file().then_some(p)
+}
+
+fn thumb_file_name(video_id: &str) -> String {
+    file_name(video_id).replace(".jpg", ".thumb.jpg")
+}
+
+/// Simpan `DynamicImage` sebagai JPEG kualitas 82 lewat file temporer, lalu
+/// rename atomik supaya UI tidak pernah membaca file setengah jadi.
+fn simpan_jpeg(img: &image::DynamicImage, target: &Path) -> bool {
+    let Some(parent) = target.parent() else {
+        return false;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return false;
+    }
+    let tmp = target.with_extension("tmp");
+    let Ok(file) = std::fs::File::create(&tmp) else {
+        return false;
+    };
+    let mut writer = std::io::BufWriter::new(file);
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut writer, 82);
+    if enc.encode_image(img).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    drop(writer);
+    std::fs::rename(&tmp, target).is_ok()
+}
+
+/// Cover besar maksimal 480 px + thumbnail 96 px. Cover asli YouTube bisa
+/// 1280×720; menyimpannya mentah membuat decode GPUI memakan ratusan MB.
+fn tulis_varian(dir: &Path, video_id: &str, bytes: &[u8]) -> Option<PathBuf> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let besar = if img.width() > 480 || img.height() > 480 {
+        img.resize(480, 480, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+    let target = dir.join(file_name(video_id));
+    if !simpan_jpeg(&besar, &target) {
+        return None;
+    }
+    let thumb = dir.join(thumb_file_name(video_id));
+    let _ = simpan_jpeg(&besar.thumbnail(96, 96), &thumb);
+    Some(target)
+}
+
+/// Migrasi cache lama di background: perkecil base > 480 px dan buat thumb.
+fn kecilkan(base: &Path, thumb: &Path) {
+    let Ok(bytes) = std::fs::read(base) else {
+        return;
+    };
+    let Ok(img) = image::load_from_memory(&bytes) else {
+        return;
+    };
+    if img.width() > 480 || img.height() > 480 {
+        let kecil = img.resize(480, 480, image::imageops::FilterType::Triangle);
+        let _ = simpan_jpeg(&kecil, base);
+        let _ = simpan_jpeg(&kecil.thumbnail(96, 96), thumb);
+    } else {
+        let _ = simpan_jpeg(&img.thumbnail(96, 96), thumb);
+    }
 }
 
 fn gambar_valid(bytes: &[u8]) -> bool {
@@ -170,9 +264,8 @@ async fn unduh(dir: &Path, video_id: &str) -> Option<PathBuf> {
         if std::fs::create_dir_all(dir).is_err() {
             return None;
         }
-        let target = dir.join(file_name(video_id));
-        if std::fs::write(&target, &bytes).is_ok() {
-            tracing::info!(video_id, url = %url, "cover tersimpan");
+        if let Some(target) = tulis_varian(dir, video_id, &bytes) {
+            tracing::info!(video_id, url = %url, "cover tersimpan (480px + thumb 96px)");
             return Some(target);
         }
         return None;
@@ -228,11 +321,7 @@ pub fn playlist_art(
         let path = dir.join(f);
         path.is_file().then_some(path)
     });
-    let gambar = custom.or_else(|| {
-        first_video
-            .and_then(|v| cache.path(v))
-            .map(|p| p.to_path_buf())
-    });
+    let gambar = custom.or_else(|| first_video.and_then(|v| cache.path_thumb(v)));
     let inner = match gambar {
         Some(path) => div()
             .size(px(size))
@@ -252,7 +341,12 @@ pub fn playlist_art(
 
 /// Kotak cover lagu dengan corner brackets Endfield. `cache` hanya dibaca.
 pub fn art(size: f32, video_id: &str, label: &str, cache: &CoverCache) -> Div {
-    let inner = match cache.path(video_id) {
+    let path: Option<PathBuf> = if size <= 96.0 {
+        cache.path_thumb(video_id)
+    } else {
+        cache.path(video_id).map(|p| p.to_path_buf())
+    };
+    let inner = match path {
         Some(path) => div()
             .size(px(size))
             .flex_none()

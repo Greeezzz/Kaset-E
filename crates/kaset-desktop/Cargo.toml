@@ -42,7 +42,7 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # `#[cfg(target_os = "windows")]`; di OS lain crate ini tidak dipakai.
 tray-icon = "0.27"
 souvlaki = "0.8"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",

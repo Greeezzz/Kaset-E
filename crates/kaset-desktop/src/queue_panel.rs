@@ -165,17 +165,17 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
         );
     }
 
-    let items = root.queue_items.clone();
     let saran = root.saran_ids.clone();
     let list =
         uniform_list(
             "queue-list",
             sisa,
-            cx.processor(move |_this, range: std::ops::Range<usize>, _window, cx| {
+            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                this.queue_window = (start + range.start, start + range.end);
                 let mut rows = Vec::with_capacity(range.len());
                 for slot in range {
                     let pos = start + slot;
-                    let Some(trk) = items.get(pos) else {
+                    let Some(trk) = this.queue_items.get(pos) else {
                         continue;
                     };
                     let is_active = active == Some(pos);

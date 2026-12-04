@@ -25,7 +25,9 @@ mod theme;
 mod top_bar;
 mod ui;
 
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -55,6 +57,8 @@ struct PlaylistRow {
     cover_path: Option<String>,
     /// `video_id` lagu pertama (untuk cover mini bila tak ada cover kustom).
     first_video: Option<String>,
+    /// Maksimal 4 cover berbeda, dihitung sekali saat playlist dimuat.
+    cover_ids: Vec<String>,
 }
 
 /// Satu-satunya sumber kebenaran navigasi area utama.
@@ -187,6 +191,28 @@ struct LoadResult {
     error: Option<String>,
 }
 
+/// Urutan tampil hasil filter+sort, dipakai ulang antar frame animasi.
+struct TrackIndexCache {
+    filter: String,
+    sort: TrackSort,
+    desc: bool,
+    rev: u64,
+    len: usize,
+    ids: Rc<Vec<usize>>,
+}
+
+/// Muat `n` lagu terakhir (dedupe) dari riwayat. Dipakai cache Home.
+fn muat_recent(state: &AppState, n: usize) -> Vec<TrackRow> {
+    let mut sudah = HashSet::new();
+    db::library::list_history(&state.db, 60)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|t| sudah.insert(t.video_id.clone()))
+        .take(n)
+        .map(|t| TrackRow::from_track(&t))
+        .collect()
+}
+
 fn format_duration(ms: Option<u64>) -> String {
     match ms {
         Some(ms) => {
@@ -228,15 +254,24 @@ fn muat_playlist(state: &AppState) -> LoadResult {
         Ok(items) => {
             let playlists = items
                 .into_iter()
-                .map(|p| PlaylistRow {
-                    first_video: db::playlist::tracks(&state.db, p.id)
-                        .ok()
-                        .and_then(|t| t.first().map(|t| t.video_id.clone())),
-                    id: p.id,
-                    name: p.name,
-                    track_count: p.track_count,
-                    description: p.description,
-                    cover_path: p.cover_path,
+                .map(|p| {
+                    let tracks = db::playlist::tracks(&state.db, p.id).unwrap_or_default();
+                    let mut sudah = HashSet::new();
+                    let cover_ids: Vec<String> = tracks
+                        .iter()
+                        .filter(|t| sudah.insert(t.video_id.clone()))
+                        .take(4)
+                        .map(|t| t.video_id.clone())
+                        .collect();
+                    PlaylistRow {
+                        first_video: cover_ids.first().cloned(),
+                        cover_ids,
+                        id: p.id,
+                        name: p.name,
+                        track_count: p.track_count,
+                        description: p.description,
+                        cover_path: p.cover_path,
+                    }
                 })
                 .collect();
             LoadResult {
@@ -304,11 +339,20 @@ struct Root {
     // Tahap 5B: koleksi, favorit, antrean, overlay.
     view: ActiveView,
     fav_ids: HashSet<String>,
+    /// Enam lagu terakhir (dedupe) untuk Home; di-cache agar render 30 fps
+    /// tidak membaca SQLite tiap frame.
+    home_recent: Vec<TrackRow>,
     queue_items: Vec<TrackRow>,
     queue_active: Option<usize>,
     overlay: Option<Overlay>,
     // Tahap 5C: cover, dialog native, lirik pro, layar penuh.
     covers: covers::CoverCache,
+    /// Jendela baris yang terlihat; prefetch cover dibatasi ke sini.
+    cover_window: (usize, usize),
+    queue_window: (usize, usize),
+    /// Cache urutan filter+sort; tick animasi 30 fps tidak boleh menghitung ulang 479 lagu.
+    track_index_cache: RefCell<Option<TrackIndexCache>>,
+    tracks_rev: u64,
     pick_queue: files::PickQueue,
     lyrics_offset: i64,
     lyrics_tools: bool,
@@ -719,32 +763,47 @@ impl Root {
                     cx.notify();
                 }
 
-                // Cover: unduh yang belum ada (maks 4 paralel), lalu ambil hasil.
-                let mut ids: Vec<String> = root.tracks.iter().map(|t| t.video_id.clone()).collect();
+                // Cover: hanya jendela yang terlihat + buffer kecil. Dulu semua
+                // 479 id diantrekan, sehingga ratusan JPEG maxres ter-decode.
+                let mut ids: Vec<String> = Vec::new();
+                match root.view {
+                    ActiveView::Playlist(_) | ActiveView::Favorites | ActiveView::History => {
+                        let tampil = root.track_indices();
+                        let lo = root.cover_window.0.min(tampil.len());
+                        let hi = (root.cover_window.1 + 8).min(tampil.len());
+                        ids.extend(
+                            tampil[lo..hi]
+                                .iter()
+                                .filter_map(|&i| root.tracks.get(i).map(|t| t.video_id.clone())),
+                        );
+                    }
+                    ActiveView::Home => {
+                        ids.extend(root.home_recs.iter().map(|t| t.video_id.clone()));
+                        if let Ok(hist) = db::library::list_history(&root.state.db, 6) {
+                            ids.extend(hist.into_iter().map(|t| t.video_id));
+                        }
+                        // Mosaik cukup dari cover pertama tiap playlist; jangan
+                        // query 479 track per playlist di setiap poll.
+                        ids.extend(
+                            root.load
+                                .playlists
+                                .iter()
+                                .filter_map(|p| p.first_video.clone()),
+                        );
+                    }
+                    _ => {}
+                }
+                if root.panel_open && root.panel_tab == PanelTab::Queue {
+                    let (lo, hi) = root.queue_window;
+                    let lo = lo.min(root.queue_items.len());
+                    let hi = (hi + 4).min(root.queue_items.len());
+                    ids.extend(root.queue_items[lo..hi].iter().map(|t| t.video_id.clone()));
+                }
                 if let Some(t) = &root.selected_track {
                     ids.push(t.video_id.clone());
                 }
                 if let SearchState::Ready(items) = &root.search_state {
-                    ids.extend(items.iter().map(|t| t.video_id.clone()));
-                }
-                if root.view == ActiveView::Home {
-                    ids.extend(root.home_recs.iter().map(|t| t.video_id.clone()));
-                    if let Ok(hist) = db::library::list_history(&root.state.db, 6) {
-                        ids.extend(hist.into_iter().map(|t| t.video_id));
-                    }
-                    for pl in &root.load.playlists {
-                        let mut sudah = HashSet::new();
-                        if let Ok(tracks) = db::playlist::tracks(&root.state.db, pl.id) {
-                            for t in tracks {
-                                if sudah.insert(t.video_id.clone()) {
-                                    ids.push(t.video_id);
-                                }
-                                if sudah.len() >= 4 {
-                                    break;
-                                }
-                            }
-                        }
-                    }
+                    ids.extend(items.iter().take(12).map(|t| t.video_id.clone()));
                 }
                 root.covers.prefetch(&root.rt, &ids);
                 if root.covers.drain() {
@@ -846,6 +905,7 @@ impl Root {
         let fav_ids: HashSet<String> = db::library::list_favorites(&state.db)
             .map(|v| v.into_iter().map(|t| t.video_id).collect())
             .unwrap_or_default();
+        let home_recent = muat_recent(&state, 6);
 
         Self {
             rt,
@@ -889,10 +949,15 @@ impl Root {
             toast: None,
             view: ActiveView::Home,
             fav_ids,
+            home_recent,
             queue_items: Vec::new(),
             queue_active: None,
             overlay: None,
             covers: covers::CoverCache::new(),
+            cover_window: (0, 30),
+            queue_window: (0, 20),
+            track_index_cache: RefCell::new(None),
+            tracks_rev: 0,
             pick_queue: files::queue(),
             lyrics_offset: 0,
             lyrics_tools: false,
@@ -1855,6 +1920,7 @@ impl Root {
                 self.selected_playlist = None;
                 self.tracks.clear();
                 self.tracks_error = None;
+                self.home_recent = muat_recent(&self.state, 6);
                 self.home_recs_muat(false);
                 cx.notify();
             }
@@ -1912,6 +1978,7 @@ impl Root {
                 // PREV/NEXT/SHUFFLE/REPEAT bekerja di atas QueueManager.
                 self.state.with_queue(|q| q.replace(items.clone(), 0));
                 self.tracks = items.iter().map(TrackRow::from_track).collect();
+                self.tracks_rev += 1;
                 self.tracks_error = None;
             }
             Err(e) => {
@@ -1957,6 +2024,7 @@ impl Root {
         if let Err(e) = db::library::record_play(&self.state.db, &track.to_track()) {
             tracing::warn!(error = %e, "gagal mencatat riwayat");
         }
+        self.home_recent = muat_recent(&self.state, 6);
         self.refresh_queue();
         if self.view.is_history() {
             self.load_collection(cx);
@@ -3426,6 +3494,7 @@ impl Root {
             list_id,
             item_count,
             cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                this.cover_window = (range.start, range.end);
                 let active_vid = this.selected_track.as_ref().map(|t| t.video_id.clone());
                 let mut items = Vec::with_capacity(range.len());
 
@@ -4151,9 +4220,13 @@ impl Root {
             | ActiveView::Standby => Ok(Vec::new()),
         };
         match items {
-            Ok(v) => self.tracks = v.iter().map(TrackRow::from_track).collect(),
+            Ok(v) => {
+                self.tracks = v.iter().map(TrackRow::from_track).collect();
+                self.tracks_rev += 1;
+            }
             Err(e) => {
                 self.tracks.clear();
+                self.tracks_rev += 1;
                 self.tracks_error = Some(e);
             }
         }
@@ -4167,6 +4240,7 @@ impl Root {
         match db::library::clear_history(&self.state.db) {
             Ok(n) => {
                 self.show_toast(format!("{n} riwayat dihapus"), ToastKind::Ok);
+                self.home_recent.clear();
                 if self.view.is_history() {
                     self.load_collection(cx);
                 }
@@ -4193,7 +4267,21 @@ impl Root {
     }
 
     /// Indeks `tracks` dalam urutan tampilan aktif: filter teks lalu sort.
-    fn track_indices(&self) -> Vec<usize> {
+    ///
+    /// Hasil di-cache; tick animasi 30 fps hanya meng-clone `Rc`, tidak
+    /// menjalankan ulang lowercase+sort untuk 479 baris.
+    fn track_indices(&self) -> Rc<Vec<usize>> {
+        if let Some(c) = self.track_index_cache.borrow().as_ref() {
+            if c.filter == self.track_filter
+                && c.sort == self.track_sort
+                && c.desc == self.track_sort_desc
+                && c.rev == self.tracks_rev
+                && c.len == self.tracks.len()
+            {
+                return Rc::clone(&c.ids);
+            }
+        }
+
         let filter = self.track_filter.to_lowercase();
         let mut out: Vec<usize> = self
             .tracks
@@ -4229,7 +4317,17 @@ impl Root {
         if self.track_sort_desc && self.track_sort != TrackSort::Original {
             out.reverse();
         }
-        out
+
+        let ids = Rc::new(out);
+        *self.track_index_cache.borrow_mut() = Some(TrackIndexCache {
+            filter: self.track_filter.clone(),
+            sort: self.track_sort,
+            desc: self.track_sort_desc,
+            rev: self.tracks_rev,
+            len: self.tracks.len(),
+            ids: Rc::clone(&ids),
+        });
+        ids
     }
 
     fn set_track_sort(&mut self, sort: TrackSort, cx: &mut Context<Self>) {

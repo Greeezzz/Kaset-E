@@ -11,13 +11,11 @@
 //!
 //! ## Font
 //!
-//! Repo hanya menyimpan font versi web (`.woff2` di `dist/assets`). DirectWrite
-//! di Windows butuh `.ttf`/`.otf`, jadi `register_fonts` memindai `public/fonts`
-//! dan `assets/fonts` saat startup: kalau file ttf/otf ditaruh di sana, font
-//! ikut terdaftar tanpa perubahan kode; kalau tidak ada, UI memakai font sistem
-//! yang bersih (Segoe UI / Consolas) dan tidak gagal compile.
+//! Font Endfield ditanam langsung di binary (`include_bytes!`) supaya tidak
+//! bergantung pada file disk atau fallback Segoe UI / Consolas. Kalau
+//! registrasi gagal, accessor tetap jatuh ke font sistem agar UI tidak rusak.
 
-use std::path::Path;
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
@@ -242,45 +240,30 @@ pub fn fonts_registered() -> bool {
     FONTS_OK.load(Ordering::Relaxed) == 1
 }
 
-/// Daftarkan font self-host bila ada di disk (`public/fonts`, `assets/fonts`).
-/// `.woff2` dilewati karena DirectWrite butuh ttf/otf.
+/// Font Endfield yang ditanam di binary (bukan dibaca dari disk).
+const FONT_BARLOW_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/BarlowCondensed-SemiBold.ttf");
+const FONT_BARLOW_BOLD: &[u8] = include_bytes!("../assets/fonts/BarlowCondensed-Bold.ttf");
+const FONT_PLEX_SANS: &[u8] = include_bytes!("../assets/fonts/IBMPlexSans-Variable.ttf");
+const FONT_PLEX_MONO_REGULAR: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf");
+const FONT_PLEX_MONO_MEDIUM: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-Medium.ttf");
+const FONT_PLEX_MONO_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-SemiBold.ttf");
+
+/// Daftarkan font self-host yang tertanam di binary.
 pub fn register_fonts(cx: &mut App) {
-    let mut kandidat: Vec<Vec<u8>> = Vec::new();
-    for dir in [
-        "public/fonts",
-        "assets/fonts",
-        "crates/kaset-desktop/assets/fonts",
-    ] {
-        let Ok(entries) = std::fs::read_dir(Path::new(dir)) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let p = entry.path();
-            let ext = p
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.to_ascii_lowercase());
-            if !matches!(ext.as_deref(), Some("ttf" | "otf")) {
-                continue;
-            }
-            if let Ok(bytes) = std::fs::read(&p) {
-                kandidat.push(bytes);
-            }
-        }
-    }
-
-    if kandidat.is_empty() {
-        tracing::info!("font self-host ttf/otf tidak ada; memakai font sistem");
-        return;
-    }
-
-    let jumlah = kandidat.len();
-    let fonts = kandidat.into_iter().map(std::borrow::Cow::Owned).collect();
+    let fonts: Vec<Cow<'static, [u8]>> = vec![
+        Cow::Borrowed(FONT_BARLOW_SEMIBOLD),
+        Cow::Borrowed(FONT_BARLOW_BOLD),
+        Cow::Borrowed(FONT_PLEX_SANS),
+        Cow::Borrowed(FONT_PLEX_MONO_REGULAR),
+        Cow::Borrowed(FONT_PLEX_MONO_MEDIUM),
+        Cow::Borrowed(FONT_PLEX_MONO_SEMIBOLD),
+    ];
+    let jumlah = fonts.len();
     match cx.text_system().add_fonts(fonts) {
         Ok(()) => {
             FONTS_OK.store(1, Ordering::Relaxed);
-            tracing::info!(jumlah, "font self-host terdaftar");
+            tracing::info!(jumlah, "font Endfield tertanam terdaftar");
         }
-        Err(e) => tracing::warn!(error = %e, "gagal mendaftarkan font self-host"),
+        Err(e) => tracing::warn!(error = %e, "gagal mendaftarkan font tertanam"),
     }
 }

@@ -2,7 +2,7 @@
 
 use gpui::{div, prelude::*, px, Context, Div, SharedString};
 
-use crate::{assets, covers, theme, ui, ActiveView, Root, TrackRow};
+use crate::{assets, covers, theme, ui, ActiveView, Root};
 
 fn judul_seksi(kode: &str, judul: &str) -> Div {
     let mut row = div().flex().flex_row().items_center().gap_2().child(
@@ -24,21 +24,9 @@ fn judul_seksi(kode: &str, judul: &str) -> Div {
     row
 }
 
-/// Maksimal 4 cover lagu berbeda dari isi playlist lokal.
-fn cover_ids_playlist(root: &Root, pl: &crate::PlaylistRow) -> Vec<String> {
-    let mut ids = Vec::new();
-    let mut sudah = std::collections::HashSet::new();
-    if let Ok(tracks) = kaset_core::db::playlist::tracks(&root.state.db, pl.id) {
-        for t in tracks {
-            if sudah.insert(t.video_id.clone()) {
-                ids.push(t.video_id);
-                if ids.len() >= 4 {
-                    break;
-                }
-            }
-        }
-    }
-    ids
+/// Maksimal 4 cover lagu berbeda dari isi playlist lokal (dihitung saat load).
+fn cover_ids_playlist(_root: &Root, pl: &crate::PlaylistRow) -> Vec<String> {
+    pl.cover_ids.clone()
 }
 
 fn skeleton_card(root: &Root) -> Div {
@@ -201,19 +189,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         );
     }
 
-    // ---- 02: lagu terakhir diputar (maks 6, dedupe) ----
-    let mut terakhir: Vec<TrackRow> = Vec::new();
-    let mut sudah = std::collections::HashSet::new();
-    if let Ok(hist) = kaset_core::db::library::list_history(&root.state.db, 60) {
-        for t in hist {
-            if sudah.insert(t.video_id.clone()) {
-                terakhir.push(TrackRow::from_track(&t));
-                if terakhir.len() >= 6 {
-                    break;
-                }
-            }
-        }
-    }
+    // ---- 02: lagu terakhir diputar (maks 6, dedupe; cache dari Root) ----
+    let terakhir = &root.home_recent;
 
     let mut grid_hist = div().flex().flex_row().flex_wrap().gap_2();
     for trk in terakhir {
@@ -443,7 +420,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .child("LIHAT SEMUA →"),
                         ),
                 )
-                .child(if terakhir_panjang(root) {
+                .child(if !root.home_recent.is_empty() {
                     grid_hist
                 } else {
                     ui::empty_state(
@@ -484,10 +461,4 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 )
                 .child(saran_list),
         )
-}
-
-fn terakhir_panjang(root: &Root) -> bool {
-    kaset_core::db::library::list_history(&root.state.db, 1)
-        .map(|v| !v.is_empty())
-        .unwrap_or(false)
 }
