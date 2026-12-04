@@ -59,15 +59,19 @@ pub struct AndroidTrack {
     pub album: Option<String>,
     pub duration_ms: Option<i64>,
     pub cover_key: String,
+    /// URL thumbnail YouTube siap pakai Coil/MediaSession.
+    pub cover_url: String,
 }
 
 /// URL audio hasil resolve. Jangan disimpan ke disk: berisi token sesi.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct AndroidStream {
     pub url: String,
-    pub mime: String,
+    pub mime_type: String,
     pub user_agent: Option<String>,
     pub client: Option<String>,
+    /// Header yang wajib dikirim saat streaming (mis. `User-Agent`).
+    pub headers: std::collections::HashMap<String, String>,
     pub expires_at_ms: i64,
     pub duration_ms: Option<i64>,
     pub bitrate_kbps: Option<i64>,
@@ -93,6 +97,19 @@ pub struct AndroidLyrics {
     pub source: String,
 }
 
+/// Antrean tersimpan, dipakai service saat aplikasi dibuka lagi.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AndroidQueue {
+    pub tracks: Vec<AndroidTrack>,
+    pub current_index: i64,
+    pub shuffle: bool,
+    pub repeat: String,
+}
+
+fn cover_url(video_id: &str) -> String {
+    format!("https://i.ytimg.com/vi/{video_id}/hqdefault.jpg")
+}
+
 fn peta_track(t: &Track) -> AndroidTrack {
     AndroidTrack {
         video_id: t.video_id.clone(),
@@ -101,6 +118,36 @@ fn peta_track(t: &Track) -> AndroidTrack {
         album: t.album.clone(),
         duration_ms: t.duration_ms.map(|d| d as i64),
         cover_key: t.cover_key.clone(),
+        cover_url: cover_url(&t.video_id),
+    }
+}
+
+fn peta_ke_track(a: &AndroidTrack) -> Track {
+    Track {
+        video_id: a.video_id.clone(),
+        title: a.title.clone(),
+        artist: a.artist.clone(),
+        album: a.album.clone(),
+        duration_ms: a.duration_ms.map(|d| d.max(0) as u64),
+        cover_key: Track::cover_key_for(&a.video_id),
+    }
+}
+
+fn repeat_dari_str(s: &str) -> kaset_core::models::RepeatMode {
+    use kaset_core::models::RepeatMode;
+    match s.trim().to_ascii_lowercase().as_str() {
+        "one" => RepeatMode::One,
+        "all" => RepeatMode::All,
+        _ => RepeatMode::Off,
+    }
+}
+
+fn repeat_ke_str(m: kaset_core::models::RepeatMode) -> &'static str {
+    use kaset_core::models::RepeatMode;
+    match m {
+        RepeatMode::One => "one",
+        RepeatMode::All => "all",
+        RepeatMode::Off => "off",
     }
 }
 
@@ -241,11 +288,17 @@ impl KasetCoreHandle {
             .block_on(async move { resolver.resolve(&id, Quality::High).await })
             .map_err(FfiError::from)?;
 
+        let mut headers = std::collections::HashMap::new();
+        if let Some(ua) = &stream.user_agent {
+            headers.insert("User-Agent".to_string(), ua.clone());
+        }
+
         Ok(AndroidStream {
             url: stream.url,
-            mime: stream.mime,
+            mime_type: stream.mime,
             user_agent: stream.user_agent,
             client: stream.client,
+            headers,
             expires_at_ms: stream.expires_at_ms,
             duration_ms: track.and_then(|t| t.duration_ms).map(|d| d as i64),
             bitrate_kbps: stream.bitrate_kbps.map(|b| b as i64),
@@ -264,6 +317,46 @@ impl KasetCoreHandle {
             .map_err(|_| FfiError::baru("playlist_id bukan angka"))?;
         let lagu = playlist::tracks(&self.state.db, id).map_err(FfiError::from)?;
         Ok(lagu.iter().map(peta_track).collect())
+    }
+
+    /// Simpan antrean lewat `kaset-core` supaya skema DB tetap satu.
+    pub fn save_queue(
+        &self,
+        tracks: Vec<AndroidTrack>,
+        current_index: i64,
+        shuffle: bool,
+        repeat: String,
+    ) -> Result<(), FfiError> {
+        let lagu: Vec<Track> = tracks.iter().map(peta_ke_track).collect();
+        kaset_core::db::tracks::ensure_tracks(&self.state.db, &lagu).map_err(FfiError::from)?;
+
+        let mut q = kaset_core::queue::QueueManager::new(0);
+        q.replace(lagu, current_index.max(0) as usize);
+        q.set_shuffle(shuffle);
+        q.set_repeat(repeat_dari_str(&repeat));
+        kaset_core::db::queue::save(&self.state.db, &q).map_err(FfiError::from)?;
+        Ok(())
+    }
+
+    /// Muat antrean terakhir. `None` kalau belum ada yang tersimpan.
+    pub fn load_queue(&self) -> Result<Option<AndroidQueue>, FfiError> {
+        let Some(q) = kaset_core::db::queue::load(&self.state.db).map_err(FfiError::from)? else {
+            return Ok(None);
+        };
+        Ok(Some(AndroidQueue {
+            tracks: q.items().iter().map(|i| peta_track(&i.track)).collect(),
+            current_index: q.active_item_index() as i64,
+            shuffle: q.shuffle_enabled(),
+            repeat: repeat_ke_str(q.repeat()).to_string(),
+        }))
+    }
+
+    /// Catat satu putaran ke riwayat (`history` + `listen_events` lewat core).
+    pub fn record_play(&self, track: AndroidTrack) -> Result<(), FfiError> {
+        let t = peta_ke_track(&track);
+        kaset_core::db::tracks::ensure_track(&self.state.db, &t).map_err(FfiError::from)?;
+        kaset_core::db::library::record_play(&self.state.db, &t).map_err(FfiError::from)?;
+        Ok(())
     }
 
     /// Ambil lirik dari cache SQLite; kalau kosong, ambil dari LRCLIB lalu simpan.
@@ -340,6 +433,18 @@ mod tests {
         }
     }
 
+    fn contoh_android_track(id: &str) -> AndroidTrack {
+        AndroidTrack {
+            video_id: id.to_string(),
+            title: format!("Lagu {id}"),
+            artist: "Artis".to_string(),
+            album: Some("Album".to_string()),
+            duration_ms: Some(245_000),
+            cover_key: Track::cover_key_for(id),
+            cover_url: cover_url(id),
+        }
+    }
+
     #[test]
     fn peta_track_mempertahankan_seluruh_field() {
         let t = contoh_track();
@@ -350,6 +455,7 @@ mod tests {
         assert_eq!(a.album.as_deref(), Some("Album"));
         assert_eq!(a.duration_ms, Some(245_000));
         assert_eq!(a.cover_key, "v:abc123");
+        assert_eq!(a.cover_url, "https://i.ytimg.com/vi/abc123/hqdefault.jpg");
     }
 
     #[test]
@@ -362,6 +468,28 @@ mod tests {
         assert!(ping.contains("playlists=0"), "ping tak terduga: {ping}");
         assert!(ping.contains("kaset-core"), "ping tak terduga: {ping}");
         assert!(handle.list_playlists().expect("playlist").is_empty());
+    }
+
+    #[test]
+    fn simpan_dan_muat_antrean_bolak_balik() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle =
+            KasetCoreHandle::init(dir.path().to_string_lossy().to_string()).expect("init handle");
+
+        let lagu = vec![contoh_android_track("aaa"), contoh_android_track("bbb")];
+        handle
+            .save_queue(lagu.clone(), 1, false, "all".to_string())
+            .expect("simpan antrean");
+
+        let q = handle.load_queue().expect("muat antrean").expect("ada");
+        assert_eq!(q.tracks.len(), 2);
+        assert_eq!(q.tracks[1].video_id, "bbb");
+        assert_eq!(q.current_index, 1);
+        assert_eq!(q.repeat, "all");
+
+        handle
+            .record_play(contoh_android_track("aaa"))
+            .expect("catat riwayat");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-# Kaset Native Android (Tahap A1)
+# Kaset Native Android (Tahap A1–A2)
 
 UI native Android: Kotlin + Jetpack Compose + Media3 + `kaset-core` lewat UniFFI.
 Fitur bisnis tetap di `crates/kaset-core`; tidak ada duplikasi logika.
@@ -36,6 +36,9 @@ Release A1 memakai debug signing supaya bisa dipasang; keystore rilis menyusul.
 - Hanya `arm64-v8a`; `minSdk 26`, `targetSdk`/`compileSdk 35`.
 - `assembleRelease` memakai R8 (`isMinifyEnabled` + `isShrinkResources`) dengan
   aturan keep untuk UniFFI/JNA/Media3.
-- Layar A1 memanggil `KasetCoreHandle.init(filesDir)` lalu `ping()`, dan kolom
-  pencarian memanggil `searchTracks()` — bukti jembatan hidup di perangkat.
-- `resolveStream()`, playlist, dan lirik sudah diekspos untuk A2; belum dipakai UI.
+- Layar A2 memakai `KasetMediaService` (`MediaSessionService` + `ExoPlayer`):
+  tap hasil pencarian = seluruh hasil jadi antrean, auto-next/retry/artwork/sleep
+  timer berjalan native tanpa Activity.
+- `resolveStream()`, playlist, lirik, `saveQueue`/`loadQueue`, dan `recordPlay`
+  diekspos lewat UniFFI; antrean & riwayat memakai skema `kaset-core`.
+- Sleep timer: Off / 15s (uji) / 15m / 30m; artwork di-downscale 256×256 JPEG.

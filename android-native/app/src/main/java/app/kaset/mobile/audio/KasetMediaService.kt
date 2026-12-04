@@ -1,0 +1,562 @@
+package app.kaset.mobile.audio
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import android.view.KeyEvent
+import androidx.annotation.OptIn
+import androidx.core.content.IntentCompat
+import androidx.core.graphics.drawable.toBitmap
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import app.kaset.mobile.kasetcore.KasetCoreHandle
+import coil.ImageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+
+/**
+ * Service audio native A2.
+ *
+ * Semua keputusan playback (resolve stream, auto-next, retry, artwork, sleep timer)
+ * dijalankan di sini sehingga tetap hidup saat Activity mati atau layar terkunci.
+ */
+@OptIn(UnstableApi::class)
+class KasetMediaService : MediaSessionService() {
+
+    private lateinit var player: ExoPlayer
+    private var session: MediaSession? = null
+    private var core: KasetCoreHandle? = null
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val httpFactory = DefaultHttpDataSource.Factory()
+        .setAllowCrossProtocolRedirects(true)
+
+    private var queue: List<QueueTrack> = emptyList()
+    private var currentIndex = -1
+    private var repeatMode = "off"
+    private var shuffle = false
+    private var queueTouched = false
+
+    private var resolveJob: Job? = null
+    private var artworkJob: Job? = null
+    private var tickerJob: Job? = null
+    private var sleepJob: Job? = null
+    private var sleepEndOfTrack = false
+    private var retried = false
+
+    private val imageLoader by lazy { ImageLoader(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+
+        player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                /* handleAudioFocus = */ true,
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+        player.addListener(playerListener)
+
+        session = MediaSession.Builder(this, sessionPlayer)
+            .setCallback(sessionCallback)
+            .build()
+
+        startTicker()
+        restoreQueue()
+    }
+
+    /**
+     * Wrapper agar notifikasi/lockscreen menampilkan Next/Prev walau playlist
+     * ExoPlayer hanya berisi satu item (URL di-resolve per lagu).
+     */
+    private val sessionPlayer: Player by lazy {
+        object : ForwardingPlayer(player) {
+            override fun getAvailableCommands(): Player.Commands =
+                super.getAvailableCommands().buildUpon()
+                    .add(Player.COMMAND_SEEK_TO_NEXT)
+                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .build()
+
+            override fun hasNextMediaItem(): Boolean = queue.isNotEmpty()
+            override fun hasPreviousMediaItem(): Boolean = queue.isNotEmpty()
+            override fun seekToNext() = next()
+            override fun seekToNextMediaItem() = next()
+            override fun seekToPrevious() = previous()
+            override fun seekToPreviousMediaItem() = previous()
+        }
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    override fun onDestroy() {
+        sleepJob?.cancel()
+        tickerJob?.cancel()
+        resolveJob?.cancel()
+        artworkJob?.cancel()
+        scope.cancel()
+        session?.release()
+        session = null
+        player.release()
+        super.onDestroy()
+    }
+
+    /** Inisialisasi kaset-core di IO; dipakai bersama Activity lewat CoreProvider. */
+    private suspend fun coreHandle(): KasetCoreHandle? = withContext(Dispatchers.IO) {
+        core ?: runCatching { CoreProvider.get(filesDir.absolutePath) }
+            .getOrNull()
+            ?.also { core = it }
+    }
+
+    // ---------------------------------------------------------------- session
+    private val sessionCallback = object : MediaSession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult {
+            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
+                .buildUpon()
+                .add(SessionCommand(CMD_SET_QUEUE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_TOGGLE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_NEXT, Bundle.EMPTY))
+                .add(SessionCommand(CMD_PREV, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SEEK, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SET_SLEEP, Bundle.EMPTY))
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(commands)
+                .build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                CMD_SET_QUEUE -> {
+                    val (tracks, start) = runCatching {
+                        decodeQueue(args.getString(ARG_QUEUE_JSON).orEmpty())
+                    }.getOrNull() ?: return Futures.immediateFuture(
+                        SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE),
+                    )
+                    setQueue(tracks, start)
+                }
+
+                CMD_TOGGLE -> toggle()
+                CMD_NEXT -> next()
+                CMD_PREV -> previous()
+                CMD_SEEK -> player.seekTo(args.getLong(ARG_SEEK_MS, 0L).coerceAtLeast(0L))
+                CMD_SET_SLEEP -> setSleepTimer(args.getLong(ARG_SLEEP_SECONDS, 0L))
+                else -> return super.onCustomCommand(session, controller, customCommand, args)
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        // Tombol Next/Prev dari notifikasi & lockscreen.
+        override fun onPlayerCommandRequest(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            command: Int,
+        ): Int = when (command) {
+            Player.COMMAND_SEEK_TO_NEXT,
+            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+            -> {
+                next()
+                SessionResult.RESULT_SUCCESS
+            }
+
+            Player.COMMAND_SEEK_TO_PREVIOUS,
+            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+            -> {
+                previous()
+                SessionResult.RESULT_SUCCESS
+            }
+
+            else -> super.onPlayerCommandRequest(session, controller, command)
+        }
+
+        // Headset Bluetooth / tombol media hardware.
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            intent: Intent,
+        ): Boolean {
+            val event = IntentCompat.getParcelableExtra(
+                intent,
+                Intent.EXTRA_KEY_EVENT,
+                KeyEvent::class.java,
+            )
+            return when (event?.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                    next()
+                    true
+                }
+
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                    previous()
+                    true
+                }
+
+                else -> super.onMediaButtonEvent(session, controller, intent)
+            }
+        }
+    }
+
+    // --------------------------------------------------------------- antrean
+
+    private fun setQueue(tracks: List<QueueTrack>, startIndex: Int) {
+        queueTouched = true
+        queue = tracks
+        if (tracks.isEmpty()) {
+            resolveJob?.cancel()
+            player.stop()
+            player.clearMediaItems()
+            PlaybackStateHolder.reset()
+            return
+        }
+        currentIndex = startIndex.coerceIn(0, tracks.lastIndex)
+        PlaybackStateHolder.edit {
+            it.copy(total = tracks.size, index = currentIndex)
+        }
+        simpanAntrean()
+        playCurrent(0L)
+    }
+
+    private fun playCurrent(startPositionMs: Long = 0L, isRetry: Boolean = false) {
+        val track = queue.getOrNull(currentIndex) ?: return
+        resolveJob?.cancel()
+        artworkJob?.cancel()
+        if (!isRetry) retried = false
+
+        PlaybackStateHolder.edit {
+            it.copy(
+                videoId = track.videoId,
+                title = track.title,
+                artist = track.artist,
+                coverUrl = track.coverUrl,
+                index = currentIndex,
+                total = queue.size,
+                status = "resolving",
+                isBuffering = true,
+                isPlaying = false,
+                positionMs = startPositionMs,
+                durationMs = track.durationMs,
+            )
+        }
+
+        resolveJob = scope.launch {
+            val handle = coreHandle()
+            val stream = withContext(Dispatchers.IO) {
+                runCatching { handle?.resolveStream(track.videoId) }.getOrNull()
+            }
+            if (stream == null) {
+                PlaybackStateHolder.edit {
+                    it.copy(status = "error: resolve gagal", isBuffering = false)
+                }
+                return@launch
+            }
+            // Guard: user sudah pindah lagu saat resolve berjalan.
+            if (queue.getOrNull(currentIndex)?.videoId != track.videoId) return@launch
+
+            httpFactory.setDefaultRequestProperties(stream.headers)
+            val item = MediaItem.Builder()
+                .setMediaId(track.videoId)
+                .setUri(stream.url)
+                .setMimeType(stream.mimeType)
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(track.title)
+                        .setArtist(track.artist)
+                        .setAlbumTitle(track.album)
+                        .setArtworkUri(
+                            track.coverUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
+                        )
+                        .build(),
+                )
+                .build()
+
+            player.setMediaItem(item)
+            player.prepare()
+            if (startPositionMs > 0L) player.seekTo(startPositionMs)
+            player.play()
+
+            PlaybackStateHolder.edit {
+                it.copy(
+                    status = "playing",
+                    isBuffering = false,
+                    durationMs = stream.durationMs ?: track.durationMs,
+                )
+            }
+            loadArtwork(track)
+            catatRiwayat(track)
+            simpanAntrean()
+        }
+    }
+
+    private fun next(auto: Boolean = false) {
+        if (queue.isEmpty()) return
+        if (auto && repeatMode == "one") {
+            playCurrent(0L)
+            return
+        }
+        when {
+            currentIndex < queue.lastIndex -> currentIndex++
+            repeatMode == "all" -> currentIndex = 0
+            else -> {
+                player.pause()
+                PlaybackStateHolder.edit { it.copy(isPlaying = false, status = "ended") }
+                return
+            }
+        }
+        playCurrent(0L)
+    }
+
+    private fun previous() {
+        if (queue.isEmpty()) return
+        if (player.currentPosition > 3_000L) {
+            player.seekTo(0L)
+            return
+        }
+        currentIndex = when {
+            currentIndex > 0 -> currentIndex - 1
+            repeatMode == "all" -> queue.lastIndex
+            else -> 0
+        }
+        playCurrent(0L)
+    }
+
+    private fun toggle() {
+        if (player.mediaItemCount == 0) {
+            if (queue.isNotEmpty()) {
+                if (currentIndex !in queue.indices) currentIndex = 0
+                playCurrent(0L)
+            }
+            return
+        }
+        if (player.isPlaying) player.pause() else player.play()
+    }
+
+    // ---------------------------------------------------------------- listener
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            PlaybackStateHolder.edit { it.copy(isPlaying = isPlaying) }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            when (playbackState) {
+                Player.STATE_BUFFERING -> PlaybackStateHolder.edit {
+                    it.copy(isBuffering = true, status = "buffering")
+                }
+
+                Player.STATE_READY -> {
+                    retried = false
+                    PlaybackStateHolder.edit {
+                        it.copy(
+                            isBuffering = false,
+                            status = "playing",
+                            durationMs = player.duration.takeIf { d -> d > 0L }
+                                ?: it.durationMs,
+                        )
+                    }
+                }
+
+                Player.STATE_ENDED -> onTrackEnded()
+                Player.STATE_IDLE -> PlaybackStateHolder.edit { it.copy(isBuffering = false) }
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            // URL InnerTube bisa kadaluarsa (403). Resolve ulang sekali, lalu menyerah.
+            if (!retried && queue.isNotEmpty()) {
+                retried = true
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                PlaybackStateHolder.edit { it.copy(status = "retry", isBuffering = true) }
+                playCurrent(pos, isRetry = true)
+                return
+            }
+            PlaybackStateHolder.edit {
+                it.copy(
+                    status = "error: ${error.errorCodeName}",
+                    isBuffering = false,
+                    isPlaying = false,
+                )
+            }
+        }
+    }
+
+    private fun onTrackEnded() {
+        if (sleepEndOfTrack) {
+            sleepEndOfTrack = false
+            sleepJob?.cancel()
+            player.pause()
+            PlaybackStateHolder.edit {
+                it.copy(isPlaying = false, sleepRemainingMs = 0L, status = "sleep")
+            }
+            return
+        }
+        next(auto = true)
+    }
+
+    // ---------------------------------------------------------------- artwork
+
+    private fun loadArtwork(track: QueueTrack) {
+        if (track.coverUrl.isBlank()) return
+        artworkJob?.cancel()
+        artworkJob = scope.launch {
+            val bytes = withContext(Dispatchers.IO) { ambilArtwork(track.coverUrl) } ?: return@launch
+            if (queue.getOrNull(currentIndex)?.videoId != track.videoId) return@launch
+
+            val index = player.currentMediaItemIndex
+            val item = player.currentMediaItem ?: return@launch
+            val metadata = item.mediaMetadata.buildUpon()
+                .setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                .build()
+            player.replaceMediaItem(index, item.buildUpon().setMediaMetadata(metadata).build())
+        }
+    }
+
+    /** Downscale 256x256 JPEG agar aman untuk Binder & RAM. */
+    private fun ambilArtwork(url: String): ByteArray? = runCatching {
+        val request = ImageRequest.Builder(this)
+            .data(url)
+            .size(256, 256)
+            .allowHardware(false)
+            .build()
+        val result = imageLoader.execute(request) as? SuccessResult ?: return null
+        val bitmap = result.drawable.toBitmap(256, 256)
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        bitmap.recycle()
+        out.toByteArray()
+    }.getOrNull()
+
+    // ------------------------------------------------------------ sleep timer
+
+    private fun setSleepTimer(seconds: Long) {
+        sleepJob?.cancel()
+        sleepEndOfTrack = false
+        when {
+            seconds == 0L -> PlaybackStateHolder.edit { it.copy(sleepRemainingMs = 0L) }
+            seconds < 0L -> {
+                sleepEndOfTrack = true
+                PlaybackStateHolder.edit { it.copy(sleepRemainingMs = -1L) }
+            }
+
+            else -> sleepJob = scope.launch {
+                var left = seconds * 1000L
+                while (left > 0L) {
+                    PlaybackStateHolder.edit { it.copy(sleepRemainingMs = left) }
+                    delay(1_000L)
+                    left -= 1_000L
+                }
+                player.pause()
+                PlaybackStateHolder.edit {
+                    it.copy(isPlaying = false, sleepRemainingMs = 0L, status = "sleep")
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- ticker/db
+
+    private fun startTicker() {
+        tickerJob = scope.launch {
+            while (isActive) {
+                if (player.isPlaying) {
+                    PlaybackStateHolder.edit {
+                        it.copy(
+                            positionMs = player.currentPosition,
+                            durationMs = player.duration.takeIf { d -> d > 0L } ?: it.durationMs,
+                        )
+                    }
+                }
+                delay(500L)
+            }
+        }
+    }
+
+    private fun catatRiwayat(track: QueueTrack) {
+        scope.launch(Dispatchers.IO) {
+            val handle = coreHandle() ?: return@launch
+            runCatching { handle.recordPlay(track.toAndroidTrack()) }
+        }
+    }
+
+    private fun simpanAntrean() {
+        val snapshot = queue
+        val index = currentIndex
+        val repeat = repeatMode
+        val shuffled = shuffle
+        scope.launch(Dispatchers.IO) {
+            val handle = coreHandle() ?: return@launch
+            runCatching {
+                handle.saveQueue(snapshot.map { it.toAndroidTrack() }, index.toLong(), shuffled, repeat)
+            }
+        }
+    }
+
+    private fun restoreQueue() {
+        scope.launch {
+            val handle = coreHandle() ?: return@launch
+            val tersimpan = withContext(Dispatchers.IO) {
+                runCatching { handle.loadQueue() }.getOrNull()
+            } ?: return@launch
+            if (queueTouched || tersimpan.tracks.isEmpty()) return@launch
+
+            queue = tersimpan.tracks.map { QueueTrack.from(it) }
+            currentIndex = tersimpan.currentIndex.toInt().coerceIn(0, queue.lastIndex)
+            repeatMode = tersimpan.repeat
+            shuffle = tersimpan.shuffle
+
+            val t = queue[currentIndex]
+            PlaybackStateHolder.edit {
+                it.copy(
+                    videoId = t.videoId,
+                    title = t.title,
+                    artist = t.artist,
+                    coverUrl = t.coverUrl,
+                    durationMs = t.durationMs,
+                    index = currentIndex,
+                    total = queue.size,
+                    status = "paused",
+                )
+            }
+        }
+    }
+}
