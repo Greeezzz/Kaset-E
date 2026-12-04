@@ -452,7 +452,7 @@ class KasetMediaService : MediaSessionService() {
     }
 
     /** Downscale 256x256 JPEG agar aman untuk Binder & RAM. */
-    private fun ambilArtwork(url: String): ByteArray? = runCatching {
+    private suspend fun ambilArtwork(url: String): ByteArray? = runCatching {
         val request = ImageRequest.Builder(this)
             .data(url)
             .size(256, 256)
