@@ -117,6 +117,9 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 .flex_row()
                 .items_center()
                 .gap_1()
+                .p_1()
+                .border_1()
+                .border_color(theme::line())
                 .child(
                     div()
                         .id("lyr-translate")

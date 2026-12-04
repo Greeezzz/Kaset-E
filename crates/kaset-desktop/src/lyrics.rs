@@ -23,7 +23,7 @@ use kaset_core::state::AppState;
 
 use crate::theme;
 use crate::ui;
-use crate::{anim, Root};
+use crate::{anim, covers, Root};
 
 /// Status panel lirik untuk satu lagu.
 pub enum LyricsState {
@@ -104,6 +104,11 @@ pub fn label_offset(ms: i64) -> String {
 /// Isi lirik saja (tanpa strip alat) — dipakai Mode Lirik Lebar.
 pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     let mut body = div().flex_1().min_h(px(0.0)).w_full().flex().flex_col();
+    if let Some(trk) = &root.selected_track {
+        if let Some(warna) = root.covers.ambient(&trk.video_id) {
+            body = body.bg(covers::ambient_bg(theme::panel(), Some(warna)));
+        }
+    }
 
     if root.lyrics_search_open {
         body = body.child(render_search(root, window, cx));
@@ -238,20 +243,26 @@ fn render_line(
         None => (None, None, None),
     };
 
+    let lewat = root.lyrics_active.map(|a| idx < a).unwrap_or(false);
     let mut content = div()
         .flex_1()
         .min_w(px(0.0))
         .flex()
         .flex_col()
         .gap_1()
-        .text_lg()
+        .text_size(px(if is_active { 24.0 } else { 20.0 }))
         .font_family(theme::font_body())
-        .line_height(px(30.0))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .line_height(px(if is_active { 34.0 } else { 30.0 }))
         .when(is_active, |el| {
-            el.text_color(theme::accent_text()).bg(theme::panel_2())
+            el.text_color(theme::accent_text())
+                .bg(theme::accent().opacity(0.05))
         })
-        .when(!is_active, |el| {
-            el.text_color(theme::muted())
+        .when(!is_active && lewat, |el| {
+            el.text_color(theme::muted().opacity(0.4))
+        })
+        .when(!is_active && !lewat, |el| {
+            el.text_color(theme::muted().opacity(0.78))
                 .hover(|s| s.text_color(theme::ink()))
         })
         .child(SharedString::from(text));
@@ -297,7 +308,7 @@ fn render_line(
         } else {
             theme::panel()
         })
-        .when(is_active, |el| el.bg(theme::panel_2()));
+        .when(is_active, |el| el.bg(theme::accent().opacity(0.06)));
 
     if let Some(ts) = ts {
         let target = (ts - root.lyrics_offset).max(0);

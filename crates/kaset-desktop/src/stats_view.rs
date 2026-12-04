@@ -244,6 +244,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     let hari_ini = Local::now().date_naive();
 
     let mut heat = div().flex().flex_row().gap_1();
+    let mut total_ms: i64 = 0;
+    let mut hari_aktif: u32 = 0;
+    let mut terbaik_ms: i64 = 0;
+    let mut terbaik_tgl = String::new();
     for minggu in (0..12).rev() {
         let mut kolom = div().flex().flex_col().gap_1();
         for dow in 0..7 {
@@ -255,6 +259,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 tanggal.day()
             );
             let ms = *peta.get(kunci.as_str()).unwrap_or(&0);
+            total_ms += ms;
+            if ms > 0 {
+                hari_aktif += 1;
+            }
+            if ms > terbaik_ms {
+                terbaik_ms = ms;
+                terbaik_tgl = kunci.clone();
+            }
             let rasio = ms as f32 / maks as f32;
             let isi = if ms == 0 {
                 theme::seg_empty()
@@ -274,10 +286,26 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         heat = heat.child(kolom);
     }
 
+    let legenda = |warna: gpui::Hsla, teks: &'static str| {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .child(div().w(px(10.0)).h(px(10.0)).bg(warna))
+            .child(
+                div()
+                    .text_xs()
+                    .font_family(theme::font_mono())
+                    .text_color(theme::muted())
+                    .child(teks),
+            )
+    };
+    let rata = fmt_durasi(total_ms / 84);
     let heat_card = div()
         .flex()
         .flex_col()
-        .gap_2()
+        .gap_3()
         .p_3()
         .bg(theme::panel())
         .border_1()
@@ -287,6 +315,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .flex()
                 .flex_row()
                 .justify_between()
+                .items_center()
                 .child(
                     div()
                         .text_xs()
@@ -296,13 +325,95 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 )
                 .child(
                     div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::muted())
-                        .child("KOSONG ▢  SEDANG ▤  PADAT ■"),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(legenda(theme::seg_empty(), "KOSONG"))
+                        .child(legenda(theme::seg_fill(), "SEDANG"))
+                        .child(legenda(theme::accent(), "PADAT")),
                 ),
         )
-        .child(heat);
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap_4()
+                .child(heat)
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .min_w(px(170.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_family(theme::font_mono())
+                                        .text_color(theme::muted())
+                                        .child("HARI TERAKTIF"),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_family(theme::font_display())
+                                        .text_color(theme::ink())
+                                        .child(SharedString::from(format!("{} hari", hari_aktif))),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_family(theme::font_mono())
+                                        .text_color(theme::muted())
+                                        .child("RATA-RATA HARIAN"),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_family(theme::font_display())
+                                        .text_color(theme::ink())
+                                        .child(SharedString::from(rata)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_family(theme::font_mono())
+                                        .text_color(theme::muted())
+                                        .child("HARI TERBAIK"),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_family(theme::font_display())
+                                        .text_color(theme::accent_text())
+                                        .child(SharedString::from(if terbaik_tgl.is_empty() {
+                                            "—".to_string()
+                                        } else {
+                                            terbaik_tgl
+                                        })),
+                                ),
+                        ),
+                ),
+        );
 
     // ---- Top lagu & artis ----
     let mut top_lagu = div().flex().flex_col().gap_1();
@@ -321,6 +432,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .gap_2()
                 .px_2()
                 .py_1()
+                .relative()
                 .hover(|s| s.bg(theme::panel_2()))
                 .on_click(cx.listener(move |this, _, _w, cx| {
                     this.putar_video_id(&vid, cx);
@@ -329,6 +441,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     div()
                         .flex()
                         .flex_row()
+                        .flex_1()
                         .items_center()
                         .gap_2()
                         .min_w_0()
@@ -366,6 +479,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 )
                 .child(
                     div()
+                        .flex_none()
+                        .flex_shrink_0()
                         .text_xs()
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
@@ -374,6 +489,15 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                             l.putaran,
                             fmt_durasi(l.total_ms)
                         ))),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .bottom_0()
+                        .w_full()
+                        .h(px(2.0))
+                        .bg(theme::accent().opacity(0.18)),
                 ),
         );
     }
@@ -390,10 +514,12 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .gap_2()
                 .px_2()
                 .py_1()
+                .relative()
                 .child(
                     div()
                         .flex()
                         .flex_row()
+                        .flex_1()
                         .items_center()
                         .gap_2()
                         .min_w_0()
@@ -416,6 +542,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 )
                 .child(
                     div()
+                        .flex_none()
+                        .flex_shrink_0()
                         .text_xs()
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
@@ -424,6 +552,15 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                             a.jumlah_lagu,
                             fmt_durasi(a.total_ms)
                         ))),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .bottom_0()
+                        .w_full()
+                        .h(px(2.0))
+                        .bg(theme::accent().opacity(0.18)),
                 ),
         );
     }

@@ -38,6 +38,8 @@ const TANGGA: &[&str] = &["maxresdefault", "sddefault", "hqdefault", "mqdefault"
 pub struct CoverCache {
     paths: HashMap<String, PathBuf>,
     thumb_paths: HashMap<String, PathBuf>,
+    /// Warna dominan dari thumb, dipakai latar ambient lirik.
+    ambient: HashMap<String, gpui::Hsla>,
     pending: HashSet<String>,
     thumbs: HashSet<String>,
     failed: HashSet<String>,
@@ -55,6 +57,7 @@ impl CoverCache {
         Self {
             paths: HashMap::new(),
             thumb_paths: HashMap::new(),
+            ambient: HashMap::new(),
             pending: HashSet::new(),
             thumbs: HashSet::new(),
             failed: HashSet::new(),
@@ -73,6 +76,11 @@ impl CoverCache {
             .get(video_id)
             .cloned()
             .or_else(|| self.paths.get(video_id).cloned())
+    }
+
+    /// Warna dominan cover (dari thumb), None kalau belum dihitung/tidak ada.
+    pub fn ambient(&self, video_id: &str) -> Option<gpui::Hsla> {
+        self.ambient.get(video_id).copied()
     }
 
     /// Antre unduhan untuk id yang belum punya cover. Aman dipanggil tiap tick.
@@ -97,6 +105,11 @@ impl CoverCache {
                 let thumb = existing.with_file_name(thumb_file_name(id));
                 if thumb.is_file() {
                     self.thumb_paths.insert(id.clone(), thumb.clone());
+                    if !self.ambient.contains_key(id) {
+                        if let Some(w) = baca_ambient(&thumb) {
+                            self.ambient.insert(id.clone(), w);
+                        }
+                    }
                 } else if self.thumbs.insert(id.clone()) {
                     self.pending.insert(id.clone());
                     let id_thumb = id.clone();
@@ -139,6 +152,9 @@ impl CoverCache {
                 Some(p) => {
                     let thumb = p.with_file_name(thumb_file_name(&id));
                     if thumb.is_file() {
+                        if let Some(w) = baca_ambient(&thumb) {
+                            self.ambient.insert(id.clone(), w);
+                        }
                         self.thumb_paths.insert(id.clone(), thumb);
                     }
                     self.paths.insert(id, p);
@@ -229,6 +245,38 @@ fn kecilkan(base: &Path, thumb: &Path) {
         let _ = simpan_jpeg(&kecil.thumbnail(96, 96), thumb);
     } else {
         let _ = simpan_jpeg(&img.thumbnail(96, 96), thumb);
+    }
+}
+
+/// Ambil warna rata-rata dari thumbnail kecil (sampling 24×24, murah).
+fn baca_ambient(path: &Path) -> Option<gpui::Hsla> {
+    let bytes = std::fs::read(path).ok()?;
+    let img = image::load_from_memory(&bytes).ok()?;
+    let kecil = img.thumbnail(24, 24).to_rgb8();
+    let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
+    for p in kecil.pixels() {
+        r += p[0] as u64;
+        g += p[1] as u64;
+        b += p[2] as u64;
+        n += 1;
+    }
+    if n == 0 {
+        return None;
+    }
+    let rgb = ((r / n) as u32) << 16 | ((g / n) as u32) << 8 | (b / n) as u32;
+    Some(gpui::rgb(rgb).into())
+}
+
+/// Campur warna cover ke latar dasar dengan porsi aman agar kontras teks tetap.
+pub fn ambient_bg(base: gpui::Hsla, cover: Option<gpui::Hsla>) -> gpui::Hsla {
+    let Some(c) = cover else {
+        return base;
+    };
+    gpui::Hsla {
+        h: c.h,
+        s: (base.s * 0.65 + c.s * 0.35).clamp(0.0, 0.60),
+        l: (base.l * 0.84 + c.l * 0.16).clamp(0.02, 0.92),
+        a: base.a,
     }
 }
 
@@ -339,6 +387,29 @@ pub fn playlist_art(
     bracket(size, inner)
 }
 
+/// Cover yang mengisi penuh wadah (w_full/h_full), tanpa ukuran tetap.
+pub fn art_fill(video_id: &str, label: &str, cache: &CoverCache) -> Div {
+    match cache.path(video_id) {
+        Some(path) => div().w_full().h_full().overflow_hidden().child(
+            gpui::img(path.to_path_buf())
+                .w_full()
+                .h_full()
+                .object_fit(gpui::ObjectFit::Cover),
+        ),
+        None => div()
+            .w_full()
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::panel_2())
+            .text_color(theme::muted())
+            .font_family(theme::font_display())
+            .text_size(px(28.0))
+            .child(SharedString::from(inisial(label))),
+    }
+}
+
 /// Kotak cover lagu dengan corner brackets Endfield. `cache` hanya dibaca.
 pub fn art(size: f32, video_id: &str, label: &str, cache: &CoverCache) -> Div {
     let path: Option<PathBuf> = if size <= 96.0 {
@@ -384,7 +455,7 @@ pub fn bracket(size: f32, inner: gpui::AnyElement) -> Div {
         .border_color(theme::line())
         .child(inner)
         .when(ticks_on(), |el| {
-            el.child(tick(true, true)).child(tick(true, false))
+            el.child(tick(false, true)).child(tick(false, false))
         })
 }
 
@@ -418,4 +489,28 @@ pub fn mosaic(size: f32, video_ids: &[String], label: &str, cache: &CoverCache) 
         return art(size, first, label, cache);
     }
     placeholder(size, label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hsla(h: f32, s: f32, l: f32) -> gpui::Hsla {
+        gpui::Hsla { h, s, l, a: 1.0 }
+    }
+
+    #[test]
+    fn ambient_tanpa_cover_memakai_dasar() {
+        let base = hsla(0.6, 0.2, 0.12);
+        assert_eq!(ambient_bg(base, None), base);
+    }
+
+    #[test]
+    fn ambient_membatasi_saturasi_dan_lightness() {
+        let base = hsla(0.6, 1.0, 0.12);
+        let hasil = ambient_bg(base, Some(hsla(0.05, 1.0, 1.0)));
+        assert!(hasil.s <= 0.60 + f32::EPSILON);
+        assert!((0.02..=0.92).contains(&hasil.l));
+        assert!((hasil.h - 0.05).abs() < f32::EPSILON);
+    }
 }

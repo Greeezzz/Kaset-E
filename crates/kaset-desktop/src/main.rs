@@ -74,6 +74,17 @@ enum TrackSort {
     Duration,
 }
 
+impl TrackSort {
+    fn label(self) -> &'static str {
+        match self {
+            TrackSort::Original => "ASLI",
+            TrackSort::Title => "JUDUL",
+            TrackSort::Artist => "ARTIS",
+            TrackSort::Duration => "DURASI",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ActiveView {
     /// Ringkasan Home (default saat aplikasi dibuka).
@@ -433,6 +444,8 @@ struct Root {
     /// Urutan tampilan lagu di playlist/favorit.
     track_sort: TrackSort,
     track_sort_desc: bool,
+    sort_menu_open: bool,
+    sort_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// Bahasa terjemahan lirik (id/en) dan menu ⋯ lirik.
     lyrics_lang: String,
     lyrics_menu_open: bool,
@@ -1016,6 +1029,8 @@ impl Root {
             track_filter_open: false,
             track_sort: TrackSort::Original,
             track_sort_desc: false,
+            sort_menu_open: false,
+            sort_bounds: player_bar::bounds_slot(),
             lyrics_lang: "id".to_string(),
             lyrics_menu_open: false,
             lyrics_fs_size: 1,
@@ -1141,7 +1156,7 @@ impl Root {
 
     /// Buka/tutup panel kanan pada tab tertentu.
 
-    fn buka_lirik_lebar(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn buka_lirik_lebar(&mut self, cx: &mut Context<Self>) {
         self.lyrics_open = true;
         if let Some(track) = self.selected_track.clone() {
             if matches!(self.lyrics_state, lyrics::LyricsState::Idle) {
@@ -2699,11 +2714,12 @@ impl Root {
                                 .child(
                                     div()
                                         .id("pl-sort-btn")
-                                        .w(px(26.0))
                                         .h(px(26.0))
+                                        .px_2()
                                         .flex()
                                         .items_center()
                                         .justify_center()
+                                        .gap_1()
                                         .rounded_md()
                                         .cursor_pointer()
                                         .hover(|s| s.bg(theme::panel_2()))
@@ -2714,13 +2730,28 @@ impl Root {
                                         }))
                                         .child(assets::icon(
                                             "sort",
-                                            15.0,
+                                            13.0,
                                             if self.sort_recent {
                                                 theme::accent_text()
                                             } else {
                                                 theme::muted()
                                             },
-                                        )),
+                                        ))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_family(theme::font_mono())
+                                                .text_color(if self.sort_recent {
+                                                    theme::accent_text()
+                                                } else {
+                                                    theme::muted()
+                                                })
+                                                .child(if self.sort_recent {
+                                                    "TERBARU"
+                                                } else {
+                                                    "A–Z"
+                                                }),
+                                        ),
                                 )
                                 .child(
                                     div()
@@ -2940,7 +2971,7 @@ impl Root {
                                         .flex_1()
                                         .min_w(px(0.0))
                                         .px_3()
-                                        .py_2()
+                                        .py_3()
                                         .flex()
                                         .flex_row()
                                         .items_center()
@@ -2950,7 +2981,7 @@ impl Root {
                                             this.select_playlist(pl_clone.clone(), cx);
                                         }))
                                         .child(covers::playlist_art(
-                                            32.0,
+                                            42.0,
                                             &pl.name,
                                             pl.cover_path.as_deref(),
                                             pl.first_video.as_deref(),
@@ -2962,7 +2993,7 @@ impl Root {
                                                 .min_w(px(0.0))
                                                 .overflow_hidden()
                                                 .whitespace_nowrap()
-                                                .text_sm()
+                                                .text_base()
                                                 .font_family(theme::font_body())
                                                 .text_color(theme::ink())
                                                 .child(SharedString::from(pl.name.clone())),
@@ -2978,7 +3009,11 @@ impl Root {
                                             div()
                                                 .text_xs()
                                                 .font_family(theme::font_mono())
-                                                .text_color(theme::accent_text())
+                                                .text_color(if is_selected || is_source {
+                                                    theme::accent_text()
+                                                } else {
+                                                    theme::muted()
+                                                })
                                                 .child(SharedString::from(format!(
                                                     "{}",
                                                     pl.track_count
@@ -3270,14 +3305,13 @@ impl Root {
                     div()
                         .id("pl-play-all")
                         .cursor_pointer()
-                        .px_4()
-                        .py_2()
+                        .w(px(50.0))
+                        .h(px(50.0))
+                        .rounded_full()
                         .flex()
-                        .flex_row()
                         .items_center()
-                        .gap_2()
+                        .justify_center()
                         .bg(theme::accent())
-                        .text_color(theme::accent_ink())
                         .hover(|s| s.opacity(0.85))
                         .on_click(cx.listener(|this, _, _w, cx| {
                             if let Some(first) = this.tracks.first().cloned() {
@@ -3285,26 +3319,25 @@ impl Root {
                                 this.start_playback(first, cx);
                             }
                         }))
-                        .child(assets::icon("play", 14.0, theme::accent_ink()))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_family(theme::font_mono())
-                                .child("PUTAR"),
-                        ),
+                        .child(assets::icon("play", 20.0, theme::accent_ink())),
                 )
                 .child(
                     div()
                         .id("pl-shuffle-all")
                         .cursor_pointer()
-                        .px_3()
-                        .py_2()
+                        .w(px(40.0))
+                        .h(px(40.0))
+                        .rounded_full()
                         .flex()
-                        .flex_row()
                         .items_center()
-                        .gap_2()
+                        .justify_center()
                         .border_1()
-                        .border_color(theme::line())
+                        .border_color(if self.shuffle_on {
+                            theme::accent()
+                        } else {
+                            theme::line()
+                        })
+                        .when(self.shuffle_on, |el| el.bg(theme::accent().opacity(0.15)))
                         .hover(|s| s.bg(theme::panel_2()))
                         .on_click(cx.listener(|this, _, _w, cx| {
                             if !this.shuffle_on {
@@ -3321,115 +3354,119 @@ impl Root {
                                 }
                             }
                         }))
-                        .child(assets::icon("shuffle", 14.0, theme::accent_text()))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_family(theme::font_mono())
-                                .text_color(theme::ink())
-                                .child("ACAK"),
-                        ),
+                        .child(assets::icon(
+                            "shuffle",
+                            16.0,
+                            if self.shuffle_on {
+                                theme::accent_text()
+                            } else {
+                                theme::muted()
+                            },
+                        )),
                 )
                 .child(div().flex_1())
-                .child(
+                .child({
+                    let slot = self.sort_bounds.clone();
                     div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
+                        .relative()
+                        .on_children_prepainted(move |b, _w, _cx| {
+                            if let Some(first) = b.first() {
+                                slot.set(*first);
+                            }
+                        })
                         .child(
                             div()
-                                .text_xs()
-                                .font_family(theme::font_mono())
-                                .text_color(theme::muted())
-                                .child("SORT"),
-                        )
-                        .child(sort_chip(
-                            "sort-asli",
-                            "ASLI",
-                            self.track_sort == TrackSort::Original,
-                            TrackSort::Original,
-                            cx,
-                        ))
-                        .child(sort_chip(
-                            "sort-judul",
-                            "JUDUL",
-                            self.track_sort == TrackSort::Title,
-                            TrackSort::Title,
-                            cx,
-                        ))
-                        .child(sort_chip(
-                            "sort-artis",
-                            "ARTIS",
-                            self.track_sort == TrackSort::Artist,
-                            TrackSort::Artist,
-                            cx,
-                        ))
-                        .child(sort_chip(
-                            "sort-durasi",
-                            "DURASI",
-                            self.track_sort == TrackSort::Duration,
-                            TrackSort::Duration,
-                            cx,
-                        ))
-                        .child(
-                            div()
-                                .id("sort-dir")
+                                .id("sort-menu-btn")
                                 .cursor_pointer()
-                                .px_2()
-                                .py_1()
-                                .text_xs()
-                                .font_family(theme::font_mono())
-                                .text_color(theme::accent_text())
+                                .px_3()
+                                .py_2()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .border_1()
+                                .border_color(if self.sort_menu_open {
+                                    theme::accent()
+                                } else {
+                                    theme::line()
+                                })
                                 .hover(|s| s.bg(theme::panel_2()))
                                 .on_click(cx.listener(|this, _, _w, cx| {
-                                    this.track_sort_desc = !this.track_sort_desc;
+                                    this.sort_menu_open = !this.sort_menu_open;
                                     cx.notify();
                                 }))
-                                .child(if self.track_sort_desc { "↓" } else { "↑" }),
-                        ),
-                )
-                .child(
-                    div()
-                        .when(self.track_filter_open, |el| el.bg(theme::panel_2()))
-                        .child(assets::icon("search", 14.0, theme::accent_text())),
-                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_family(theme::font_mono())
+                                        .text_color(theme::muted())
+                                        .child(SharedString::from(format!(
+                                            "URUTKAN: {} {} ▾",
+                                            self.track_sort.label(),
+                                            if self.track_sort_desc { "↓" } else { "↑" }
+                                        ))),
+                                ),
+                        )
+                })
                 .child(
                     div()
                         .id("track-filter")
                         .w(px(240.0))
                         .cursor_pointer()
-                        .text_sm()
-                        .font_family(theme::font_body())
-                        .text_color(if self.track_filter.is_empty() {
-                            theme::muted()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_2()
+                        .bg(theme::panel_2())
+                        .border_1()
+                        .border_color(if self.track_filter_open {
+                            theme::accent()
                         } else {
-                            theme::ink()
+                            theme::line()
                         })
                         .on_click(cx.listener(|this, _, _w, cx| {
                             this.track_filter_open = true;
                             cx.notify();
                         }))
-                        .child(SharedString::from(if self.track_filter.is_empty() {
-                            "Cari di playlist ini...".to_string()
-                        } else {
-                            format!("{}|", self.track_filter)
-                        })),
-                )
-                .child(
-                    div()
-                        .id("track-filter-clear")
-                        .cursor_pointer()
-                        .px_1()
-                        .text_sm()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::muted())
-                        .hover(|s| s.text_color(theme::ink()))
-                        .on_click(cx.listener(|this, _, _w, cx| {
-                            this.track_filter.clear();
-                            cx.notify();
-                        }))
-                        .child("×"),
+                        .child(assets::icon("search", 14.0, theme::accent_text()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_sm()
+                                .font_family(theme::font_body())
+                                .text_color(if self.track_filter.is_empty() {
+                                    theme::muted()
+                                } else {
+                                    theme::ink()
+                                })
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .child(SharedString::from(if self.track_filter.is_empty() {
+                                    "Cari di playlist ini...".to_string()
+                                } else {
+                                    format!("{}|", self.track_filter)
+                                })),
+                        )
+                        .when(!self.track_filter.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .id("track-filter-clear")
+                                    .cursor_pointer()
+                                    .px_1()
+                                    .text_sm()
+                                    .font_family(theme::font_mono())
+                                    .text_color(theme::muted())
+                                    .hover(|s| s.text_color(theme::ink()))
+                                    .on_click(cx.listener(|this, _, _w, cx| {
+                                        this.track_filter.clear();
+                                        cx.notify();
+                                    }))
+                                    .child("×"),
+                            )
+                        }),
                 );
             container = container.child(baris_aksi);
         }
@@ -3542,18 +3579,11 @@ impl Root {
                             .gap_3()
                             .pr_3()
                             .border_b_1()
-                            .border_color(theme::line())
+                            .border_color(theme::line().opacity(0.45))
                             .when(is_active || is_resolving, |el| el.bg(theme::panel_2()))
                             .when(!is_active && !is_resolving, |el| {
                                 el.hover(|s| s.bg(theme::panel_2()))
                             })
-                            .child(div().w(px(3.0)).h_full().flex_none().bg(
-                                if is_active || is_resolving {
-                                    theme::accent()
-                                } else {
-                                    theme::line()
-                                },
-                            ))
                             .child(
                                 div()
                                     .id(SharedString::from(format!("trk-play-{idx}")))
@@ -4340,6 +4370,78 @@ impl Root {
         cx.notify();
     }
 
+    fn render_sort_menu(&self, cx: &mut Context<Self>) -> Div {
+        let opsi = [
+            ("sort-menu-asli", "Urutan Asli", TrackSort::Original),
+            ("sort-menu-judul", "Judul (A–Z)", TrackSort::Title),
+            ("sort-menu-artis", "Artis (A–Z)", TrackSort::Artist),
+            ("sort-menu-durasi", "Durasi", TrackSort::Duration),
+        ];
+        let mut menu = div()
+            .p_1()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .bg(theme::panel())
+            .border_1()
+            .border_color(theme::accent())
+            .shadow_lg();
+        for (id, label, sort) in opsi {
+            menu = menu.child(sort_chip_menu(id, label, self.track_sort == sort, sort, cx));
+        }
+        menu.child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_1()
+                .p_1()
+                .child(
+                    div()
+                        .id("sort-asc")
+                        .flex_1()
+                        .cursor_pointer()
+                        .text_center()
+                        .py_1()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .when(!self.track_sort_desc, |el| {
+                            el.bg(theme::accent()).text_color(theme::accent_ink())
+                        })
+                        .when(self.track_sort_desc, |el| {
+                            el.text_color(theme::muted())
+                                .hover(|s| s.bg(theme::panel_2()))
+                        })
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            this.track_sort_desc = false;
+                            cx.notify();
+                        }))
+                        .child("Naik ↑"),
+                )
+                .child(
+                    div()
+                        .id("sort-desc")
+                        .flex_1()
+                        .cursor_pointer()
+                        .text_center()
+                        .py_1()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .when(self.track_sort_desc, |el| {
+                            el.bg(theme::accent()).text_color(theme::accent_ink())
+                        })
+                        .when(!self.track_sort_desc, |el| {
+                            el.text_color(theme::muted())
+                                .hover(|s| s.bg(theme::panel_2()))
+                        })
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            this.track_sort_desc = true;
+                            cx.notify();
+                        }))
+                        .child("Turun ↓"),
+                ),
+        )
+    }
+
     /// Putar lagu berdasarkan `video_id` dari daftar yang sedang tampil,
     /// sehingga filter/sort tetap menjadi urutan antrean yang benar.
     fn play_view_track(&mut self, video_id: &str, cx: &mut Context<Self>) {
@@ -4367,7 +4469,7 @@ impl Root {
     }
 }
 
-fn sort_chip(
+fn sort_chip_menu(
     id: &'static str,
     label: &'static str,
     active: bool,
@@ -4377,8 +4479,9 @@ fn sort_chip(
     div()
         .id(id)
         .cursor_pointer()
-        .px_2()
-        .py_1()
+        .w_full()
+        .px_3()
+        .py_2()
         .text_xs()
         .font_family(theme::font_mono())
         .when(active, |el| {
@@ -4388,7 +4491,11 @@ fn sort_chip(
             el.text_color(theme::muted())
                 .hover(|s| s.bg(theme::panel_2()).text_color(theme::ink()))
         })
-        .on_click(cx.listener(move |this, _, _w, cx| this.set_track_sort(sort, cx)))
+        .on_click(cx.listener(move |this, _, _w, cx| {
+            this.set_track_sort(sort, cx);
+            this.sort_menu_open = false;
+            cx.notify();
+        }))
         .child(label)
 }
 
@@ -4788,6 +4895,17 @@ impl Render for Root {
                         .left(b.origin.x)
                         .w(b.size.width)
                         .child(drop),
+                );
+            }
+            if self.sort_menu_open {
+                let b = self.sort_bounds.get();
+                layer = layer.child(
+                    div()
+                        .absolute()
+                        .top(b.origin.y + b.size.height + px(6.0))
+                        .left(b.origin.x)
+                        .w(px(220.0))
+                        .child(self.render_sort_menu(cx)),
                 );
             }
             root = root.child(layer);
