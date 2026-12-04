@@ -29,7 +29,7 @@ icons! {
     "home", "search", "plus", "check", "sort", "play", "pause", "prev", "next",
     "shuffle", "repeat", "repeat-one", "lyrics", "queue", "volume", "volume-mute",
     "timer", "heart", "heart-filled", "settings", "stats", "history", "cassette",
-    "more", "close", "sun", "moon", "user"
+    "more", "close", "sun", "moon", "user", "fullscreen-exit"
 }
 
 pub struct KasetAssets;

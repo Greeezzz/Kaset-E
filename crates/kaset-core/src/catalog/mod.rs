@@ -30,6 +30,17 @@ pub trait StreamResolver: Send + Sync {
         quality: Quality,
     ) -> AppResult<crate::models::ResolvedStream>;
 
+    /// Resolve ulang dengan client YouTube tertentu (mis. `android_vr,ios`)
+    /// saat URL default ditolak 403. Default: jatuh ke `resolve`.
+    async fn resolve_with_client(
+        &self,
+        video_id: &str,
+        quality: Quality,
+        _client: &str,
+    ) -> AppResult<crate::models::ResolvedStream> {
+        self.resolve(video_id, quality).await
+    }
+
     /// Apakah ini resolver nyata (bukan mock). Dipakai UI untuk memberi tahu
     /// pengguna kalau pemutaran belum tersedia, dan test untuk fallback.
     fn is_live(&self) -> bool {

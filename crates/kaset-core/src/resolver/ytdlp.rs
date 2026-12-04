@@ -37,6 +37,57 @@ pub(crate) fn tanpa_jendela(cmd: &mut Command) -> &mut Command {
 /// dari ini jaringan atau YouTube sedang bermasalah, lebih baik gagal cepat.
 const TIMEOUT: Duration = Duration::from_secs(25);
 
+/// Client alternatif saat YouTube meminta login pada client web default.
+const PLAYER_CLIENT_FALLBACK: &str = "tv_embedded,android_vr,ios";
+
+/// Deteksi gerbang login/age-gate dari stderr yt-dlp.
+fn perlu_signin(stderr: &str) -> bool {
+    let s = stderr.to_lowercase();
+    s.contains("please sign in") || s.contains("sign in to confirm")
+}
+
+async fn jalankan_ytdlp(
+    binary: &PathBuf,
+    url: &str,
+    player_client: Option<&str>,
+) -> (Option<std::process::Output>, String) {
+    let mut cmd = Command::new(binary);
+    cmd.args([
+        "-j",
+        "--no-playlist",
+        "--no-progress",
+        "-f",
+        "bestaudio/best",
+    ]);
+    if let Some(client) = player_client {
+        cmd.args([
+            "--extractor-args",
+            &format!("youtube:player_client={client}"),
+        ]);
+    }
+    cmd.args(["--", url])
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped())
+        .stdout(Stdio::piped());
+    tanpa_jendela(&mut cmd);
+
+    match tokio::time::timeout(TIMEOUT, cmd.output()).await {
+        Err(_) => (
+            None,
+            "yt-dlp tidak merespons (timeout). Coba lagi.".to_string(),
+        ),
+        Ok(Err(e)) => (None, format!("tidak bisa menjalankan yt-dlp: {e}")),
+        Ok(Ok(o)) => {
+            let stderr = String::from_utf8_lossy(&o.stderr).to_string();
+            if o.status.success() {
+                (Some(o), stderr)
+            } else {
+                (None, stderr)
+            }
+        }
+    }
+}
+
 /// Resolver stream memakai `yt-dlp` yang diinstal pengguna.
 ///
 /// Kenapa bukan crate Rust? Sudah diuji: `rusty_ytdl` 0.7.4 (rilis Agu 2024)
@@ -94,6 +145,9 @@ struct YtDlpOutput {
     duration: Option<f64>,
     #[serde(default)]
     formats: Vec<YtDlpFormat>,
+    /// Header HTTP (termasuk User-Agent) yang diikat ke URL googlevideo.
+    #[serde(default)]
+    http_headers: std::collections::HashMap<String, String>,
 }
 
 impl YtDlpResolver {
@@ -163,7 +217,12 @@ fn which(name: &str) -> Option<PathBuf> {
     }
 
     let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
+    cari_di_path_dari(&path, name)
+}
+
+/// Cari nama biner murni di PATH, tanpa override env.
+fn cari_di_path_dari(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
+    for dir in std::env::split_paths(path) {
         let candidate = dir.join(name);
         if candidate.is_file() {
             return Some(candidate);
@@ -1040,9 +1099,13 @@ fn classify_stderr(stderr: &str) -> AppError {
     AppError::stream(msg, permanent)
 }
 
-#[async_trait]
-impl StreamResolver for YtDlpResolver {
-    async fn resolve(&self, video_id: &str, quality: Quality) -> AppResult<ResolvedStream> {
+impl YtDlpResolver {
+    async fn resolve_impl(
+        &self,
+        video_id: &str,
+        quality: Quality,
+        forced_client: Option<&str>,
+    ) -> AppResult<ResolvedStream> {
         if video_id.trim().is_empty() {
             return Err(AppError::invalid("video_id kosong"));
         }
@@ -1050,45 +1113,24 @@ impl StreamResolver for YtDlpResolver {
 
         let url = format!("https://www.youtube.com/watch?v={video_id}");
 
-        let mut cmd = Command::new(&self.binary);
-        cmd.args([
-            "-j",
-            "--no-playlist",
-            "--no-progress",
-            "-f",
-            "bestaudio/best",
-            "--",
-            &url,
-        ])
-        .stdin(Stdio::null())
-        .stderr(Stdio::piped())
-        .stdout(Stdio::piped());
-
-        // Tanpa ini, setiap resolve memunculkan jendela cmd hitam sekejap.
-        tanpa_jendela(&mut cmd);
-        let fut = cmd.output();
-
-        let output = match tokio::time::timeout(TIMEOUT, fut).await {
-            Err(_) => {
-                return Err(AppError::stream(
-                    "yt-dlp tidak merespons (timeout). Coba lagi.",
-                    false,
-                ))
+        let (mut output, mut stderr_teks) = jalankan_ytdlp(&self.binary, &url, forced_client).await;
+        if output.is_none() && perlu_signin(&stderr_teks) {
+            tracing::warn!(
+                video_id,
+                "YouTube meminta login; mencoba player_client alternatif"
+            );
+            let (alt, alt_err) =
+                jalankan_ytdlp(&self.binary, &url, Some(PLAYER_CLIENT_FALLBACK)).await;
+            if alt.is_some() {
+                output = alt;
             }
-            Ok(Err(e)) => {
-                // Gagal menjalankan binary: biasanya tidak ada di PATH.
-                return Err(AppError::stream(
-                    format!("tidak bisa menjalankan yt-dlp: {e}"),
-                    true,
-                ));
-            }
-            Ok(Ok(o)) => o,
-        };
-
-        let stderr_teks = String::from_utf8_lossy(&output.stderr);
-        if !output.status.success() {
-            return Err(classify_stderr(&stderr_teks));
+            stderr_teks = alt_err;
         }
+
+        let output = match output {
+            Some(o) => o,
+            None => return Err(classify_stderr(&stderr_teks)),
+        };
         // yt-dlp tetap bisa sukses sambil menulis peringatan penting (runtime JS
         // hilang, format tertentu tidak tersedia). Catat sekali per jenis.
         catat_peringatan(&stderr_teks);
@@ -1141,11 +1183,31 @@ impl StreamResolver for YtDlpResolver {
                 .unwrap_or_else(|| "audio/webm".to_string()),
             bitrate_kbps: chosen.abr.map(|b| b.round() as u32),
             expires_at_ms,
-            // yt-dlp desktop menghasilkan URL yang bisa diambil WebView apa
-            // adanya, jadi tidak ada User-Agent yang perlu diteruskan.
-            user_agent: None,
-            client: None,
+            // Teruskan UA dari yt-dlp apa adanya: URL googlevideo bisa terikat
+            // ke kombinasi IP + User-Agent.
+            user_agent: parsed
+                .http_headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
+                .map(|(_, v)| v.clone()),
+            client: forced_client.map(|c| c.to_string()),
         })
+    }
+}
+
+#[async_trait]
+impl StreamResolver for YtDlpResolver {
+    async fn resolve(&self, video_id: &str, quality: Quality) -> AppResult<ResolvedStream> {
+        self.resolve_impl(video_id, quality, None).await
+    }
+
+    async fn resolve_with_client(
+        &self,
+        video_id: &str,
+        quality: Quality,
+        client: &str,
+    ) -> AppResult<ResolvedStream> {
+        self.resolve_impl(video_id, quality, Some(client)).await
     }
 }
 
@@ -1386,5 +1448,17 @@ mod tests {
     #[test]
     fn izin_override_mengikuti_profil_build() {
         assert_eq!(IZINKAN_ENV_OVERRIDE, cfg!(debug_assertions));
+    }
+
+    #[test]
+    fn deteksi_gerbang_login_youtube() {
+        assert!(perlu_signin(
+            "ERROR: [youtube] Xh93FL06JwQ: Please sign in. This helps protect our community."
+        ));
+        assert!(perlu_signin(
+            "Sign in to confirm you're not a bot. Use --cookies-from-browser"
+        ));
+        assert!(!perlu_signin("ERROR: Video unavailable"));
+        assert!(!perlu_signin(""));
     }
 }

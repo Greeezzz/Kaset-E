@@ -130,38 +130,75 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                 .child("Memuat lirik…"),
         ),
         LyricsState::Empty(pesan) => {
-            body.child(
-                div()
-                    .p_3()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
+            let mut kartu = div()
+                .mx_auto()
+                .my_auto()
+                .w_full()
+                .max_w(px(460.0))
+                .p_4()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3()
+                .bg(theme::bg())
+                .border_1()
+                .border_color(theme::line())
+                .text_center();
+            if let Some(trk) = &root.selected_track {
+                kartu = kartu
+                    .child(covers::art(40.0, &trk.video_id, &trk.title, &root.covers))
                     .child(
                         div()
                             .text_sm()
+                            .font_family(theme::font_body())
+                            .text_color(theme::ink())
+                            .child(SharedString::from(trk.title.clone())),
+                    );
+            }
+            body.child(
+                kartu
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_family(theme::font_mono())
+                            .text_color(theme::accent_text())
+                            .child("SYS // LIRIK TIDAK ADA"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_family(theme::font_body())
                             .text_color(theme::muted())
                             .child(SharedString::from(pesan.clone())),
                     )
                     .child(
                         div()
+                            .w_full()
                             .flex()
-                            .flex_row()
+                            .flex_col()
+                            .items_center()
                             .gap_2()
-                            .child(ui::ghost("lyr-open-search", "CARI MANUAL").on_click(
-                                cx.listener(|this, _, _window, cx| {
-                                    this.lyrics_search_open = true;
-                                    if this.lyrics_search_input.is_empty() {
-                                        if let Some(t) = &this.selected_track {
-                                            this.lyrics_search_input =
-                                                format!("{} {}", t.title, t.artist);
+                            .child(
+                                ui::primary("lyr-open-search", "CARI LRCLIB")
+                                    .min_w(px(240.0))
+                                    .on_click(cx.listener(|this, _, _window, cx| {
+                                        this.lyrics_search_open = true;
+                                        if this.lyrics_search_input.is_empty() {
+                                            if let Some(t) = &this.selected_track {
+                                                this.lyrics_search_input =
+                                                    format!("{} {}", t.title, t.artist);
+                                            }
                                         }
-                                    }
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(ui::ghost("lyr-open-import", "IMPOR .LRC").on_click(
-                                cx.listener(|this, _, _window, cx| this.pick_lyrics_file(cx)),
-                            )),
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                ui::ghost("lyr-open-import", "IMPOR .LRC")
+                                    .min_w(px(240.0))
+                                    .on_click(cx.listener(|this, _, _window, cx| {
+                                        this.pick_lyrics_file(cx)
+                                    })),
+                            ),
                     ),
             )
         }
@@ -197,7 +234,14 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                 .flex_col()
                 .gap_1()
                 .px_2()
-                .py_2();
+                .py_2()
+                .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _w, cx| {
+                    let d = f32::from(ev.delta.pixel_delta(px(1.0)).y);
+                    if d.abs() > 0.5 {
+                        this.lyrics_user_scrolled = true;
+                        cx.notify();
+                    }
+                }));
 
             for (idx, line) in parsed.lines.iter().enumerate() {
                 let roman = if root.lyrics_roman {
@@ -220,7 +264,39 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                 ));
             }
 
-            body.child(list)
+            let stage = div()
+                .relative()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .child(list)
+                .when(root.lyrics_user_scrolled, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .bottom(px(14.0))
+                            .left(px(0.0))
+                            .right(px(0.0))
+                            .flex()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .id("lyr-kembali")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py_2()
+                                    .bg(theme::accent())
+                                    .text_xs()
+                                    .font_family(theme::font_mono())
+                                    .text_color(theme::accent_ink())
+                                    .on_click(cx.listener(|this, _, _w, cx| {
+                                        this.kembali_ke_baris_aktif(cx)
+                                    }))
+                                    .child("KEMBALI KE BARIS AKTIF"),
+                            ),
+                    )
+                });
+            body.child(stage)
         }
     }
 }
@@ -244,49 +320,66 @@ fn render_line(
     };
 
     let lewat = root.lyrics_active.map(|a| idx < a).unwrap_or(false);
+    let aksara = root.lyrics_aksara;
+    let teks_utama = if !aksara {
+        roman.clone().unwrap_or_else(|| text.clone())
+    } else {
+        text.clone()
+    };
     let mut content = div()
         .flex_1()
         .min_w(px(0.0))
         .flex()
         .flex_col()
         .gap_1()
-        .text_size(px(if is_active { 24.0 } else { 20.0 }))
+        .text_size(px(17.0))
         .font_family(theme::font_body())
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .line_height(px(if is_active { 34.0 } else { 30.0 }))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .line_height(px(25.0))
         .when(is_active, |el| {
-            el.text_color(theme::accent_text())
-                .bg(theme::accent().opacity(0.05))
+            el.text_color(theme::ink())
+                .font_weight(gpui::FontWeight::BOLD)
         })
         .when(!is_active && lewat, |el| {
-            el.text_color(theme::muted().opacity(0.4))
+            el.text_color(theme::muted().opacity(0.5))
         })
         .when(!is_active && !lewat, |el| {
-            el.text_color(theme::muted().opacity(0.78))
+            el.text_color(theme::ink().opacity(0.78))
                 .hover(|s| s.text_color(theme::ink()))
         })
-        .child(SharedString::from(text));
+        .child(SharedString::from(teks_utama));
 
-    if let Some(r) = roman {
-        content = content.child(
-            div()
-                .text_xs()
-                .text_color(if is_active {
-                    theme::ink()
-                } else {
-                    theme::line_strong()
-                })
-                .child(SharedString::from(r)),
-        );
+    if aksara {
+        if let Some(r) = roman {
+            content = content.child(
+                div()
+                    .text_size(px(12.0))
+                    .font_family(theme::font_mono())
+                    .text_color(if is_active {
+                        theme::ink().opacity(0.8)
+                    } else {
+                        theme::muted()
+                    })
+                    .child(SharedString::from(r)),
+            );
+        }
     }
     if let Some(t) = terjemah {
         content = content.child(
             div()
-                .text_xs()
-                .text_color(if is_active {
-                    theme::muted()
+                .mt(px(2.0))
+                .pl(px(8.0))
+                .border_l(px(2.0))
+                .border_color(if is_active {
+                    theme::accent()
                 } else {
                     theme::line()
+                })
+                .text_size(px(13.5))
+                .text_color(if is_active {
+                    theme::ink()
+                } else {
+                    theme::muted()
                 })
                 .child(SharedString::from(t)),
         );
@@ -315,17 +408,32 @@ fn render_line(
         row = row
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _window, cx| {
+                this.lyrics_user_scrolled = false;
                 this.seek_to_ms(target, cx);
             }))
             .child(
                 div()
-                    .w(px(48.0))
+                    .w(px(50.0))
                     .flex_none()
-                    .pt(px(4.0))
-                    .text_xs()
+                    .mt(px(2.0))
+                    .px_1()
+                    .py(px(1.0))
+                    .border_1()
+                    .border_color(if is_active {
+                        theme::accent_ink()
+                    } else {
+                        theme::panel()
+                    })
+                    .bg(if is_active {
+                        theme::accent()
+                    } else {
+                        theme::panel()
+                    })
+                    .text_size(px(11.0))
                     .font_family(theme::font_mono())
+                    .text_center()
                     .text_color(if is_active {
-                        theme::accent_text()
+                        theme::accent_ink()
                     } else {
                         theme::muted()
                     })
@@ -525,6 +633,7 @@ impl Root {
     /// Terapkan hasil lirik baru (cache/network/pilihan user).
     pub(crate) fn apply_lyrics(&mut self, state: LyricsState, cx: &mut Context<Self>) {
         self.lyrics_active = None;
+        self.lyrics_user_scrolled = false;
         self.lyrics_state = state;
         self.lyrics_roman_lines.clear();
         self.lyrics_trans_lines.clear();
@@ -549,9 +658,11 @@ impl Root {
             let idx = baris_aktif(p, self.audio_snap.position_ms, self.lyrics_offset);
             if idx != self.lyrics_active {
                 self.lyrics_active = idx;
-                if let Some(i) = idx {
-                    self.lyrics_scroll.scroll_to_item(i);
-                    self.lyrics_fullscreen_scroll.scroll_to_item(i);
+                if !self.lyrics_user_scrolled {
+                    if let Some(i) = idx {
+                        self.lyrics_scroll.scroll_to_item(i);
+                        self.lyrics_fullscreen_scroll.scroll_to_item(i);
+                    }
                 }
             }
         }
@@ -589,6 +700,36 @@ impl Root {
                 self.lyrics_roman_lines = hitung_roman(p);
             }
         }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_aksara(&mut self, cx: &mut Context<Self>) {
+        self.lyrics_aksara = !self.lyrics_aksara;
+        if !self.lyrics_aksara && self.lyrics_roman_lines.is_empty() {
+            if let LyricsState::Ready(p) = &self.lyrics_state {
+                self.lyrics_roman_lines = hitung_roman(p);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Kembali ke baris aktif: nyalakan auto-scroll lagi.
+    pub(crate) fn kembali_ke_baris_aktif(&mut self, cx: &mut Context<Self>) {
+        self.lyrics_user_scrolled = false;
+        if let Some(i) = self.lyrics_active {
+            self.lyrics_scroll.scroll_to_item(i);
+            self.lyrics_fullscreen_scroll.scroll_to_item(i);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_lyrics_fs_size(&mut self, idx: usize, cx: &mut Context<Self>) {
+        self.lyrics_fs_size = idx.min(2);
+        let _ = kaset_core::db::set_setting(
+            &self.state.db,
+            "lirik.ukuran_font",
+            &self.lyrics_fs_size.to_string(),
+        );
         cx.notify();
     }
 

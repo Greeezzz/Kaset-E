@@ -71,10 +71,13 @@ pub fn backdrop(cx: &mut Context<Root>) -> Stateful<Div> {
         .items_center()
         .justify_center()
         .bg(tint)
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, _window, cx| this.close_overlay(cx)),
-        )
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(|this, _, _window, cx| {
+            cx.stop_propagation();
+            this.close_overlay(cx);
+        }))
 }
 
 pub fn card() -> Stateful<Div> {
@@ -93,6 +96,8 @@ pub fn card() -> Stateful<Div> {
             // Klik di dalam kartu tidak boleh menutup overlay.
             cx.stop_propagation();
         })
+        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
 }
 
 /// Lapisan menu ter-anchor di koordinat klik, dengan clamping ke viewport.
@@ -117,17 +122,29 @@ fn menu_layer(
         .top_0()
         .left_0()
         .size_full()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, _w, cx| this.close_overlay(cx)),
-        )
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(|this, _, _w, cx| {
+            cx.stop_propagation();
+            this.close_overlay(cx);
+        }))
         .child(anim::enter(
             div()
                 .absolute()
                 .left(px(x))
                 .top(px(y))
                 .w(px(LEBAR))
-                .child(konten.w(px(LEBAR))),
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    konten
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .w(px(LEBAR)),
+                ),
             SharedString::from("menu-in"),
             enabled,
             anim::SNAP_MS,

@@ -261,8 +261,25 @@ pub fn register_fonts(cx: &mut App) {
     let jumlah = fonts.len();
     match cx.text_system().add_fonts(fonts) {
         Ok(()) => {
-            FONTS_OK.store(1, Ordering::Relaxed);
-            tracing::info!(jumlah, "font Endfield tertanam terdaftar");
+            // DirectWrite bisa "berhasil" mendaftarkan file tetapi family-nya
+            // tetap tak dikenali (mis. name table Windows mencatat
+            // "Barlow Condensed SemiBold"). Verifikasi nama nyata dulu.
+            let tersedia = cx.text_system().all_font_names();
+            let punya = |nama: &str| tersedia.iter().any(|n| n.eq_ignore_ascii_case(nama));
+            let barlow = punya("Barlow Condensed");
+            let plex = punya("IBM Plex Sans");
+            let mono = punya("IBM Plex Mono");
+            if barlow && plex && mono {
+                FONTS_OK.store(1, Ordering::Relaxed);
+                tracing::info!(jumlah, "font Endfield tertanam terdaftar");
+            } else {
+                tracing::warn!(
+                    barlow,
+                    plex,
+                    mono,
+                    "family font tertanam tidak dikenali DirectWrite"
+                );
+            }
         }
         Err(e) => tracing::warn!(error = %e, "gagal mendaftarkan font tertanam"),
     }

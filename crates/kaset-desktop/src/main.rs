@@ -33,8 +33,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, px, size, uniform_list, App, Application, Bounds, Context, Div, FocusHandle,
-    KeyDownEvent, MouseButton, ScrollHandle, SharedString, Window, WindowBounds, WindowOptions,
+    deferred, div, prelude::*, px, size, uniform_list, App, Application, Bounds, Context, Div,
+    FocusHandle, KeyDownEvent, MouseButton, ScrollHandle, SharedString, Window, WindowBounds,
+    WindowOptions,
 };
 
 use kaset_core::db;
@@ -81,6 +82,26 @@ impl TrackSort {
             TrackSort::Title => "JUDUL",
             TrackSort::Artist => "ARTIS",
             TrackSort::Duration => "DURASI",
+        }
+    }
+
+    /// Nilai stabil untuk settings SQLite (`ui.playlist_sort_mode`).
+    fn kunci(self) -> &'static str {
+        match self {
+            TrackSort::Original => "asli",
+            TrackSort::Title => "judul",
+            TrackSort::Artist => "artis",
+            TrackSort::Duration => "durasi",
+        }
+    }
+
+    fn dari_kunci(v: &str) -> Option<Self> {
+        match v {
+            "asli" => Some(TrackSort::Original),
+            "judul" => Some(TrackSort::Title),
+            "artis" => Some(TrackSort::Artist),
+            "durasi" => Some(TrackSort::Duration),
+            _ => None,
         }
     }
 }
@@ -339,6 +360,10 @@ struct Root {
     lyrics_result: Arc<Mutex<Option<(u64, lyrics::LyricsState)>>>,
     lyrics_active: Option<usize>,
     lyrics_scroll: ScrollHandle,
+    /// User menggulir manual: auto-scroll berhenti sampai ia klik baris/kembali.
+    lyrics_user_scrolled: bool,
+    /// Tampilkan teks aksara asli; kalau false, baris latin jadi teks utama.
+    lyrics_aksara: bool,
     /// Progres pencocokan CSV (selesai, total) — dipoll loop UI.
     form_progress: Arc<Mutex<(usize, usize)>>,
     // Tahap 5A: tema runtime, fokus root, mute, toast.
@@ -446,6 +471,11 @@ struct Root {
     track_sort_desc: bool,
     sort_menu_open: bool,
     sort_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// Klik fisik ditahan sesaat setelah overlay/popover ditutup supaya
+    /// mouse-up tidak menembus ke baris di belakangnya.
+    suppress_click_until: Option<Instant>,
+    /// Toast sementara khusus fullscreen lirik (bukan toast global).
+    lyrics_fs_toast: Option<(String, Instant)>,
     /// Bahasa terjemahan lirik (id/en) dan menu ⋯ lirik.
     lyrics_lang: String,
     lyrics_menu_open: bool,
@@ -525,6 +555,14 @@ impl Root {
                         root.toast = None;
                         cx.notify();
                     }
+                }
+                if root
+                    .lyrics_fs_toast
+                    .as_ref()
+                    .is_some_and(|(_, at)| at.elapsed() >= Duration::from_millis(3500))
+                {
+                    root.lyrics_fs_toast = None;
+                    cx.notify();
                 }
 
                 // Sleep timer: jauhkan dari jalur render supaya tetap akurat.
@@ -741,8 +779,10 @@ impl Root {
                         lyrics::baris_aktif(p, root.audio_snap.position_ms, root.lyrics_offset);
                     if idx != root.lyrics_active {
                         root.lyrics_active = idx;
-                        if let Some(i) = idx {
-                            root.lyrics_scroll.scroll_to_item(i);
+                        if !root.lyrics_user_scrolled {
+                            if let Some(i) = idx {
+                                root.lyrics_scroll.scroll_to_item(i);
+                            }
                         }
                         cx.notify();
                     }
@@ -839,8 +879,17 @@ impl Root {
                     if gen == root.lyrics_gen.load(Ordering::SeqCst) {
                         root.lyrics_trans_loading = false;
                         match res {
-                            Ok(t) => root.lyrics_trans_lines = t.lines,
+                            Ok(t) => {
+                                root.lyrics_trans_lines = t.lines;
+                                let bahasa = if root.lyrics_lang == "en" {
+                                    "Inggris"
+                                } else {
+                                    "Indonesia"
+                                };
+                                root.show_fs_toast(format!("Lirik sudah dalam bahasa {bahasa}"));
+                            }
                             Err(e) => {
+                                root.show_fs_toast(format!("Terjemahan gagal: {e}"));
                                 root.show_toast(format!("Terjemahan gagal: {e}"), ToastKind::Danger)
                             }
                         }
@@ -920,7 +969,7 @@ impl Root {
             .unwrap_or_default();
         let home_recent = muat_recent(&state, 6);
 
-        Self {
+        let mut root = Self {
             rt,
             state,
             audio,
@@ -955,6 +1004,8 @@ impl Root {
             lyrics_result: Arc::new(Mutex::new(None)),
             lyrics_active: None,
             lyrics_scroll: ScrollHandle::new(),
+            lyrics_user_scrolled: false,
+            lyrics_aksara: true,
             theme_mode: tema_awal,
             root_focus: cx.focus_handle(),
             root_focused: false,
@@ -1031,6 +1082,8 @@ impl Root {
             track_sort_desc: false,
             sort_menu_open: false,
             sort_bounds: player_bar::bounds_slot(),
+            suppress_click_until: None,
+            lyrics_fs_toast: None,
             lyrics_lang: "id".to_string(),
             lyrics_menu_open: false,
             lyrics_fs_size: 1,
@@ -1059,7 +1112,56 @@ impl Root {
             sleep_deadline: None,
             sleep_end_of_track: false,
             sleep_menu_open: false,
+        };
+        if let Ok(Some(v)) = db::get_setting(&root.state.db, "lirik.ukuran_font") {
+            if let Ok(i) = v.parse::<usize>() {
+                root.lyrics_fs_size = i.min(2);
+            }
         }
+        if let Ok(Some(v)) = db::get_setting(&root.state.db, "ui.playlist_sort_mode") {
+            if let Some(s) = TrackSort::dari_kunci(&v) {
+                root.track_sort = s;
+            }
+        }
+        if let Ok(Some(v)) = db::get_setting(&root.state.db, "ui.playlist_sort_rev") {
+            root.track_sort_desc = v == "1";
+        }
+        if let Ok(Some(v)) = db::get_setting(&root.state.db, "ui.sidebar_sort_mode") {
+            if let Some(recent) = parse_sidebar_sort(&v) {
+                root.sort_recent = recent;
+            }
+        }
+        root
+    }
+
+    fn simpan_sort_lagu(&self) {
+        let _ = db::set_setting(
+            &self.state.db,
+            "ui.playlist_sort_mode",
+            self.track_sort.kunci(),
+        );
+        let _ = db::set_setting(
+            &self.state.db,
+            "ui.playlist_sort_rev",
+            if self.track_sort_desc { "1" } else { "0" },
+        );
+    }
+
+    /// Ada lapisan mengambang yang sedang menangkap input.
+    fn overlay_aktif(&self) -> bool {
+        self.overlay.is_some() || self.sort_menu_open || self.profile_menu || self.create_menu
+    }
+
+    /// Klik baru saja menutup lapisan; abaikan klik di belakangnya.
+    fn klik_diblokir(&self) -> bool {
+        self.overlay_aktif()
+            || self
+                .suppress_click_until
+                .is_some_and(|t| Instant::now() < t)
+    }
+
+    fn tahan_klik(&mut self) {
+        self.suppress_click_until = Some(Instant::now() + Duration::from_millis(120));
     }
 
     /// Jalankan pencarian katalog di runtime tokio; hasilnya di-poll loop UI.
@@ -1115,6 +1217,10 @@ impl Root {
             kind,
             at: Instant::now(),
         });
+    }
+
+    fn show_fs_toast(&mut self, message: impl Into<String>) {
+        self.lyrics_fs_toast = Some((message.into(), Instant::now()));
     }
 
     /// Ganti tema Terminal Malam <-> Terminal Kertas tanpa restart.
@@ -2008,6 +2114,9 @@ impl Root {
     }
 
     fn select_playlist(&mut self, pl: PlaylistRow, cx: &mut Context<Self>) {
+        if self.klik_diblokir() {
+            return;
+        }
         self.set_view(ActiveView::Playlist(pl.id), cx);
     }
 
@@ -2026,6 +2135,7 @@ impl Root {
         // Ganti lagu = lirik lama tidak berlaku.
         self.lyrics_state = lyrics::LyricsState::Idle;
         self.lyrics_active = None;
+        self.lyrics_user_scrolled = false;
         if self.panel_open && self.panel_tab == PanelTab::Lyrics {
             self.muat_lirik(&track, cx);
         }
@@ -2053,6 +2163,8 @@ impl Root {
         let play_gen = Arc::clone(&self.play_gen);
         let video_id = track.video_id.clone();
         let title = track.title.clone();
+        let artist = track.artist.clone();
+        let durasi_asli = track.duration_ms;
 
         self.rt.spawn(async move {
             tracing::info!(video_id = %video_id, title = %title, "resolve stream dimulai");
@@ -2066,12 +2178,33 @@ impl Root {
                 return;
             }
 
-            let resolved = match state.resolver().resolve(&video_id, Quality::High).await {
+            let mut resolved = match state.resolver().resolve(&video_id, Quality::High).await {
                 Ok(r) => r,
                 Err(e) => {
-                    tracing::warn!(video_id = %video_id, error = %e, "resolve stream gagal");
-                    audio.set_error(gen, format!("Resolve gagal: {e}"));
-                    return;
+                    let pesan = e.to_string();
+                    if pesan.to_lowercase().contains("sign in") {
+                        tracing::warn!(
+                            video_id = %video_id,
+                            error = %pesan,
+                            "video dibatasi login; mencari audio mirror"
+                        );
+                        match resolve_mirror(&state, &title, &artist, durasi_asli, &video_id).await {
+                            Ok(r) => r,
+                            Err(m) => {
+                                tracing::warn!(video_id = %video_id, error = %m, "mirror audio gagal");
+                                audio.set_error(
+                                    gen,
+                                    "Video dibatasi YouTube (wajib login), tidak dapat diputar"
+                                        .to_string(),
+                                );
+                                return;
+                            }
+                        }
+                    } else {
+                        tracing::warn!(video_id = %video_id, error = %pesan, "resolve stream gagal");
+                        audio.set_error(gen, format!("Resolve gagal: {pesan}"));
+                        return;
+                    }
                 }
             };
 
@@ -2090,7 +2223,7 @@ impl Root {
             if let Some(ref ua) = resolved.user_agent {
                 client_builder = client_builder.user_agent(ua.clone());
             }
-            let client = match client_builder.build() {
+            let mut client = match client_builder.build() {
                 Ok(c) => c,
                 Err(e) => {
                     audio.set_error(gen, format!("HTTP client gagal: {e}"));
@@ -2106,6 +2239,7 @@ impl Root {
             let mut buf: Vec<u8> = Vec::new();
             let mut start: u64 = 0;
             let mut total: Option<u64> = None;
+            let mut retry_403 = false;
 
             loop {
                 if play_gen.load(Ordering::SeqCst) != gen {
@@ -2157,6 +2291,43 @@ impl Root {
                     }
                 }
 
+                if status == reqwest::StatusCode::FORBIDDEN && start == 0 && !retry_403 {
+                    retry_403 = true;
+                    tracing::warn!(
+                        video_id = %video_id,
+                        "unduh pertama 403; resolve ulang dengan android_vr,ios"
+                    );
+                    match state
+                        .resolver()
+                        .resolve_with_client(&video_id, Quality::High, "android_vr,ios")
+                        .await
+                    {
+                        Ok(r) => {
+                            resolved = r;
+                            total = None;
+                            start = 0;
+                            buf.clear();
+                            let mut cb =
+                                reqwest::Client::builder().timeout(Duration::from_secs(60));
+                            if let Some(ref ua) = resolved.user_agent {
+                                cb = cb.user_agent(ua.clone());
+                            }
+                            client = match cb.build() {
+                                Ok(c) => c,
+                                Err(e) => {
+                                    audio.set_error(gen, format!("HTTP client gagal: {e}"));
+                                    return;
+                                }
+                            };
+                            continue;
+                        }
+                        Err(e) => {
+                            tracing::warn!(video_id = %video_id, error = %e, "retry 403 gagal");
+                            audio.set_error(gen, format!("Stream HTTP 403 (retry gagal: {e})"));
+                            return;
+                        }
+                    }
+                }
                 if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
                     // start sudah melewati akhir berkas: selesai.
                     break;
@@ -2320,7 +2491,12 @@ impl Root {
                 self.last_played = map;
             }
         }
-        if let Ok(Some(v)) = db::get_setting(&self.state.db, "pl_sort_recent") {
+        if let Ok(Some(v)) = db::get_setting(&self.state.db, "ui.sidebar_sort_mode") {
+            if let Some(recent) = parse_sidebar_sort(&v) {
+                self.sort_recent = recent;
+            }
+        } else if let Ok(Some(v)) = db::get_setting(&self.state.db, "pl_sort_recent") {
+            // Migrasi dari kunci lama (sebelum Tahap 8E).
             self.sort_recent = v == "1";
         }
     }
@@ -2725,6 +2901,11 @@ impl Root {
                                         .hover(|s| s.bg(theme::panel_2()))
                                         .on_click(cx.listener(|this, _, _w, cx| {
                                             this.sort_recent = !this.sort_recent;
+                                            let _ = db::set_setting(
+                                                &this.state.db,
+                                                "ui.sidebar_sort_mode",
+                                                if this.sort_recent { "terbaru" } else { "az" },
+                                            );
                                             this.simpan_preferensi_koleksi();
                                             cx.notify();
                                         }))
@@ -3314,6 +3495,9 @@ impl Root {
                         .bg(theme::accent())
                         .hover(|s| s.opacity(0.85))
                         .on_click(cx.listener(|this, _, _w, cx| {
+                            if this.klik_diblokir() {
+                                return;
+                            }
                             if let Some(first) = this.tracks.first().cloned() {
                                 this.playing_source = this.selected_playlist.as_ref().map(|p| p.id);
                                 this.start_playback(first, cx);
@@ -3340,6 +3524,9 @@ impl Root {
                         .when(self.shuffle_on, |el| el.bg(theme::accent().opacity(0.15)))
                         .hover(|s| s.bg(theme::panel_2()))
                         .on_click(cx.listener(|this, _, _w, cx| {
+                            if this.klik_diblokir() {
+                                return;
+                            }
                             if !this.shuffle_on {
                                 this.toggle_shuffle(cx);
                             }
@@ -3392,6 +3579,8 @@ impl Root {
                                 })
                                 .hover(|s| s.bg(theme::panel_2()))
                                 .on_click(cx.listener(|this, _, _w, cx| {
+                                    this.profile_menu = false;
+                                    this.create_menu = false;
                                     this.sort_menu_open = !this.sort_menu_open;
                                     cx.notify();
                                 }))
@@ -3887,6 +4076,7 @@ impl Root {
     // ===== Overlay =====
     fn close_overlay(&mut self, cx: &mut Context<Self>) {
         self.overlay = None;
+        self.tahan_klik();
         cx.notify();
     }
 
@@ -4367,6 +4557,7 @@ impl Root {
             self.track_sort = sort;
             self.track_sort_desc = false;
         }
+        self.simpan_sort_lagu();
         cx.notify();
     }
 
@@ -4382,6 +4573,10 @@ impl Root {
             .flex()
             .flex_col()
             .gap_1()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
             .bg(theme::panel())
             .border_1()
             .border_color(theme::accent())
@@ -4413,6 +4608,7 @@ impl Root {
                         })
                         .on_click(cx.listener(|this, _, _w, cx| {
                             this.track_sort_desc = false;
+                            this.simpan_sort_lagu();
                             cx.notify();
                         }))
                         .child("Naik ↑"),
@@ -4435,6 +4631,7 @@ impl Root {
                         })
                         .on_click(cx.listener(|this, _, _w, cx| {
                             this.track_sort_desc = true;
+                            this.simpan_sort_lagu();
                             cx.notify();
                         }))
                         .child("Turun ↓"),
@@ -4445,6 +4642,9 @@ impl Root {
     /// Putar lagu berdasarkan `video_id` dari daftar yang sedang tampil,
     /// sehingga filter/sort tetap menjadi urutan antrean yang benar.
     fn play_view_track(&mut self, video_id: &str, cx: &mut Context<Self>) {
+        if self.klik_diblokir() {
+            return;
+        }
         let order = self.track_indices();
         let Some(pos) = order
             .iter()
@@ -4479,6 +4679,7 @@ fn sort_chip_menu(
     div()
         .id(id)
         .cursor_pointer()
+        .occlude()
         .w_full()
         .px_3()
         .py_2()
@@ -4492,8 +4693,10 @@ fn sort_chip_menu(
                 .hover(|s| s.bg(theme::panel_2()).text_color(theme::ink()))
         })
         .on_click(cx.listener(move |this, _, _w, cx| {
+            cx.stop_propagation();
             this.set_track_sort(sort, cx);
             this.sort_menu_open = false;
+            this.tahan_klik();
             cx.notify();
         }))
         .child(label)
@@ -4679,9 +4882,12 @@ impl Render for Root {
                     this.toggle_lyrics(cx);
                     return;
                 }
-                if ks.key == "escape" && (this.profile_menu || this.create_menu) {
+                if ks.key == "escape"
+                    && (this.profile_menu || this.create_menu || this.sort_menu_open)
+                {
                     this.profile_menu = false;
                     this.create_menu = false;
+                    this.sort_menu_open = false;
                     cx.notify();
                     return;
                 }
@@ -4846,6 +5052,7 @@ impl Render for Root {
         // Layer popover teratas: backdrop + dropdown, di atas body & player bar.
         if self.profile_menu
             || self.create_menu
+            || self.sort_menu_open
             || search_dropdown::render(self, window, cx).is_some()
         {
             let mut layer = div()
@@ -4862,27 +5069,43 @@ impl Render for Root {
                         .left(px(0.0))
                         .w_full()
                         .h_full()
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, _w, cx| {
+                            cx.stop_propagation();
                             this.profile_menu = false;
                             this.create_menu = false;
+                            this.sort_menu_open = false;
+                            this.tahan_klik();
                             cx.notify();
                         })),
                 );
             if self.profile_menu {
                 layer = layer.child(
                     div()
+                        .id("profile-popover")
                         .absolute()
                         .top(px(54.0))
                         .left(px(12.0))
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                         .child(top_bar::profile_menu(self, cx)),
                 );
             }
             if self.create_menu {
                 layer = layer.child(
                     div()
+                        .id("create-popover")
                         .absolute()
                         .top(px(150.0))
                         .left(px(16.0))
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                         .child(top_bar::menu_buat(self, cx)),
                 );
             }
@@ -4890,10 +5113,15 @@ impl Render for Root {
                 let b = self.search_bounds.get();
                 layer = layer.child(
                     div()
+                        .id("search-popover")
                         .absolute()
                         .top(b.origin.y + b.size.height + px(6.0))
                         .left(b.origin.x)
                         .w(b.size.width)
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                         .child(drop),
                 );
             }
@@ -4901,46 +5129,62 @@ impl Render for Root {
                 let b = self.sort_bounds.get();
                 layer = layer.child(
                     div()
+                        .id("sort-popover")
                         .absolute()
                         .top(b.origin.y + b.size.height + px(6.0))
                         .left(b.origin.x)
                         .w(px(220.0))
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                         .child(self.render_sort_menu(cx)),
                 );
             }
-            root = root.child(layer);
+            root = root.child(deferred(layer).with_priority(10));
         }
 
         if self.lyrics_fullscreen {
-            root = root.child(anim::enter(
-                lyrics_fullscreen::render(self, cx),
-                SharedString::from("lyrics-fs"),
-                self.animations_enabled,
-                anim::TRANSITION_MS,
-                4.0,
-            ));
+            root = root.child(
+                deferred(anim::enter(
+                    lyrics_fullscreen::render(self, cx),
+                    SharedString::from("lyrics-fs"),
+                    self.animations_enabled,
+                    anim::TRANSITION_MS,
+                    4.0,
+                ))
+                .with_priority(30),
+            );
         }
 
         if self.mix.is_some() {
-            root = root.child(mix_dialog::render(self, cx));
+            root = root.child(deferred(mix_dialog::render(self, cx)).with_priority(25));
         }
 
         if self.import.is_some() {
-            root = root.child(import_dialog::render(self, cx));
+            root = root.child(deferred(import_dialog::render(self, cx)).with_priority(25));
         }
 
         if self.sleep_menu_open {
             root = root.child(
-                div()
-                    .absolute()
-                    .bottom(px(104.0))
-                    .right(px(16.0))
-                    .child(self.render_sleep_menu(cx)),
+                deferred(
+                    div()
+                        .id("sleep-popover")
+                        .absolute()
+                        .bottom(px(104.0))
+                        .right(px(16.0))
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(self.render_sleep_menu(cx)),
+                )
+                .with_priority(15),
             );
         }
 
         if self.overlay.is_some() {
-            root = root.child(overlay::render(self, window, cx));
+            root = root.child(deferred(overlay::render(self, window, cx)).with_priority(20));
         }
 
         if let Some(t) = &self.toast {
@@ -5082,6 +5326,102 @@ async fn jalankan_impor_csv(
     }
 }
 
+/// Pilih kandidat mirror: video berbeda, durasi terdekat, toleransi 20 detik.
+fn pilih_kandidat_mirror<'a>(
+    kandidat: &'a [Track],
+    asli: &str,
+    durasi: Option<u64>,
+) -> Option<&'a Track> {
+    let mut terbaik: Option<(&Track, u64)> = None;
+    for t in kandidat {
+        if t.video_id == asli {
+            continue;
+        }
+        let selisih = match (durasi, t.duration_ms) {
+            (Some(a), Some(b)) => a.abs_diff(b),
+            (None, _) => 0,
+            _ => continue,
+        };
+        if durasi.is_some() && selisih > 20_000 {
+            continue;
+        }
+        if terbaik.map(|(_, d)| selisih < d).unwrap_or(true) {
+            terbaik = Some((t, selisih));
+        }
+    }
+    terbaik.map(|(t, _)| t)
+}
+
+/// Cari audio pengganti saat video asli terkunci login YouTube.
+async fn resolve_mirror(
+    state: &Arc<AppState>,
+    title: &str,
+    artist: &str,
+    durasi: Option<u64>,
+    asli: &str,
+) -> Result<kaset_core::models::ResolvedStream, String> {
+    let query = format!("{title} {artist} audio");
+    let hasil = state
+        .catalog()
+        .search(&query)
+        .await
+        .map_err(|e| e.to_string())?;
+    let pilih = pilih_kandidat_mirror(&hasil.tracks, asli, durasi)
+        .ok_or_else(|| "tidak ada kandidat audio yang cocok".to_string())?;
+    tracing::info!(asli, mirror = %pilih.video_id, selisih_ms = ?pilih.duration_ms, "memakai audio mirror");
+    state
+        .resolver()
+        .resolve(&pilih.video_id, Quality::High)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Nilai sidebar yang dikenal; `None` = pakai default (A–Z) saat invalid.
+fn parse_sidebar_sort(v: &str) -> Option<bool> {
+    match v {
+        "terbaru" => Some(true),
+        "az" => Some(false),
+        _ => None,
+    }
+}
+
+/// Pasang ikon resource `.exe` (ID 1) langsung ke HWND. GPUI membuat window
+/// class sendiri dan tidak selalu mewarisi ikon executable, jadi titlebar,
+/// Alt+Tab, dan taskbar perlu `WM_SETICON` eksplisit.
+#[cfg(target_os = "windows")]
+fn pasang_icon_jendela(window: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED,
+        WM_SETICON,
+    };
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(w) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = w.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+    // MAKEINTRESOURCEW(1): resource ikon pertama di app.rc.
+    let nama = 1usize as *const u16;
+    unsafe {
+        for (tipe, ukuran) in [(ICON_BIG, 0), (ICON_SMALL, 0)] {
+            let icon = LoadImageW(
+                std::ptr::null_mut(),
+                nama,
+                IMAGE_ICON,
+                ukuran,
+                ukuran,
+                LR_DEFAULTSIZE | LR_SHARED,
+            );
+            if !icon.is_null() {
+                SendMessageW(hwnd, WM_SETICON, tipe as usize, icon as isize);
+            }
+        }
+    }
+}
+
 fn main() {
     // WAJIB paling awal: dua provider rustls (ring + aws-lc-rs) terkompilasi di
     // workspace ini, jadi rustls tak bisa menebak default dan panic di worker
@@ -5201,6 +5541,8 @@ fn main() {
                     // Judul window = nama app di taskbar + target yang bisa dikenali
                     // alat otomasi (window gpui default-nya tanpa judul).
                     window.set_window_title("Kaset");
+                    #[cfg(target_os = "windows")]
+                    pasang_icon_jendela(window);
                     cx.new(|cx| {
                         Root::new(
                             Arc::clone(&rt),
@@ -5215,4 +5557,77 @@ fn main() {
             .unwrap();
             cx.activate(true);
         });
+}
+
+#[cfg(test)]
+mod tests_preferensi {
+    use super::*;
+
+    #[test]
+    fn sort_lagu_bolak_balik_dan_invalid() {
+        for s in [
+            TrackSort::Original,
+            TrackSort::Title,
+            TrackSort::Artist,
+            TrackSort::Duration,
+        ] {
+            assert_eq!(TrackSort::dari_kunci(s.kunci()), Some(s));
+        }
+        assert_eq!(TrackSort::dari_kunci("drag"), None);
+        assert_eq!(TrackSort::dari_kunci(""), None);
+        assert_eq!(TrackSort::dari_kunci("JUDUL"), None);
+    }
+
+    #[test]
+    fn sort_sidebar_dikenal_dan_invalid_diabaikan() {
+        assert_eq!(parse_sidebar_sort("terbaru"), Some(true));
+        assert_eq!(parse_sidebar_sort("az"), Some(false));
+        assert_eq!(parse_sidebar_sort("lama"), None);
+        assert_eq!(parse_sidebar_sort(""), None);
+    }
+}
+
+#[cfg(test)]
+mod tests_mirror {
+    use super::*;
+
+    fn trk(id: &str, durasi: Option<u64>) -> Track {
+        Track {
+            video_id: id.to_string(),
+            title: "Judul".into(),
+            artist: "Artis".into(),
+            album: None,
+            duration_ms: durasi,
+            cover_key: String::new(),
+        }
+    }
+
+    #[test]
+    fn mirror_memilih_durasi_terdekat_di_bawah_toleransi() {
+        let k = vec![
+            trk("aaaaaaaaaaa", Some(200_000)),
+            trk("bbbbbbbbbbb", Some(215_000)),
+            trk("ccccccccccc", Some(260_000)),
+        ];
+        let pilih = pilih_kandidat_mirror(&k, "zzzzzzzzzzz", Some(210_000)).unwrap();
+        assert_eq!(pilih.video_id, "bbbbbbbbbbb");
+    }
+
+    #[test]
+    fn mirror_menolak_selisih_lebih_20_detik_dan_video_sama() {
+        let k = vec![
+            trk("aaaaaaaaaaa", Some(210_000)),
+            trk("bbbbbbbbbbb", Some(300_000)),
+        ];
+        assert!(pilih_kandidat_mirror(&k, "aaaaaaaaaaa", Some(210_000)).is_none());
+        let k2 = vec![trk("ddddddddddd", Some(260_000))];
+        assert!(pilih_kandidat_mirror(&k2, "zzzzzzzzzzz", Some(210_000)).is_none());
+    }
+
+    #[test]
+    fn mirror_tanpa_durasi_asli_memakai_kandidat_pertama_beda_id() {
+        let k = vec![trk("aaaaaaaaaaa", None), trk("bbbbbbbbbbb", Some(100))];
+        let pilih = pilih_kandidat_mirror(&k, "aaaaaaaaaaa", None).unwrap();
+        assert_eq!(pilih.video_id, "bbbbbbbbbbb");
+    }
 }

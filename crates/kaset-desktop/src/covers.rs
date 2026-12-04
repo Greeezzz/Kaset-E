@@ -8,6 +8,7 @@
 //! menulis file. Render hanya membaca `CoverCache::path`. Pengunduhan terjadi
 //! di background (`prefetch`), hasilnya dipoll loop UI 250 ms lewat `drain`.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,6 +41,8 @@ pub struct CoverCache {
     thumb_paths: HashMap<String, PathBuf>,
     /// Warna dominan dari thumb, dipakai latar ambient lirik.
     ambient: HashMap<String, gpui::Hsla>,
+    /// Varian blur 96 px untuk latar fullscreen lirik (cache per video_id).
+    blur: RefCell<HashMap<String, PathBuf>>,
     pending: HashSet<String>,
     thumbs: HashSet<String>,
     failed: HashSet<String>,
@@ -58,6 +61,7 @@ impl CoverCache {
             paths: HashMap::new(),
             thumb_paths: HashMap::new(),
             ambient: HashMap::new(),
+            blur: RefCell::new(HashMap::new()),
             pending: HashSet::new(),
             thumbs: HashSet::new(),
             failed: HashSet::new(),
@@ -81,6 +85,32 @@ impl CoverCache {
     /// Warna dominan cover (dari thumb), None kalau belum dihitung/tidak ada.
     pub fn ambient(&self, video_id: &str) -> Option<gpui::Hsla> {
         self.ambient.get(video_id).copied()
+    }
+
+    /// Path gambar blur kecil untuk ambient fullscreen. Dibuat sekali dari
+    /// thumb 96 px lalu di-cache; kegagalan apa pun jatuh ke thumb biasa.
+    pub fn blur_path(&self, video_id: &str) -> Option<PathBuf> {
+        if let Some(p) = self.blur.borrow().get(video_id) {
+            return Some(p.clone());
+        }
+        let src = self.path_thumb(video_id)?;
+        let dir = kaset_core::paths::covers_dir()?;
+        let target = dir.join(file_name(video_id).replace(".jpg", ".blur.jpg"));
+        if !target.is_file() {
+            let bytes = std::fs::read(&src).ok()?;
+            let img = image::load_from_memory(&bytes).ok()?;
+            let kecil = img.thumbnail(96, 96);
+            let blurred = image::DynamicImage::ImageRgba8(image::imageops::blur(&kecil, 10.0));
+            let _ = simpan_jpeg(&blurred, &target);
+        }
+        if target.is_file() {
+            self.blur
+                .borrow_mut()
+                .insert(video_id.to_string(), target.clone());
+            Some(target)
+        } else {
+            Some(src)
+        }
     }
 
     /// Antre unduhan untuk id yang belum punya cover. Aman dipanggil tiap tick.

@@ -3,7 +3,6 @@
 
 use gpui::{div, prelude::*, px, Context, Div, SharedString, Window};
 
-use crate::audio::PlaybackStatus;
 use crate::lyrics::LyricsState;
 use crate::{assets, covers, lyrics, theme, ui, Root};
 
@@ -32,6 +31,40 @@ fn lang_chip(
         .child(SharedString::from(label.to_string()))
 }
 
+fn aksara_chip(
+    id: &'static str,
+    label: &'static str,
+    active: bool,
+    cx: &mut Context<Root>,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .px_2()
+        .py(px(2.0))
+        .text_size(px(10.0))
+        .font_family(theme::font_mono())
+        .when(active, |el| {
+            el.bg(theme::accent()).text_color(theme::accent_ink())
+        })
+        .when(!active, |el| el.text_color(theme::muted()))
+        .on_click(cx.listener(|this, _, _w, cx| this.toggle_aksara(cx)))
+        .child(label)
+}
+
+fn badge(label: &str, warna: gpui::Hsla, tebal: bool) -> Div {
+    div()
+        .px_1()
+        .py(px(1.0))
+        .border_1()
+        .border_color(warna)
+        .text_size(px(9.5))
+        .font_family(theme::font_mono())
+        .text_color(warna)
+        .when(tebal, |el| el.font_weight(gpui::FontWeight::BOLD))
+        .child(SharedString::from(label.to_string()))
+}
+
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     let _ = window;
     let (judul, artis) = root
@@ -46,12 +79,6 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
         LyricsState::Empty(_) => ("KOSONG", "-", theme::muted()),
         LyricsState::Idle => ("STANDBY", "-", theme::muted()),
     };
-    let play_status = match root.audio_snap.status {
-        PlaybackStatus::Playing => "PLAYING",
-        PlaybackStatus::Paused => "PAUSED",
-        _ => "STANDBY",
-    };
-
     let mut head = div()
         .w_full()
         .px_4()
@@ -64,19 +91,29 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
         .border_color(theme::line());
 
     if let Some(trk) = &root.selected_track {
-        head = head.child(covers::art(40.0, &trk.video_id, &trk.title, &root.covers));
+        head = head.child(covers::art(36.0, &trk.video_id, &trk.title, &root.covers));
     }
+    let offset = root.lyrics_offset;
+    let mixed = match &root.lyrics_state {
+        LyricsState::Ready(p) => p
+            .lines
+            .iter()
+            .any(|l| l.text.chars().any(|c| c as u32 > 0x7F)),
+        _ => false,
+    };
     head = head
         .child(
             div()
                 .flex()
                 .flex_col()
+                .gap_1()
                 .min_w(px(0.0))
                 .flex_1()
                 .child(
                     div()
-                        .text_lg()
-                        .font_family(theme::font_display())
+                        .text_size(px(13.0))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .font_family(theme::font_body())
                         .text_color(theme::ink())
                         .whitespace_nowrap()
                         .overflow_hidden()
@@ -88,27 +125,54 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .text_xs()
-                        .font_family(theme::font_body())
-                        .text_color(theme::muted())
-                        .child(SharedString::from(artis))
+                        .min_w(px(0.0))
                         .child(
                             div()
-                                .font_family(theme::font_mono())
-                                .text_color(badge_warna)
-                                .child(SharedString::from(status)),
-                        )
-                        .child(
-                            div()
-                                .font_family(theme::font_mono())
+                                .text_size(px(11.0))
+                                .font_family(theme::font_body())
                                 .text_color(theme::muted())
-                                .child(SharedString::from(sumber)),
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .child(SharedString::from(artis)),
                         )
                         .child(
                             div()
-                                .font_family(theme::font_mono())
-                                .child(SharedString::from(play_status)),
-                        ),
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .flex_none()
+                                .child(badge(status, badge_warna, status == "SYNCED"))
+                                .child(badge(sumber, theme::muted(), false))
+                                .when(offset != 0, |el| {
+                                    el.child(badge(
+                                        &lyrics::label_offset(offset),
+                                        theme::ink(),
+                                        false,
+                                    ))
+                                }),
+                        )
+                        .when(mixed, |el| {
+                            el.child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .border_1()
+                                    .border_color(theme::line())
+                                    .child(aksara_chip(
+                                        "lyr-aksara",
+                                        "AKSARA",
+                                        root.lyrics_aksara,
+                                        cx,
+                                    ))
+                                    .child(aksara_chip(
+                                        "lyr-latin",
+                                        "LATIN",
+                                        !root.lyrics_aksara,
+                                        cx,
+                                    )),
+                            )
+                        }),
                 ),
         )
         .child(
@@ -266,6 +330,24 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 .child(
                     ui::ghost("lyr-off-p1", "+1s")
                         .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(1000, cx))),
+                )
+                .child(div().flex_1())
+                .child(
+                    ui::ghost("lyr-tools-import", "IMPOR .LRC")
+                        .on_click(cx.listener(|this, _, _w, cx| this.pick_lyrics_file(cx))),
+                )
+                .child(
+                    ui::ghost("lyr-tools-search", "CARI LRCLIB").on_click(cx.listener(
+                        |this, _, _w, cx| {
+                            this.lyrics_search_open = true;
+                            if this.lyrics_search_input.is_empty() {
+                                if let Some(t) = &this.selected_track {
+                                    this.lyrics_search_input = format!("{} {}", t.title, t.artist);
+                                }
+                            }
+                            cx.notify();
+                        },
+                    )),
                 ),
         );
     }
@@ -283,6 +365,10 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 .gap_1()
                 .border_b_1()
                 .border_color(theme::line())
+                .child(
+                    ui::ghost("lyr-menu-reset", "RESET OFFSET (0ms)")
+                        .on_click(cx.listener(|this, _, _w, cx| this.reset_lyrics_offset(cx))),
+                )
                 .child(
                     ui::ghost("lyr-menu-roman", "LATIN / ROMAJI")
                         .on_click(cx.listener(|this, _, _w, cx| this.toggle_roman(cx))),

@@ -15,6 +15,8 @@ path = "src/main.rs"
 
 [dependencies]
 kaset-core = { path = "../kaset-core" }
+# Akses HWND native untuk memasang ikon titlebar/taskbar dari resource .exe.
+raw-window-handle = "0.6"
 rodio = { version = "0.20", features = ["symphonia-aac", "symphonia-isomp4"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 # Dipakai langsung untuk memasang CryptoProvider default sekali di awal main().
@@ -78,3 +80,6 @@ anyhow = "1"
 
 # Dialog file native (Tahap 5C). Dialog dijalankan di thread sendiri, lihat files.rs.
 rfd = "0.15"
+
+[build-dependencies]
+embed-resource = "3"

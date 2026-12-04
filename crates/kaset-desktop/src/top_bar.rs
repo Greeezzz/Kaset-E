@@ -22,6 +22,10 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
             .hover(|s| s.bg(theme::panel_2()))
             .on_click(cx.listener(|this, _, _w, cx| {
                 this.profile_menu = !this.profile_menu;
+                if this.profile_menu {
+                    this.create_menu = false;
+                    this.sort_menu_open = false;
+                }
                 cx.notify();
             }))
             .child(

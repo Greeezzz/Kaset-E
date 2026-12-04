@@ -449,9 +449,9 @@ fn tombol_kecil(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
 }
 
 /// Render overlay 4 tahap.
-pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
+pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     let Some(job) = &root.import else {
-        return div();
+        return div().id("import-none");
     };
 
     let head = div()
@@ -514,11 +514,16 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
         .child(body);
 
     div()
+        .id("import-backdrop")
         .absolute()
         .top(px(0.0))
         .left(px(0.0))
         .right(px(0.0))
         .bottom(px(0.0))
+        .occlude()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .flex()
         .items_center()
         .justify_center()
