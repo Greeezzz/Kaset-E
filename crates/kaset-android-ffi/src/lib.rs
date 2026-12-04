@@ -26,16 +26,20 @@ uniffi::setup_scaffolding!();
 const MAX_QUERY_LEN: usize = 256;
 
 /// Error yang dilempar ke Kotlin sebagai exception.
+///
+/// Field sengaja bernama `detail`, bukan `message`: UniFFI memetakan field enum
+/// menjadi properti Kotlin, dan `message` bentrok dengan `Throwable.message`
+/// (Kotlin menolak deklarasi yang menutupi member supertype tanpa `override`).
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
-    #[error("{message}")]
-    Core { message: String },
+    #[error("{detail}")]
+    Core { detail: String },
 }
 
 impl FfiError {
-    fn baru(message: impl Into<String>) -> Self {
+    fn baru(detail: impl Into<String>) -> Self {
         Self::Core {
-            message: message.into(),
+            detail: detail.into(),
         }
     }
 }
