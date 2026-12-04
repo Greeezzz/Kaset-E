@@ -11,8 +11,10 @@ website/node_modules/
 website/next-env.d.ts
 website/*.tsbuildinfo
 
-# 3D model build artifacts: keep scripts + master + web GLBs, skip review renders & backup
-assets/3d/check_*.png
+# 3D model build artifacts: keep scripts + master .blend di disk lokal,
+# jangan commit GLB berat / render PNG mentah / berkas backup Blender.
+assets/3d/*.glb
+assets/3d/*.png
 assets/3d/*.blend1
 
 # Rust / Tauri

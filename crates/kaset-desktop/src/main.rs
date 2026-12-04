@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 //! Kaset Desktop — UI native GPUI (Tahap 1B: Playlist, uniform_list & Audio Native).
 mod anim;
 mod appdata;

@@ -274,11 +274,12 @@ export function App() {
   // Simpan posisi pemutaran berkala ke settings (debounced 1 detik)
   const simpanPosisiRef = useRef<number | null>(null);
   useEffect(() => {
-    if (!state.track?.videoId || state.positionMs <= 0) return;
+    const videoId = state.track?.videoId;
+    if (!videoId || state.positionMs <= 0) return;
     if (simpanPosisiRef.current) window.clearTimeout(simpanPosisiRef.current);
     simpanPosisiRef.current = window.setTimeout(() => {
       void invoke("setting_set", {
-        key: `playback_pos_${state.track!.videoId}`,
+        key: `playback_pos_${videoId}`,
         value: String(Math.round(state.positionMs)),
       }).catch(() => {});
     }, 1000);

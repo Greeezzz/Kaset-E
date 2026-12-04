@@ -171,6 +171,11 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
     }
   }
 
+  // Ref fungsi terbaru: effect langganan OAuth di bawah cukup dipasang sekali,
+  // tidak perlu berlangganan ulang tiap render saat identitas fungsi berganti.
+  const processAuthHashRef = useRef(processAuthHash);
+  processAuthHashRef.current = processAuthHash;
+
   async function ekspor() {
     setBackupBusy(true);
     setBackupMsg(null);
@@ -298,7 +303,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
         try {
           const parsed = JSON.parse(payload) as { hash?: string };
           if (parsed.hash) {
-            void processAuthHash(parsed.hash);
+            void processAuthHashRef.current(parsed.hash);
           }
         } catch (e) {
           console.error("Gagal parse token OAuth payload:", e);
@@ -315,14 +320,14 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
       if (w.__KASET_PENDING_OAUTH__) {
         const pending = w.__KASET_PENDING_OAUTH__;
         w.__KASET_PENDING_OAUTH__ = null;
-        void processAuthHash(pending);
+        void processAuthHashRef.current(pending);
       }
     };
 
     const checkRustOAuth = () => {
       void invoke<string | null>("take_pending_oauth_url")
         .then((url) => {
-          if (url) void processAuthHash(url);
+          if (url) void processAuthHashRef.current(url);
         })
         .catch(() => {});
     };
@@ -333,7 +338,7 @@ export function Settings({ onLibraryChanged }: { onLibraryChanged?: () => void }
       if (w.__KASET_PENDING_OAUTH__ === detail) {
         w.__KASET_PENDING_OAUTH__ = null;
       }
-      if (detail) void processAuthHash(detail);
+      if (detail) void processAuthHashRef.current(detail);
     };
 
     window.addEventListener("kaset:oauth-url", onNativeOAuth);
