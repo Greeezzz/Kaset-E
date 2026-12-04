@@ -1,0 +1,275 @@
+package app.kaset.mobile.ui.player
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.kaset.mobile.audio.PlaybackUiState
+import app.kaset.mobile.ui.Body12
+import app.kaset.mobile.ui.ChamferShape
+import app.kaset.mobile.ui.CoverArt
+import app.kaset.mobile.ui.Display26
+import app.kaset.mobile.ui.IconBtn
+import app.kaset.mobile.ui.KasetButton
+import app.kaset.mobile.ui.KasetIcons
+import app.kaset.mobile.ui.KasetSeekBar
+import app.kaset.mobile.ui.Mono10
+import app.kaset.mobile.ui.Mono11
+import app.kaset.mobile.ui.SegTab
+import app.kaset.mobile.ui.formatTimer
+import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetAccentInk
+import app.kaset.mobile.ui.theme.KasetBg
+import app.kaset.mobile.ui.theme.KasetDanger
+import app.kaset.mobile.ui.theme.KasetInk
+import app.kaset.mobile.ui.theme.KasetInkMuted
+import app.kaset.mobile.ui.theme.KasetLine
+import app.kaset.mobile.ui.theme.KasetPanel
+import app.kaset.mobile.ui.theme.KasetPanel2
+
+@Composable
+fun WalkmanSheet(
+    state: PlaybackUiState,
+    liked: Boolean,
+    onClose: () -> Unit,
+    onToggle: () -> Unit,
+    onNext: () -> Unit,
+    onPrev: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onShuffle: (Boolean) -> Unit,
+    onRepeat: (String) -> Unit,
+    onLike: () -> Unit,
+    onQueue: () -> Unit,
+    onLyrics: () -> Unit,
+    onSleep: (Long) -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    fun ketuk() = haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(KasetBg)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconBtn(KasetIcons.ChevronDown, "Tutup pemutar", onClose, size = 38.dp)
+            Spacer(Modifier.width(6.dp))
+            Text("WALKMAN", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, modifier = Modifier.weight(1f))
+            Text(
+                when {
+                    state.sleepRemainingMs == -1L -> "SLEEP // AKHIR LAGU"
+                    state.sleepRemainingMs > 0L -> "SLEEP ${formatTimer(state.sleepRemainingMs)}"
+                    else -> "SLEEP OFF"
+                },
+                style = Mono10.copy(fontWeight = FontWeight.Bold),
+                color = if (state.sleepRemainingMs != 0L) KasetAccent else KasetInkMuted,
+            )
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
+
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
+        ) {
+            Spacer(Modifier.height(12.dp))
+            Text("MEMAINKAN DARI", style = Mono10, color = KasetInkMuted, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Text(
+                if (state.total > 0) "ANTREAN · ${state.index + 1}/${state.total}" else "ANTREAN KOSONG",
+                style = Mono11.copy(fontWeight = FontWeight.Bold),
+                color = KasetAccent,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+            )
+
+            Spacer(Modifier.height(18.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                CornerBracket(Modifier.size(248.dp)) {
+                    CoverArt(state.coverUrl, state.title, 232.dp)
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        state.title.ifBlank { "Belum ada lagu" },
+                        style = Display26.copy(fontSize = 24.sp),
+                        color = KasetInk,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        state.artist.ifBlank { "—" },
+                        style = Body12,
+                        color = KasetInkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconBtn(
+                    if (liked) KasetIcons.HeartFilled else KasetIcons.HeartOutline,
+                    if (liked) "Hapus dari favorit" else "Favoritkan",
+                    { ketuk(); onLike() },
+                    tint = if (liked) KasetDanger else KasetInkMuted,
+                    size = 44.dp,
+                )
+            }
+
+            val galat = state.errorDetail
+            if (galat != null) {
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(KasetDanger.copy(alpha = 0.12f))
+                        .padding(10.dp),
+                ) {
+                    Text(galat, style = Mono10, color = KasetInk, maxLines = 3)
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            KasetSeekBar(state.positionMs, state.durationMs, onSeek, onSeekFinished = { ketuk() })
+
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconBtn(
+                    KasetIcons.Shuffle,
+                    "Acak",
+                    { ketuk(); onShuffle(!state.shuffle) },
+                    tint = if (state.shuffle) KasetAccent else KasetInkMuted,
+                    size = 44.dp,
+                )
+                IconBtn(KasetIcons.Previous, "Lagu sebelumnya", { ketuk(); onPrev() }, size = 48.dp, iconSize = 24.dp)
+                Box(
+                    Modifier
+                        .size(64.dp)
+                        .background(KasetAccent, ChamferShape(14.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    IconBtn(
+                        if (state.isPlaying) KasetIcons.Pause else KasetIcons.Play,
+                        if (state.isPlaying) "Jeda" else "Putar",
+                        { ketuk(); onToggle() },
+                        tint = KasetAccentInk,
+                        size = 64.dp,
+                        iconSize = 28.dp,
+                    )
+                }
+                IconBtn(KasetIcons.Next, "Lagu berikutnya", { ketuk(); onNext() }, size = 48.dp, iconSize = 24.dp)
+                IconBtn(
+                    if (state.repeatMode == "one") KasetIcons.RepeatOne else KasetIcons.Repeat,
+                    "Ulangi",
+                    {
+                        ketuk()
+                        onRepeat(
+                            when (state.repeatMode) {
+                                "off" -> "all"
+                                "all" -> "one"
+                                else -> "off"
+                            },
+                        )
+                    },
+                    tint = if (state.repeatMode != "off") KasetAccent else KasetInkMuted,
+                    size = 44.dp,
+                )
+            }
+            if (state.repeatMode != "off") {
+                Text(
+                    if (state.repeatMode == "one") "ULANGI: SATU LAGU" else "ULANGI: SEMUA",
+                    style = Mono10,
+                    color = KasetAccent,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                )
+            }
+
+            Spacer(Modifier.height(18.dp))
+            Text("SLEEP TIMER", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetInkMuted)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SegTab("OFF", state.sleepChoiceMs == 0L, { ketuk(); onSleep(0L) })
+                SegTab("15m", state.sleepChoiceMs == 900_000L, { ketuk(); onSleep(900L) })
+                SegTab("30m", state.sleepChoiceMs == 1_800_000L, { ketuk(); onSleep(1_800L) })
+                SegTab("45m", state.sleepChoiceMs == 2_700_000L, { ketuk(); onSleep(2_700L) })
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SegTab("60m", state.sleepChoiceMs == 3_600_000L, { ketuk(); onSleep(3_600L) })
+                SegTab("AKHIR LAGU", state.sleepChoiceMs == -1L, { ketuk(); onSleep(-1L) })
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            KasetButton("LIRIK", { ketuk(); onLyrics() }, modifier = Modifier.weight(1f))
+            KasetButton("ANTREAN (${state.total})", { ketuk(); onQueue() }, modifier = Modifier.weight(1f), aksen = true)
+        }
+    }
+}
+
+/** Empat sudut siku aksen, pengganti radius. */
+@Composable
+fun CornerBracket(modifier: Modifier = Modifier, isi: @Composable () -> Unit) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        isi()
+        Canvas(Modifier.fillMaxSize()) {
+            val p = KasetAccent
+            val len = 16.dp.toPx()
+            val w = 2.dp.toPx()
+            val ww = size.width
+            val hh = size.height
+            drawLine(p, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(len, 0f), w)
+            drawLine(p, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(0f, len), w)
+            drawLine(p, androidx.compose.ui.geometry.Offset(ww, 0f), androidx.compose.ui.geometry.Offset(ww - len, 0f), w)
+            drawLine(p, androidx.compose.ui.geometry.Offset(ww, 0f), androidx.compose.ui.geometry.Offset(ww, len), w)
+            drawLine(p, androidx.compose.ui.geometry.Offset(0f, hh), androidx.compose.ui.geometry.Offset(len, hh), w)
+            drawLine(p, androidx.compose.ui.geometry.Offset(0f, hh), androidx.compose.ui.geometry.Offset(0f, hh - len), w)
+            drawLine(p, androidx.compose.ui.geometry.Offset(ww, hh), androidx.compose.ui.geometry.Offset(ww - len, hh), w)
+            drawLine(p, androidx.compose.ui.geometry.Offset(ww, hh), androidx.compose.ui.geometry.Offset(ww, hh - len), w)
+        }
+    }
+}

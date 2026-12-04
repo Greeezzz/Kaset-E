@@ -1,0 +1,283 @@
+package app.kaset.mobile.ui
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.dp
+
+/**
+ * Ikon garis 24x24 buatan sendiri.
+ *
+ * Sengaja tidak memakai `material-icons-extended`: satu ikon tambahan di sana
+ * menambah ~1 MB ke APK. Semua di sini digambar dengan `ImageVector`.
+ */
+object KasetIcons {
+
+    private fun isi(nama: String, blok: PathBuilder.() -> Unit): ImageVector =
+        ImageVector.Builder(
+            name = nama,
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                fill = SolidColor(Color.Black),
+                stroke = null,
+            ) { blok() }
+        }.build()
+
+    private fun garis(nama: String, blok: PathBuilder.() -> Unit): ImageVector =
+        ImageVector.Builder(
+            name = nama,
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.7f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) { blok() }
+        }.build()
+
+    private fun PathBuilder.lingkaran(cx: Float, cy: Float, r: Float) {
+        moveTo(cx - r, cy)
+        arcTo(r, r, 0f, false, true, cx + r, cy)
+        arcTo(r, r, 0f, false, true, cx - r, cy)
+        close()
+    }
+
+    val Home: ImageVector by lazy {
+        garis("home") {
+            moveTo(3f, 10.5f); lineTo(12f, 3f); lineTo(21f, 10.5f); lineTo(21f, 20f)
+            lineTo(14f, 20f); lineTo(14f, 14f); lineTo(10f, 14f); lineTo(10f, 20f)
+            lineTo(3f, 20f); close()
+        }
+    }
+
+    val Search: ImageVector by lazy {
+        garis("search") {
+            moveTo(18f, 11f)
+            arcTo(7f, 7f, 0f, false, true, 4f, 11f)
+            arcTo(7f, 7f, 0f, false, true, 18f, 11f)
+            close()
+            moveTo(16.2f, 16.2f); lineTo(21f, 21f)
+        }
+    }
+
+    val Library: ImageVector by lazy {
+        garis("library") {
+            moveTo(4f, 19.5f); lineTo(4f, 4.5f); lineTo(20f, 3f); lineTo(20f, 21f)
+            lineTo(6.5f, 21f); lineTo(4f, 19.5f); close()
+            moveTo(7f, 7f); lineTo(17f, 6.3f)
+            moveTo(7f, 11f); lineTo(17f, 10.3f)
+        }
+    }
+
+    val Settings: ImageVector by lazy {
+        garis("settings") {
+            moveTo(15f, 12f)
+            arcTo(3f, 3f, 0f, false, true, 9f, 12f)
+            arcTo(3f, 3f, 0f, false, true, 15f, 12f)
+            close()
+            moveTo(12f, 2.5f); lineTo(12f, 5.5f)
+            moveTo(12f, 18.5f); lineTo(12f, 21.5f)
+            moveTo(2.5f, 12f); lineTo(5.5f, 12f)
+            moveTo(18.5f, 12f); lineTo(21.5f, 12f)
+            moveTo(5.3f, 5.3f); lineTo(7.4f, 7.4f)
+            moveTo(16.6f, 16.6f); lineTo(18.7f, 18.7f)
+            moveTo(18.7f, 5.3f); lineTo(16.6f, 7.4f)
+            moveTo(7.4f, 16.6f); lineTo(5.3f, 18.7f)
+        }
+    }
+
+    val Play: ImageVector by lazy {
+        isi("play") {
+            moveTo(8f, 4.5f); lineTo(19.5f, 12f); lineTo(8f, 19.5f); close()
+        }
+    }
+
+    val Pause: ImageVector by lazy {
+        isi("pause") {
+            moveTo(7f, 5f); lineTo(10f, 5f); lineTo(10f, 19f); lineTo(7f, 19f); close()
+            moveTo(14f, 5f); lineTo(17f, 5f); lineTo(17f, 19f); lineTo(14f, 19f); close()
+        }
+    }
+
+    val Next: ImageVector by lazy {
+        garis("next") {
+            moveTo(5f, 5f); lineTo(15f, 12f); lineTo(5f, 19f); close()
+            moveTo(19f, 5f); lineTo(19f, 19f)
+        }
+    }
+
+    val Previous: ImageVector by lazy {
+        garis("previous") {
+            moveTo(19f, 5f); lineTo(9f, 12f); lineTo(19f, 19f); close()
+            moveTo(5f, 5f); lineTo(5f, 19f)
+        }
+    }
+
+    val Shuffle: ImageVector by lazy {
+        garis("shuffle") {
+            moveTo(3f, 7f); lineTo(8f, 7f); lineTo(16f, 17f); lineTo(21f, 17f)
+            moveTo(18f, 14f); lineTo(21f, 17f); lineTo(18f, 20f)
+            moveTo(3f, 17f); lineTo(8f, 17f); lineTo(10.5f, 14f)
+            moveTo(13.5f, 10f); lineTo(16f, 7f); lineTo(21f, 7f)
+            moveTo(18f, 4f); lineTo(21f, 7f); lineTo(18f, 10f)
+        }
+    }
+
+    val Repeat: ImageVector by lazy {
+        garis("repeat") {
+            moveTo(5f, 8f); lineTo(19f, 8f); lineTo(19f, 12f)
+            moveTo(16f, 5f); lineTo(19f, 8f); lineTo(22f, 11f)
+            moveTo(19f, 16f); lineTo(5f, 16f); lineTo(5f, 12f)
+            moveTo(8f, 13f); lineTo(5f, 16f); lineTo(2f, 19f)
+        }
+    }
+
+    val RepeatOne: ImageVector by lazy {
+        garis("repeat-one") {
+            moveTo(5f, 8f); lineTo(19f, 8f); lineTo(19f, 12f)
+            moveTo(16f, 5f); lineTo(19f, 8f); lineTo(22f, 11f)
+            moveTo(19f, 16f); lineTo(5f, 16f); lineTo(5f, 12f)
+            moveTo(8f, 13f); lineTo(5f, 16f); lineTo(2f, 19f)
+            moveTo(11f, 11f); lineTo(12.5f, 10f); lineTo(12.5f, 15f)
+        }
+    }
+
+    val HeartOutline: ImageVector by lazy {
+        garis("heart-outline") {
+            moveTo(12f, 20f)
+            curveTo(4f, 14f, 3f, 9f, 6.5f, 6.5f)
+            curveTo(9f, 4.8f, 11f, 6.5f, 12f, 8f)
+            curveTo(13f, 6.5f, 15f, 4.8f, 17.5f, 6.5f)
+            curveTo(21f, 9f, 20f, 14f, 12f, 20f)
+            close()
+        }
+    }
+
+    val HeartFilled: ImageVector by lazy {
+        isi("heart-filled") {
+            moveTo(12f, 20f)
+            curveTo(4f, 14f, 3f, 9f, 6.5f, 6.5f)
+            curveTo(9f, 4.8f, 11f, 6.5f, 12f, 8f)
+            curveTo(13f, 6.5f, 15f, 4.8f, 17.5f, 6.5f)
+            curveTo(21f, 9f, 20f, 14f, 12f, 20f)
+            close()
+        }
+    }
+
+    val Queue: ImageVector by lazy {
+        garis("queue") {
+            moveTo(3f, 6f); lineTo(14f, 6f)
+            moveTo(3f, 11f); lineTo(14f, 11f)
+            moveTo(3f, 16f); lineTo(9f, 16f)
+            moveTo(14f, 13f); lineTo(21f, 16f); lineTo(14f, 19f); close()
+        }
+    }
+
+    val Lyrics: ImageVector by lazy {
+        garis("lyrics") {
+            moveTo(4f, 6f); lineTo(20f, 6f)
+            moveTo(4f, 10.5f); lineTo(15f, 10.5f)
+            moveTo(4f, 15f); lineTo(20f, 15f)
+            moveTo(4f, 19.5f); lineTo(11f, 19.5f)
+        }
+    }
+
+    val Timer: ImageVector by lazy {
+        garis("timer") {
+            moveTo(20f, 13f)
+            arcTo(8f, 8f, 0f, false, true, 4f, 13f)
+            arcTo(8f, 8f, 0f, false, true, 20f, 13f)
+            close()
+            moveTo(12f, 9f); lineTo(12f, 13f); lineTo(15f, 15f)
+            moveTo(9f, 2f); lineTo(15f, 2f)
+        }
+    }
+
+    val Plus: ImageVector by lazy {
+        garis("plus") {
+            moveTo(12f, 5f); lineTo(12f, 19f)
+            moveTo(5f, 12f); lineTo(19f, 12f)
+        }
+    }
+
+    val Trash: ImageVector by lazy {
+        garis("trash") {
+            moveTo(4f, 7f); lineTo(20f, 7f)
+            moveTo(9f, 7f); lineTo(9f, 4f); lineTo(15f, 4f); lineTo(15f, 7f)
+            moveTo(6f, 7f); lineTo(7f, 20f); lineTo(17f, 20f); lineTo(18f, 7f)
+            moveTo(10f, 11f); lineTo(10f, 16f)
+            moveTo(14f, 11f); lineTo(14f, 16f)
+        }
+    }
+
+    val Edit: ImageVector by lazy {
+        garis("edit") {
+            moveTo(4f, 20f); lineTo(4f, 16f); lineTo(16f, 4f); lineTo(20f, 8f)
+            lineTo(8f, 20f); close()
+            moveTo(13.5f, 6.5f); lineTo(17.5f, 10.5f)
+        }
+    }
+
+    val Close: ImageVector by lazy {
+        garis("close") {
+            moveTo(6f, 6f); lineTo(18f, 18f)
+            moveTo(18f, 6f); lineTo(6f, 18f)
+        }
+    }
+
+    val ChevronDown: ImageVector by lazy {
+        garis("chevron-down") {
+            moveTo(6f, 9f); lineTo(12f, 15f); lineTo(18f, 9f)
+        }
+    }
+
+    val ArrowBack: ImageVector by lazy {
+        garis("arrow-back") {
+            moveTo(19f, 12f); lineTo(5f, 12f)
+            moveTo(11f, 6f); lineTo(5f, 12f); lineTo(11f, 18f)
+        }
+    }
+
+    val DragHandle: ImageVector by lazy {
+        garis("drag-handle") {
+            moveTo(8f, 8f); lineTo(16f, 8f)
+            moveTo(8f, 12f); lineTo(16f, 12f)
+            moveTo(8f, 16f); lineTo(16f, 16f)
+        }
+    }
+
+    val More: ImageVector by lazy {
+        isi("more") {
+            lingkaran(5f, 12f, 1.5f)
+            lingkaran(12f, 12f, 1.5f)
+            lingkaran(19f, 12f, 1.5f)
+        }
+    }
+
+    val Note: ImageVector by lazy {
+        garis("note") {
+            moveTo(9f, 18f); lineTo(9f, 6f); lineTo(19f, 4f); lineTo(19f, 16f)
+            moveTo(11f, 18f)
+            arcTo(2f, 2f, 0f, false, true, 7f, 18f)
+            arcTo(2f, 2f, 0f, false, true, 11f, 18f)
+            close()
+            moveTo(21f, 16f)
+            arcTo(2f, 2f, 0f, false, true, 17f, 16f)
+            arcTo(2f, 2f, 0f, false, true, 21f, 16f)
+            close()
+        }
+    }
+}

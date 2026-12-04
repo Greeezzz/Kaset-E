@@ -12,11 +12,21 @@ const val CMD_NEXT = "app.kaset.NEXT"
 const val CMD_PREV = "app.kaset.PREV"
 const val CMD_SEEK = "app.kaset.SEEK"
 const val CMD_SET_SLEEP = "app.kaset.SET_SLEEP"
+const val CMD_JUMP = "app.kaset.JUMP"
+const val CMD_REMOVE_ITEM = "app.kaset.REMOVE_ITEM"
+const val CMD_MOVE_ITEM = "app.kaset.MOVE_ITEM"
+const val CMD_SET_SHUFFLE = "app.kaset.SET_SHUFFLE"
+const val CMD_SET_REPEAT = "app.kaset.SET_REPEAT"
 
 const val ARG_QUEUE_JSON = "queue_json"
 const val ARG_START_INDEX = "start_index"
 const val ARG_SEEK_MS = "seek_ms"
 const val ARG_SLEEP_SECONDS = "sleep_seconds"
+const val ARG_INDEX = "index"
+const val ARG_FROM = "from"
+const val ARG_TO = "to"
+const val ARG_ENABLED = "enabled"
+const val ARG_REPEAT = "repeat"
 
 /** Salinan ringan AndroidTrack untuk state service; tidak menyentuh objek UniFFI. */
 data class QueueTrack(

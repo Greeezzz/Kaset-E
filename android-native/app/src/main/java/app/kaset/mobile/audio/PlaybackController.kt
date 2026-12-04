@@ -55,6 +55,24 @@ class PlaybackController(context: Context) {
 
     fun setSleepTimer(seconds: Long) = kirim(CMD_SET_SLEEP, bundleOf(ARG_SLEEP_SECONDS to seconds))
 
+    fun jumpTo(index: Int) = kirim(CMD_JUMP, bundleOf(ARG_INDEX to index))
+
+    fun removeAt(index: Int) = kirim(CMD_REMOVE_ITEM, bundleOf(ARG_INDEX to index))
+
+    fun move(from: Int, to: Int) = kirim(CMD_MOVE_ITEM, bundleOf(ARG_FROM to from, ARG_TO to to))
+
+    fun setShuffle(enabled: Boolean) = kirim(CMD_SET_SHUFFLE, bundleOf(ARG_ENABLED to enabled))
+
+    fun setRepeat(mode: String) = kirim(CMD_SET_REPEAT, bundleOf(ARG_REPEAT to mode))
+
+    fun addToQueue(track: AndroidTrack, playNow: Boolean = false) {
+        val state = PlaybackStateHolder.state.value
+        val daftar = state.queue.toMutableList()
+        daftar += QueueTrack.from(track)
+        val start = if (playNow) daftar.lastIndex else state.index.coerceAtLeast(0)
+        playQueue(daftar.map { it.toAndroidTrack() }, start)
+    }
+
     fun playQueue(tracks: List<AndroidTrack>, startIndex: Int) {
         if (tracks.isEmpty()) return
         kirim(

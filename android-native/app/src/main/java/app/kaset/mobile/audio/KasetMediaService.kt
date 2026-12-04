@@ -23,6 +23,8 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import app.kaset.mobile.kasetcore.AndroidStream
+import app.kaset.mobile.kasetcore.FfiException
 import app.kaset.mobile.kasetcore.KasetCoreHandle
 import coil.ImageLoader
 import coil.request.ImageRequest
@@ -40,6 +42,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
+private data class PrefetchedStream(val stream: AndroidStream, val savedAtMs: Long)
+
 /**
  * Service audio native A2.
  *
@@ -48,7 +52,6 @@ import java.io.ByteArrayOutputStream
  */
 @OptIn(UnstableApi::class)
 class KasetMediaService : MediaSessionService() {
-
     private lateinit var player: ExoPlayer
     private var session: MediaSession? = null
     private var core: KasetCoreHandle? = null
@@ -69,6 +72,11 @@ class KasetMediaService : MediaSessionService() {
     private var sleepJob: Job? = null
     private var sleepEndOfTrack = false
     private var retried = false
+
+    // Prefetch ringan: maksimal 3 URL, dibuang saat kedaluwarsa.
+    private val prefetch = LinkedHashMap<String, PrefetchedStream>()
+    private var prefetchJob: Job? = null
+    private var lastPrefetchId: String? = null
 
     private val imageLoader by lazy { ImageLoader(this) }
 
@@ -127,6 +135,7 @@ class KasetMediaService : MediaSessionService() {
         tickerJob?.cancel()
         resolveJob?.cancel()
         artworkJob?.cancel()
+        prefetchJob?.cancel()
         scope.cancel()
         session?.release()
         session = null
@@ -155,6 +164,11 @@ class KasetMediaService : MediaSessionService() {
                 .add(SessionCommand(CMD_PREV, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SEEK, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SET_SLEEP, Bundle.EMPTY))
+                .add(SessionCommand(CMD_JUMP, Bundle.EMPTY))
+                .add(SessionCommand(CMD_REMOVE_ITEM, Bundle.EMPTY))
+                .add(SessionCommand(CMD_MOVE_ITEM, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SET_SHUFFLE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SET_REPEAT, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -182,6 +196,11 @@ class KasetMediaService : MediaSessionService() {
                 CMD_PREV -> previous()
                 CMD_SEEK -> player.seekTo(args.getLong(ARG_SEEK_MS, 0L).coerceAtLeast(0L))
                 CMD_SET_SLEEP -> setSleepTimer(args.getLong(ARG_SLEEP_SECONDS, 0L))
+                CMD_JUMP -> jumpTo(args.getInt(ARG_INDEX, -1))
+                CMD_REMOVE_ITEM -> removeQueueItem(args.getInt(ARG_INDEX, -1))
+                CMD_MOVE_ITEM -> moveQueueItem(args.getInt(ARG_FROM, -1), args.getInt(ARG_TO, -1))
+                CMD_SET_SHUFFLE -> setShuffle(args.getBoolean(ARG_ENABLED, false))
+                CMD_SET_REPEAT -> setRepeat(args.getString(ARG_REPEAT).orEmpty())
                 else -> return super.onCustomCommand(session, controller, customCommand, args)
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -241,6 +260,7 @@ class KasetMediaService : MediaSessionService() {
 
     private fun setQueue(tracks: List<QueueTrack>, startIndex: Int) {
         queueTouched = true
+        val sebelumnya = PlaybackStateHolder.state.value.videoId
         queue = tracks
         if (tracks.isEmpty()) {
             resolveJob?.cancel()
@@ -250,11 +270,24 @@ class KasetMediaService : MediaSessionService() {
             return
         }
         currentIndex = startIndex.coerceIn(0, tracks.lastIndex)
-        PlaybackStateHolder.edit {
-            it.copy(total = tracks.size, index = currentIndex)
-        }
+        syncQueueState()
         simpanAntrean()
+        // Menambah lagu ke antrean tidak boleh memotong lagu yang sedang main.
+        if (tracks[currentIndex].videoId == sebelumnya && player.mediaItemCount > 0) return
         playCurrent(0L)
+    }
+
+    /** Salin antrean ke state UI + baca return. */
+    private fun syncQueueState() {
+        PlaybackStateHolder.edit {
+            it.copy(
+                queue = queue,
+                total = queue.size,
+                index = currentIndex,
+                shuffle = shuffle,
+                repeatMode = repeatMode,
+            )
+        }
     }
 
     private fun playCurrent(startPositionMs: Long = 0L, isRetry: Boolean = false) {
@@ -276,17 +309,26 @@ class KasetMediaService : MediaSessionService() {
                 isPlaying = false,
                 positionMs = startPositionMs,
                 durationMs = track.durationMs,
+                errorDetail = null,
             )
         }
 
         resolveJob = scope.launch {
             val handle = coreHandle()
+            var galat: String? = null
             val stream = withContext(Dispatchers.IO) {
-                runCatching { handle?.resolveStream(track.videoId) }.getOrNull()
+                ambilPrefetch(track.videoId)
+                    ?: runCatching { handle?.resolveStream(track.videoId) }
+                        .onFailure { galat = pesanError(it) }
+                        .getOrNull()
             }
             if (stream == null) {
                 PlaybackStateHolder.edit {
-                    it.copy(status = "error: resolve gagal", isBuffering = false)
+                    it.copy(
+                        status = "error",
+                        errorDetail = galat ?: "kaset-core tidak mengembalikan URL audio",
+                        isBuffering = false,
+                    )
                 }
                 return@launch
             }
@@ -343,6 +385,7 @@ class KasetMediaService : MediaSessionService() {
                 return
             }
         }
+        syncQueueState()
         playCurrent(0L)
     }
 
@@ -357,7 +400,144 @@ class KasetMediaService : MediaSessionService() {
             repeatMode == "all" -> queue.lastIndex
             else -> 0
         }
+        syncQueueState()
         playCurrent(0L)
+    }
+
+    // ------------------------------------------------------- kendali antrean
+
+    private fun jumpTo(index: Int) {
+        if (index !in queue.indices) return
+        currentIndex = index
+        syncQueueState()
+        playCurrent(0L)
+    }
+
+    private fun removeQueueItem(index: Int) {
+        if (index !in queue.indices) return
+        val daftar = queue.toMutableList()
+        val sedangDiputar = index == currentIndex
+        daftar.removeAt(index)
+        queue = daftar
+
+        if (queue.isEmpty()) {
+            resolveJob?.cancel()
+            player.stop()
+            player.clearMediaItems()
+            currentIndex = -1
+            PlaybackStateHolder.reset()
+            simpanAntrean()
+            return
+        }
+
+        if (sedangDiputar) {
+            currentIndex = index.coerceAtMost(queue.lastIndex)
+            syncQueueState()
+            simpanAntrean()
+            playCurrent(0L)
+        } else {
+            if (index < currentIndex) currentIndex--
+            syncQueueState()
+            simpanAntrean()
+        }
+    }
+
+    private fun moveQueueItem(from: Int, to: Int) {
+        if (from !in queue.indices || to !in queue.indices || from == to) return
+        val daftar = queue.toMutableList()
+        daftar.add(to, daftar.removeAt(from))
+        queue = daftar
+        currentIndex = when {
+            currentIndex == from -> to
+            from < currentIndex && to >= currentIndex -> currentIndex - 1
+            from > currentIndex && to <= currentIndex -> currentIndex + 1
+            else -> currentIndex
+        }
+        syncQueueState()
+        simpanAntrean()
+    }
+
+    /**
+     * Shuffle sederhana: lagu aktif tetap di depan, sisanya diacak.
+     * `ponytail:` urutan asli tidak dipulihkan saat shuffle dimatikan —
+     * tambahkan stack undo kalau pengguna memintanya.
+     */
+    private fun setShuffle(enabled: Boolean) {
+        if (shuffle == enabled) return
+        shuffle = enabled
+        if (enabled) {
+            val aktif = queue.getOrNull(currentIndex)
+            val sisa = queue.filterIndexed { i, _ -> i != currentIndex }.shuffled()
+            queue = if (aktif != null) listOf(aktif) + sisa else sisa
+            currentIndex = if (queue.isEmpty()) -1 else 0
+        }
+        syncQueueState()
+        simpanAntrean()
+    }
+
+    private fun setRepeat(mode: String) {
+        repeatMode = when (mode.trim().lowercase()) {
+            "all" -> "all"
+            "one" -> "one"
+            else -> "off"
+        }
+        syncQueueState()
+        simpanAntrean()
+    }
+
+    // ------------------------------------------------------------- prefetch
+
+    /** Ambil URL yang sudah disiapkan; buang kalau kedaluwarsa atau terlalu tua. */
+    private fun ambilPrefetch(videoId: String): AndroidStream? {
+        val p = prefetch.remove(videoId) ?: return null
+        val now = System.currentTimeMillis()
+        if (p.stream.expiresAtMs in 1..now) return null
+        if (now - p.savedAtMs > 10 * 60_000L) return null
+        return p.stream
+    }
+
+    /**
+     * Siapkan URL lagu berikutnya saat lagu aktif hampir habis (75% atau <20 dtk).
+     * Resolve ulang tetap terjadi kalau hasil prefetch sudah kedaluwarsa.
+     */
+    private fun maybePrefetch() {
+        if (!player.isPlaying) return
+        val durasi = player.duration.takeIf { it > 0L }
+            ?: queue.getOrNull(currentIndex)?.durationMs
+            ?: return
+        if (durasi <= 0L) return
+        val posisi = player.currentPosition
+        val sisa = durasi - posisi
+        if (posisi < durasi * 3 / 4 && sisa > 20_000L) return
+
+        val nextIndex = when {
+            currentIndex in 0 until queue.lastIndex -> currentIndex + 1
+            repeatMode == "all" && queue.isNotEmpty() -> 0
+            else -> return
+        }
+        val berikut = queue.getOrNull(nextIndex) ?: return
+        if (prefetch.containsKey(berikut.videoId) || lastPrefetchId == berikut.videoId) return
+        lastPrefetchId = berikut.videoId
+
+        prefetchJob = scope.launch {
+            val handle = coreHandle() ?: return@launch
+            val hasil = withContext(Dispatchers.IO) {
+                runCatching { handle.resolveStream(berikut.videoId) }.getOrNull()
+            } ?: return@launch
+            val now = System.currentTimeMillis()
+            if (hasil.expiresAtMs in 1..now) return@launch
+            prefetch[berikut.videoId] = PrefetchedStream(hasil, now)
+            while (prefetch.size > 3) {
+                val tertua = prefetch.keys.firstOrNull() ?: break
+                prefetch.remove(tertua)
+            }
+        }
+    }
+
+    /** Pesan asli dari UniFFI/ExoPlayer, dipotong agar muat di UI. */
+    private fun pesanError(t: Throwable): String {
+        val mentah = (t as? FfiException.Core)?.detail ?: t.message ?: "gagal resolve stream"
+        return mentah.removePrefix("detail=").take(140)
     }
 
     private fun toggle() {
@@ -412,7 +592,9 @@ class KasetMediaService : MediaSessionService() {
             }
             PlaybackStateHolder.edit {
                 it.copy(
-                    status = "error: ${error.errorCodeName}",
+                    status = "error",
+                    errorDetail = error.errorCodeName +
+                        (error.cause?.message?.let { m -> " — $m" } ?: ""),
                     isBuffering = false,
                     isPlaying = false,
                 )
@@ -426,7 +608,7 @@ class KasetMediaService : MediaSessionService() {
             sleepJob?.cancel()
             player.pause()
             PlaybackStateHolder.edit {
-                it.copy(isPlaying = false, sleepRemainingMs = 0L, status = "sleep")
+                it.copy(isPlaying = false, sleepRemainingMs = 0L, sleepChoiceMs = 0L, status = "sleep")
             }
             return
         }
@@ -471,6 +653,8 @@ class KasetMediaService : MediaSessionService() {
     private fun setSleepTimer(seconds: Long) {
         sleepJob?.cancel()
         sleepEndOfTrack = false
+        val pilihan = if (seconds < 0L) -1L else seconds * 1000L
+        PlaybackStateHolder.edit { it.copy(sleepChoiceMs = pilihan) }
         when {
             seconds == 0L -> PlaybackStateHolder.edit { it.copy(sleepRemainingMs = 0L) }
             seconds < 0L -> {
@@ -487,7 +671,7 @@ class KasetMediaService : MediaSessionService() {
                 }
                 player.pause()
                 PlaybackStateHolder.edit {
-                    it.copy(isPlaying = false, sleepRemainingMs = 0L, status = "sleep")
+                    it.copy(isPlaying = false, sleepRemainingMs = 0L, sleepChoiceMs = 0L, status = "sleep")
                 }
             }
         }
@@ -505,6 +689,7 @@ class KasetMediaService : MediaSessionService() {
                             durationMs = player.duration.takeIf { d -> d > 0L } ?: it.durationMs,
                         )
                     }
+                    maybePrefetch()
                 }
                 delay(500L)
             }
@@ -557,6 +742,7 @@ class KasetMediaService : MediaSessionService() {
                     status = "paused",
                 )
             }
+            syncQueueState()
         }
     }
 }

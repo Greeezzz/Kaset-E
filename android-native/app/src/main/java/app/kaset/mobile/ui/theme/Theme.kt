@@ -19,20 +19,23 @@ val KasetPanel2 = Color(0xFF212325)
 val KasetInk = Color(0xFFEEEEE8)
 val KasetInkMuted = Color(0xFFB3B3AC)
 val KasetLine = Color(0x29EEEEE8)
+val KasetLineStrong = Color(0xFFEEEEE8)
 val KasetAccent = Color(0xFFFFE600)
 val KasetAccentInk = Color(0xFF111111)
+val KasetAccentSoft = Color(0x1FFFE600)
 val KasetDanger = Color(0xFFFF5C52)
+val KasetOk = Color(0xFF4CC27A)
 
-private val BarlowCondensed = FontFamily(
+val BarlowCondensed = FontFamily(
     Font(R.font.barlow_condensed_bold, FontWeight.Bold),
     Font(R.font.barlow_condensed_semibold, FontWeight.SemiBold),
 )
 
-private val IbmPlexSans = FontFamily(
+val IbmPlexSans = FontFamily(
     Font(R.font.ibm_plex_sans, FontWeight.Normal),
 )
 
-private val IbmPlexMono = FontFamily(
+val IbmPlexMono = FontFamily(
     Font(R.font.ibm_plex_mono_regular, FontWeight.Normal),
     Font(R.font.ibm_plex_mono_medium, FontWeight.Medium),
     Font(R.font.ibm_plex_mono_semibold, FontWeight.SemiBold),
@@ -67,16 +70,45 @@ private val KasetTypography = Typography(
         fontSize = 20.sp,
         letterSpacing = 0.4.sp,
     ),
+    titleLarge = TextStyle(
+        fontFamily = BarlowCondensed,
+        fontWeight = FontWeight.Bold,
+        fontSize = 22.sp,
+        letterSpacing = 0.4.sp,
+    ),
+    headlineMedium = TextStyle(
+        fontFamily = BarlowCondensed,
+        fontWeight = FontWeight.Bold,
+        fontSize = 27.sp,
+        letterSpacing = 0.5.sp,
+    ),
     bodyMedium = TextStyle(
         fontFamily = IbmPlexSans,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
+    ),
+    bodySmall = TextStyle(
+        fontFamily = IbmPlexSans,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
     ),
     labelSmall = TextStyle(
         fontFamily = IbmPlexMono,
         fontWeight = FontWeight.Medium,
         fontSize = 10.sp,
         letterSpacing = 1.2.sp,
+    ),
+    labelMedium = TextStyle(
+        fontFamily = IbmPlexMono,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 11.sp,
+        letterSpacing = 1.sp,
+    ),
+    labelLarge = TextStyle(
+        fontFamily = IbmPlexMono,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.sp,
+        letterSpacing = 0.8.sp,
     ),
 )
 

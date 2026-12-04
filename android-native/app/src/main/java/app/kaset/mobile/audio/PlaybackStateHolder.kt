@@ -19,7 +19,17 @@ data class PlaybackUiState(
     val index: Int = 0,
     val total: Int = 0,
     val sleepRemainingMs: Long = 0L,
-)
+    /** Pilihan timer: 0 = off, -1 = akhir lagu, >0 = durasi awal (ms). */
+    val sleepChoiceMs: Long = 0L,
+    /** Salinan antrean aktif supaya Queue Sheet bisa render tanpa round-trip. */
+    val queue: List<QueueTrack> = emptyList(),
+    val shuffle: Boolean = false,
+    val repeatMode: String = "off",
+    /** Pesan error asli dari resolve/ExoPlayer, bukan sekadar "error". */
+    val errorDetail: String? = null,
+) {
+    val isResolving: Boolean get() = status == "resolving"
+}
 
 object PlaybackStateHolder {
     private val _state = MutableStateFlow(PlaybackUiState())

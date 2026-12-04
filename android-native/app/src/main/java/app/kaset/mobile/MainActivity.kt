@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import app.kaset.mobile.ui.KasetApp
 import app.kaset.mobile.ui.theme.KasetTheme
 
 class MainActivity : ComponentActivity() {
@@ -22,7 +23,7 @@ class MainActivity : ComponentActivity() {
         mintaIzinNotifikasi()
         setContent {
             KasetTheme {
-                SmokeScreen(filesDir.absolutePath)
+                KasetApp()
             }
         }
     }

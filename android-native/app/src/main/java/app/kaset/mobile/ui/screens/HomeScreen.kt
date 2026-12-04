@@ -1,0 +1,174 @@
+package app.kaset.mobile.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.kaset.mobile.audio.PlaybackUiState
+import app.kaset.mobile.kasetcore.AndroidPlaylist
+import app.kaset.mobile.ui.Body12
+import app.kaset.mobile.ui.CoverArt
+import app.kaset.mobile.ui.Display26
+import app.kaset.mobile.ui.EmptyState
+import app.kaset.mobile.ui.IconBtn
+import app.kaset.mobile.ui.KasetButton
+import app.kaset.mobile.ui.KasetChip
+import app.kaset.mobile.ui.KasetIcons
+import app.kaset.mobile.ui.KasetAppModel
+import app.kaset.mobile.ui.Mono10
+import app.kaset.mobile.ui.Mono11
+import app.kaset.mobile.ui.SysHead
+import app.kaset.mobile.ui.TrackRow
+import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetBg
+import app.kaset.mobile.ui.theme.KasetInk
+import app.kaset.mobile.ui.theme.KasetInkMuted
+import app.kaset.mobile.ui.theme.KasetLine
+import app.kaset.mobile.ui.theme.KasetPanel
+import app.kaset.mobile.ui.theme.KasetPanel2
+
+@Composable
+fun HomeScreen(
+    model: KasetAppModel,
+    state: PlaybackUiState,
+    onOpenPlaylist: (AndroidPlaylist) -> Unit,
+    onOpenPlayer: () -> Unit,
+    onGoLibrary: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(KasetBg)
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp),
+    ) {
+        Spacer(Modifier.height(14.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(34.dp).background(KasetAccent), contentAlignment = Alignment.Center) {
+                Text("K", style = Display26, color = app.kaset.mobile.ui.theme.KasetAccentInk)
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("KASET // TERMINAL", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+                Text(
+                    if (state.videoId != null) "SISTEM AKTIF · ${state.total} LAGU DI ANTREAN" else "SISTEM SIAP · MODE OFFLINE-FIRST",
+                    style = Mono10,
+                    color = KasetInkMuted,
+                )
+            }
+            IconBtn(KasetIcons.Queue, "Antrean", onOpenPlayer, tint = KasetInkMuted, size = 40.dp, iconSize = 18.dp)
+        }
+
+        Spacer(Modifier.height(22.dp))
+        Text("SELAMAT\nMENDENGAR.", style = Display26.copy(fontSize = 34.sp), color = KasetInk)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Riwayat, favorit, dan playlist tersimpan di perangkat. Tidak ada data yang dikirim.",
+            style = Body12,
+            color = KasetInkMuted,
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            KasetButton("PUSTAKA", onGoLibrary, kecil = true, aksen = true)
+            KasetChip("${model.playlists.size} PLAYLIST")
+            KasetChip("${model.likedTracks.size} SUKA")
+        }
+
+        Spacer(Modifier.height(24.dp))
+        SysHead("Terakhir Diputar", nomor = "01", meta = "${model.recents.size} TRACK")
+        if (model.recents.isEmpty()) {
+            EmptyState("BELUM ADA RIWAYAT", "Lagu yang kamu putar akan tercatat di sini.")
+        } else {
+            model.recents.take(8).forEachIndexed { i, t ->
+                TrackRow(
+                    index = i,
+                    track = t,
+                    aktif = state.videoId == t.videoId,
+                    onClick = { model.putar(model.recents, i) },
+                )
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { SysHead("Playlist Lokal", nomor = "02") }
+            KasetChip("SEMUA", onGoLibrary)
+        }
+        if (model.playlists.isEmpty()) {
+            EmptyState("BELUM ADA PLAYLIST", "Buat playlist pertamamu di tab Pustaka.")
+        } else {
+            model.playlists.take(4).forEach { pl ->
+                PlaylistCard(pl, onOpen = { onOpenPlaylist(pl) })
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+        SysHead("Lagu Disukai", nomor = "03", meta = "${model.likedTracks.size} TRACK")
+        if (model.likedTracks.isEmpty()) {
+            EmptyState("BELUM ADA FAVORIT", "Tekuk hati pada lagu untuk menyimpannya di sini.")
+        } else {
+            model.likedTracks.take(6).forEachIndexed { i, t ->
+                TrackRow(
+                    index = i,
+                    track = t,
+                    aktif = state.videoId == t.videoId,
+                    onClick = { model.putar(model.likedTracks, i) },
+                )
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+    }
+}
+
+@Composable
+fun PlaylistCard(pl: AndroidPlaylist, onOpen: () -> Unit, onPlay: (() -> Unit)? = null) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .background(KasetPanel)
+            .clickable(onClick = onOpen)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(44.dp).background(KasetPanel2), contentAlignment = Alignment.Center) {
+            Icon(KasetIcons.Library, contentDescription = null, tint = KasetInkMuted, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(pl.name, style = Body12.copy(fontWeight = FontWeight.SemiBold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "${pl.trackCount} LAGU · ${pl.coverMode.uppercase()}",
+                style = Mono10,
+                color = KasetInkMuted,
+            )
+        }
+        if (onPlay != null) {
+            IconBtn(KasetIcons.Play, "Putar ${pl.name}", onPlay, tint = KasetAccent, size = 40.dp, iconSize = 16.dp)
+        } else {
+            Text("›", style = Display26, color = KasetInkMuted)
+        }
+    }
+}
