@@ -1,0 +1,9 @@
+# Konfigurasi bindgen UniFFI.
+#
+# `package_name` menentukan lokasi file Kotlin hasil generate:
+# `app/kaset/mobile/kasetcore/kaset_android_ffi.kt`. `cdylib_name` harus sama
+# dengan nama library Rust supaya JNA memuat `libkaset_android_ffi.so` yang
+# ditaruh di `jniLibs/arm64-v8a/`.
+[bindings.kotlin]
+package_name = "app.kaset.mobile.kasetcore"
+cdylib_name = "kaset_android_ffi"

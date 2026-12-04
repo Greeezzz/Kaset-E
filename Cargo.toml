@@ -25,6 +25,7 @@ resolver = "2"
 members = [
     "crates/kaset-core",
     "crates/kaset-desktop",
+    "crates/kaset-android-ffi",
     "src-tauri",
 ]
 
@@ -53,4 +54,12 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 panic = "abort"
+strip = true
+
+# Jembatan UniFFI Android: `.so` diprioritaskan kecil. `lto`/`panic` tidak bisa
+# dioverride per-package, jadi fat LTO + panic=abort dari profil workspace di
+# atas tetap berlaku (hasilnya lebih kecil daripada thin LTO).
+[profile.release.package.kaset-android-ffi]
+codegen-units = 1
+opt-level = "z"
 strip = true

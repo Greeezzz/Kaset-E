@@ -43,3 +43,12 @@ Thumbs.db
 # bytecode Python
 __pycache__/
 *.pyc
+
+# Android native (Gradle) — artefak build & binding hasil generate CI
+android-native/.gradle/
+android-native/build/
+android-native/app/build/
+android-native/local.properties
+android-native/.kotlin/
+android-native/app/src/main/jniLibs/
+android-native/app/src/main/java/app/kaset/mobile/kasetcore/

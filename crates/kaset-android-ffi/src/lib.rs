@@ -1,0 +1,368 @@
+//! Jembatan UniFFI antara `kaset-core` dan UI native Android (Kotlin/Compose).
+//!
+//! Aturan yang sama seperti crate UI lain: TIDAK ada logika bisnis di sini.
+//! Setiap fungsi hanya memvalidasi input, memanggil `kaset-core`, lalu memetakan
+//! tipe Rust ke record UniFFI. Kalau sebuah perilaku perlu diubah, ubah di
+//! `kaset-core` supaya desktop dan Android tidak menyimpang.
+//!
+//! Semua method bersifat blocking dari sisi Kotlin. Pemanggil WAJIB menjalankan
+//! di `Dispatchers.IO`; jembatan ini punya runtime tokio sendiri untuk
+//! menyelesaikan future `kaset-core`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use kaset_core::catalog::StreamResolver;
+use kaset_core::db::playlist::{self, Playlist};
+use kaset_core::error::AppError;
+use kaset_core::lyrics::lrclib;
+use kaset_core::models::{Quality, Track};
+use kaset_core::resolver::{InnerTubeResolver, ResilientResolver};
+use kaset_core::state::AppState;
+
+uniffi::setup_scaffolding!();
+
+/// Batas panjang kata kunci, sama dengan jalur Tauri (`commands/search.rs`).
+const MAX_QUERY_LEN: usize = 256;
+
+/// Error yang dilempar ke Kotlin sebagai exception.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum FfiError {
+    #[error("{message}")]
+    Core { message: String },
+}
+
+impl FfiError {
+    fn baru(message: impl Into<String>) -> Self {
+        Self::Core {
+            message: message.into(),
+        }
+    }
+}
+
+impl From<AppError> for FfiError {
+    fn from(e: AppError) -> Self {
+        Self::baru(e.to_string())
+    }
+}
+
+/// Satu lagu untuk UI Android. Nama field di Kotlin menjadi camelCase.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AndroidTrack {
+    pub video_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub cover_key: String,
+}
+
+/// URL audio hasil resolve. Jangan disimpan ke disk: berisi token sesi.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AndroidStream {
+    pub url: String,
+    pub mime: String,
+    pub user_agent: Option<String>,
+    pub client: Option<String>,
+    pub expires_at_ms: i64,
+    pub duration_ms: Option<i64>,
+    pub bitrate_kbps: Option<i64>,
+}
+
+/// Ringkasan playlist untuk daftar di UI.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AndroidPlaylist {
+    pub id: String,
+    pub name: String,
+    pub track_count: i64,
+    pub description: Option<String>,
+    pub cover_mode: String,
+    pub cover_keys: Vec<String>,
+}
+
+/// Lirik siap tampil. `synced` menandakan teks memuat timestamp LRC.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AndroidLyrics {
+    pub video_id: String,
+    pub text: String,
+    pub synced: bool,
+    pub source: String,
+}
+
+fn peta_track(t: &Track) -> AndroidTrack {
+    AndroidTrack {
+        video_id: t.video_id.clone(),
+        title: t.title.clone(),
+        artist: t.artist.clone(),
+        album: t.album.clone(),
+        duration_ms: t.duration_ms.map(|d| d as i64),
+        cover_key: t.cover_key.clone(),
+    }
+}
+
+fn peta_playlist(p: &Playlist) -> AndroidPlaylist {
+    AndroidPlaylist {
+        id: p.id.to_string(),
+        name: p.name.clone(),
+        track_count: p.track_count,
+        description: p.description.clone(),
+        cover_mode: p.cover_mode.clone(),
+        cover_keys: p.cover_keys.clone(),
+    }
+}
+
+fn terlihat_tersinkron(teks: &str) -> bool {
+    teks.lines().any(|l| {
+        let l = l.trim_start();
+        l.starts_with('[') && l.contains(':')
+    })
+}
+
+/// Handle tunggal yang dipegang UI Android.
+///
+/// Dibuat sekali lewat [`KasetCoreHandle::init`], lalu dipakai ulang. Semua
+/// method mengambil `&self`; UniFFI membungkusnya dalam `Arc` sehingga aman
+/// dipanggil dari beberapa coroutine.
+#[derive(uniffi::Object)]
+pub struct KasetCoreHandle {
+    state: Arc<AppState>,
+    resolver: Arc<dyn StreamResolver>,
+    runtime: tokio::runtime::Runtime,
+}
+
+#[uniffi::export]
+impl KasetCoreHandle {
+    /// Inisialisasi database, katalog, dan resolver.
+    ///
+    /// Sengaja TIDAK memanggil jaringan: aplikasi harus bisa dibuka offline.
+    /// Katalog nyata di-upgrade malas saat pencarian pertama.
+    #[uniffi::constructor]
+    pub fn init(data_dir: String) -> Result<Arc<Self>, FfiError> {
+        let dir = PathBuf::from(data_dir.trim());
+        if dir.as_os_str().is_empty() {
+            return Err(FfiError::baru("data_dir kosong"));
+        }
+
+        // Sama seperti GPUI: pilih provider rustls secara eksplisit supaya
+        // tidak bergantung pada auto-detect yang rapuh di workspace ini.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
+        kaset_core::paths::set_data_dir(dir.clone());
+        let state = AppState::new(dir)
+            .map_err(|e| FfiError::baru(format!("gagal membuka state kaset: {e}")))?;
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|e| FfiError::baru(format!("gagal membuat runtime tokio: {e}")))?;
+
+        let inner = InnerTubeResolver::new().map_err(FfiError::from)?;
+        let resolver: Arc<dyn StreamResolver> = Arc::new(ResilientResolver::new(Box::new(inner)));
+
+        Ok(Arc::new(Self {
+            state: Arc::new(state),
+            resolver,
+            runtime,
+        }))
+    }
+
+    /// Smoke test A1: versi core + jumlah track/playlist + status katalog.
+    pub fn ping(&self) -> String {
+        let tracks = kaset_core::db::tracks::track_count(&self.state.db).unwrap_or(-1);
+        let playlists = playlist::list(&self.state.db)
+            .map(|p| p.len() as i64)
+            .unwrap_or(-1);
+        let katalog = if self.state.catalog_is_live() {
+            "live"
+        } else {
+            "mock"
+        };
+        format!(
+            "kaset-core {} | tracks={tracks} | playlists={playlists} | katalog={katalog}",
+            env!("CARGO_PKG_VERSION")
+        )
+    }
+
+    /// Cari lagu di YouTube Music. Hasil ikut ditulis ke tabel `tracks` supaya
+    /// bisa diputar/difavoritkan tanpa langkah tambahan.
+    pub fn search_tracks(&self, query: String) -> Result<Vec<AndroidTrack>, FfiError> {
+        let q = query.trim().to_string();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        if q.chars().count() > MAX_QUERY_LEN {
+            return Err(FfiError::baru("kata kunci terlalu panjang"));
+        }
+
+        self.pastikan_katalog();
+
+        let katalog = self.state.catalog();
+        let hasil = self
+            .runtime
+            .block_on(async move { katalog.search(&q).await })
+            .map_err(FfiError::from)?;
+
+        if let Err(e) = kaset_core::db::tracks::ensure_tracks(&self.state.db, &hasil.tracks) {
+            tracing::warn!(error = %e, "gagal menyimpan metadata hasil pencarian (Android)");
+        }
+
+        Ok(hasil.tracks.iter().map(peta_track).collect())
+    }
+
+    /// Resolve URL audio untuk satu video.
+    ///
+    /// Metadata lagu diambil lebih dulu agar durasi bisa dikembalikan ke
+    /// ExoPlayer; kegagalan metadata tidak menggagalkan resolve.
+    pub fn resolve_stream(&self, video_id: String) -> Result<AndroidStream, FfiError> {
+        let id = video_id.trim().to_string();
+        if id.is_empty() {
+            return Err(FfiError::baru("video_id kosong"));
+        }
+
+        let katalog = self.state.catalog();
+        let track = self
+            .runtime
+            .block_on(async { katalog.track(&id).await })
+            .ok();
+        if let Some(t) = &track {
+            if let Err(e) = kaset_core::db::tracks::ensure_track(&self.state.db, t) {
+                tracing::warn!(error = %e, "gagal menyimpan metadata lagu (Android)");
+            }
+        }
+
+        let resolver = Arc::clone(&self.resolver);
+        let stream = self
+            .runtime
+            .block_on(async move { resolver.resolve(&id, Quality::High).await })
+            .map_err(FfiError::from)?;
+
+        Ok(AndroidStream {
+            url: stream.url,
+            mime: stream.mime,
+            user_agent: stream.user_agent,
+            client: stream.client,
+            expires_at_ms: stream.expires_at_ms,
+            duration_ms: track.and_then(|t| t.duration_ms).map(|d| d as i64),
+            bitrate_kbps: stream.bitrate_kbps.map(|b| b as i64),
+        })
+    }
+
+    pub fn list_playlists(&self) -> Result<Vec<AndroidPlaylist>, FfiError> {
+        let daftar = playlist::list(&self.state.db).map_err(FfiError::from)?;
+        Ok(daftar.iter().map(peta_playlist).collect())
+    }
+
+    pub fn get_playlist_tracks(&self, playlist_id: String) -> Result<Vec<AndroidTrack>, FfiError> {
+        let id: i64 = playlist_id
+            .trim()
+            .parse()
+            .map_err(|_| FfiError::baru("playlist_id bukan angka"))?;
+        let lagu = playlist::tracks(&self.state.db, id).map_err(FfiError::from)?;
+        Ok(lagu.iter().map(peta_track).collect())
+    }
+
+    /// Ambil lirik dari cache SQLite; kalau kosong, ambil dari LRCLIB lalu simpan.
+    pub fn get_or_fetch_lyrics(
+        &self,
+        video_id: String,
+        title: String,
+        artist: String,
+        duration_secs: Option<f64>,
+    ) -> Result<Option<AndroidLyrics>, FfiError> {
+        let id = video_id.trim().to_string();
+        if id.is_empty() {
+            return Err(FfiError::baru("video_id kosong"));
+        }
+
+        if let Some(cache) =
+            kaset_core::db::lyrics::get_lyrics(&self.state.db, &id).map_err(FfiError::from)?
+        {
+            return Ok(Some(AndroidLyrics {
+                video_id: cache.video_id,
+                synced: terlihat_tersinkron(&cache.lrc),
+                text: cache.lrc,
+                source: cache.sumber,
+            }));
+        }
+
+        let hasil = self
+            .runtime
+            .block_on(async move { lrclib::fetch_lrclib(&title, &artist, duration_secs).await })
+            .map_err(FfiError::baru)?;
+
+        let Some(teks) = hasil else {
+            return Ok(None);
+        };
+
+        if let Err(e) =
+            kaset_core::db::lyrics::set_lyrics_text(&self.state.db, &id, &teks, "lrclib", None)
+        {
+            tracing::warn!(error = %e, "gagal menyimpan lirik (Android)");
+        }
+
+        Ok(Some(AndroidLyrics {
+            video_id: id,
+            synced: terlihat_tersinkron(&teks),
+            text: teks,
+            source: "lrclib".to_string(),
+        }))
+    }
+}
+
+impl KasetCoreHandle {
+    /// Upgrade katalog nyata sekali. Gagal jaringan bukan error fatal: pencarian
+    /// tetap memakai mock dan pengguna melihat hasil terbatas.
+    fn pastikan_katalog(&self) {
+        if self.state.catalog_is_live() {
+            return;
+        }
+        let _ = self.runtime.block_on(self.state.upgrade_catalog());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn contoh_track() -> Track {
+        Track {
+            video_id: "abc123".to_string(),
+            title: "Contoh Lagu".to_string(),
+            artist: "Artis".to_string(),
+            album: Some("Album".to_string()),
+            duration_ms: Some(245_000),
+            cover_key: Track::cover_key_for("abc123"),
+        }
+    }
+
+    #[test]
+    fn peta_track_mempertahankan_seluruh_field() {
+        let t = contoh_track();
+        let a = peta_track(&t);
+        assert_eq!(a.video_id, "abc123");
+        assert_eq!(a.title, "Contoh Lagu");
+        assert_eq!(a.artist, "Artis");
+        assert_eq!(a.album.as_deref(), Some("Album"));
+        assert_eq!(a.duration_ms, Some(245_000));
+        assert_eq!(a.cover_key, "v:abc123");
+    }
+
+    #[test]
+    fn init_membuat_handle_dan_ping_membaca_db_kosong() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle =
+            KasetCoreHandle::init(dir.path().to_string_lossy().to_string()).expect("init handle");
+        let ping = handle.ping();
+        assert!(ping.contains("tracks=0"), "ping tak terduga: {ping}");
+        assert!(ping.contains("playlists=0"), "ping tak terduga: {ping}");
+        assert!(ping.contains("kaset-core"), "ping tak terduga: {ping}");
+        assert!(handle.list_playlists().expect("playlist").is_empty());
+    }
+
+    #[test]
+    fn terlihat_tersinkron_hanya_untuk_lrc_bertimestamp() {
+        assert!(terlihat_tersinkron("[00:12.34] baris lirik"));
+        assert!(!terlihat_tersinkron("baris lirik biasa"));
+    }
+}
