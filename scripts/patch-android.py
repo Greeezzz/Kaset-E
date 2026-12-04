@@ -10,6 +10,7 @@ if manifest_path.exists():
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "android.permission.WAKE_LOCK",
         "android.permission.POST_NOTIFICATIONS",
+        "android.permission.VIBRATE",
     ]
     for perm in perms:
         if perm not in s:
