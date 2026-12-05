@@ -19,6 +19,7 @@ mod lyrics_fullscreen;
 mod lyrics_view;
 mod mix_dialog;
 mod os_integration;
+mod otp_dialog;
 mod overlay;
 mod player_bar;
 mod queue_panel;
@@ -61,6 +62,8 @@ struct PlaylistRow {
     description: Option<String>,
     /// Nama file cover kustom di `playlist_covers/`, kalau ada.
     cover_path: Option<String>,
+    /// `auto` / `custom` / `generative`.
+    cover_mode: String,
     /// `video_id` lagu pertama (untuk cover mini bila tak ada cover kustom).
     first_video: Option<String>,
     /// Maksimal 4 cover berbeda, dihitung sekali saat playlist dimuat.
@@ -308,6 +311,7 @@ fn muat_playlist(state: &AppState) -> LoadResult {
                         track_count: p.track_count,
                         description: p.description,
                         cover_path: p.cover_path,
+                        cover_mode: p.cover_mode,
                     }
                 })
                 .collect();
@@ -442,6 +446,8 @@ struct Root {
     prefetch_id: Option<String>,
     /// Debounce + guard auto-sync Supabase (D1).
     sync_sched: kaset_core::sync_guard::SyncScheduler,
+    /// Dialog login Email OTP 6 digit (D2).
+    pub otp: Option<otp_dialog::OtpState>,
     /// Backdrop popover ditutup paksa (dropdown cari disembunyikan).
     search_force_closed: bool,
     /// Popover create di header sidebar.
@@ -1068,6 +1074,7 @@ impl Root {
             stats_err: None,
             stats_reset_open: false,
             mix: None,
+            otp: None,
             kaset_prev: ActiveView::Standby,
             listen_ms: 0,
             listen_id: None,
@@ -3272,11 +3279,13 @@ impl Root {
                                         .on_click(cx.listener(move |this, _, _window, cx| {
                                             this.select_playlist(pl_clone.clone(), cx);
                                         }))
-                                        .child(covers::playlist_art(
+                                        .child(covers::playlist_cover(
                                             42.0,
+                                            pl.id,
                                             &pl.name,
                                             pl.cover_path.as_deref(),
-                                            pl.first_video.as_deref(),
+                                            &pl.cover_ids,
+                                            &pl.cover_mode,
                                             &self.covers,
                                         ))
                                         .child(
@@ -3536,37 +3545,23 @@ impl Root {
 
         let cover = match self.view {
             ActiveView::Playlist(_) if self.selected_playlist.is_some() => {
-                let custom = self
-                    .selected_playlist
-                    .as_ref()
-                    .and_then(|p| p.cover_path.as_deref())
-                    .and_then(covers::playlist_cover_path);
-                match custom {
-                    Some(path) => div()
-                        .size(px(152.0))
-                        .flex_none()
-                        .overflow_hidden()
-                        .border_1()
-                        .border_color(theme::line())
-                        .child(
-                            gpui::img(path)
-                                .w_full()
-                                .h_full()
-                                .object_fit(gpui::ObjectFit::Cover),
-                        ),
-                    None => {
-                        let ids: Vec<String> = self
-                            .tracks
-                            .iter()
-                            .take(4)
-                            .map(|t| t.video_id.clone())
-                            .collect();
-                        if ids.is_empty() {
-                            covers::placeholder(152.0, &title)
-                        } else {
-                            covers::mosaic(152.0, &ids, &title, &self.covers)
-                        }
-                    }
+                let ids: Vec<String> = self
+                    .tracks
+                    .iter()
+                    .take(4)
+                    .map(|t| t.video_id.clone())
+                    .collect();
+                match self.selected_playlist.as_ref() {
+                    Some(pl) => covers::playlist_cover(
+                        152.0,
+                        pl.id,
+                        &pl.name,
+                        pl.cover_path.as_deref(),
+                        &ids,
+                        &pl.cover_mode,
+                        &self.covers,
+                    ),
+                    None => covers::placeholder(152.0, &title),
                 }
             }
             _ => covers::placeholder(152.0, &title),
@@ -4348,6 +4343,7 @@ impl Root {
             id,
             name,
             desc,
+            mode: pl.cover_mode.clone(),
             field: EditField::Name,
             name_focus,
             desc_focus,
@@ -4959,6 +4955,11 @@ impl Render for Root {
                     return;
                 }
 
+                if this.otp.is_some() {
+                    otp_dialog::ketik(this, ks, cx);
+                    return;
+                }
+
                 if this.import.is_some() {
                     if ks.key == "escape" {
                         this.import_close(cx);
@@ -5274,6 +5275,10 @@ impl Render for Root {
                 ))
                 .with_priority(30),
             );
+        }
+
+        if self.otp.is_some() {
+            root = root.child(deferred(otp_dialog::render(self, cx)).with_priority(26));
         }
 
         if self.mix.is_some() {

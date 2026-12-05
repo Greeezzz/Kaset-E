@@ -247,6 +247,13 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
             baris("pm-login", "user", "MASUK DENGAN GOOGLE", cx, |this, cx| {
                 this.mulai_login_google(cx);
             })
+            .child(baris(
+                "pm-otp",
+                "mail",
+                "MASUK DENGAN EMAIL (KODE OTP)",
+                cx,
+                |this, cx| this.otp_buka(cx),
+            ))
         })
         .child(baris("pm-stats", "stats", "STATISTIK", cx, |this, cx| {
             this.profile_menu = false;

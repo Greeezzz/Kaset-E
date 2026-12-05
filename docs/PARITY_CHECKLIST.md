@@ -1,6 +1,6 @@
 # Parity Checklist — Desktop GPUI vs Android Compose
 
-Status per akhir **A5 (Gelombang 1)** — Desktop D1 + Android A5 selesai. Legenda: `[x]` selesai & terverifikasi,
+Status per akhir **D2 (Gelombang 2)** — Desktop D1/D2 + Android A5 selesai, Android A6 menyusul. Legenda: `[x]` selesai & terverifikasi,
 `[-]` sebagian, `[ ]` belum ada. Kolom **Gel.** = gelombang target parity
 (G1 = D1/A5, G2 = D2/A6, G3 = D3/A7).
 
@@ -42,7 +42,7 @@ Referensi kode:
 | Impor tautan playlist YouTube | [x] | [ ] | G2 |
 | Impor CSV | [x] (`import_dialog`) | [x] `importCsvPlaylist` | — |
 | Mix playlist (gabung beberapa sumber) | [x] `mix_dialog.rs` | [ ] | G3 |
-| Cover playlist kustom (upload/crop) | [x] | [ ] (mosaik 4 cover dari Rust) | G2 |
+| Cover playlist 3 mode: auto mosaik / custom upload / **generatif deterministik** | **[x] D2** | [-] (mosaik 4 cover; mode dari sync) | G2 (A6) |
 | Deskripsi playlist | [x] | [-] (field ada di core, UI baca) | G2 |
 
 ## 4. Player & Dek Kaset
@@ -85,6 +85,7 @@ Referensi kode:
 | Fitur | Desktop | Android | Gel. |
 |---|---|---|---|
 | Login Google (Supabase PKCE) | [x] | [x] | — |
+| **Login Email OTP 6 digit (kirim/verifikasi, sesi sama dengan Google)** | **[x] D2** | [ ] | G2 (A6) |
 | Refresh token otomatis | [x] | [x] | — |
 | Sync manual (tombol) | [x] | [x] | — |
 | **Auto-sync saat startup (non-blocking)** | **[x]** (sudah ada, D1 diverifikasi) | [x] `muatAwal` | — |
@@ -136,6 +137,11 @@ Referensi kode:
   repeat), auto-sync debounce 4 dtk + guard pending di
   `kaset-core::sync_guard`, refresh pustaka setelah tarik cloud, dan label
   `SIDE A/B` di Dek Kaset desktop.
+- **D2 selesai** (Desktop, Gelombang 2): login Email OTP 6 digit lewat
+  `kaset-core::auth` (validasi, `/auth/v1/otp`, `/auth/v1/verify`, parsing sesi
+  identik `auth.json`, auto-sync setelah verifikasi) dan cover playlist
+  generatif deterministik (`kaset-core::cover_gen`, FNV-1a) dengan pilihan mode
+  auto/custom/generative di dialog edit + render di sidebar, beranda, header.
 - **A5 selesai** (Android, Gelombang 1): lirik lengkap (offset persisten,
   hapus/fetch ulang, cari LRCLIB manual, terjemahan ID/EN, aksara/latin,
   layar penuh + 3 ukuran teks, pintasan KasetLyric), pencarian pintar

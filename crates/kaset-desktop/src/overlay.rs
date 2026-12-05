@@ -16,7 +16,7 @@ use kaset_core::db;
 
 use crate::theme;
 use crate::ui;
-use crate::{anim, Root, TrackRow};
+use crate::{anim, Root, ToastKind, TrackRow};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum EditField {
@@ -47,6 +47,7 @@ pub enum Overlay {
         id: i64,
         name: String,
         desc: String,
+        mode: String,
         field: EditField,
         name_focus: FocusHandle,
         desc_focus: FocusHandle,
@@ -219,10 +220,11 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
             id,
             name,
             desc,
+            mode,
             field,
             name_focus,
             desc_focus,
-        } => render_edit(*id, name, desc, *field, name_focus, desc_focus, cx),
+        } => render_edit(*id, name, desc, mode, *field, name_focus, desc_focus, cx),
         Overlay::ConfirmDelete { id, name } => render_confirm_delete(*id, name, cx),
         Overlay::ConfirmClearHistory => render_confirm_history(cx),
     };
@@ -475,10 +477,74 @@ fn input_box(
         .child(SharedString::from(shown))
 }
 
+/// Tombol pilihan mode cover dengan status aktif. Memakai tombol kecil yang
+/// sudah ada supaya tampilan tetap Endfield tanpa komponen baru.
+fn mode_chip(
+    id: &'static str,
+    teks: &'static str,
+    aktif: bool,
+    cx: &mut Context<Root>,
+    aksi: impl Fn(&mut Root, &mut Context<Root>) + 'static,
+) -> Stateful<Div> {
+    let tombol = if aktif {
+        ui::primary(id, teks)
+    } else {
+        ui::ghost(id, teks)
+    };
+    tombol.on_click(cx.listener(move |this, _, _w, cx| aksi(this, cx)))
+}
+
+/// Simpan pilihan mode cover. Pindah dari `custom` juga menghapus file lama
+/// supaya tidak ada cover yatim yang masih tampil di tempat lain.
+pub fn set_cover_mode(root: &mut Root, id: i64, mode: &str, cx: &mut Context<Root>) {
+    let mode = kaset_core::cover_gen::normalisasi_mode(mode);
+    let lama = root
+        .load
+        .playlists
+        .iter()
+        .find(|p| p.id == id)
+        .and_then(|p| p.cover_path.clone());
+    let path = if mode == "custom" { None } else { Some(None) };
+    if let Err(e) = db::playlist::update_details(&root.state.db, id, None, None, Some(mode), path) {
+        root.show_toast(
+            format!("Gagal mengganti mode cover: {e}"),
+            ToastKind::Danger,
+        );
+        cx.notify();
+        return;
+    }
+    if mode != "custom" {
+        if let (Some(old), Some(dir)) = (lama, kaset_core::paths::playlist_covers_dir()) {
+            kaset_core::playlist_cover::remove(&dir, &old);
+        }
+    }
+    root.load = crate::muat_playlist(&root.state);
+    root.saved_dirty = true;
+    if root.selected_playlist.as_ref().map(|p| p.id) == Some(id) {
+        if let Some(row) = root.load.playlists.iter().find(|p| p.id == id).cloned() {
+            root.selected_playlist = Some(row);
+        }
+    }
+    if let Some(Overlay::EditPlaylist { mode: m, .. }) = root.overlay.as_mut() {
+        *m = mode.to_string();
+    }
+    root.jadwalkan_auto_sync();
+    root.show_toast(
+        match mode {
+            "generative" => "Cover generatif aktif",
+            "custom" => "Pilih file cover",
+            _ => "Cover mosaik otomatis",
+        },
+        ToastKind::Info,
+    );
+    cx.notify();
+}
+
 fn render_edit(
     id: i64,
     name: &str,
     desc: &str,
+    mode: &str,
     field: EditField,
     name_focus: &FocusHandle,
     desc_focus: &FocusHandle,
@@ -533,6 +599,36 @@ fn render_edit(
             div()
                 .flex()
                 .flex_row()
+                .gap_2()
+                .child(mode_chip(
+                    "edit-mode-auto",
+                    "AUTO (MOSAIK)",
+                    mode == "auto",
+                    cx,
+                    move |this, cx| set_cover_mode(this, id, "auto", cx),
+                ))
+                .child(mode_chip(
+                    "edit-mode-custom",
+                    "CUSTOM (FILE)",
+                    mode == "custom",
+                    cx,
+                    move |this, cx| {
+                        set_cover_mode(this, id, "custom", cx);
+                        this.pick_playlist_cover(id, cx);
+                    },
+                ))
+                .child(mode_chip(
+                    "edit-mode-gen",
+                    "GENERATIF (POLA)",
+                    mode == "generative",
+                    cx,
+                    move |this, cx| set_cover_mode(this, id, "generative", cx),
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
                 .items_center()
                 .gap_2()
                 .child(ui::ghost("edit-cover-pick", "PILIH COVER").on_click(
@@ -546,7 +642,7 @@ fn render_edit(
                         .text_xs()
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
-                        .child("PNG/JPG/WEBP · 512x512"),
+                        .child("PNG/JPG/WEBP · 512x512 · GENERATIF OTOMATIS"),
                 ),
         )
         .child(

@@ -27,7 +27,9 @@
 //! pemanggilnya yang di-gate.
 
 pub mod audio_proxy;
+pub mod auth;
 pub mod catalog;
+pub mod cover_gen;
 pub mod db;
 pub mod error;
 pub mod http_client;
