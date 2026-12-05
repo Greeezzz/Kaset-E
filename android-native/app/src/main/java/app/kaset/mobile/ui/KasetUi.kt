@@ -383,6 +383,15 @@ fun formatWaktu(ms: Long): String {
     return "$menit:${detik.toString().padStart(2, '0')}"
 }
 
+/** Tanggal/jam lokal singkat untuk label "sync terakhir". */
+fun formatTanggal(ms: Long): String =
+    if (ms <= 0L) {
+        "belum pernah"
+    } else {
+        java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale("id", "ID"))
+            .format(java.util.Date(ms))
+    }
+
 fun formatTimer(ms: Long): String {
     if (ms <= 0L) return ""
     val total = ms / 1000

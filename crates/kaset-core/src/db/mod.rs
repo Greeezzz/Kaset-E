@@ -7,6 +7,7 @@ pub mod playlist;
 pub mod queue;
 pub mod search_history;
 pub mod stats;
+pub mod sync;
 pub mod tracks;
 
 use parking_lot::Mutex;

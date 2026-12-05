@@ -17,13 +17,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.launch
 import app.kaset.mobile.audio.PlaybackUiState
+import app.kaset.mobile.data.bacaTeks
+import app.kaset.mobile.data.bukaOAuth
+import app.kaset.mobile.data.namaBerkas
 import app.kaset.mobile.ui.Divider
+import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetChip
@@ -35,17 +44,50 @@ import app.kaset.mobile.ui.ChamferShape
 import app.kaset.mobile.ui.SegTab
 import app.kaset.mobile.ui.SysHead
 import app.kaset.mobile.ui.Display26
+import app.kaset.mobile.ui.formatTanggal
 import app.kaset.mobile.ui.formatTimer
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
+import app.kaset.mobile.ui.theme.KasetOk
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
 
 @Composable
 fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    // CSV: isi berkas dibaca di sini lalu dikirim sebagai teks ke Rust.
+    val pemilihCsv = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val nama = namaBerkas(context, uri).substringBeforeLast('.').ifBlank { "Impor CSV" }
+        bacaTeks(context, uri)
+            .onSuccess { model.imporCsv(nama, it) }
+            .onFailure { model.laporGalat(it.message ?: "berkas CSV tidak bisa dibaca") }
+    }
+
+    // LRC: butuh lagu aktif; kalau tidak ada, beri pesan jelas.
+    val pemilihLrc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val id = state.videoId
+        if (id == null) {
+            model.laporGalat("Putar lagu dulu sebelum mengimpor lirik")
+            return@rememberLauncherForActivityResult
+        }
+        bacaTeks(context, uri)
+            .onSuccess { teks ->
+                scope.launch {
+                    model.imporLirik(id, teks)
+                        .onSuccess { model.laporPesan("Lirik tersimpan untuk ${state.title}") }
+                        .onFailure { model.laporGalat(model.pesanError(it)) }
+                }
+            }
+            .onFailure { model.laporGalat(it.message ?: "berkas LRC tidak bisa dibaca") }
+    }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -57,6 +99,17 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         Spacer(Modifier.height(14.dp))
         Text("04 / SETELAN", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
         Spacer(Modifier.height(16.dp))
+
+        val pesan = model.pesanAksi
+        if (pesan != null) {
+            BannerSukses(pesan)
+            Spacer(Modifier.height(10.dp))
+        }
+        val galat = model.galatAksi
+        if (galat != null) {
+            ErrorBanner(galat)
+            Spacer(Modifier.height(10.dp))
+        }
 
         Box(
             Modifier
@@ -109,16 +162,97 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         SettingRow("Gapless antrean", "Aktif", aktif = true)
 
         Spacer(Modifier.height(22.dp))
-        SysHead("Tahap A4", nomor = "03", meta = "SEGERA")
+        val auth = model.auth
+        SysHead(
+            "Akun Google",
+            nomor = "03",
+            meta = when {
+                auth?.loggedIn == true -> "AKTIF"
+                auth == null -> "MEMERIKSA…"
+                else -> "OFF"
+            },
+        )
+        if (auth == null) {
+            Text("Memeriksa sesi tersimpan…", style = Mono10, color = KasetInkMuted)
+        } else if (!auth.supabaseConfigured) {
+            Text(
+                "Build ini belum membawa KASET_SUPABASE_URL / KASET_SUPABASE_ANON_KEY, " +
+                    "jadi login Google dan cloud sync dimatikan. Aplikasi tetap berjalan penuh secara offline.",
+                style = Body12,
+                color = KasetInkMuted,
+            )
+        } else if (auth.loggedIn) {
+            Text(
+                auth.name ?: "Akun Google",
+                style = Body13.copy(fontWeight = FontWeight.SemiBold),
+                color = KasetInk,
+            )
+            Text(auth.email ?: auth.userId.orEmpty(), style = Mono10, color = KasetInkMuted)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "SYNC TERAKHIR · ${formatTanggal(auth.lastSyncMs)}",
+                style = Mono10,
+                color = KasetAccent,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                KasetButton(
+                    if (model.sibukSync) "MENYINKRON…" else "SINKRON SEKARANG",
+                    { model.sinkron() },
+                    kecil = true,
+                    aksen = true,
+                    enabled = !model.sibukSync,
+                )
+                KasetButton("KELUAR", { model.keluarAkun() }, kecil = true)
+            }
+        } else {
+            Text(
+                "Masuk untuk menyinkronkan playlist, favorit, dan riwayat dengan Kaset desktop.",
+                style = Body12,
+                color = KasetInkMuted,
+            )
+            Spacer(Modifier.height(10.dp))
+            KasetButton(
+                if (model.sibukAuth) "MEMBUKA BROWSER…" else "MASUK DENGAN GOOGLE",
+                {
+                    model.mulaiLogin("kaset://auth/callback") { url -> bukaOAuth(context, url) }
+                },
+                kecil = true,
+                aksen = true,
+                enabled = !model.sibukAuth,
+            )
+        }
+
+        Spacer(Modifier.height(22.dp))
+        SysHead("Impor Berkas", nomor = "04", meta = "CSV · LRC")
         Text(
-            "Fitur cloud disiapkan di tahap berikutnya. Slot di bawah sengaja dikunci agar rilis A3 tetap ringan.",
+            "Berkas dibaca lewat ContentResolver, isinya dikirim sebagai teks ke kaset-core. " +
+                "CSV playlist (Exportify/Spotify) dicocokkan ke YouTube, LRC disimpan untuk lagu aktif.",
             style = Body12,
             color = KasetInkMuted,
         )
         Spacer(Modifier.height(10.dp))
-        A4Row("LOGIN AKUN GOOGLE", "Sinkron identitas untuk desktop + Android")
-        A4Row("CLOUD SYNC SUPABASE", "Playlist & favorit lintas perangkat")
-        A4Row("IMPOR CSV / LRC", "Ekspor platform lain & lirik manual")
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            KasetButton(
+                "IMPOR PLAYLIST CSV",
+                {
+                    pemilihCsv.launch(
+                        arrayOf("text/*", "application/csv", "application/octet-stream"),
+                    )
+                },
+                kecil = true,
+                aksen = true,
+            )
+            KasetButton(
+                "IMPOR LIRIK .LRC",
+                {
+                    pemilihLrc.launch(
+                        arrayOf("text/*", "application/octet-stream", "*/*"),
+                    )
+                },
+                kecil = true,
+            )
+        }
 
         Spacer(Modifier.height(22.dp))
         Divider()
@@ -156,19 +290,17 @@ private fun SettingRow(judul: String, nilai: String, aktif: Boolean) {
 }
 
 @Composable
-private fun A4Row(judul: String, hint: String) {
+private fun BannerSukses(pesan: String) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp)
-            .border(1.dp, KasetLine, ChamferShape(8.dp))
-            .padding(12.dp),
+            .background(KasetOk.copy(alpha = 0.12f))
+            .border(1.dp, KasetOk.copy(alpha = 0.45f))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(judul, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
-            Text(hint, style = Body12, color = KasetInkMuted)
-        }
-        KasetChip("A4")
+        Text("✓", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetOk)
+        Spacer(Modifier.width(8.dp))
+        Text(pesan, style = Body12, color = KasetInk, maxLines = 3)
     }
 }

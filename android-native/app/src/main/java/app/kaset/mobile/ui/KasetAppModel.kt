@@ -5,6 +5,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.kaset.mobile.audio.PlaybackController
 import app.kaset.mobile.data.KasetRepository
+import app.kaset.mobile.kasetcore.AndroidAuthStatus
+import app.kaset.mobile.kasetcore.AndroidImportResult
+import app.kaset.mobile.kasetcore.AndroidLyrics
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidTrack
 import kotlinx.coroutines.CoroutineScope
@@ -42,13 +45,34 @@ class KasetAppModel(
     var siap by mutableStateOf(false)
         private set
 
+    // ------------------------------------------------------------- akun A4
+
+    var auth by mutableStateOf<AndroidAuthStatus?>(null)
+        private set
+    var sibukAuth by mutableStateOf(false)
+        private set
+    var sibukSync by mutableStateOf(false)
+        private set
+    /** Pesan sukses singkat (impor/sync/login). */
+    var pesanAksi by mutableStateOf<String?>(null)
+        private set
+    /** Pesan gagal dengan detail asli dari Rust. */
+    var galatAksi by mutableStateOf<String?>(null)
+        private set
+
+    private var callbackTerakhir: String? = null
+
     private var cariJob: Job? = null
 
     fun muatAwal() {
         scope.launch {
             statusCore = repo.ping()
             muatPustaka()
+            auth = repo.authStatus().getOrNull()
             siap = true
+            // Auto-sync sopan: hanya kalau sudah login, dan tidak menghalangi
+            // pemutaran offline (berjalan di coroutine terpisah).
+            if (auth?.loggedIn == true) sinkron(manual = false)
         }
     }
 
@@ -147,4 +171,108 @@ class KasetAppModel(
     suspend fun lirik(track: AndroidTrack) = repo.lyrics(track)
 
     fun pesanError(t: Throwable): String = repo.pesan(t)
+
+    // ------------------------------------------------------------- akun A4
+
+    fun muatAuth() {
+        scope.launch { auth = repo.authStatus().getOrNull() }
+    }
+
+    fun mulaiLogin(redirectUri: String, buka: (String) -> Unit) {
+        if (sibukAuth) return
+        scope.launch {
+            sibukAuth = true
+            galatAksi = null
+            pesanAksi = null
+            repo.oauthUrl(redirectUri)
+                .onSuccess(buka)
+                .onFailure { galatAksi = pesanError(it) }
+            sibukAuth = false
+        }
+    }
+
+    /** Dipanggil dari `AuthCallbackBus`; URL yang sama tidak diproses dua kali. */
+    fun prosesCallback(url: String) {
+        if (url == callbackTerakhir) return
+        callbackTerakhir = url
+        scope.launch {
+            sibukAuth = true
+            galatAksi = null
+            repo.handleOauthCallback(url)
+                .onSuccess { status ->
+                    auth = status
+                    pesanAksi = "Masuk sebagai ${status.email ?: status.name ?: "akun Google"}"
+                    muatPustaka()
+                    sinkron(manual = false)
+                }
+                .onFailure { galatAksi = pesanError(it) }
+            sibukAuth = false
+        }
+    }
+
+    fun sinkron(manual: Boolean = true) {
+        if (sibukSync) return
+        if (auth?.loggedIn != true) {
+            if (manual) galatAksi = "Masuk dengan Google dulu untuk menyinkronkan"
+            return
+        }
+        scope.launch {
+            sibukSync = true
+            if (manual) {
+                galatAksi = null
+                pesanAksi = null
+            }
+            repo.syncNow()
+                .onSuccess { r ->
+                    auth = repo.authStatus().getOrNull()
+                    muatPustaka()
+                    if (manual) {
+                        val tarik = r.playlistsPulled + r.tracksPulled +
+                            r.favoritesPulled + r.historyPulled
+                        val kirim = r.playlistsPushed + r.tracksPushed +
+                            r.favoritesPushed + r.historyPushed
+                        val peringatan = r.warnings.firstOrNull()?.let { w -> " · $w" } ?: ""
+                        pesanAksi = "Tarik $tarik • Kirim $kirim$peringatan"
+                    }
+                }
+                .onFailure { if (manual) galatAksi = pesanError(it) }
+            sibukSync = false
+        }
+    }
+
+    fun keluarAkun() {
+        scope.launch {
+            repo.signOut()
+            auth = repo.authStatus().getOrNull()
+            pesanAksi = "Keluar dari akun Google"
+        }
+    }
+
+    // --------------------------------------------------------------- impor A4
+
+    fun imporCsv(nama: String, isi: String, selesai: (AndroidImportResult) -> Unit = {}) {
+        scope.launch {
+            galatAksi = null
+            pesanAksi = null
+            repo.importCsv(nama, isi)
+                .onSuccess { r ->
+                    playlists = repo.playlists()
+                    val lewat = if (r.skipped > 0) " (${r.skipped} dilewati)" else ""
+                    pesanAksi = "Impor ${r.matched}/${r.total} lagu → ${r.playlistName}$lewat"
+                    selesai(r)
+                }
+                .onFailure { galatAksi = pesanError(it) }
+        }
+    }
+
+    suspend fun imporLirik(videoId: String, lrc: String): Result<AndroidLyrics> =
+        repo.importLyrics(videoId, lrc)
+
+    fun laporPesan(pesan: String) {
+        pesanAksi = pesan
+    }
+
+    fun laporGalat(pesan: String) {
+        galatAksi = pesan
+    }
 }

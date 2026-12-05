@@ -56,6 +56,12 @@ jobs:
           tool: cargo-ndk
 
       - name: Build Rust FFI (.so)
+        # Konfigurasi Supabase disuntikkan saat compile (`option_env!` di
+        # kaset-android-ffi). Kalau secret belum diisi, build tetap sukses dan
+        # aplikasi menampilkan pesan "cloud belum dikonfigurasi".
+        env:
+          KASET_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          KASET_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           cargo ndk -t arm64-v8a -o android-native/app/src/main/jniLibs \
             build -p kaset-android-ffi --release

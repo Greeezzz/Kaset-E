@@ -9,9 +9,14 @@
 //! di `Dispatchers.IO`; jembatan ini punya runtime tokio sendiri untuk
 //! menyelesaikan future `kaset-core`.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use base64::Engine;
+use reqwest::Method;
+use serde::{Deserialize, Serialize};
 
 use kaset_core::catalog::StreamResolver;
 use kaset_core::db::playlist::{self, Playlist};
@@ -511,6 +516,1155 @@ fn parse_id(raw: &str) -> Result<i64, FfiError> {
         .map_err(|_| FfiError::baru("playlist_id bukan angka"))
 }
 
+// ============================================================ akun & cloud A4
+//
+// Alur OAuth meniru `crates/kaset-desktop/src/auth_sync.rs` (Supabase PKCE),
+// tetapi callback-nya deep link `kaset://auth/callback` — bukan loopback HTTP.
+// Sesi disimpan sebagai `auth.json` di folder data aplikasi supaya proses yang
+// dibunuh Android saat browser terbuka tetap bisa melanjutkan login.
+
+/// Batas umur tombstone yang masih perlu dikirim ke cloud (kontrak sync §2).
+const UMUR_TOMBSTONE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+const BERKAS_SESI: &str = "auth.json";
+const BERKAS_PKCE: &str = "auth_pkce.json";
+/// Baris CSV yang dicocokkan ke YouTube per impor. Pencarian berjalan per baris,
+/// jadi daftar 500 lagu akan terasa seperti menggantung tanpa batas ini.
+const BATAS_IMPOR_CSV: usize = 60;
+
+/// Status akun Google + kesiapan cloud pada build yang sedang berjalan.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AndroidAuthStatus {
+    pub logged_in: bool,
+    /// `false` kalau `KASET_SUPABASE_URL`/`KASET_SUPABASE_ANON_KEY` tidak
+    /// disuntikkan saat build. UI wajib menampilkan pesan, bukan tombol mati.
+    pub supabase_configured: bool,
+    pub user_id: Option<String>,
+    pub email: Option<String>,
+    pub name: Option<String>,
+    pub avatar_url: Option<String>,
+    /// Epoch milidetik; 0 kalau belum login.
+    pub expires_at_ms: i64,
+    /// Epoch milidetik sync terakhir yang berhasil; 0 kalau belum pernah.
+    pub last_sync_ms: i64,
+}
+
+/// Ringkasan satu putaran sync dua arah.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AndroidSyncResult {
+    pub playlists_pulled: u32,
+    pub playlists_pushed: u32,
+    pub tracks_pulled: u32,
+    pub tracks_pushed: u32,
+    pub favorites_pulled: u32,
+    pub favorites_pushed: u32,
+    pub history_pulled: u32,
+    pub history_pushed: u32,
+    pub synced_at_ms: i64,
+    /// Bagian yang gagal tapi tidak menggagalkan seluruh sync.
+    pub warnings: Vec<String>,
+}
+
+impl AndroidSyncResult {
+    fn kosong() -> Self {
+        Self {
+            playlists_pulled: 0,
+            playlists_pushed: 0,
+            tracks_pulled: 0,
+            tracks_pushed: 0,
+            favorites_pulled: 0,
+            favorites_pushed: 0,
+            history_pulled: 0,
+            history_pushed: 0,
+            synced_at_ms: 0,
+            warnings: Vec::new(),
+        }
+    }
+}
+
+/// Hasil impor CSV dari berkas yang dipilih lewat `ContentResolver`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AndroidImportResult {
+    pub playlist_id: String,
+    pub playlist_name: String,
+    /// Baris lagu yang terbaca dari CSV.
+    pub total: u32,
+    /// Baris yang berhasil dicocokkan ke YouTube dan disimpan.
+    pub matched: u32,
+    /// Baris yang dilewati (tidak ketemu / melewati batas waktu).
+    pub skipped: u32,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Sesi {
+    access_token: String,
+    refresh_token: String,
+    /// Epoch detik (bukan milidetik) — sama dengan `auth.json` desktop.
+    expires_at: i64,
+    user_id: String,
+    email: Option<String>,
+    name: String,
+    avatar_url: Option<String>,
+}
+
+impl Sesi {
+    fn kedaluwarsa(&self) -> bool {
+        self.expires_at <= sekarang_ms() / 1000 + 60
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PkceTersimpan {
+    verifier: String,
+    created_ms: i64,
+}
+
+/// Parameter yang dibaca dari URL callback, baik `?code=` (PKCE) maupun
+/// `#access_token=` (implicit).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Callback {
+    kode: Option<String>,
+    access_token: Option<String>,
+    refresh_token: Option<String>,
+    expires_in: Option<i64>,
+    galat: Option<String>,
+}
+
+fn sekarang_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn iso_ke_ms(iso: &str) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(iso)
+        .map(|t| t.timestamp_millis())
+        .unwrap_or(0)
+}
+
+fn ms_ke_iso(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .unwrap_or_default()
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// Konfigurasi Supabase disuntikkan saat compile (CI: `env:` pada step
+/// `cargo ndk`). Tanpa nilai itu aplikasi tetap jalan — hanya cloud yang mati.
+fn supabase() -> Option<(String, String)> {
+    let url = option_env!("KASET_SUPABASE_URL").or(option_env!("SUPABASE_URL"))?;
+    let key = option_env!("KASET_SUPABASE_ANON_KEY").or(option_env!("SUPABASE_ANON_KEY"))?;
+    let url = url.trim().trim_end_matches('/');
+    let key = key.trim();
+    if url.is_empty() || key.is_empty() {
+        return None;
+    }
+    Some((url.to_string(), key.to_string()))
+}
+
+fn folder_data() -> Result<PathBuf, FfiError> {
+    kaset_core::paths::data_dir().ok_or_else(|| FfiError::baru("folder data belum diinisialisasi"))
+}
+
+fn muat_sesi() -> Option<Sesi> {
+    let path = folder_data().ok()?.join(BERKAS_SESI);
+    let teks = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str::<Sesi>(&teks).ok()
+}
+
+fn simpan_sesi(sesi: &Sesi) -> Result<(), FfiError> {
+    let path = folder_data()?.join(BERKAS_SESI);
+    let json = serde_json::to_string_pretty(sesi)
+        .map_err(|e| FfiError::baru(format!("sesi tidak bisa diserialisasi: {e}")))?;
+    std::fs::write(&path, json).map_err(|e| FfiError::baru(format!("sesi tidak bisa ditulis: {e}")))
+}
+
+fn hapus_sesi() {
+    if let Ok(dir) = folder_data() {
+        let _ = std::fs::remove_file(dir.join(BERKAS_SESI));
+        let _ = std::fs::remove_file(dir.join(BERKAS_PKCE));
+    }
+}
+
+fn simpan_pkce(verifier: &str) -> Result<(), FfiError> {
+    let path = folder_data()?.join(BERKAS_PKCE);
+    let data = PkceTersimpan {
+        verifier: verifier.to_string(),
+        created_ms: sekarang_ms(),
+    };
+    let json = serde_json::to_string(&data)
+        .map_err(|e| FfiError::baru(format!("pkce tidak bisa diserialisasi: {e}")))?;
+    std::fs::write(&path, json).map_err(|e| FfiError::baru(format!("pkce tidak bisa ditulis: {e}")))
+}
+
+fn ambil_pkce() -> Option<String> {
+    let path = folder_data().ok()?.join(BERKAS_PKCE);
+    let teks = std::fs::read_to_string(path).ok()?;
+    let data = serde_json::from_str::<PkceTersimpan>(&teks).ok()?;
+    // Verifier lebih tua dari 15 menit hampir pasti sisa login yang batal.
+    if sekarang_ms() - data.created_ms > 15 * 60 * 1000 {
+        return None;
+    }
+    Some(data.verifier)
+}
+
+fn b64url(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn pkce() -> Result<(String, String), FfiError> {
+    let mut raw = [0u8; 32];
+    getrandom::getrandom(&mut raw)
+        .map_err(|e| FfiError::baru(format!("gagal membuat PKCE: {e}")))?;
+    let verifier = b64url(&raw);
+    use sha2::Digest;
+    let challenge = b64url(&sha2::Sha256::digest(verifier.as_bytes()));
+    Ok((verifier, challenge))
+}
+
+fn klien_http() -> Result<reqwest::Client, FfiError> {
+    kaset_core::http_client::new_client_builder()
+        .timeout(Duration::from_secs(20))
+        .connect_timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|e| FfiError::baru(format!("gagal membuat HTTP client: {e}")))
+}
+
+/// Baca `?code=`/`#access_token=` dari deep link callback.
+fn baca_callback(url: &str) -> Result<Callback, String> {
+    let parsed =
+        url::Url::parse(url.trim()).map_err(|e| format!("callback bukan URL valid: {e}"))?;
+    let mut out = Callback::default();
+
+    let frag: Vec<(String, String)> = parsed
+        .fragment()
+        .map(|f| {
+            url::form_urlencoded::parse(f.as_bytes())
+                .into_owned()
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut pairs: Vec<(String, String)> = parsed.query_pairs().into_owned().collect();
+    pairs.extend(frag);
+
+    for (k, v) in pairs {
+        match k.as_str() {
+            "code" => out.kode = Some(v.to_string()),
+            "access_token" => out.access_token = Some(v.to_string()),
+            "refresh_token" => out.refresh_token = Some(v.to_string()),
+            "expires_in" => out.expires_in = v.parse().ok(),
+            "error_description" | "error" => out.galat = Some(v.to_string()),
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+fn parse_session(text: &str) -> Result<Sesi, String> {
+    #[derive(Deserialize)]
+    struct User {
+        id: String,
+        email: Option<String>,
+        user_metadata: Option<Meta>,
+    }
+    #[derive(Deserialize)]
+    struct Meta {
+        avatar_url: Option<String>,
+        full_name: Option<String>,
+        name: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Resp {
+        access_token: String,
+        refresh_token: String,
+        expires_in: i64,
+        user: User,
+    }
+
+    let r: Resp =
+        serde_json::from_str(text).map_err(|e| format!("respons auth tidak valid: {e}"))?;
+    let meta = r.user.user_metadata.unwrap_or(Meta {
+        avatar_url: None,
+        full_name: None,
+        name: None,
+    });
+    let name = meta
+        .full_name
+        .or(meta.name)
+        .or_else(|| r.user.email.clone())
+        .unwrap_or_else(|| "Pengguna Kaset".into());
+    Ok(Sesi {
+        access_token: r.access_token,
+        refresh_token: r.refresh_token,
+        expires_at: sekarang_ms() / 1000 + r.expires_in,
+        user_id: r.user.id,
+        email: r.user.email,
+        name,
+        avatar_url: meta.avatar_url,
+    })
+}
+
+async fn tukar_code(
+    client: &reqwest::Client,
+    base: &str,
+    key: &str,
+    kode: &str,
+    verifier: &str,
+) -> Result<Sesi, String> {
+    let body = serde_json::json!({ "auth_code": kode, "code_verifier": verifier }).to_string();
+    let resp = client
+        .post(format!("{base}/auth/v1/token?grant_type=pkce"))
+        .header("apikey", key)
+        .header("Content-Type", "application/json")
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| format!("token: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(format!("token {status}: {text}"));
+    }
+    parse_session(&text)
+}
+
+/// Profil dari access token — dipakai jalur implicit (`#access_token=`) yang
+/// tidak membawa objek `user` seperti respons PKCE.
+async fn profil(
+    client: &reqwest::Client,
+    base: &str,
+    key: &str,
+    token: &str,
+) -> Result<(String, Option<String>, String, Option<String>), String> {
+    let resp = client
+        .get(format!("{base}/auth/v1/user"))
+        .header("apikey", key)
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| format!("profil: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(format!("profil {status}: {text}"));
+    }
+    #[derive(Deserialize)]
+    struct Meta {
+        avatar_url: Option<String>,
+        full_name: Option<String>,
+        name: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct User {
+        id: String,
+        email: Option<String>,
+        user_metadata: Option<Meta>,
+    }
+    let u: User = serde_json::from_str(&text).map_err(|e| format!("profil tidak valid: {e}"))?;
+    let meta = u.user_metadata.unwrap_or(Meta {
+        avatar_url: None,
+        full_name: None,
+        name: None,
+    });
+    let name = meta
+        .full_name
+        .or(meta.name)
+        .or_else(|| u.email.clone())
+        .unwrap_or_else(|| "Pengguna Kaset".into());
+    Ok((u.id, u.email, name, meta.avatar_url))
+}
+
+async fn segarkan(
+    client: &reqwest::Client,
+    base: &str,
+    key: &str,
+    sesi: &mut Sesi,
+) -> Result<(), String> {
+    if !sesi.kedaluwarsa() {
+        return Ok(());
+    }
+    let body = serde_json::json!({ "refresh_token": sesi.refresh_token }).to_string();
+    let resp = client
+        .post(format!("{base}/auth/v1/token?grant_type=refresh_token"))
+        .header("apikey", key)
+        .header("Content-Type", "application/json")
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| format!("refresh: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(format!("refresh {status}: {text}"));
+    }
+    *sesi = parse_session(&text)?;
+    let _ = simpan_sesi(sesi);
+    Ok(())
+}
+
+async fn panggil(
+    client: &reqwest::Client,
+    method: Method,
+    base: &str,
+    key: &str,
+    path: &str,
+    token: &str,
+    body: Option<serde_json::Value>,
+    prefer: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let mut req = client
+        .request(method, format!("{base}/rest/v1/{path}"))
+        .header("apikey", key)
+        .header("Authorization", format!("Bearer {token}"));
+    if let Some(p) = prefer {
+        req = req.header("Prefer", p);
+    }
+    if let Some(b) = body {
+        req = req
+            .header("Content-Type", "application/json")
+            .body(b.to_string());
+    }
+    let resp = req.send().await.map_err(|e| e.to_string())?;
+    let status = resp.status();
+    let text = resp.text().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(format!("{status}: {text}"));
+    }
+    if text.trim().is_empty() {
+        return Ok(serde_json::Value::Null);
+    }
+    serde_json::from_str(&text).map_err(|e| format!("respons cloud tidak valid: {e}"))
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CloudPlaylist {
+    client_uuid: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    cover_mode: Option<String>,
+    #[serde(default)]
+    updated_at: String,
+    #[serde(default)]
+    deleted_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CloudTrack {
+    playlist_client_uuid: String,
+    video_id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    artist: String,
+    #[serde(default)]
+    album: Option<String>,
+    #[serde(default)]
+    duration_ms: Option<i64>,
+    #[serde(default)]
+    position: Option<i64>,
+    #[serde(default)]
+    updated_at: String,
+    #[serde(default)]
+    deleted_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CloudFavorite {
+    video_id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    artist: String,
+    #[serde(default)]
+    album: Option<String>,
+    #[serde(default)]
+    duration_ms: Option<i64>,
+    #[serde(default)]
+    updated_at: String,
+    #[serde(default)]
+    deleted_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CloudHistory {
+    video_id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    artist: String,
+    #[serde(default)]
+    album: Option<String>,
+    #[serde(default)]
+    duration_ms: Option<i64>,
+    #[serde(default)]
+    played_at: i64,
+}
+
+/// Sync dua arah: playlist, lagu playlist, favorit, riwayat. Urutannya penting —
+/// tombstone cloud diterapkan lebih dulu supaya push tidak menghidupkan baris
+/// yang sudah dihapus perangkat lain (kontrak sync §2).
+async fn sinkron(
+    db: &kaset_core::db::Db,
+    client: &reqwest::Client,
+    base: &str,
+    key: &str,
+    sesi: &mut Sesi,
+) -> Result<AndroidSyncResult, String> {
+    segarkan(client, base, key, sesi).await?;
+    let token = sesi.access_token.clone();
+    let uid = sesi.user_id.clone();
+    let mut r = AndroidSyncResult::kosong();
+    let batas = sekarang_ms() - UMUR_TOMBSTONE_MS;
+    let select_pl = "client_uuid,name,description,cover_mode,updated_at,deleted_at";
+
+    // 1. Tombstone playlist dari cloud.
+    if let Ok(v) = panggil(
+        client,
+        Method::GET,
+        base,
+        key,
+        &format!("cloud_playlists?user_id=eq.{uid}&deleted_at=not.is.null&select={select_pl}"),
+        &token,
+        None,
+        None,
+    )
+    .await
+    {
+        if let Ok(rows) = serde_json::from_value::<Vec<CloudPlaylist>>(v) {
+            for row in rows {
+                let Some(del) = row.deleted_at else { continue };
+                let del_ms = iso_ke_ms(&del);
+                if let Ok(Some(id)) = playlist::id_by_uuid(db, &row.client_uuid) {
+                    let lokal_lama = playlist::get(db, id)
+                        .map(|l| l.updated_at <= del_ms)
+                        .unwrap_or(true);
+                    if lokal_lama {
+                        let _ = playlist::hard_delete_by_uuid(db, &row.client_uuid);
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Playlist hidup: tarik (LWW), lalu kirim yang lokal lebih baru.
+    let cloud_pl = panggil(
+        client,
+        Method::GET,
+        base,
+        key,
+        &format!("cloud_playlists?user_id=eq.{uid}&deleted_at=is.null&select={select_pl}"),
+        &token,
+        None,
+        None,
+    )
+    .await
+    .ok()
+    .and_then(|v| serde_json::from_value::<Vec<CloudPlaylist>>(v).ok())
+    .unwrap_or_default();
+
+    for c in &cloud_pl {
+        let diterapkan = kaset_core::db::sync::apply_playlist(
+            db,
+            &c.client_uuid,
+            &c.name,
+            c.description.as_deref(),
+            c.cover_mode.as_deref().unwrap_or("auto"),
+            iso_ke_ms(&c.updated_at),
+        )
+        .unwrap_or(false);
+        if diterapkan {
+            r.playlists_pulled += 1;
+        }
+    }
+
+    let mut push_pl = Vec::new();
+    for p in playlist::list(db).unwrap_or_default() {
+        let Some(uuid) = p.uuid.clone() else { continue };
+        push_pl.push(serde_json::json!({
+            "user_id": uid,
+            "client_uuid": uuid,
+            "name": p.name,
+            "description": p.description.clone().filter(|s| !s.is_empty()),
+            "cover_mode": p.cover_mode,
+            "updated_at": ms_ke_iso(p.updated_at),
+            "deleted_at": null,
+        }));
+    }
+    if let Ok(tomb) = playlist::list_tombstones(db) {
+        for t in tomb.into_iter().filter(|t| t.deleted_at >= batas) {
+            push_pl.push(serde_json::json!({
+                "user_id": uid,
+                "client_uuid": t.uuid,
+                "name": t.name,
+                "description": t.description,
+                "cover_mode": t.cover_mode,
+                "updated_at": ms_ke_iso(t.deleted_at),
+                "deleted_at": ms_ke_iso(t.deleted_at),
+            }));
+        }
+    }
+    if !push_pl.is_empty() {
+        let n = push_pl.len() as u32;
+        match panggil(
+            client,
+            Method::POST,
+            base,
+            key,
+            "cloud_playlists?on_conflict=user_id,client_uuid",
+            &token,
+            Some(serde_json::Value::Array(push_pl)),
+            Some("resolution=merge-duplicates,return=minimal"),
+        )
+        .await
+        {
+            Ok(_) => r.playlists_pushed = n,
+            Err(e) => r.warnings.push(format!("playlist: {e}")),
+        }
+    }
+
+    // 3. Lagu playlist.
+    let cloud_tr = panggil(
+        client,
+        Method::GET,
+        base,
+        key,
+        &format!(
+            "cloud_playlist_tracks?user_id=eq.{uid}&select=playlist_client_uuid,video_id,title,artist,album,duration_ms,position,updated_at,deleted_at"
+        ),
+        &token,
+        None,
+        None,
+    )
+    .await
+    .ok()
+    .and_then(|v| serde_json::from_value::<Vec<CloudTrack>>(v).ok())
+    .unwrap_or_default();
+
+    for ct in &cloud_tr {
+        let Some(pl_id) = playlist::id_by_uuid(db, &ct.playlist_client_uuid)
+            .ok()
+            .flatten()
+        else {
+            continue;
+        };
+        if ct.deleted_at.is_some() {
+            let _ = playlist::hard_delete_track(db, pl_id, &ct.video_id);
+            continue;
+        }
+        let diterapkan = kaset_core::db::sync::apply_track(
+            db,
+            &ct.playlist_client_uuid,
+            &ct.video_id,
+            &ct.title,
+            &ct.artist,
+            ct.album.as_deref(),
+            ct.duration_ms,
+            ct.position,
+            iso_ke_ms(&ct.updated_at),
+        )
+        .unwrap_or(false);
+        if diterapkan {
+            r.tracks_pulled += 1;
+        }
+    }
+
+    let mut push_tr = Vec::new();
+    for t in kaset_core::db::sync::tracks(db).unwrap_or_default() {
+        push_tr.push(serde_json::json!({
+            "user_id": uid,
+            "playlist_client_uuid": t.playlist_uuid,
+            "video_id": t.video_id,
+            "title": t.title,
+            "artist": t.artist,
+            "album": t.album,
+            "duration_ms": t.duration_ms,
+            "position": t.position,
+            "updated_at": ms_ke_iso(t.updated_at),
+            "deleted_at": null,
+        }));
+    }
+    if let Ok(tomb) = playlist::list_track_tombstones(db) {
+        for t in tomb.into_iter().filter(|t| t.deleted_at >= batas) {
+            push_tr.push(serde_json::json!({
+                "user_id": uid,
+                "playlist_client_uuid": t.playlist_uuid,
+                "video_id": t.video_id,
+                "title": t.title,
+                "artist": t.artist,
+                "album": t.album,
+                "duration_ms": t.duration_ms,
+                "position": t.position,
+                "updated_at": ms_ke_iso(t.deleted_at),
+                "deleted_at": ms_ke_iso(t.deleted_at),
+            }));
+        }
+    }
+    if !push_tr.is_empty() {
+        let n = push_tr.len() as u32;
+        match panggil(
+            client,
+            Method::POST,
+            base,
+            key,
+            "cloud_playlist_tracks?on_conflict=user_id,playlist_client_uuid,video_id",
+            &token,
+            Some(serde_json::Value::Array(push_tr)),
+            Some("resolution=merge-duplicates,return=minimal"),
+        )
+        .await
+        {
+            Ok(_) => r.tracks_pushed = n,
+            Err(e) => r.warnings.push(format!("lagu playlist: {e}")),
+        }
+    }
+
+    // 4. Favorit.
+    let cloud_fav = panggil(
+        client,
+        Method::GET,
+        base,
+        key,
+        &format!(
+            "cloud_favorites?user_id=eq.{uid}&select=video_id,title,artist,album,duration_ms,updated_at,deleted_at"
+        ),
+        &token,
+        None,
+        None,
+    )
+    .await
+    .ok()
+    .and_then(|v| serde_json::from_value::<Vec<CloudFavorite>>(v).ok())
+    .unwrap_or_default();
+
+    for cf in &cloud_fav {
+        if cf.deleted_at.is_some() {
+            let _ = kaset_core::db::library::hard_delete_favorite(db, &cf.video_id);
+            continue;
+        }
+        let diterapkan = kaset_core::db::sync::apply_favorite(
+            db,
+            &cf.video_id,
+            &cf.title,
+            &cf.artist,
+            cf.album.as_deref(),
+            cf.duration_ms,
+            iso_ke_ms(&cf.updated_at),
+        )
+        .unwrap_or(false);
+        if diterapkan {
+            r.favorites_pulled += 1;
+        }
+    }
+
+    let mut push_fav = Vec::new();
+    for f in kaset_core::db::sync::favorites(db).unwrap_or_default() {
+        push_fav.push(serde_json::json!({
+            "user_id": uid,
+            "video_id": f.video_id,
+            "title": f.title,
+            "artist": f.artist,
+            "album": f.album,
+            "duration_ms": f.duration_ms,
+            "updated_at": ms_ke_iso(f.updated_at),
+            "deleted_at": null,
+        }));
+    }
+    if let Ok(tomb) = kaset_core::db::library::list_tombstones(db) {
+        for t in tomb.into_iter().filter(|t| t.deleted_at >= batas) {
+            push_fav.push(serde_json::json!({
+                "user_id": uid,
+                "video_id": t.video_id,
+                "title": t.title,
+                "artist": t.artist,
+                "album": t.album,
+                "duration_ms": t.duration_ms,
+                "updated_at": ms_ke_iso(t.deleted_at),
+                "deleted_at": ms_ke_iso(t.deleted_at),
+            }));
+        }
+    }
+    if !push_fav.is_empty() {
+        let n = push_fav.len() as u32;
+        match panggil(
+            client,
+            Method::POST,
+            base,
+            key,
+            "cloud_favorites?on_conflict=user_id,video_id",
+            &token,
+            Some(serde_json::Value::Array(push_fav)),
+            Some("resolution=merge-duplicates,return=minimal"),
+        )
+        .await
+        {
+            Ok(_) => r.favorites_pushed = n,
+            Err(e) => r.warnings.push(format!("favorit: {e}")),
+        }
+    }
+
+    // 5. Riwayat: `played_at` asli, tidak pernah diganti `now()`.
+    if let Ok(entries) = kaset_core::db::library::history_entries(db, 1000) {
+        let rows: Vec<_> = entries
+            .iter()
+            .map(|h| {
+                serde_json::json!({
+                    "user_id": uid,
+                    "video_id": h.video_id,
+                    "title": h.title,
+                    "artist": h.artist,
+                    "album": h.album,
+                    "duration_ms": h.duration_ms.unwrap_or(0) as i64,
+                    "played_at": h.played_at,
+                })
+            })
+            .collect();
+        let n = rows.len() as u32;
+        if !rows.is_empty() {
+            match panggil(
+                client,
+                Method::POST,
+                base,
+                key,
+                "cloud_play_history?on_conflict=user_id,video_id,played_at",
+                &token,
+                Some(serde_json::Value::Array(rows)),
+                Some("resolution=ignore-duplicates,return=minimal"),
+            )
+            .await
+            {
+                Ok(_) => r.history_pushed = n,
+                Err(e) => r.warnings.push(format!("riwayat: {e}")),
+            }
+        }
+    }
+
+    if let Ok(v) = panggil(
+        client,
+        Method::GET,
+        base,
+        key,
+        &format!(
+            "cloud_play_history?user_id=eq.{uid}&select=video_id,title,artist,album,duration_ms,played_at&order=played_at.desc&limit=1000"
+        ),
+        &token,
+        None,
+        None,
+    )
+    .await
+    {
+        if let Ok(rows) = serde_json::from_value::<Vec<CloudHistory>>(v) {
+            for h in rows {
+                let entry = kaset_core::models::HistoryEntry {
+                    video_id: h.video_id,
+                    title: h.title,
+                    artist: h.artist,
+                    album: h.album,
+                    duration_ms: h.duration_ms.filter(|d| *d >= 0).map(|d| d as u64),
+                    played_at: h.played_at,
+                };
+                if kaset_core::db::library::import_history(db, &entry).unwrap_or(false) {
+                    r.history_pulled += 1;
+                }
+            }
+        }
+    }
+
+    r.synced_at_ms = sekarang_ms();
+    let _ = kaset_core::db::sync::set_last_sync(db, r.synced_at_ms);
+    Ok(r)
+}
+
+fn status_auth(sesi: Option<&Sesi>, db: &kaset_core::db::Db) -> AndroidAuthStatus {
+    let last_sync_ms = kaset_core::db::sync::last_sync(db).unwrap_or(0);
+    match sesi {
+        Some(s) => AndroidAuthStatus {
+            logged_in: true,
+            supabase_configured: supabase().is_some(),
+            user_id: Some(s.user_id.clone()),
+            email: s.email.clone(),
+            name: Some(s.name.clone()),
+            avatar_url: s.avatar_url.clone(),
+            expires_at_ms: s.expires_at.saturating_mul(1000),
+            last_sync_ms,
+        },
+        None => AndroidAuthStatus {
+            logged_in: false,
+            supabase_configured: supabase().is_some(),
+            user_id: None,
+            email: None,
+            name: None,
+            avatar_url: None,
+            expires_at_ms: 0,
+            last_sync_ms,
+        },
+    }
+}
+
+#[uniffi::export]
+impl KasetCoreHandle {
+    // ------------------------------------------------------------- akun A4
+
+    /// Status sesi lokal + kesiapan konfigurasi Supabase pada build ini.
+    pub fn get_auth_status(&self) -> AndroidAuthStatus {
+        status_auth(muat_sesi().as_ref(), &self.state.db)
+    }
+
+    /// URL OAuth Google (Supabase PKCE). Verifier disimpan di folder data
+    /// supaya callback tetap bisa ditukar walau proses sempat dibekukan.
+    pub fn build_google_oauth_url(&self, redirect_uri: String) -> Result<String, FfiError> {
+        let (base, _) = supabase().ok_or_else(|| {
+            FfiError::baru(
+                "Supabase belum dikonfigurasi pada build ini (KASET_SUPABASE_URL/ANON_KEY)",
+            )
+        })?;
+        let redir = redirect_uri.trim();
+        if redir.is_empty() {
+            return Err(FfiError::baru("redirect_uri kosong"));
+        }
+        let (verifier, challenge) = pkce()?;
+        simpan_pkce(&verifier)?;
+        let enc = url::form_urlencoded::byte_serialize(redir.as_bytes()).collect::<String>();
+        Ok(format!(
+            "{base}/auth/v1/authorize?provider=google&redirect_to={enc}&code_challenge={challenge}&code_challenge_method=s256"
+        ))
+    }
+
+    /// Proses deep link `kaset://auth/callback?code=…` atau `#access_token=…`.
+    pub fn handle_oauth_callback(
+        &self,
+        callback_url: String,
+    ) -> Result<AndroidAuthStatus, FfiError> {
+        let (base, key) = supabase().ok_or_else(|| {
+            FfiError::baru(
+                "Supabase belum dikonfigurasi pada build ini (KASET_SUPABASE_URL/ANON_KEY)",
+            )
+        })?;
+        let cb = baca_callback(&callback_url).map_err(FfiError::baru)?;
+        if let Some(g) = cb.galat {
+            return Err(FfiError::baru(format!("login ditolak: {g}")));
+        }
+        let client = klien_http()?;
+
+        let sesi = if let Some(kode) = cb.kode {
+            let verifier = ambil_pkce().ok_or_else(|| {
+                FfiError::baru("code verifier PKCE hilang atau kedaluwarsa; ulangi login")
+            })?;
+            self.runtime
+                .block_on(tukar_code(&client, &base, &key, &kode, &verifier))
+                .map_err(FfiError::baru)?
+        } else if let Some(token) = cb.access_token {
+            let (uid, email, name, avatar) = self
+                .runtime
+                .block_on(profil(&client, &base, &key, &token))
+                .map_err(FfiError::baru)?;
+            Sesi {
+                access_token: token,
+                refresh_token: cb.refresh_token.unwrap_or_default(),
+                expires_at: sekarang_ms() / 1000 + cb.expires_in.unwrap_or(3600),
+                user_id: uid,
+                email,
+                name,
+                avatar_url: avatar,
+            }
+        } else {
+            return Err(FfiError::baru("callback tidak membawa kode maupun token"));
+        };
+
+        simpan_sesi(&sesi)?;
+        let _ = std::fs::remove_file(folder_data()?.join(BERKAS_PKCE));
+        Ok(status_auth(Some(&sesi), &self.state.db))
+    }
+
+    /// Segarkan token bila hampir kedaluwarsa. Aman dipanggil saat startup.
+    pub fn refresh_session_if_needed(&self) -> Result<AndroidAuthStatus, FfiError> {
+        let mut sesi = match muat_sesi() {
+            Some(s) => s,
+            None => return Ok(status_auth(None, &self.state.db)),
+        };
+        if !sesi.kedaluwarsa() {
+            return Ok(status_auth(Some(&sesi), &self.state.db));
+        }
+        let (base, key) = supabase().ok_or_else(|| {
+            FfiError::baru(
+                "Supabase belum dikonfigurasi pada build ini (KASET_SUPABASE_URL/ANON_KEY)",
+            )
+        })?;
+        let client = klien_http()?;
+        self.runtime
+            .block_on(segarkan(&client, &base, &key, &mut sesi))
+            .map_err(FfiError::baru)?;
+        Ok(status_auth(Some(&sesi), &self.state.db))
+    }
+
+    /// Hapus sesi lokal. Data pustaka tetap ada (tidak ada telemetri/hapus paksa).
+    pub fn sign_out(&self) -> Result<(), FfiError> {
+        hapus_sesi();
+        Ok(())
+    }
+
+    // ------------------------------------------------------------- cloud A4
+
+    /// Sync dua arah playlist, lagu playlist, favorit, dan riwayat.
+    pub fn sync_now(&self) -> Result<AndroidSyncResult, FfiError> {
+        let (base, key) = supabase().ok_or_else(|| {
+            FfiError::baru(
+                "Supabase belum dikonfigurasi pada build ini (KASET_SUPABASE_URL/ANON_KEY)",
+            )
+        })?;
+        let mut sesi =
+            muat_sesi().ok_or_else(|| FfiError::baru("belum masuk dengan akun Google"))?;
+        let client = klien_http()?;
+        let hasil = self
+            .runtime
+            .block_on(sinkron(&self.state.db, &client, &base, &key, &mut sesi))
+            .map_err(FfiError::baru)?;
+        simpan_sesi(&sesi)?;
+        Ok(hasil)
+    }
+
+    // ------------------------------------------------------------- impor A4
+
+    /// Impor CSV dari isi teks (bukan path) — `content://` tidak pernah sampai
+    /// ke Rust, jadi tidak ada bug URI Android di parser.
+    pub fn import_csv_playlist(
+        &self,
+        playlist_name: String,
+        csv_content: String,
+    ) -> Result<AndroidImportResult, FfiError> {
+        self.impor_csv(playlist_name, csv_content, true)
+    }
+
+    /// Simpan LRC kustom untuk satu lagu, langsung mengembalikan hasil parse.
+    pub fn import_custom_lyrics(
+        &self,
+        video_id: String,
+        lrc_content: String,
+    ) -> Result<AndroidLyrics, FfiError> {
+        let id = video_id.trim();
+        if id.is_empty() {
+            return Err(FfiError::baru("video_id kosong"));
+        }
+        if lrc_content.trim().is_empty() {
+            return Err(FfiError::baru("berkas lirik kosong"));
+        }
+        if !kaset_core::db::tracks::track_exists(&self.state.db, id).map_err(FfiError::from)? {
+            return Err(FfiError::baru("lagu belum ada di pustaka lokal"));
+        }
+        kaset_core::db::lyrics::set_lyrics_text(&self.state.db, id, &lrc_content, "impor", None)
+            .map_err(FfiError::from)?;
+        Ok(peta_lirik(id.to_string(), &lrc_content, "impor"))
+    }
+}
+
+impl KasetCoreHandle {
+    /// Inti impor CSV. `naikkan_katalog` dipisah supaya unit test bisa memakai
+    /// katalog mock tanpa menyentuh jaringan.
+    fn impor_csv(
+        &self,
+        nama: String,
+        isi: String,
+        naikkan_katalog: bool,
+    ) -> Result<AndroidImportResult, FfiError> {
+        let nama: String = {
+            let n = nama.trim();
+            if n.is_empty() {
+                "Impor CSV".to_string()
+            } else {
+                n.chars().take(80).collect()
+            }
+        };
+
+        let lagu = kaset_core::import::parse_csv(&isi).map_err(FfiError::from)?;
+        let lagu = kaset_core::import::dedupe(lagu);
+        if lagu.is_empty() {
+            return Err(FfiError::baru("berkas CSV tidak berisi lagu yang dikenali"));
+        }
+
+        if naikkan_katalog {
+            self.pastikan_katalog();
+        }
+        let katalog = self.state.catalog();
+        let total = lagu.len() as u32;
+        let mut dipilih: Vec<Track> = Vec::new();
+        let mut terpakai: HashSet<String> = HashSet::new();
+        let mut warnings: Vec<String> = Vec::new();
+        let mut skipped = 0u32;
+        let mulai = Instant::now();
+
+        for row in lagu.iter() {
+            if dipilih.len() >= BATAS_IMPOR_CSV || mulai.elapsed() > Duration::from_secs(90) {
+                skipped += 1;
+                continue;
+            }
+            let q = format!("{} {}", row.judul.trim(), row.artis.trim())
+                .trim()
+                .to_string();
+            if q.is_empty() {
+                skipped += 1;
+                continue;
+            }
+            let cari = self.runtime.block_on(async {
+                match tokio::time::timeout(Duration::from_secs(12), katalog.search(&q)).await {
+                    Ok(Ok(h)) => Ok(h),
+                    Ok(Err(e)) => Err(e.to_string()),
+                    Err(_) => Err("pencarian timeout (12 dtk)".to_string()),
+                }
+            });
+            let hasil = match cari {
+                Ok(h) => h,
+                Err(e) => {
+                    warnings.push(format!("baris {}: {e}", row.baris));
+                    skipped += 1;
+                    continue;
+                }
+            };
+            match pilih_hasil(&hasil.tracks, row.durasi_ms) {
+                Some(t) if terpakai.insert(t.video_id.clone()) => dipilih.push(t),
+                _ => skipped += 1,
+            }
+        }
+
+        if dipilih.is_empty() {
+            return Err(FfiError::baru(
+                "tidak ada lagu CSV yang cocok di YouTube (periksa koneksi)",
+            ));
+        }
+
+        let hasil =
+            playlist::impor_lagu(&self.state.db, None, &nama, &dipilih).map_err(FfiError::from)?;
+
+        Ok(AndroidImportResult {
+            playlist_id: hasil.playlist_id.to_string(),
+            playlist_name: nama,
+            total,
+            matched: dipilih.len() as u32,
+            skipped,
+            warnings,
+        })
+    }
+}
+
+/// Pilih hasil pencarian terbaik: durasi terdekat dulu (±10 dtk), lalu yang
+/// pertama. Pencocokan penuh ada di `kaset-core::import::cocok` (butuh katalog
+/// lengkap); di Android cukup heuristik ini supaya impor tidak menggantung.
+fn pilih_hasil(hasil: &[Track], durasi_ms: Option<i64>) -> Option<Track> {
+    let pertama = hasil.first()?;
+    if let Some(d) = durasi_ms.filter(|d| *d > 0) {
+        if let Some(t) = hasil.iter().find(|t| {
+            t.duration_ms
+                .map(|x| (x as i64 - d).abs() <= 10_000)
+                .unwrap_or(false)
+        }) {
+            return Some(t.clone());
+        }
+    }
+    Some(pertama.clone())
+}
+
 /// Parse LRC sekali di sini; Kotlin cukup membaca `lines`.
 fn peta_lirik(video_id: String, teks: &str, sumber: &str) -> AndroidLyrics {
     let parsed = kaset_core::lyrics::lrc::parse_lrc(teks);
@@ -712,5 +1866,106 @@ mod tests {
         assert!(!polos.synced);
         assert_eq!(polos.lines.len(), 1);
         assert_eq!(polos.lines[0].time_ms, 0);
+    }
+
+    #[test]
+    fn callback_oauth_membaca_kode_dan_fragment() {
+        let kode = baca_callback("kaset://auth/callback?code=abc-123&state=xyz").expect("parse");
+        assert_eq!(kode.kode.as_deref(), Some("abc-123"));
+        assert!(kode.access_token.is_none());
+
+        let implisit = baca_callback(
+            "kaset://auth/callback#access_token=tk&refresh_token=rt&expires_in=3600&token_type=bearer",
+        )
+        .expect("parse");
+        assert!(implisit.kode.is_none());
+        assert_eq!(implisit.access_token.as_deref(), Some("tk"));
+        assert_eq!(implisit.refresh_token.as_deref(), Some("rt"));
+        assert_eq!(implisit.expires_in, Some(3600));
+
+        let tolak = baca_callback("kaset://auth/callback?error=access_denied").expect("parse");
+        assert_eq!(tolak.galat.as_deref(), Some("access_denied"));
+
+        assert!(baca_callback("bukan url").is_err());
+    }
+
+    #[test]
+    fn status_auth_kosong_saat_belum_login() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle =
+            KasetCoreHandle::init(dir.path().to_string_lossy().to_string()).expect("init handle");
+        let status = handle.get_auth_status();
+        assert!(!status.logged_in);
+        assert!(status.user_id.is_none());
+        assert_eq!(status.expires_at_ms, 0);
+        assert_eq!(status.last_sync_ms, 0);
+
+        // Keluar saat belum login tetap aman.
+        handle.sign_out().expect("keluar");
+        assert!(!handle.get_auth_status().logged_in);
+    }
+
+    #[test]
+    fn impor_csv_dari_string_membuat_playlist() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle =
+            KasetCoreHandle::init(dir.path().to_string_lossy().to_string()).expect("init handle");
+
+        let csv = "Track Name,Artist Name(s),Album Name,Duration (ms)\n\
+                   Contoh Lagu,Artis,Album,245000\n\
+                   Lagu Kedua,Artis Lain,Album Lain,180000\n";
+        // `false` = jangan upgrade katalog: mock dipakai supaya test tidak
+        // menyentuh jaringan.
+        let hasil = handle
+            .impor_csv("Mix Malam".to_string(), csv.to_string(), false)
+            .expect("impor csv");
+
+        assert_eq!(hasil.total, 2);
+        assert!(hasil.matched >= 1);
+        assert_eq!(hasil.playlist_name, "Mix Malam");
+
+        let daftar = handle.list_playlists().expect("playlist");
+        assert_eq!(daftar.len(), 1);
+        assert_eq!(daftar[0].name, "Mix Malam");
+        assert!(daftar[0].track_count >= 1);
+
+        // CSV kosong harus gagal dengan pesan jelas, bukan playlist kosong.
+        assert!(handle
+            .impor_csv("X".to_string(), "judul,artis\n".to_string(), false)
+            .is_err());
+    }
+
+    #[test]
+    fn lirik_kustom_disimpan_dan_dibaca_ulang() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle =
+            KasetCoreHandle::init(dir.path().to_string_lossy().to_string()).expect("init handle");
+
+        // Lagu harus ada dulu (FK `lyrics.video_id`).
+        handle
+            .record_play(contoh_android_track("lrc1"))
+            .expect("catat putar");
+
+        let lrc = "[00:01.00]Satu\n[00:04.20]Dua";
+        let lirik = handle
+            .import_custom_lyrics("lrc1".to_string(), lrc.to_string())
+            .expect("impor lirik");
+        assert!(lirik.synced);
+        assert_eq!(lirik.source, "impor");
+        assert_eq!(lirik.lines.len(), 2);
+        assert_eq!(lirik.lines[1].time_ms, 4200);
+
+        // Panggilan kedua harus membaca cache, bukan jaringan.
+        let ulang = handle
+            .get_or_fetch_lyrics("lrc1".to_string(), "x".into(), "y".into(), None)
+            .expect("baca lirik")
+            .expect("ada");
+        assert_eq!(ulang.text, lrc);
+        assert_eq!(ulang.source, "impor");
+
+        // Lagu yang belum dikenal ditolak dengan pesan jelas.
+        assert!(handle
+            .import_custom_lyrics("tidak-ada".to_string(), lrc.to_string())
+            .is_err());
     }
 }

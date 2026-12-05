@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import app.kaset.mobile.audio.PlaybackController
 import app.kaset.mobile.audio.PlaybackStateHolder
 import app.kaset.mobile.audio.PlaybackUiState
+import app.kaset.mobile.data.AuthCallbackBus
 import app.kaset.mobile.data.KasetRepository
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidTrack
@@ -46,6 +47,11 @@ fun KasetApp() {
     }
     val model = remember { KasetAppModel(KasetRepository(context), playback, scope, versi) }
     LaunchedEffect(Unit) { model.muatAwal() }
+
+    // Deep link `kaset://auth/callback` dari MainActivity (singleTask).
+    LaunchedEffect(Unit) {
+        AuthCallbackBus.callback.collect { url -> model.prosesCallback(url) }
+    }
 
     val state by PlaybackStateHolder.state.collectAsState()
 

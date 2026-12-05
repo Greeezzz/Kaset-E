@@ -2,8 +2,11 @@ package app.kaset.mobile.data
 
 import android.content.Context
 import app.kaset.mobile.audio.CoreProvider
+import app.kaset.mobile.kasetcore.AndroidAuthStatus
+import app.kaset.mobile.kasetcore.AndroidImportResult
 import app.kaset.mobile.kasetcore.AndroidLyrics
 import app.kaset.mobile.kasetcore.AndroidPlaylist
+import app.kaset.mobile.kasetcore.AndroidSyncResult
 import app.kaset.mobile.kasetcore.AndroidTrack
 import app.kaset.mobile.kasetcore.KasetCoreHandle
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +74,31 @@ class KasetRepository(context: Context) {
             track.durationMs?.takeIf { d -> d > 0 }?.div(1000.0),
         )
     }.getOrNull()
+
+    // ---------------------------------------------------------------- akun A4
+
+    suspend fun authStatus(): Result<AndroidAuthStatus> = io { it.getAuthStatus() }
+
+    suspend fun oauthUrl(redirectUri: String): Result<String> =
+        io { it.buildGoogleOauthUrl(redirectUri) }
+
+    suspend fun handleOauthCallback(url: String): Result<AndroidAuthStatus> =
+        io { it.handleOauthCallback(url) }
+
+    suspend fun refreshSession(): Result<AndroidAuthStatus> =
+        io { it.refreshSessionIfNeeded() }
+
+    suspend fun signOut(): Result<Unit> = io { it.signOut() }
+
+    suspend fun syncNow(): Result<AndroidSyncResult> = io { it.syncNow() }
+
+    // --------------------------------------------------------------- impor A4
+
+    suspend fun importCsv(name: String, isi: String): Result<AndroidImportResult> =
+        io { it.importCsvPlaylist(name, isi) }
+
+    suspend fun importLyrics(videoId: String, lrc: String): Result<AndroidLyrics> =
+        io { it.importCustomLyrics(videoId, lrc) }
 
     /** Pesan error ringkas untuk UI (UniFFI membungkus detail dengan awalan). */
     fun pesan(t: Throwable): String {

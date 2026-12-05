@@ -27,15 +27,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import app.kaset.mobile.audio.PlaybackUiState
+import app.kaset.mobile.data.bacaTeks
+import app.kaset.mobile.data.namaBerkas
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidTrack
 import app.kaset.mobile.ui.Divider
 import app.kaset.mobile.ui.EmptyState
+import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.KasetButton
@@ -67,6 +73,15 @@ fun LibraryScreen(
     var gantiNama by remember { mutableStateOf<AndroidPlaylist?>(null) }
     var hapus by remember { mutableStateOf<AndroidPlaylist?>(null) }
 
+    val context = LocalContext.current
+    val pemilihCsv = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val nama = namaBerkas(context, uri).substringBeforeLast('.').ifBlank { "Impor CSV" }
+        bacaTeks(context, uri)
+            .onSuccess { model.imporCsv(nama, it) }
+            .onFailure { model.laporGalat(it.message ?: "berkas CSV tidak bisa dibaca") }
+    }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -80,7 +95,22 @@ fun LibraryScreen(
                 Text("03 / PUSTAKA", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
                 Text("${model.playlists.size} PLAYLIST · ${model.likedTracks.size} SUKA", style = Mono10, color = KasetInkMuted)
             }
+            KasetButton(
+                "IMPOR",
+                {
+                    pemilihCsv.launch(
+                        arrayOf("text/*", "application/csv", "application/octet-stream"),
+                    )
+                },
+                kecil = true,
+            )
+            Spacer(Modifier.width(6.dp))
             KasetButton("+ BARU", { buatBaru = true }, kecil = true, aksen = true)
+        }
+        val galat = model.galatAksi
+        if (galat != null) {
+            Spacer(Modifier.height(10.dp))
+            ErrorBanner(galat)
         }
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

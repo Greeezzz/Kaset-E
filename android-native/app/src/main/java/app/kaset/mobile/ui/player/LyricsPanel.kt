@@ -22,20 +22,28 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import app.kaset.mobile.audio.PlaybackUiState
+import app.kaset.mobile.data.bacaTeks
 import app.kaset.mobile.kasetcore.AndroidLyrics
 import app.kaset.mobile.kasetcore.AndroidTrack
 import app.kaset.mobile.ui.Body13
 import app.kaset.mobile.ui.EmptyState
+import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.KasetAppModel
+import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.LoadingDot
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.SheetPanel
@@ -53,6 +61,27 @@ fun LyricsPanel(
 ) {
     var lirik by remember(state.videoId) { mutableStateOf<AndroidLyrics?>(null) }
     var memuat by remember(state.videoId) { mutableStateOf(true) }
+    var galatImpor by remember { mutableStateOf<String?>(null) }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val pemilihLrc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val id = state.videoId
+        if (uri == null || id == null) return@rememberLauncherForActivityResult
+        bacaTeks(context, uri)
+            .onSuccess { teks ->
+                scope.launch {
+                    model.imporLirik(id, teks)
+                        .onSuccess {
+                            lirik = it
+                            memuat = false
+                            galatImpor = null
+                        }
+                        .onFailure { galatImpor = model.pesanError(it) }
+                }
+            }
+            .onFailure { galatImpor = it.message ?: "berkas LRC tidak bisa dibaca" }
+    }
 
     LaunchedEffect(state.videoId) {
         val id = state.videoId
@@ -112,7 +141,22 @@ fun LyricsPanel(
                 maxLines = 1,
             )
             Text(state.artist.ifBlank { "—" }, style = Mono10, color = KasetInkMuted)
+            Spacer(Modifier.height(8.dp))
+            KasetChip(
+                "IMPOR .LRC",
+                {
+                    pemilihLrc.launch(
+                        arrayOf("text/*", "application/octet-stream", "*/*"),
+                    )
+                },
+            )
             Spacer(Modifier.height(10.dp))
+
+            val g = galatImpor
+            if (g != null) {
+                ErrorBanner(g)
+                Spacer(Modifier.height(8.dp))
+            }
 
             when {
                 memuat -> Row(Modifier.padding(top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -123,7 +167,7 @@ fun LyricsPanel(
 
                 baris.isEmpty() -> EmptyState(
                     "LIRIK TIDAK TERSEDIA",
-                    "Belum ada lirik untuk lagu ini. Coba lagu lain atau tambahkan berkas LRC di Tahap A4.",
+                    "Belum ada lirik untuk lagu ini. Tekan IMPOR .LRC untuk memakai berkas lirik sendiri.",
                 )
 
                 !sinkron -> LazyColumn(Modifier.fillMaxSize()) {

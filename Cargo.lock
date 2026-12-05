@@ -4024,13 +4024,21 @@ dependencies = [
 name = "kaset-android-ffi"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "getrandom 0.2.17",
  "kaset-core",
+ "reqwest",
  "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "uniffi",
+ "url",
 ]
 
 [[package]]
