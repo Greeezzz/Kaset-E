@@ -257,7 +257,7 @@ class KasetAppModel(
             repo.importCsv(nama, isi)
                 .onSuccess { r ->
                     playlists = repo.playlists()
-                    val lewat = if (r.skipped > 0) " (${r.skipped} dilewati)" else ""
+                    val lewat = if (r.skipped > 0u) " (${r.skipped} dilewati)" else ""
                     pesanAksi = "Impor ${r.matched}/${r.total} lagu → ${r.playlistName}$lewat"
                     selesai(r)
                 }
