@@ -299,4 +299,13 @@ object KasetIcons {
             close()
         }
     }
+
+    val Stats: ImageVector by lazy {
+        garis("stats") {
+            moveTo(4f, 20f); lineTo(20f, 20f)
+            moveTo(6f, 20f); lineTo(6f, 13f); lineTo(9f, 13f); lineTo(9f, 20f)
+            moveTo(11f, 20f); lineTo(11f, 8f); lineTo(14f, 8f); lineTo(14f, 20f)
+            moveTo(16f, 20f); lineTo(16f, 4f); lineTo(19f, 4f); lineTo(19f, 20f)
+        }
+    }
 }

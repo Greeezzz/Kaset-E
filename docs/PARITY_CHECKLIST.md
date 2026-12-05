@@ -1,6 +1,6 @@
 # Parity Checklist — Desktop GPUI vs Android Compose
 
-Status per akhir **D3 (Gelombang 3 Desktop)** — Desktop D1/D2/D3 + Android A5/A6 selesai. Sisa G3: statistik + tema Kertas + crossfade di Android (A7). Legenda: `[x]` selesai & terverifikasi,
+Status per akhir **A7 (Gelombang 3 tuntas)** — Desktop D1/D2/D3 + Android A5/A6/A7 selesai. Sisa: tema Terminal Kertas Android, crossfade eksplisit, signing rilis APK. Legenda: `[x]` selesai & terverifikasi,
 `[-]` sebagian, `[ ]` belum ada. Kolom **Gel.** = gelombang target parity
 (G1 = D1/A5, G2 = D2/A6, G3 = D3/A7).
 
@@ -94,28 +94,30 @@ Referensi kode:
 | Tarik perubahan cloud → refresh pustaka | **[x] D1** | [x] `segarkan()` | — |
 | Status + timestamp sync terakhir | [x] | [x] | — |
 | Logout | [x] | [x] | — |
+| **Profil & avatar lokal (nama, foto, hapus)** | [-] (nama akun) | **[x] A7** (`get_profile_info`, crop+JPEG 512 di Rust) | — |
 
 ## 7. Statistik
 
 | Fitur | Desktop | Android | Gel. |
 |---|---|---|---|
-| Total waktu, putar, lagu/artis, streak | [x] `stats_view.rs` | [ ] | G3 |
-| Heatmap 12 minggu | [x] | [ ] | G3 |
-| Top lagu / artis | [x] | [ ] | G3 |
-| Ekspor/impor event (JSON) | [x] | [ ] | G3 |
-| Reset statistik | [x] | [ ] | G3 |
+| Total waktu, putar, lagu/artis, streak | [x] `stats_view.rs` | **[x] A7** (`get_listening_stats`, 5 rentang, KPI + hari teraktif + rata harian) | — |
+| Heatmap 12 minggu | [x] | **[x] A7** (Canvas 12x7 dari sel Rust) | — |
+| Top lagu / artis | [x] | **[x] A7** (tap top lagu → putar) | — |
+| Ekspor/impor event (JSON) | [x] | **[x] A7** (SAF `CreateDocument`/`OpenDocument`) | — |
+| Reset statistik | [x] | **[x] A7** (konfirmasi AlertDialog) | — |
 
 ## 8. Tampilan & Diagnostik
 
 | Fitur | Desktop | Android | Gel. |
 |---|---|---|---|
 | Tema Terminal Malam / Terminal Kertas | [x] | [ ] (satu tema "Terminal Malam") | G2 |
-| **Bahasa UI Indonesia / English (live, persisten)** | **[x] D3** (`kaset-core::i18n`, toggle Setelan) | [ ] | G3/A7 |
-| **Latar grid Endfield (toggle persisten)** | **[x] D3** (`latar_grid`, aman 2 tema) | [ ] | G3/A7 |
-| Garis aksen visual | [x] | [-] | G3 |
-| Animasi taktis (bisa dimatikan) | [x] | [x] | — |
+| **Bahasa UI Indonesia / English (live, persisten)** | **[x] D3** (`kaset-core::i18n`, toggle Setelan) | **[x] A7** (`getI18nStrings` → `I18n` global, toggle live) | — |
+| **Latar grid Endfield (toggle persisten)** | **[x] D3** (`latar_grid`, aman 2 tema) | **[x] A7** (`ScreenFrame` Canvas + `KasetPrefs`) | — |
+| Garis aksen visual | [x] | **[x] A7** (`Tampilan.aksen` persisten) | — |
+| Animasi taktis (bisa dimatikan) | [x] | **[x] A7** (toggle animasi UI/dek persisten) | — |
+| Garis sudut cover | [x] | **[x] A7** (`Tampilan.sudutCover` di `PlaylistArt`) | — |
 | Preferensi tab Walkman + efek tilt 3D | [-] | **[x] A5** (SharedPreferences + SensorManager) | — |
-| Diagnostik DB/resolver/cache | [x] | [-] (status core + versi) | G2 |
+| Diagnostik DB/resolver/cache | [x] | **[x] A7** (`getDiagnostics`: DB, ukuran, katalog, error terakhir) | — |
 | Backup/restore JSON | [x] | **[x] A6** (EKSPOR/IMPOR via `CreateDocument`/`OpenDocument`) | — |
 | Toast/notifikasi aksi | [x] | [x] | — |
 
@@ -131,6 +133,8 @@ Referensi kode:
 | **Cek rilis GitHub + pilih aset + banner pembaruan** | **[x] D3** (`kaset-core::pembaruan_rilis`, cek startup silent + tombol manual) | [ ] | G3/A7 |
 | **Unduh + verifikasi SHA-256 sebelum menjalankan installer** | **[x] D3** (`pembaruan::unduh_terverifikasi`, checksum wajib, host allowlist) | [ ] | G3/A7 |
 | Distribusi | installer `.exe` | APK arm64 (CI, <20 MB) | G3 (signing rilis) |
+| **Cek rilis GitHub + banner update Android** | **[x] D3** | **[x] A7** (`check_android_update`, APK non-unsigned, banner Beranda, tanpa `REQUEST_INSTALL_PACKAGES`) | — |
+| **Indikator checksum SHA-256 rilis** | **[x] D3** (unduh + verifikasi) | **[x] A7** (status checksum; unduhan lewat halaman GitHub) | — |
 
 ---
 
@@ -141,6 +145,14 @@ Referensi kode:
   repeat), auto-sync debounce 4 dtk + guard pending di
   `kaset-core::sync_guard`, refresh pustaka setelah tarik cloud, dan label
   `SIDE A/B` di Dek Kaset desktop.
+- **A7 selesai** (Android, Gelombang 3 — penutup parity): statistik mendengar
+  5 rentang (KPI, streak, hari teraktif, rata harian, heatmap, per jam, top
+  lagu/artis, ekspor/impor/reset) lewat `get_listening_stats`; kamus ID/EN satu
+  sumber `kaset-core::i18n` (`get_i18n_strings` → `I18n` global + toggle live);
+  cek rilis APK lewat `pembaruan_rilis` (`check_android_update`, host/repo
+  divalidasi, status SHA-256, banner Beranda); profil/avatar lokal (crop +
+  JPEG 512 di Rust); diagnostik `get_diagnostics`; serta toggle Endfield
+  persisten (grid, aksen, animasi, sudut cover).
 - **D3 selesai** (Desktop, Gelombang 3): bahasa UI ID/EN lewat
   `kaset-core::i18n` (kunci `&'static str`, fallback `Id`, persist di tabel
   settings `bahasa`) dengan toggle live di Setelan; cek rilis GitHub lewat
@@ -168,6 +180,5 @@ Referensi kode:
   Walkman + tilt giroskop, auto-sync debounce 4 dtk dengan guard pending.
 - **A4.5 selesai** (Android): antrean besar lewat `QueueHandoff`, mosaik cover
   playlist dari Rust, hapus riwayat, prefetch 3 entri, SIDE A/B, safe-area.
-- Gap tersisa: Android A7 (bahasa/grid/updater via UniFFI), Statistik Android,
-  tema Terminal Kertas Android (G2), crossfade eksplisit (G3), dan signing
-  rilis APK (G3).
+- Gap tersisa: tema Terminal Kertas Android (G2), crossfade eksplisit (G3),
+  dan signing rilis APK (G3).

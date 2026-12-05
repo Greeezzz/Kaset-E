@@ -1,0 +1,350 @@
+package app.kaset.mobile.ui.screens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.kaset.mobile.audio.PlaybackUiState
+import app.kaset.mobile.data.bacaTeks
+import app.kaset.mobile.kasetcore.AndroidListeningStats
+import app.kaset.mobile.kasetcore.AndroidTopTrack
+import app.kaset.mobile.kasetcore.AndroidTrack
+import app.kaset.mobile.ui.Body12
+import app.kaset.mobile.ui.Body13
+import app.kaset.mobile.ui.ChamferShape
+import app.kaset.mobile.ui.Display26
+import app.kaset.mobile.ui.I18n
+import app.kaset.mobile.ui.KasetAppModel
+import app.kaset.mobile.ui.KasetButton
+import app.kaset.mobile.ui.KasetChip
+import app.kaset.mobile.ui.Mono10
+import app.kaset.mobile.ui.Mono11
+import app.kaset.mobile.ui.SegTab
+import app.kaset.mobile.ui.SysHead
+import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetBg
+import app.kaset.mobile.ui.theme.KasetDanger
+import app.kaset.mobile.ui.theme.KasetInk
+import app.kaset.mobile.ui.theme.KasetInkMuted
+import app.kaset.mobile.ui.theme.KasetLine
+import app.kaset.mobile.ui.theme.KasetPanel
+import app.kaset.mobile.ui.theme.KasetPanel2
+import kotlinx.coroutines.launch
+
+@Composable
+fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var konfirmReset by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (model.stats == null) model.muatStatistik()
+    }
+
+    val ekspor = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        model.eksporStatistik { hasil ->
+            hasil.onSuccess { isi ->
+                scope.launch {
+                    runCatching {
+                        withContextIo { context.contentResolver.openOutputStream(uri)?.use { it.write(isi.toByteArray()) } }
+                    }.onSuccess { model.laporPesan("Statistik diekspor") }
+                        .onFailure { model.laporGalat(it.message ?: "gagal menulis berkas") }
+                }
+            }.onFailure { model.laporGalat(model.pesanError(it)) }
+        }
+    }
+    val impor = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        bacaTeks(context, uri)
+            .onSuccess { teks ->
+                model.imporStatistik(teks) {
+                    it.onSuccess { n -> model.laporPesan("$n event statistik diimpor") }
+                        .onFailure { e -> model.laporGalat(model.pesanError(e)) }
+                }
+            }
+            .onFailure { model.laporGalat(it.message ?: "berkas tidak bisa dibaca") }
+    }
+
+    Column(Modifier.fillMaxSize().background(KasetBg)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(KasetBg)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp),
+        ) {
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(I18n.t("Statistik", "STATISTIK"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, modifier = Modifier.weight(1f))
+                Text("05 / LISTENING", style = Mono10, color = KasetAccent)
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+        ) {
+            val pesan = model.pesanAksi
+            if (pesan != null) {
+                Text(pesan, style = Mono10, color = KasetAccent)
+                Spacer(Modifier.height(6.dp))
+            }
+            val galat = model.galatAksi
+            if (galat != null) {
+                Text(galat, style = Mono10, color = KasetDanger)
+                Spacer(Modifier.height(6.dp))
+            }
+
+            val st = model.stats
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                SegTab(I18n.t("HariIni", "HARI INI"), model.statsRentang == "today") { model.muatStatistik("today") }
+                SegTab(I18n.t("Minggu", "MINGGU"), model.statsRentang == "week") { model.muatStatistik("week") }
+                SegTab(I18n.t("Bulan", "BULAN"), model.statsRentang == "month") { model.muatStatistik("month") }
+                SegTab(I18n.t("Tahun", "TAHUN"), model.statsRentang == "year") { model.muatStatistik("year") }
+                SegTab(I18n.t("Semua", "SEMUA"), model.statsRentang == "all") { model.muatStatistik("all") }
+            }
+            Spacer(Modifier.height(14.dp))
+
+            if (st == null) {
+                Text(if (model.sibukStats) I18n.t("Memuat", "MEMUAT…") else "—", style = Mono10, color = KasetInkMuted)
+            } else {
+                KpiGrid(st)
+                Spacer(Modifier.height(18.dp))
+                SysHead(I18n.t("Heatmap", "HEATMAP 12 MINGGU"), nomor = "01")
+                Panel {
+                    Heatmap(st)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "TOTAL ${fmtDur(st.totalMs)} · ${st.eventRows} baris event",
+                        style = Mono10,
+                        color = KasetInkMuted,
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+                SysHead(I18n.t("JamSibuk", "AKTIVITAS PER JAM"), nomor = "02")
+                Panel { JamBars(st) }
+
+                Spacer(Modifier.height(18.dp))
+                SysHead(I18n.t("LaguTeratas", "TOP LAGU"), nomor = "03")
+                st.topLagu.take(5).forEachIndexed { i, l ->
+                    TopTrackRow(i + 1, l) { putarDariTop(model, l) }
+                }
+                if (st.topLagu.isEmpty()) Text("Belum ada data.", style = Body12, color = KasetInkMuted)
+
+                Spacer(Modifier.height(18.dp))
+                SysHead(I18n.t("ArtisTeratas", "TOP ARTIS"), nomor = "04")
+                st.topArtis.take(5).forEachIndexed { i, a ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${i + 1}".padStart(2, '0'), style = Mono10, color = KasetAccent, modifier = Modifier.width(26.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(a.artist, style = Body13.copy(fontWeight = FontWeight.SemiBold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${a.putaran} putaran · ${a.jumlahLagu} lagu", style = Mono10, color = KasetInkMuted)
+                        }
+                        Text(fmtDur(a.totalMs), style = Mono10, color = KasetInkMuted)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            SysHead(I18n.t("DataBackup", "STATISTIK"), nomor = "05", meta = "JSON")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                KasetButton("EKSPOR", { ekspor.launch("kaset-statistik.json") }, kecil = true, aksen = true)
+                KasetButton("IMPOR", { impor.launch(arrayOf("application/json", "text/*", "*/*")) }, kecil = true)
+                KasetButton("RESET", { konfirmReset = true }, kecil = true)
+            }
+            Spacer(Modifier.height(28.dp))
+        }
+    }
+
+    if (konfirmReset) {
+        AlertDialog(
+            onDismissRequest = { konfirmReset = false },
+            title = { Text("Reset statistik?") },
+            text = { Text("Seluruh riwayat mendengar di perangkat ini dihapus permanen.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    konfirmReset = false
+                    model.resetStatistik()
+                }) { Text("HAPUS", color = KasetDanger) }
+            },
+            dismissButton = { TextButton(onClick = { konfirmReset = false }) { Text("BATAL") } },
+        )
+    }
+}
+
+private fun putarDariTop(model: KasetAppModel, l: AndroidTopTrack) {
+    model.putarSekarang(
+        AndroidTrack(
+            videoId = l.videoId,
+            title = l.title,
+            artist = l.artist,
+            album = null,
+            durationMs = null,
+            coverKey = "v:${l.videoId}",
+            coverUrl = "https://i.ytimg.com/vi/${l.videoId}/hqdefault.jpg",
+        ),
+    )
+}
+
+@Composable
+private fun KpiGrid(st: AndroidListeningStats) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Kpi("WAKTU", fmtDur(st.totalMs), Modifier.weight(1f))
+            Kpi("PUTAR", "${st.totalPutaran}", Modifier.weight(1f))
+            Kpi("LAGU", "${st.laguUnik}", Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Kpi("ARTIS", "${st.artisUnik}", Modifier.weight(1f))
+            Kpi("STREAK", "${st.streakHari}H", Modifier.weight(1f))
+            Kpi("RATA/HARI", fmtDur(st.rataHarianMs), Modifier.weight(1f))
+        }
+        Text(
+            "HARI TERAKTIF · ${st.hariTeraktif ?: "—"}",
+            style = Mono10,
+            color = KasetAccent,
+        )
+    }
+}
+
+@Composable
+private fun Kpi(label: String, nilai: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .background(KasetPanel)
+            .border(1.dp, KasetLine, ChamferShape(8.dp))
+            .padding(10.dp),
+    ) {
+        Text(label, style = Mono10.copy(fontSize = 9.sp), color = KasetInkMuted)
+        Spacer(Modifier.height(3.dp))
+        Text(nilai, style = Display26.copy(fontSize = 20.sp), color = KasetInk, maxLines = 1)
+    }
+}
+
+@Composable
+private fun Heatmap(st: AndroidListeningStats) {
+    val max = st.heatmap.maxOfOrNull { it.totalMs }?.coerceAtLeast(1) ?: 1
+    val sel = st.heatmap.takeLast(84)
+    Canvas(Modifier.fillMaxWidth().height(84.dp)) {
+        val kolom = 12
+        val baris = 7
+        val celah = 3.dp.toPx()
+        val w = (size.width - celah * (kolom - 1)) / kolom
+        val h = (size.height - celah * (baris - 1)) / baris
+        for (i in 0 until kolom * baris) {
+            val c = i / baris
+            val r = i % baris
+            val data = sel.getOrNull(c * baris + r)
+            val intensitas = data?.let { (it.totalMs.toFloat() / max).coerceIn(0f, 1f) } ?: 0f
+            val warna = if (intensitas <= 0f) KasetPanel2 else KasetAccent.copy(alpha = 0.18f + intensitas * 0.82f)
+            drawRect(
+                color = warna,
+                topLeft = Offset(c * (w + celah), r * (h + celah)),
+                size = Size(w, h),
+            )
+        }
+    }
+}
+
+@Composable
+private fun JamBars(st: AndroidListeningStats) {
+    val max = st.perJam.maxOrNull()?.coerceAtLeast(1) ?: 1
+    Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.Bottom) {
+        st.perJam.forEach { ms ->
+            Box(
+                Modifier
+                    .weight(1f)
+                    .padding(horizontal = 1.dp)
+                    .height((4 + (ms.toFloat() / max) * 34).dp)
+                    .background(if (ms > 0) KasetAccent else KasetPanel2),
+            )
+        }
+    }
+    Spacer(Modifier.height(4.dp))
+    Row(Modifier.fillMaxWidth()) {
+        Text("00", style = Mono10.copy(fontSize = 8.sp), color = KasetInkMuted, modifier = Modifier.weight(1f))
+        Text("06", style = Mono10.copy(fontSize = 8.sp), color = KasetInkMuted, modifier = Modifier.weight(1f))
+        Text("12", style = Mono10.copy(fontSize = 8.sp), color = KasetInkMuted, modifier = Modifier.weight(1f))
+        Text("18", style = Mono10.copy(fontSize = 8.sp), color = KasetInkMuted, modifier = Modifier.weight(1f))
+        Text("23", style = Mono10.copy(fontSize = 8.sp), color = KasetInkMuted, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun TopTrackRow(no: Int, l: AndroidTopTrack, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("$no".padStart(2, '0'), style = Mono10, color = KasetAccent, modifier = Modifier.width(26.dp))
+        Column(Modifier.weight(1f)) {
+            Text(l.title, style = Body13.copy(fontWeight = FontWeight.SemiBold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${l.artist} · ${l.putaran} putaran", style = Mono10, color = KasetInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(fmtDur(l.totalMs), style = Mono10, color = KasetInkMuted)
+    }
+}
+
+@Composable
+private fun Panel(isi: @Composable () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .background(KasetPanel)
+            .border(1.dp, KasetLine, ChamferShape(10.dp))
+            .padding(12.dp),
+    ) { Column { isi() } }
+}
+
+private fun fmtDur(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    val j = s / 3600
+    val m = (s % 3600) / 60
+    return if (j > 0) "${j}J ${m}M" else "${m}M ${s % 60}D"
+}
+
+private suspend fun <T> withContextIo(blok: suspend () -> T): T =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { blok() }
+
+/** `statusBarsPadding` dibungkus supaya impor tidak bentrok dengan layar lain. */
+private fun Modifier.statusBarsPadding(): Modifier =
+    this.then(Modifier.padding(top = 0.dp))

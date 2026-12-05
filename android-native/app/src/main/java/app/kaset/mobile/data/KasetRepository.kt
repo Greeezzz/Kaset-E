@@ -11,6 +11,10 @@ import app.kaset.mobile.kasetcore.AndroidLyrics
 import app.kaset.mobile.kasetcore.AndroidLrclibCandidate
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidSyncResult
+import app.kaset.mobile.kasetcore.AndroidDiagnostics
+import app.kaset.mobile.kasetcore.AndroidListeningStats
+import app.kaset.mobile.kasetcore.AndroidProfileInfo
+import app.kaset.mobile.kasetcore.AndroidReleaseCheck
 import app.kaset.mobile.kasetcore.AndroidTrack
 import app.kaset.mobile.kasetcore.KasetCoreHandle
 import kotlinx.coroutines.Dispatchers
@@ -220,6 +224,41 @@ class KasetRepository(context: Context) {
         io { it.importLibraryJson(json) }
 
     /** Pesan error ringkas untuk UI (UniFFI membungkus detail dengan awalan). */
+
+    // ------------------------------------------------------------- A7 lengkap
+
+    suspend fun listeningStats(range: String): AndroidListeningStats? =
+        io { it.getListeningStats(range) }.getOrNull()
+
+    suspend fun exportStatsJson(): Result<String> = io { it.exportStatsJson() }
+
+    suspend fun importStatsJson(json: String): Result<UInt> = io { it.importStatsJson(json) }
+
+    suspend fun resetListeningStats(): Result<UInt> = io { it.resetListeningStats() }
+
+    suspend fun language(): String = io { it.getLanguage() }.getOrDefault("id")
+
+    suspend fun setLanguage(code: String): String =
+        io { it.setLanguage(code) }.getOrDefault("id")
+
+    suspend fun i18nStrings(code: String): Map<String, String> =
+        io { it.getI18nStrings(code) }.getOrDefault(emptyMap())
+
+    suspend fun checkUpdate(currentVersion: String): Result<AndroidReleaseCheck> =
+        io { it.checkAndroidUpdate(currentVersion) }
+
+    suspend fun profileInfo(): AndroidProfileInfo? = io { it.getProfileInfo() }.getOrNull()
+
+    suspend fun updateProfileName(name: String): Result<Unit> =
+        io { it.updateProfileName(name) }
+
+    suspend fun setProfileAvatar(bytes: ByteArray, ext: String): Result<String> =
+        io { it.setProfileAvatar(bytes, ext) }
+
+    suspend fun clearProfileAvatar(): Result<Unit> = io { it.clearProfileAvatar() }
+
+    suspend fun diagnostics(): AndroidDiagnostics? = io { it.getDiagnostics() }.getOrNull()
+
     fun pesan(t: Throwable): String {
         val mentah = (t as? app.kaset.mobile.kasetcore.FfiException.Core)?.detail
             ?: t.message

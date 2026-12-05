@@ -33,6 +33,26 @@ class KasetPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_AKSARA, true)
         set(value) = prefs.edit().putBoolean(KEY_AKSARA, value).apply()
 
+    /** Latar grid Endfield (D3/A7). */
+    var gridEnabled: Boolean
+        get() = prefs.getBoolean(KEY_GRID, true)
+        set(value) = prefs.edit().putBoolean(KEY_GRID, value).apply()
+
+    /** Garis aksen pada cover & penanda aktif. */
+    var accentEnabled: Boolean
+        get() = prefs.getBoolean(KEY_ACCENT, true)
+        set(value) = prefs.edit().putBoolean(KEY_ACCENT, value).apply()
+
+    /** Animasi UI/dek kaset. */
+    var animationsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_ANIM, true)
+        set(value) = prefs.edit().putBoolean(KEY_ANIM, value).apply()
+
+    /** Garis sudut pada cover playlist. */
+    var coverCorners: Boolean
+        get() = prefs.getBoolean(KEY_CORNERS, true)
+        set(value) = prefs.edit().putBoolean(KEY_CORNERS, value).apply()
+
     /** Mode terjemahan lirik: `off`, `id`, atau `en`. */
     var lyricTranslate: String
         get() = prefs.getString(KEY_TRANSLATE, "off") ?: "off"
@@ -52,5 +72,9 @@ class KasetPrefs(context: Context) {
         const val KEY_LYRIC_SIZE = "lyric_size"
         const val KEY_AKSARA = "lyric_aksara"
         const val KEY_TRANSLATE = "lyric_translate"
+        const val KEY_GRID = "latar_grid"
+        const val KEY_ACCENT = "aksen_visual"
+        const val KEY_ANIM = "animasi_ui"
+        const val KEY_CORNERS = "sudut_cover"
     }
 }

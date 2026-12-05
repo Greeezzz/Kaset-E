@@ -33,6 +33,7 @@ import app.kaset.mobile.ui.screens.LibraryScreen
 import app.kaset.mobile.ui.screens.PlaylistDetailScreen
 import app.kaset.mobile.ui.screens.SearchScreen
 import app.kaset.mobile.ui.screens.SettingsScreen
+import app.kaset.mobile.ui.screens.StatsScreen
 import app.kaset.mobile.ui.theme.KasetBg
 
 @Composable
@@ -48,6 +49,13 @@ fun KasetApp() {
         }.getOrNull() ?: "0.1.0"
     }
     val prefs = remember { KasetPrefs(context) }
+    remember {
+        Tampilan.grid = prefs.gridEnabled
+        Tampilan.aksen = prefs.accentEnabled
+        Tampilan.animasi = prefs.animationsEnabled
+        Tampilan.sudutCover = prefs.coverCorners
+        true
+    }
     val model = remember { KasetAppModel(KasetRepository(context), playback, scope, versi, prefs) }
     LaunchedEffect(Unit) { model.muatAwal() }
 
@@ -111,6 +119,11 @@ fun KasetApp() {
                         onOpenPlayer = { antrean = true },
                         onGoLibrary = { tab = "LIBRARY" },
                         onOpenRelated = { terkait = it },
+                    )
+
+                    tab == "STATS" -> StatsScreen(
+                        model = model,
+                        state = state,
                     )
 
                     tab == "SEARCH" -> SearchScreen(

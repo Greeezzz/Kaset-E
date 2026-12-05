@@ -148,6 +148,19 @@ private fun GenerativeArt(spec: AndroidGenerativeCover, nama: String, size: Dp, 
                     ),
                 )
             }
+            if (Tampilan.sudutCover) {
+                val p = 5.dp.toPx()
+                val a = 2.dp.toPx()
+                val c = warnaHex(spec.accent)
+                drawLine(c, Offset(0f, p), Offset(p, p), strokeWidth = a)
+                drawLine(c, Offset(p, 0f), Offset(p, p), strokeWidth = a)
+                drawLine(c, Offset(w - p, p), Offset(w, p), strokeWidth = a)
+                drawLine(c, Offset(w - p, 0f), Offset(w - p, p), strokeWidth = a)
+                drawLine(c, Offset(0f, h - p), Offset(p, h - p), strokeWidth = a)
+                drawLine(c, Offset(p, h - p), Offset(p, h), strokeWidth = a)
+                drawLine(c, Offset(w - p, h - p), Offset(w, h - p), strokeWidth = a)
+                drawLine(c, Offset(w - p, h - p), Offset(w - p, h), strokeWidth = a)
+            }
             // Sudut taktis: bingkai dalam tipis, bukan radius.
             drawRect(
                 color = warnaHex(spec.line).copy(alpha = 0.55f),

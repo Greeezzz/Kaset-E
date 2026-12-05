@@ -15,8 +15,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,12 +36,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import kotlinx.coroutines.launch
 import app.kaset.mobile.audio.PlaybackUiState
+import app.kaset.mobile.data.bacaBytes
 import app.kaset.mobile.data.bacaTeks
+import app.kaset.mobile.data.ekstensiBerkas
 import app.kaset.mobile.data.bukaOAuth
 import app.kaset.mobile.data.namaBerkas
 import app.kaset.mobile.ui.Divider
 import app.kaset.mobile.ui.ErrorBanner
+import app.kaset.mobile.ui.CoverArt
+import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.ImportSheet
+import app.kaset.mobile.ui.Tampilan
 import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.OtpDialog
@@ -68,6 +77,17 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
     val scope = rememberCoroutineScope()
     var otpBuka by remember { mutableStateOf(false) }
     var imporBuka by remember { mutableStateOf(false) }
+    var namaDialog by remember { mutableStateOf(false) }
+    var namaBaru by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) { model.muatDiagnostik() }
+
+    val pilihAvatar = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        bacaBytes(context, uri)
+            .onSuccess { bytes -> model.gantiAvatar(bytes, ekstensiBerkas(context, uri)) }
+            .onFailure { model.laporGalat(it.message ?: "gambar tidak bisa dibaca") }
+    }
 
     // Backup JSON: tulis langsung ke URI yang dipilih pengguna.
     val eksporJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -187,6 +207,69 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                     color = KasetInkMuted,
                 )
             }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        val profil = model.profil
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(KasetPanel)
+                .border(1.dp, KasetLine, ChamferShape(10.dp))
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CoverArt(profil?.avatarUrl, profil?.name ?: "KASET", 54.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    profil?.name ?: "Operator Kaset",
+                    style = Body13.copy(fontWeight = FontWeight.SemiBold),
+                    color = KasetInk,
+                    maxLines = 1,
+                )
+                Text(
+                    profil?.email ?: "Profil lokal · tidak disinkronkan",
+                    style = Mono10,
+                    color = KasetInkMuted,
+                    maxLines = 1,
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                KasetButton("NAMA", {
+                    namaBaru = profil?.name ?: ""
+                    namaDialog = true
+                }, kecil = true)
+                KasetButton("FOTO", { pilihAvatar.launch(arrayOf("image/*")) }, kecil = true)
+            }
+        }
+        if (profil?.avatarUrl != null) {
+            Spacer(Modifier.height(4.dp))
+            KasetButton("HAPUS AVATAR", { model.hapusAvatar() }, kecil = true)
+        }
+
+        Spacer(Modifier.height(22.dp))
+        SysHead(I18n.t("Tampilan", "TAMPILAN"), nomor = "00", meta = "BAHASA · ENDFIELD")
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SegTab("INDONESIA", I18n.code == "id", { model.gantiBahasa("id") })
+            SegTab("ENGLISH", I18n.code == "en", { model.gantiBahasa("en") })
+        }
+        Spacer(Modifier.height(6.dp))
+        ToggleBaris("Latar grid", Tampilan.grid) {
+            Tampilan.grid = !Tampilan.grid
+            model.prefs.gridEnabled = Tampilan.grid
+        }
+        ToggleBaris("Aksen visual", Tampilan.aksen) {
+            Tampilan.aksen = !Tampilan.aksen
+            model.prefs.accentEnabled = Tampilan.aksen
+        }
+        ToggleBaris("Animasi UI / dek", Tampilan.animasi) {
+            Tampilan.animasi = !Tampilan.animasi
+            model.prefs.animationsEnabled = Tampilan.animasi
+        }
+        ToggleBaris("Garis sudut cover", Tampilan.sudutCover) {
+            Tampilan.sudutCover = !Tampilan.sudutCover
+            model.prefs.coverCorners = Tampilan.sudutCover
         }
 
         Spacer(Modifier.height(22.dp))
@@ -359,6 +442,53 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
 
         Spacer(Modifier.height(22.dp))
+        SysHead(I18n.t("Pembaruan", "PEMBARUAN"), nomor = "07", meta = "GITHUB · SHA-256")
+        Text(
+            if (model.pembaruan?.available == true) {
+                "Versi ${model.pembaruan?.latestVersion} tersedia (sekarang ${model.versiApp}). " +
+                    "Checksum SHA-256: ${if (model.pembaruan?.checksumAvailable == true) "TERSEDIA" else "TIDAK ADA"}."
+            } else {
+                "Cek rilis Android resmi. Unduhan hanya lewat halaman GitHub (tanpa izin instalasi)."
+            },
+            style = Body12,
+            color = KasetInkMuted,
+        )
+        model.galatUpdate?.let { Text(it, style = Mono10, color = KasetDanger) }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            KasetButton(
+                if (model.sibukUpdate) "MEMERIKSA…" else I18n.t("CekPembaruan", "CEK PEMBARUAN"),
+                { model.cekPembaruan() },
+                kecil = true,
+                aksen = true,
+                enabled = !model.sibukUpdate,
+            )
+            if (model.pembaruan?.available == true) {
+                KasetButton("BUKA RILIS", {
+                    bukaUrl(context, model.pembaruan?.releaseUrl ?: "https://github.com/Greeezzz/Kaset-E/releases")
+                }, kecil = true)
+            }
+        }
+
+        Spacer(Modifier.height(22.dp))
+        SysHead(I18n.t("Diagnostik", "DIAGNOSTIK"), nomor = "08", meta = "CORE")
+        val d = model.diagnostik
+        if (d == null) {
+            Text("Membaca metrik…", style = Mono10, color = KasetInkMuted)
+        } else {
+            SettingRow("Playlist", "${d.playlists}", d.playlists > 0)
+            SettingRow("Lagu tersimpan", "${d.tracks}", d.tracks > 0)
+            SettingRow("Favorit", "${d.favorites}", d.favorites > 0)
+            SettingRow("Riwayat putar", "${d.history}", d.history > 0)
+            SettingRow("Database", "${d.dbSizeBytes / 1024u} KB", true)
+            SettingRow("Katalog", if (d.catalogLive) "LIVE" else "MOCK", d.catalogLive)
+            d.lastCatalogError?.let { Text("KATALOG: $it", style = Mono10, color = KasetDanger) }
+            d.lastResolverError?.let { Text("RESOLVER: $it", style = Mono10, color = KasetDanger) }
+            Spacer(Modifier.height(6.dp))
+            Text(d.dbPath, style = Mono10, color = KasetInkMuted)
+        }
+
+        Spacer(Modifier.height(22.dp))
         Divider()
         Spacer(Modifier.height(12.dp))
         Text(
@@ -375,6 +505,27 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
     }
 
+    if (namaDialog) {
+        AlertDialog(
+            onDismissRequest = { namaDialog = false },
+            title = { Text("Nama profil") },
+            text = {
+                OutlinedTextField(
+                    value = namaBaru,
+                    onValueChange = { namaBaru = it },
+                    singleLine = true,
+                    label = { Text("Nama tampilan") },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    namaDialog = false
+                    model.gantiNamaProfil(namaBaru)
+                }) { Text("SIMPAN") }
+            },
+            dismissButton = { TextButton(onClick = { namaDialog = false }) { Text("BATAL") } },
+        )
+    }
     if (otpBuka) OtpDialog(model) { otpBuka = false }
     if (imporBuka) ImportSheet(model) { imporBuka = false }
 }
@@ -415,5 +566,24 @@ private fun BannerSukses(pesan: String) {
         Text("✓", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetOk)
         Spacer(Modifier.width(8.dp))
         Text(pesan, style = Body12, color = KasetInk, maxLines = 3)
+    }
+}
+
+@Composable
+private fun ToggleBaris(judul: String, aktif: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(judul, style = Body13, color = KasetInk, modifier = Modifier.weight(1f))
+        SegTab("ON", aktif, onClick)
+        Spacer(Modifier.width(4.dp))
+        SegTab("OFF", !aktif, onClick)
+    }
+}
+
+private fun bukaUrl(context: android.content.Context, url: String) {
+    runCatching {
+        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
     }
 }

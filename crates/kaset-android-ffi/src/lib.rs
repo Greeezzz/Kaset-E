@@ -29,6 +29,7 @@ use kaset_core::state::AppState;
 uniffi::setup_scaffolding!();
 
 pub mod a6;
+pub mod a7;
 
 /// Batas panjang kata kunci, sama dengan jalur Tauri (`commands/search.rs`).
 const MAX_QUERY_LEN: usize = 256;
