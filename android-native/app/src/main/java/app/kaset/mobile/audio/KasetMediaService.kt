@@ -64,6 +64,9 @@ class KasetMediaService : MediaSessionService() {
     private var currentIndex = -1
     private var repeatMode = "off"
     private var shuffle = false
+    private var shuffleMode = "off"
+    /** Urutan asli sebelum diacak, supaya OFF bisa memulihkannya. */
+    private var queueAsli: List<QueueTrack> = emptyList()
     private var queueTouched = false
 
     private var resolveJob: Job? = null
@@ -168,6 +171,8 @@ class KasetMediaService : MediaSessionService() {
                 .add(SessionCommand(CMD_REMOVE_ITEM, Bundle.EMPTY))
                 .add(SessionCommand(CMD_MOVE_ITEM, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SET_SHUFFLE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SET_SHUFFLE_MODE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_CLEAR_QUEUE, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SET_REPEAT, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
@@ -205,6 +210,8 @@ class KasetMediaService : MediaSessionService() {
                 CMD_REMOVE_ITEM -> removeQueueItem(args.getInt(ARG_INDEX, -1))
                 CMD_MOVE_ITEM -> moveQueueItem(args.getInt(ARG_FROM, -1), args.getInt(ARG_TO, -1))
                 CMD_SET_SHUFFLE -> setShuffle(args.getBoolean(ARG_ENABLED, false))
+                CMD_SET_SHUFFLE_MODE -> setShuffleMode(args.getString(ARG_SHUFFLE_MODE).orEmpty())
+                CMD_CLEAR_QUEUE -> clearQueue()
                 CMD_SET_REPEAT -> setRepeat(args.getString(ARG_REPEAT).orEmpty())
                 else -> return super.onCustomCommand(session, controller, customCommand, args)
             }
@@ -267,6 +274,7 @@ class KasetMediaService : MediaSessionService() {
         queueTouched = true
         val sebelumnya = PlaybackStateHolder.state.value.videoId
         queue = tracks
+        queueAsli = tracks
         if (tracks.isEmpty()) {
             resolveJob?.cancel()
             player.stop()
@@ -290,6 +298,7 @@ class KasetMediaService : MediaSessionService() {
                 total = queue.size,
                 index = currentIndex,
                 shuffle = shuffle,
+                shuffleMode = shuffleMode,
                 repeatMode = repeatMode,
             )
         }
@@ -463,20 +472,84 @@ class KasetMediaService : MediaSessionService() {
     }
 
     /**
-     * Shuffle sederhana: lagu aktif tetap di depan, sisanya diacak.
-     * `ponytail:` urutan asli tidak dipulihkan saat shuffle dimatikan —
-     * tambahkan stack undo kalau pengguna memintanya.
+     * Siklus acak parity desktop: `off` → `acak` → `smart` → `off`.
+     *
+     * `queueAsli` menyimpan urutan sebelum diacak sehingga OFF benar-benar
+     * memulihkan urutan pengguna (bukan hanya mematikan bendera). SMART memakai
+     * pembobotan riwayat dari `kaset-core` lewat FFI; lagu aktif selalu jadi
+     * hasil pertama.
      */
-    private fun setShuffle(enabled: Boolean) {
-        if (shuffle == enabled) return
-        shuffle = enabled
-        if (enabled) {
-            val aktif = queue.getOrNull(currentIndex)
-            val sisa = queue.filterIndexed { i, _ -> i != currentIndex }.shuffled()
-            queue = if (aktif != null) listOf(aktif) + sisa else sisa
-            currentIndex = if (queue.isEmpty()) -1 else 0
+    private fun setShuffleMode(mode: String) {
+        val m = when (mode.trim().lowercase()) {
+            "smart" -> "smart"
+            "acak", "shuffle", "on", "true" -> "acak"
+            else -> "off"
         }
+        if (m == shuffleMode) return
+        val aktifId = queue.getOrNull(currentIndex)?.videoId
+        val dasar = if (queueAsli.size == queue.size) queueAsli.toList() else queue.toList()
+
+        if (m != "smart") {
+            terapkanUrutan(m, dasar, aktifId)
+            return
+        }
+
+        val aktifIdx = dasar.indexOfFirst { it.videoId == aktifId }.coerceAtLeast(0)
+        scope.launch {
+            val hasil = withContext(Dispatchers.IO) {
+                val handle = coreHandle() ?: return@withContext null
+                runCatching {
+                    handle.smartShuffleTracks(
+                        dasar.map { it.toAndroidTrack() },
+                        aktifIdx.toLong(),
+                    )
+                }.getOrNull()
+            }
+            if (hasil != null && queue.size == dasar.size) {
+                queue = hasil.map { QueueTrack.from(it) }
+                currentIndex =
+                    queue.indexOfFirst { it.videoId == aktifId }.coerceAtLeast(0)
+            }
+            shuffleMode = "smart"
+            shuffle = true
+            syncQueueState()
+            simpanAntrean()
+        }
+    }
+
+    private fun terapkanUrutan(mode: String, dasar: List<QueueTrack>, aktifId: String?) {
+        val aktif = dasar.firstOrNull { it.videoId == aktifId }
+        queue = when (mode) {
+            "acak" -> {
+                val sisa = dasar.filter { it.videoId != aktifId }.shuffled()
+                if (aktif != null) listOf(aktif) + sisa else sisa
+            }
+            else -> dasar
+        }
+        currentIndex = if (queue.isEmpty()) -1
+        else queue.indexOfFirst { it.videoId == aktifId }.coerceAtLeast(0)
+        shuffleMode = mode
+        shuffle = mode != "off"
         syncQueueState()
+        simpanAntrean()
+    }
+
+    /** Kompatibilitas pemanggil lama: `true` = acak, `false` = off. */
+    private fun setShuffle(enabled: Boolean) {
+        setShuffleMode(if (enabled) "acak" else "off")
+    }
+
+    /** Kosongkan antrean & hentikan playback (tombol BERSIHKAN di Queue Sheet). */
+    private fun clearQueue() {
+        resolveJob?.cancel()
+        player.stop()
+        player.clearMediaItems()
+        queue = emptyList()
+        queueAsli = emptyList()
+        currentIndex = -1
+        shuffleMode = "off"
+        shuffle = false
+        PlaybackStateHolder.reset()
         simpanAntrean()
     }
 
@@ -730,9 +803,13 @@ class KasetMediaService : MediaSessionService() {
             if (queueTouched || tersimpan.tracks.isEmpty()) return@launch
 
             queue = tersimpan.tracks.map { QueueTrack.from(it) }
+            queueAsli = queue
             currentIndex = tersimpan.currentIndex.toInt().coerceIn(0, queue.lastIndex)
             repeatMode = tersimpan.repeat
             shuffle = tersimpan.shuffle
+            // Mode SMART tidak disimpan di kontrak queue core; setelah restart
+            // dianggap ACAK agar perilaku acak tetap konsisten.
+            shuffleMode = if (tersimpan.shuffle) "acak" else "off"
 
             val t = queue[currentIndex]
             PlaybackStateHolder.edit {

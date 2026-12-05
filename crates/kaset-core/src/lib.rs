@@ -39,6 +39,7 @@ pub mod pembaruan;
 pub mod playlist_cover;
 pub mod prefetch;
 pub mod queue;
+pub mod rekomendasi;
 pub mod resolver;
 pub mod state;
 pub mod sync_guard;

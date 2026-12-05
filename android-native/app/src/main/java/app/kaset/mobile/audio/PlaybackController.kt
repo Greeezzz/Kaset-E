@@ -69,6 +69,11 @@ class PlaybackController(context: Context) {
 
     fun setShuffle(enabled: Boolean) = kirim(CMD_SET_SHUFFLE, bundleOf(ARG_ENABLED to enabled))
 
+    fun setShuffleMode(mode: String) =
+        kirim(CMD_SET_SHUFFLE_MODE, bundleOf(ARG_SHUFFLE_MODE to mode))
+
+    fun clearQueue() = kirim(CMD_CLEAR_QUEUE)
+
     fun setRepeat(mode: String) = kirim(CMD_SET_REPEAT, bundleOf(ARG_REPEAT to mode))
 
     fun addToQueue(track: AndroidTrack, playNow: Boolean = false) {

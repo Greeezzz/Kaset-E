@@ -42,6 +42,7 @@ fun TrackMenuSheet(
     onQueue: () -> Unit,
     onPlaylist: () -> Unit,
     onLike: () -> Unit,
+    onRelated: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
 ) {
     Dialog(onDismissRequest = onDismiss) {
@@ -74,6 +75,9 @@ fun TrackMenuSheet(
                 if (liked) "Hapus dari suka" else "Suka",
                 tint = if (liked) KasetAccent else KasetInk,
             ) { jalankan(onLike) }
+            if (onRelated != null) {
+                MenuRow(KasetIcons.Search, "Lagu terkait") { jalankan(onRelated) }
+            }
             if (onRemoveFromPlaylist != null) {
                 MenuRow(KasetIcons.Close, "Hapus dari playlist") { jalankan(onRemoveFromPlaylist) }
             }

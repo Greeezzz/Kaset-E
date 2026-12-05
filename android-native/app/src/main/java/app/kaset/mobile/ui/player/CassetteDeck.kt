@@ -29,6 +29,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.DisposableEffect
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -71,9 +79,44 @@ import kotlin.math.sin
  * generatif (atau cover lagu), plus LCD stereo + VU meter dua kanal.
  */
 @Composable
-fun CassetteDeck(state: PlaybackUiState, modifier: Modifier = Modifier) {
+fun CassetteDeck(
+    state: PlaybackUiState,
+    modifier: Modifier = Modifier,
+    tiltEnabled: Boolean = false,
+) {
     var pakaiCover by remember { mutableStateOf(true) }
     val putar = rememberUpdatedState(state.isPlaying)
+
+    // Efek tilt 3D ringan: gravitasi → rotasi ±8°. Listener selalu dilepas
+    // saat composable keluar atau toggle dimatikan.
+    var rotX by remember { mutableFloatStateOf(0f) }
+    var rotY by remember { mutableFloatStateOf(0f) }
+    if (tiltEnabled) {
+        val context = LocalContext.current
+        DisposableEffect(Unit) {
+            val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            val sensor = sm?.getDefaultSensor(Sensor.TYPE_GRAVITY)
+                ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            val pendengar = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    val x = event.values.getOrNull(0) ?: return
+                    val y = event.values.getOrNull(1) ?: return
+                    rotX = (y / 9.81f * 8f).coerceIn(-8f, 8f)
+                    rotY = (-x / 9.81f * 8f).coerceIn(-8f, 8f)
+                }
+
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+            }
+            if (sm != null && sensor != null) {
+                sm.registerListener(pendengar, sensor, SensorManager.SENSOR_DELAY_GAME)
+            }
+            onDispose {
+                sm?.unregisterListener(pendengar)
+                rotX = 0f
+                rotY = 0f
+            }
+        }
+    }
 
     // Sudut reel diakumulasi per-frame; berhenti mulus saat dijeda (bukan
     // melompat ke 0 seperti infiniteTransition yang dimatikan).
@@ -101,6 +144,11 @@ fun CassetteDeck(state: PlaybackUiState, modifier: Modifier = Modifier) {
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(1.58f)
+                .graphicsLayer {
+                    rotationX = rotX
+                    rotationY = rotY
+                    cameraDistance = 12f * density
+                }
                 .clip(RoundedCornerShape(10.dp))
                 .background(
                     Brush.verticalGradient(

@@ -24,6 +24,8 @@ data class PlaybackUiState(
     /** Salinan antrean aktif supaya Queue Sheet bisa render tanpa round-trip. */
     val queue: List<QueueTrack> = emptyList(),
     val shuffle: Boolean = false,
+    /** `off` / `acak` / `smart` — siklus penuh di Walkman & antrean. */
+    val shuffleMode: String = "off",
     val repeatMode: String = "off",
     /** Pesan error asli dari resolve/ExoPlayer, bukan sekadar "error". */
     val errorDetail: String? = null,

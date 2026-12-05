@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +60,7 @@ fun HomeScreen(
     onOpenPlaylist: (AndroidPlaylist) -> Unit,
     onOpenPlayer: () -> Unit,
     onGoLibrary: () -> Unit,
+    onOpenRelated: (AndroidTrack) -> Unit,
 ) {
     var menuTrack by remember { mutableStateOf<AndroidTrack?>(null) }
     var pilihUntuk by remember { mutableStateOf<AndroidTrack?>(null) }
@@ -116,6 +118,43 @@ fun HomeScreen(
             }
 
             Spacer(Modifier.height(24.dp))
+            // Saran dari artis yang sering diputar (sinyal lokal kaset-core,
+            // diambil sekali per sesi; tidak menghalangi render awal).
+            LaunchedEffect(Unit) { model.muatSaranHome() }
+            if (model.saranHome.isNotEmpty()) {
+                SysHead("Saran Untukmu", nomor = "00", meta = "${model.saranHome.size} TRACK")
+                Column {
+                    model.saranHome.take(5).forEachIndexed { i, t ->
+                        TrackRow(
+                            index = i,
+                            track = t,
+                            aktif = state.videoId == t.videoId,
+                            onClick = { model.putar(model.saranHome, i) },
+                            modifier = Modifier.fillMaxWidth(),
+                            aksi = {
+                                IconBtn(
+                                    if (model.likedIds.contains(t.videoId)) KasetIcons.HeartFilled else KasetIcons.HeartOutline,
+                                    "Suka",
+                                    { model.toggleSuka(t) },
+                                    tint = if (model.likedIds.contains(t.videoId)) KasetAccent else KasetInkMuted,
+                                    size = 34.dp,
+                                    iconSize = 16.dp,
+                                )
+                                IconBtn(
+                                    KasetIcons.More,
+                                    "Aksi lagu",
+                                    { menuTrack = t },
+                                    tint = KasetInkMuted,
+                                    size = 34.dp,
+                                    iconSize = 16.dp,
+                                )
+                            },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+
             SysHead("Terakhir Diputar", nomor = "01", meta = "${sumber.size} TRACK")
             if (sumber.isEmpty()) {
                 EmptyState("BELUM ADA RIWAYAT", "Lagu yang kamu putar akan tercatat di sini.")
@@ -181,6 +220,7 @@ fun HomeScreen(
             onQueue = { model.tambahKeAntrean(menu) },
             onPlaylist = { pilihUntuk = menu },
             onLike = { model.toggleSuka(menu) },
+            onRelated = { onOpenRelated(menu) },
         )
     }
 

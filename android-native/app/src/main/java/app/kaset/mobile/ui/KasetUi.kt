@@ -487,6 +487,7 @@ fun SheetPanel(
     onTutup: () -> Unit,
     modifier: Modifier = Modifier,
     aksi: (@Composable () -> Unit)? = null,
+    tanpaHeader: Boolean = false,
     isi: @Composable () -> Unit,
 ) {
     Column(
@@ -496,19 +497,21 @@ fun SheetPanel(
             .statusBarsPadding()
             .padding(horizontal = 16.dp),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconBtn(KasetIcons.ChevronDown, "Tutup", onTutup)
-            Spacer(Modifier.width(6.dp))
-            Text(judul.uppercase(), style = Display20, color = KasetInk, modifier = Modifier.weight(1f))
-            aksi?.invoke()
+        if (!tanpaHeader) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconBtn(KasetIcons.ChevronDown, "Tutup", onTutup)
+                Spacer(Modifier.width(6.dp))
+                Text(judul.uppercase(), style = Display20, color = KasetInk, modifier = Modifier.weight(1f))
+                aksi?.invoke()
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
+            Spacer(Modifier.height(8.dp))
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
-        Spacer(Modifier.height(8.dp))
         Box(Modifier.weight(1f)) { isi() }
     }
 }

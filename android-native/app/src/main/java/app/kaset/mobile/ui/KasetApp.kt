@@ -20,11 +20,13 @@ import app.kaset.mobile.audio.PlaybackController
 import app.kaset.mobile.audio.PlaybackStateHolder
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.data.AuthCallbackBus
+import app.kaset.mobile.data.KasetPrefs
 import app.kaset.mobile.data.KasetRepository
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidTrack
 import app.kaset.mobile.ui.player.LyricsPanel
 import app.kaset.mobile.ui.player.QueueSheet
+import app.kaset.mobile.ui.player.RelatedSheet
 import app.kaset.mobile.ui.player.WalkmanSheet
 import app.kaset.mobile.ui.screens.HomeScreen
 import app.kaset.mobile.ui.screens.LibraryScreen
@@ -45,7 +47,8 @@ fun KasetApp() {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull() ?: "0.1.0"
     }
-    val model = remember { KasetAppModel(KasetRepository(context), playback, scope, versi) }
+    val prefs = remember { KasetPrefs(context) }
+    val model = remember { KasetAppModel(KasetRepository(context), playback, scope, versi, prefs) }
     LaunchedEffect(Unit) { model.muatAwal() }
 
     // Deep link `kaset://auth/callback` dari MainActivity (singleTask).
@@ -69,10 +72,15 @@ fun KasetApp() {
     var antrean by remember { mutableStateOf(false) }
     var lirik by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<AndroidPlaylist?>(null) }
+    var terkait by remember { mutableStateOf<AndroidTrack?>(null) }
 
     // Back sistem: tutup lapisan paling atas dulu, baru keluar aplikasi.
-    BackHandler(enabled = lirik || antrean || walkman || detail != null || tab != "HOME") {
+    BackHandler(enabled = terkait != null || lirik || antrean || walkman || detail != null || tab != "HOME") {
         when {
+            terkait != null -> {
+                terkait = null
+                model.bersihkanTerkait()
+            }
             lirik -> lirik = false
             antrean -> antrean = false
             walkman -> walkman = false
@@ -102,12 +110,14 @@ fun KasetApp() {
                         onOpenPlaylist = { detail = it },
                         onOpenPlayer = { antrean = true },
                         onGoLibrary = { tab = "LIBRARY" },
+                        onOpenRelated = { terkait = it },
                     )
 
                     tab == "SEARCH" -> SearchScreen(
                         model = model,
                         state = state,
                         onOpenPlaylist = { detail = it },
+                        onOpenRelated = { terkait = it },
                     )
 
                     tab == "LIBRARY" -> LibraryScreen(
@@ -144,12 +154,16 @@ fun KasetApp() {
                 onNext = { playback.next() },
                 onPrev = { playback.previous() },
                 onSeek = { playback.seekTo(it) },
-                onShuffle = { playback.setShuffle(it) },
+                onShuffleMode = { playback.setShuffleMode(it) },
                 onRepeat = { playback.setRepeat(it) },
                 onLike = { track?.let { model.toggleSuka(it) } },
                 onQueue = { antrean = true },
                 onLyrics = { lirik = true },
                 onSleep = { playback.setSleepTimer(it) },
+                tabAwal = prefs.walkmanTab,
+                onTabChange = { prefs.walkmanTab = it },
+                tiltEnabled = prefs.tiltEnabled,
+                onTiltToggle = { prefs.tiltEnabled = !prefs.tiltEnabled },
             )
         }
 
@@ -160,8 +174,22 @@ fun KasetApp() {
                 onJump = { playback.jumpTo(it) },
                 onRemove = { playback.removeAt(it) },
                 onMove = { a, b -> playback.move(a, b) },
-                onShuffle = { playback.setShuffle(it) },
+                onShuffleMode = { playback.setShuffleMode(it) },
                 onRepeat = { playback.setRepeat(it) },
+                onClear = { model.bersihkanAntrean() },
+            )
+        }
+
+        val asalTerkait = terkait
+        if (asalTerkait != null) {
+            RelatedSheet(
+                model = model,
+                state = state,
+                asal = asalTerkait,
+                onClose = {
+                    terkait = null
+                    model.bersihkanTerkait()
+                },
             )
         }
 

@@ -5,6 +5,7 @@ import app.kaset.mobile.audio.CoreProvider
 import app.kaset.mobile.kasetcore.AndroidAuthStatus
 import app.kaset.mobile.kasetcore.AndroidImportResult
 import app.kaset.mobile.kasetcore.AndroidLyrics
+import app.kaset.mobile.kasetcore.AndroidLrclibCandidate
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidSyncResult
 import app.kaset.mobile.kasetcore.AndroidTrack
@@ -102,6 +103,54 @@ class KasetRepository(context: Context) {
 
     suspend fun importLyrics(videoId: String, lrc: String): Result<AndroidLyrics> =
         io { it.importCustomLyrics(videoId, lrc) }
+
+    // ------------------------------------------------------------- lirik A5
+
+    suspend fun setLyricsOffset(videoId: String, offsetMs: Long): Result<AndroidLyrics> =
+        io { it.setLyricsOffset(videoId, offsetMs) }
+
+    suspend fun deleteLyrics(videoId: String): Result<Unit> =
+        io { it.deleteLyrics(videoId) }
+
+    suspend fun searchLrclib(query: String): Result<List<AndroidLrclibCandidate>> =
+        io { it.searchLrclib(query) }
+
+    suspend fun applyLrclib(
+        videoId: String,
+        synced: String?,
+        plain: String?,
+    ): Result<AndroidLyrics> = io { it.applyLrclibLyrics(videoId, synced, plain) }
+
+    suspend fun translateLyrics(videoId: String, targetLang: String): Result<List<String>> =
+        io { it.translateLyrics(videoId, targetLang) }
+
+    // ---------------------------------------------------- pencarian & rekomendasi A5
+
+    suspend fun searchHistory(): List<String> =
+        io { it.listSearchHistory() }.getOrElse { emptyList() }
+
+    suspend fun addSearchHistory(query: String) {
+        io { it.addSearchHistory(query) }
+    }
+
+    suspend fun removeSearchHistory(query: String) {
+        io { it.removeSearchHistory(query) }
+    }
+
+    suspend fun clearSearchHistory(): Long =
+        io { it.clearSearchHistory().toLong() }.getOrElse { 0L }
+
+    suspend fun searchSuggestions(query: String): List<String> =
+        io { it.searchSuggestions(query) }.getOrElse { emptyList() }
+
+    suspend fun relatedTracks(videoId: String): Result<List<AndroidTrack>> =
+        io { it.fetchRelatedTracks(videoId) }
+
+    suspend fun homeRecommendations(): List<AndroidTrack> =
+        io { it.getHomeRecommendations() }.getOrElse { emptyList() }
+
+    suspend fun smartShuffle(tracks: List<AndroidTrack>, activeIndex: Int): Result<List<AndroidTrack>> =
+        io { it.smartShuffleTracks(tracks, activeIndex.toLong()) }
 
     /** Pesan error ringkas untuk UI (UniFFI membungkus detail dengan awalan). */
     fun pesan(t: Throwable): String {

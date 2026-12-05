@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -32,6 +33,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.audio.QueueTrack
 import app.kaset.mobile.ui.ChamferShape
@@ -57,9 +59,11 @@ fun QueueSheet(
     onJump: (Int) -> Unit,
     onRemove: (Int) -> Unit,
     onMove: (Int, Int) -> Unit,
-    onShuffle: (Boolean) -> Unit,
+    onShuffleMode: (String) -> Unit,
     onRepeat: (String) -> Unit,
+    onClear: () -> Unit,
 ) {
+    var konfirmasiBersih by remember { mutableStateOf(false) }
     SheetPanel(judul = "Antrean", onTutup = onClose) {
         Column(Modifier.fillMaxSize().navigationBarsPadding()) {
             Row(
@@ -68,9 +72,21 @@ fun QueueSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SegTab(
-                    "ACAK",
-                    state.shuffle,
-                    { onShuffle(!state.shuffle) },
+                    when (state.shuffleMode) {
+                        "smart" -> "SMART"
+                        "acak" -> "ACAK"
+                        else -> "ACAK OFF"
+                    },
+                    state.shuffleMode != "off",
+                    {
+                        onShuffleMode(
+                            when (state.shuffleMode) {
+                                "off" -> "acak"
+                                "acak" -> "smart"
+                                else -> "off"
+                            },
+                        )
+                    },
                 )
                 SegTab(
                     when (state.repeatMode) {
@@ -82,6 +98,16 @@ fun QueueSheet(
                     { onRepeat(when (state.repeatMode) { "off" -> "all"; "all" -> "one"; else -> "off" }) },
                 )
                 Spacer(Modifier.weight(1f))
+                if (state.queue.isNotEmpty()) {
+                    Text(
+                        "BERSIHKAN",
+                        style = Mono10.copy(fontWeight = FontWeight.Bold),
+                        color = KasetInkMuted,
+                        modifier = Modifier
+                            .clickable { konfirmasiBersih = true }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
+                }
                 Text("${state.queue.size} ITEM", style = Mono10, color = KasetInkMuted)
             }
 
@@ -101,6 +127,34 @@ fun QueueSheet(
                             bisaTurun = i < state.queue.lastIndex,
                         )
                     }
+                }
+            }
+        }
+    }
+
+    if (konfirmasiBersih) {
+        Dialog(onDismissRequest = { konfirmasiBersih = false }) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(KasetPanel)
+                    .border(1.dp, KasetLine)
+                    .padding(18.dp),
+            ) {
+                Text("BERSIHKAN ANTREAN?", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Playback berhenti dan semua lagu di antrean dihapus. Riwayat & favorit tidak terpengaruh.",
+                    style = app.kaset.mobile.ui.Body12,
+                    color = KasetInkMuted,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SegTab("BATAL", false, { konfirmasiBersih = false })
+                    SegTab("BERSIHKAN", true, {
+                        konfirmasiBersih = false
+                        onClear()
+                    })
                 }
             }
         }

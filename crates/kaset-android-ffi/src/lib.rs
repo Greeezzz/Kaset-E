@@ -113,7 +113,24 @@ pub struct AndroidLyrics {
     pub text: String,
     pub synced: bool,
     pub source: String,
+    /// Offset pengguna (ms). Positif = lirik tampil lebih awal.
+    pub offset_ms: i64,
     pub lines: Vec<AndroidLyricLine>,
+}
+
+/// Satu kandidat dari pencarian LRCLIB manual (panel "Cari Lirik").
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct AndroidLrclibCandidate {
+    pub id: Option<i64>,
+    pub track_name: String,
+    pub artist_name: String,
+    pub album_name: Option<String>,
+    pub duration_secs: Option<f64>,
+    pub instrumental: bool,
+    /// `true` kalau kandidat punya timestamp LRC.
+    pub synced: bool,
+    /// Isi lirik sudah siap simpan (LRC atau teks polos).
+    pub lrc: String,
 }
 
 /// Antrean tersimpan, dipakai service saat aplikasi dibuka lagi.
@@ -436,7 +453,12 @@ impl KasetCoreHandle {
         if let Some(cache) =
             kaset_core::db::lyrics::get_lyrics(&self.state.db, &id).map_err(FfiError::from)?
         {
-            return Ok(Some(peta_lirik(cache.video_id, &cache.lrc, &cache.sumber)));
+            return Ok(Some(peta_lirik(
+                cache.video_id,
+                &cache.lrc,
+                &cache.sumber,
+                cache.offset_ms,
+            )));
         }
 
         let hasil = self
@@ -454,7 +476,7 @@ impl KasetCoreHandle {
             tracing::warn!(error = %e, "gagal menyimpan lirik (Android)");
         }
 
-        Ok(Some(peta_lirik(id, &teks, "lrclib")))
+        Ok(Some(peta_lirik(id, &teks, "lrclib", 0)))
     }
 
     // ------------------------------------------------------------ pustaka A3
@@ -553,6 +575,285 @@ fn parse_id(raw: &str) -> Result<i64, FfiError> {
     raw.trim()
         .parse()
         .map_err(|_| FfiError::baru("playlist_id bukan angka"))
+}
+
+/// Kandidat LRCLIB → record Android.
+fn peta_kandidat_lrclib(k: lrclib::KandidatLirik) -> AndroidLrclibCandidate {
+    AndroidLrclibCandidate {
+        id: k.id,
+        track_name: k.track_name,
+        artist_name: k.artist_name,
+        album_name: k.album_name,
+        duration_secs: k.duration,
+        instrumental: k.instrumental,
+        synced: k.synced,
+        lrc: k.lrc,
+    }
+}
+
+// ============================================== lirik lengkap & pencarian A5
+//
+// Semua aturan (offset, cache terjemahan, riwayat cari, bobot smart shuffle)
+// hidup di `kaset-core`. Blok ini hanya memetakan tipe dan menjalankan future
+// di runtime bersama.
+
+#[uniffi::export]
+impl KasetCoreHandle {
+    /// Simpan offset lirik. Positif = lirik tampil lebih awal.
+    ///
+    /// Batas ±60 dtk cukup untuk kasus nyata (video YouTube yang dipercepat /
+    /// diperlambat jarang lebih dari itu) dan mencegah salah ketik merusak
+    /// sinkronisasi total.
+    pub fn set_lyrics_offset(
+        &self,
+        video_id: String,
+        offset_ms: i64,
+    ) -> Result<AndroidLyrics, FfiError> {
+        let id = video_id.trim();
+        if id.is_empty() {
+            return Err(FfiError::baru("video_id kosong"));
+        }
+        let Some(l) =
+            kaset_core::db::lyrics::get_lyrics(&self.state.db, id).map_err(FfiError::from)?
+        else {
+            return Err(FfiError::baru("lirik lagu ini belum tersedia"));
+        };
+        let offset = offset_ms.clamp(-60_000, 60_000);
+        kaset_core::db::lyrics::set_lyrics_offset(&self.state.db, id, offset)
+            .map_err(FfiError::from)?;
+        Ok(peta_lirik(l.video_id, &l.lrc, &l.sumber, offset))
+    }
+
+    /// Hapus lirik tersimpan supaya `getOrFetchLyrics` mengambil ulang.
+    pub fn delete_lyrics(&self, video_id: String) -> Result<(), FfiError> {
+        let id = video_id.trim();
+        if id.is_empty() {
+            return Err(FfiError::baru("video_id kosong"));
+        }
+        kaset_core::db::lyrics::delete_lyrics(&self.state.db, id).map_err(FfiError::from)?;
+        Ok(())
+    }
+
+    /// Cari kandidat lirik di LRCLIB (panel manual).
+    pub fn search_lrclib(&self, query: String) -> Result<Vec<AndroidLrclibCandidate>, FfiError> {
+        let q = query.trim().to_string();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        if q.chars().count() > MAX_QUERY_LEN {
+            return Err(FfiError::baru("kata kunci terlalu panjang"));
+        }
+        let hasil = self
+            .runtime
+            .block_on(lrclib::cari_lrclib(&q, None))
+            .map_err(FfiError::baru)?;
+        Ok(hasil.into_iter().map(peta_kandidat_lrclib).collect())
+    }
+
+    /// Simpan kandidat LRCLIB terpilih. `synced` diutamakan; `plain` dipakai
+    /// kalau kandidat hanya punya teks polos. Offset lama dipertahankan.
+    pub fn apply_lrclib_lyrics(
+        &self,
+        video_id: String,
+        synced: Option<String>,
+        plain: Option<String>,
+    ) -> Result<AndroidLyrics, FfiError> {
+        let id = video_id.trim();
+        if id.is_empty() {
+            return Err(FfiError::baru("video_id kosong"));
+        }
+        if !kaset_core::db::tracks::track_exists(&self.state.db, id).map_err(FfiError::from)? {
+            return Err(FfiError::baru("lagu belum ada di pustaka lokal"));
+        }
+        let teks = synced
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| plain.filter(|s| !s.trim().is_empty()))
+            .ok_or_else(|| FfiError::baru("kandidat tidak berisi lirik"))?;
+        let offset = kaset_core::db::lyrics::get_lyrics(&self.state.db, id)
+            .map_err(FfiError::from)?
+            .map(|l| l.offset_ms)
+            .unwrap_or(0);
+        kaset_core::db::lyrics::set_lyrics_text(&self.state.db, id, &teks, "lrclib", Some(offset))
+            .map_err(FfiError::from)?;
+        Ok(peta_lirik(id.to_string(), &teks, "lrclib", offset))
+    }
+
+    /// Terjemahkan baris lirik; hasil sejajar indeks dengan `lines` lirik.
+    /// Cache `lyrics_translations` dipakai lebih dulu supaya tidak memanggil
+    /// jaringan dua kali untuk lagu yang sama.
+    pub fn translate_lyrics(
+        &self,
+        video_id: String,
+        target_lang: String,
+    ) -> Result<Vec<String>, FfiError> {
+        use kaset_core::lyrics::translate;
+        let id = video_id.trim();
+        if id.is_empty() {
+            return Err(FfiError::baru("video_id kosong"));
+        }
+        let Some(l) =
+            kaset_core::db::lyrics::get_lyrics(&self.state.db, id).map_err(FfiError::from)?
+        else {
+            return Err(FfiError::baru("lirik lagu ini belum tersedia"));
+        };
+        let lines: Vec<String> = kaset_core::lyrics::lrc::parse_lrc(&l.lrc)
+            .lines
+            .into_iter()
+            .map(|b| b.text)
+            .collect();
+        if lines.is_empty() {
+            return Ok(Vec::new());
+        }
+        let target = target_lang.trim().to_string();
+        let hash = translate::calculate_lyrics_hash(&lines);
+        if let Some(cache) = translate::get_cached_translation(&self.state.db, id, &target, &hash)
+            .map_err(FfiError::from)?
+        {
+            return Ok(cache
+                .lines
+                .into_iter()
+                .map(|o| o.unwrap_or_default())
+                .collect());
+        }
+        let hasil = self
+            .runtime
+            .block_on(translate::translate_lyrics_lines(lines, &target))
+            .map_err(FfiError::from)?;
+        if let Err(e) =
+            translate::save_cached_translation(&self.state.db, id, &target, &hash, &hasil)
+        {
+            tracing::warn!(error = %e, "gagal menyimpan cache terjemahan");
+        }
+        Ok(hasil
+            .lines
+            .into_iter()
+            .map(|o| o.unwrap_or_default())
+            .collect())
+    }
+
+    // ---------------------------------------------------------- riwayat cari
+
+    /// Riwayat pencarian terbaru (maks 10), sudah diurutkan.
+    pub fn list_search_history(&self) -> Result<Vec<String>, FfiError> {
+        Ok(kaset_core::db::search_history::daftar(&self.state.db, 10)
+            .map_err(FfiError::from)?
+            .into_iter()
+            .map(|i| i.query)
+            .collect())
+    }
+
+    pub fn add_search_history(&self, query: String) -> Result<(), FfiError> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(());
+        }
+        kaset_core::db::search_history::catat(&self.state.db, q).map_err(FfiError::from)?;
+        // Jaga tabel tetap kecil; UI hanya menampilkan 10.
+        let _ = kaset_core::db::search_history::pangkas(&self.state.db, 50);
+        Ok(())
+    }
+
+    pub fn remove_search_history(&self, query: String) -> Result<(), FfiError> {
+        kaset_core::db::search_history::hapus(&self.state.db, &query)
+            .map(|_| ())
+            .map_err(FfiError::from)
+    }
+
+    pub fn clear_search_history(&self) -> Result<u64, FfiError> {
+        kaset_core::db::search_history::kosongkan(&self.state.db)
+            .map(|n| n as u64)
+            .map_err(FfiError::from)
+    }
+
+    /// Saran katalog untuk dropdown pencarian (dipanggil setelah debounce UI).
+    pub fn search_suggestions(&self, query: String) -> Result<Vec<String>, FfiError> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        if q.chars().count() > MAX_QUERY_LEN {
+            return Err(FfiError::baru("kata kunci terlalu panjang"));
+        }
+        self.pastikan_katalog();
+        let katalog = self.state.catalog();
+        let hasil = self
+            .runtime
+            .block_on(katalog.suggestions(q))
+            .map_err(FfiError::from)?;
+        Ok(hasil.into_iter().take(8).collect())
+    }
+
+    /// Lagu lain dari artis yang sama (menu ⋮ → Lagu Terkait).
+    pub fn fetch_related_tracks(&self, video_id: String) -> Result<Vec<AndroidTrack>, FfiError> {
+        let id = video_id.trim();
+        if id.is_empty() {
+            return Err(FfiError::baru("video_id kosong"));
+        }
+        self.pastikan_katalog();
+        let katalog = self.state.catalog();
+        let hasil = self
+            .runtime
+            .block_on(kaset_core::rekomendasi::lagu_terkait(
+                katalog.as_ref(),
+                &self.state.db,
+                id,
+                12,
+            ))
+            .map_err(FfiError::from)?;
+        Ok(hasil.iter().map(peta_track).collect())
+    }
+
+    /// Saran Beranda berbasis artis yang sering diputar.
+    pub fn get_home_recommendations(&self) -> Result<Vec<AndroidTrack>, FfiError> {
+        let kecualikan: HashSet<String> = kaset_core::db::library::list_favorites(&self.state.db)
+            .map_err(FfiError::from)?
+            .into_iter()
+            .map(|t| t.video_id)
+            .collect();
+        self.pastikan_katalog();
+        let katalog = self.state.catalog();
+        let hasil = self
+            .runtime
+            .block_on(kaset_core::rekomendasi::saran_home(
+                katalog.as_ref(),
+                &self.state.db,
+                &kecualikan,
+                10,
+            ))
+            .map_err(FfiError::from)?;
+        Ok(hasil.iter().map(peta_track).collect())
+    }
+
+    /// Susun ulang antrean dengan SMART shuffle (bobot riwayat).
+    ///
+    /// Lagu aktif selalu jadi hasil pertama, jadi service hanya perlu
+    /// mengganti daftar dan mengembalikan `currentIndex` ke 0.
+    pub fn smart_shuffle_tracks(
+        &self,
+        tracks: Vec<AndroidTrack>,
+        aktif: i64,
+    ) -> Result<Vec<AndroidTrack>, FfiError> {
+        if tracks.len() < 2 {
+            return Ok(tracks);
+        }
+        let ids: Vec<String> = tracks.iter().map(|t| t.video_id.clone()).collect();
+        let artis: Vec<String> = tracks.iter().map(|t| t.artist.clone()).collect();
+        let riwayat = kaset_core::db::listen::riwayat_untuk_shuffle(&self.state.db)
+            .map_err(FfiError::from)?;
+        let sekarang = kaset_core::db::now_ms();
+        let urutan = kaset_core::queue::smart::susun(&kaset_core::queue::smart::Masukan {
+            ids: &ids,
+            artis: &artis,
+            aktif: (aktif.max(0) as usize).min(tracks.len() - 1),
+            riwayat: &riwayat,
+            sekarang_ms: sekarang,
+            seed: sekarang as u64 ^ 0x9E37_79B9_7F4A_7C15,
+        });
+        Ok(urutan
+            .into_iter()
+            .filter_map(|i| tracks.get(i).cloned())
+            .collect())
+    }
 }
 
 // ============================================================ akun & cloud A4
@@ -1595,7 +1896,7 @@ impl KasetCoreHandle {
         }
         kaset_core::db::lyrics::set_lyrics_text(&self.state.db, id, &lrc_content, "impor", None)
             .map_err(FfiError::from)?;
-        Ok(peta_lirik(id.to_string(), &lrc_content, "impor"))
+        Ok(peta_lirik(id.to_string(), &lrc_content, "impor", 0))
     }
 }
 
@@ -1705,13 +2006,14 @@ fn pilih_hasil(hasil: &[Track], durasi_ms: Option<i64>) -> Option<Track> {
 }
 
 /// Parse LRC sekali di sini; Kotlin cukup membaca `lines`.
-fn peta_lirik(video_id: String, teks: &str, sumber: &str) -> AndroidLyrics {
+fn peta_lirik(video_id: String, teks: &str, sumber: &str, offset_ms: i64) -> AndroidLyrics {
     let parsed = kaset_core::lyrics::lrc::parse_lrc(teks);
     AndroidLyrics {
         video_id,
         text: teks.to_string(),
         synced: parsed.is_synced,
         source: sumber.to_string(),
+        offset_ms,
         lines: parsed
             .lines
             .into_iter()
@@ -1935,6 +2237,7 @@ mod tests {
             "abc123".to_string(),
             "[00:01.00]Satu\n[00:03.50]Dua\n\nTeks polos",
             "lrclib",
+            0,
         );
         assert!(lirik.synced);
         assert_eq!(lirik.lines.len(), 2);
@@ -1942,7 +2245,7 @@ mod tests {
         assert_eq!(lirik.lines[1].text, "Dua");
         assert_eq!(lirik.lines[1].time_ms, 3500);
 
-        let polos = peta_lirik("x".to_string(), "tanpa waktu", "manual");
+        let polos = peta_lirik("x".to_string(), "tanpa waktu", "manual", 0);
         assert!(!polos.synced);
         assert_eq!(polos.lines.len(), 1);
         assert_eq!(polos.lines[0].time_ms, 0);
@@ -2047,5 +2350,135 @@ mod tests {
         assert!(handle
             .import_custom_lyrics("tidak-ada".to_string(), lrc.to_string())
             .is_err());
+    }
+
+    #[test]
+    fn offset_lirik_disimpan_dan_mempengaruhi_record() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle =
+            KasetCoreHandle::init(dir.path().to_string_lossy().to_string()).expect("init handle");
+        handle
+            .record_play(contoh_android_track("off1"))
+            .expect("catat putar");
+
+        // Belum ada lirik: offset harus ditolak, bukan diam-diam hilang.
+        assert!(handle.set_lyrics_offset("off1".to_string(), 250).is_err());
+
+        handle
+            .import_custom_lyrics("off1".to_string(), "[00:01.00]Satu".to_string())
+            .expect("impor lirik");
+
+        let naik = handle
+            .set_lyrics_offset("off1".to_string(), 300)
+            .expect("set offset");
+        assert_eq!(naik.offset_ms, 300);
+
+        let ulang = handle
+            .get_or_fetch_lyrics("off1".to_string(), "x".into(), "y".into(), None)
+            .expect("baca")
+            .expect("ada");
+        assert_eq!(ulang.offset_ms, 300, "offset harus persisten di DB");
+
+        // Batas ±60 dtk dijaga di FFI.
+        let batas = handle
+            .set_lyrics_offset("off1".to_string(), 999_000)
+            .expect("set offset batas");
+        assert_eq!(batas.offset_ms, 60_000);
+    }
+
+    #[test]
+    fn hapus_lirik_menghilangkan_cache() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle =
+            KasetCoreHandle::init(dir.path().to_string_lossy().to_string()).expect("init handle");
+        handle
+            .record_play(contoh_android_track("del1"))
+            .expect("catat putar");
+        handle
+            .import_custom_lyrics("del1".to_string(), "[00:02.00]Hapus".to_string())
+            .expect("impor");
+
+        handle.delete_lyrics("del1".to_string()).expect("hapus");
+        // Cache DB harus benar-benar hilang (fetch ulang jadi tanggung jawab UI).
+        assert!(kaset_core::db::lyrics::get_lyrics(&handle.state.db, "del1")
+            .expect("baca db")
+            .is_none());
+    }
+
+    #[test]
+    fn riwayat_cari_lewat_ffi() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle =
+            KasetCoreHandle::init(dir.path().to_string_lossy().to_string()).expect("init handle");
+        assert!(handle.list_search_history().expect("kosong").is_empty());
+
+        handle
+            .add_search_history("Radiohead".to_string())
+            .expect("tambah");
+        handle
+            .add_search_history("  radiohead ".to_string())
+            .expect("tambah normalisasi");
+        handle
+            .add_search_history("Daft Punk".to_string())
+            .expect("tambah");
+
+        let riwayat = handle.list_search_history().expect("daftar");
+        assert_eq!(
+            riwayat.len(),
+            2,
+            "normalisasi tidak menggandakan: {riwayat:?}"
+        );
+        assert!(riwayat.iter().any(|q| q == "Daft Punk"));
+
+        handle
+            .remove_search_history("radiohead".to_string())
+            .expect("hapus");
+        assert_eq!(handle.list_search_history().expect("daftar").len(), 1);
+
+        assert_eq!(
+            handle.clear_search_history().expect("kosongkan"),
+            1,
+            "satu baris tersisa dihapus"
+        );
+        assert!(handle.list_search_history().expect("daftar").is_empty());
+    }
+
+    #[test]
+    fn smart_shuffle_menaruh_lagu_aktif_di_depan() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle =
+            KasetCoreHandle::init(dir.path().to_string_lossy().to_string()).expect("init handle");
+        let daftar: Vec<AndroidTrack> = ["s1", "s2", "s3", "s4"]
+            .iter()
+            .map(|id| contoh_android_track(id))
+            .collect();
+
+        let hasil = handle
+            .smart_shuffle_tracks(daftar.clone(), 2)
+            .expect("smart shuffle");
+        assert_eq!(hasil.len(), daftar.len());
+        assert_eq!(hasil[0].video_id, "s3", "lagu aktif tetap di posisi 0");
+        let set: HashSet<&str> = hasil.iter().map(|t| t.video_id.as_str()).collect();
+        assert_eq!(set.len(), 4, "tidak ada lagu hilang/duplikat");
+    }
+
+    #[test]
+    fn kandidat_lrclib_dipetakan_lengkap() {
+        let k = lrclib::KandidatLirik {
+            id: Some(42),
+            track_name: "Judul".into(),
+            artist_name: "Artis".into(),
+            album_name: Some("Album".into()),
+            duration: Some(213.0),
+            instrumental: false,
+            synced: true,
+            lrc: "[00:01.00]Satu".into(),
+        };
+        let a = peta_kandidat_lrclib(k);
+        assert_eq!(a.id, Some(42));
+        assert_eq!(a.track_name, "Judul");
+        assert_eq!(a.album_name.as_deref(), Some("Album"));
+        assert!(a.synced);
+        assert_eq!(a.lrc, "[00:01.00]Satu");
     }
 }

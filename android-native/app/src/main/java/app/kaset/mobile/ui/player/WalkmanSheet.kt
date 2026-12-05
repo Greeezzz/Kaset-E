@@ -42,6 +42,7 @@ import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetIcons
 import app.kaset.mobile.ui.KasetSeekBar
+import app.kaset.mobile.ui.KasetTextField
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.SegTab
@@ -65,12 +66,16 @@ fun WalkmanSheet(
     onNext: () -> Unit,
     onPrev: () -> Unit,
     onSeek: (Long) -> Unit,
-    onShuffle: (Boolean) -> Unit,
+    onShuffleMode: (String) -> Unit,
     onRepeat: (String) -> Unit,
     onLike: () -> Unit,
     onQueue: () -> Unit,
     onLyrics: () -> Unit,
     onSleep: (Long) -> Unit,
+    tabAwal: String,
+    onTabChange: (String) -> Unit,
+    tiltEnabled: Boolean,
+    onTiltToggle: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
     fun ketuk() = haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -120,15 +125,35 @@ fun WalkmanSheet(
             )
 
             Spacer(Modifier.height(18.dp))
-            var tampilan by remember { mutableStateOf("COVER") }
+            var tampilan by remember {
+                mutableStateOf(if (tabAwal == "KASET") "KASET" else "COVER")
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                SegTab("COVER", tampilan == "COVER", { tampilan = "COVER" })
+                SegTab("COVER", tampilan == "COVER", {
+                    tampilan = "COVER"
+                    onTabChange("COVER")
+                })
                 Spacer(Modifier.width(6.dp))
-                SegTab("DEK KASET", tampilan == "KASET", { tampilan = "KASET" })
+                SegTab("DEK KASET", tampilan == "KASET", {
+                    tampilan = "KASET"
+                    onTabChange("KASET")
+                })
+            }
+            if (tampilan == "KASET") {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    SegTab(
+                        if (tiltEnabled) "TILT: AKTIF" else "TILT: OFF",
+                        tiltEnabled,
+                        onTiltToggle,
+                    )
+                }
             }
             Spacer(Modifier.height(12.dp))
             if (tampilan == "KASET") {
-                CassetteDeck(state)
+                CassetteDeck(state, tiltEnabled = tiltEnabled)
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     CornerBracket(Modifier.size(248.dp)) {
@@ -187,10 +212,23 @@ fun WalkmanSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconBtn(
-                    KasetIcons.Shuffle,
-                    "Acak",
-                    { ketuk(); onShuffle(!state.shuffle) },
-                    tint = if (state.shuffle) KasetAccent else KasetInkMuted,
+                    if (state.shuffleMode == "smart") KasetIcons.Sparkle else KasetIcons.Shuffle,
+                    when (state.shuffleMode) {
+                        "smart" -> "Acak pintar"
+                        "acak" -> "Acak"
+                        else -> "Acak mati"
+                    },
+                    {
+                        ketuk()
+                        onShuffleMode(
+                            when (state.shuffleMode) {
+                                "off" -> "acak"
+                                "acak" -> "smart"
+                                else -> "off"
+                            },
+                        )
+                    },
+                    tint = if (state.shuffleMode != "off") KasetAccent else KasetInkMuted,
                     size = 44.dp,
                 )
                 IconBtn(KasetIcons.Previous, "Lagu sebelumnya", { ketuk(); onPrev() }, size = 48.dp, iconSize = 24.dp)
@@ -242,15 +280,27 @@ fun WalkmanSheet(
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SegTab("OFF", state.sleepChoiceMs == 0L, { ketuk(); onSleep(0L) })
-                SegTab("15m", state.sleepChoiceMs == 900_000L, { ketuk(); onSleep(900L) })
-                SegTab("30m", state.sleepChoiceMs == 1_800_000L, { ketuk(); onSleep(1_800L) })
-                SegTab("45m", state.sleepChoiceMs == 2_700_000L, { ketuk(); onSleep(2_700L) })
+                SegTab("15m", state.sleepChoiceMs == 900_000L, { ketuk(); onSleep(15 * 60L) })
+                SegTab("30m", state.sleepChoiceMs == 1_800_000L, { ketuk(); onSleep(30 * 60L) })
+                SegTab("45m", state.sleepChoiceMs == 2_700_000L, { ketuk(); onSleep(45 * 60L) })
             }
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SegTab("60m", state.sleepChoiceMs == 3_600_000L, { ketuk(); onSleep(3_600L) })
+                SegTab("60m", state.sleepChoiceMs == 3_600_000L, { ketuk(); onSleep(60 * 60L) })
                 SegTab("AKHIR LAGU", state.sleepChoiceMs == -1L, { ketuk(); onSleep(-1L) })
             }
+            Spacer(Modifier.height(8.dp))
+            SleepClock(
+                onSet = { jam, menit ->
+                    // Selisih detik ke waktu target; kalau sudah lewat,
+                    // anggap besok (pengguna tidur malam ini).
+                    val kini = java.time.LocalDateTime.now()
+                    var target = kini.withHour(jam).withMinute(menit).withSecond(0).withNano(0)
+                    if (!target.isAfter(kini)) target = target.plusDays(1)
+                    ketuk()
+                    onSleep(java.time.Duration.between(kini, target).seconds)
+                },
+            )
             Spacer(Modifier.height(20.dp))
         }
 
@@ -263,6 +313,54 @@ fun WalkmanSheet(
             KasetButton("LIRIK", { ketuk(); onLyrics() }, modifier = Modifier.weight(1f))
             KasetButton("ANTREAN (${state.total})", { ketuk(); onQueue() }, modifier = Modifier.weight(1f), aksen = true)
         }
+    }
+}
+
+/** Input jam berhenti `hh:mm`; dipakai sekali untuk menghitung detik target. */
+@Composable
+private fun SleepClock(onSet: (Int, Int) -> Unit) {
+    var teks by remember { mutableStateOf("") }
+    val valid = teks.split(":").let { b ->
+        val j = b.getOrNull(0)?.toIntOrNull()
+        val m = b.getOrNull(1)?.toIntOrNull()
+        j != null && m != null && j in 0..23 && m in 0..59
+    }
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        KasetTextField(
+            nilai = teks,
+            onNilai = { baru ->
+                teks = baru.filter { it.isDigit() || it == ':' }.take(5)
+            },
+            placeholder = "hh:mm",
+            modifier = Modifier.width(110.dp),
+            imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+            onIme = {
+                if (valid) {
+                    val b = teks.split(":")
+                    onSet(b[0].toInt(), b[1].toInt())
+                }
+            },
+        )
+        KasetButton(
+            "SET JAM",
+            onClick = {
+                if (valid) {
+                    val b = teks.split(":")
+                    onSet(b[0].toInt(), b[1].toInt())
+                }
+            },
+            kecil = true,
+            enabled = valid,
+        )
+        Text(
+            if (valid) "berhenti pukul $teks" else "mis. 23:30",
+            style = Mono10,
+            color = KasetInkMuted,
+        )
     }
 }
 

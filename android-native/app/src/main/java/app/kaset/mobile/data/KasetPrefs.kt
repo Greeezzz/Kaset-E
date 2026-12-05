@@ -1,0 +1,48 @@
+package app.kaset.mobile.data
+
+import android.content.Context
+
+/**
+ * Preferensi UI kecil yang harus bertahan antar sesi.
+ *
+ * Disimpan di `SharedPreferences` milik proses, bukan `kaset-core`: nilainya
+ * murni soal tampilan (tab default Walkman, efek tilt, ukuran teks lirik) dan
+ * tidak ikut disinkronkan ke cloud.
+ */
+class KasetPrefs(context: Context) {
+
+    private val prefs = context.applicationContext
+        .getSharedPreferences("kaset_prefs", Context.MODE_PRIVATE)
+
+    /** Tab default Walkman: `COVER` atau `KASET`. */
+    var walkmanTab: String
+        get() = prefs.getString(KEY_TAB, "COVER") ?: "COVER"
+        set(value) = prefs.edit().putString(KEY_TAB, value).apply()
+
+    var tiltEnabled: Boolean
+        get() = prefs.getBoolean(KEY_TILT, false)
+        set(value) = prefs.edit().putBoolean(KEY_TILT, value).apply()
+
+    /** 0 = kecil, 1 = sedang, 2 = besar. */
+    var lyricSize: Int
+        get() = prefs.getInt(KEY_LYRIC_SIZE, 1)
+        set(value) = prefs.edit().putInt(KEY_LYRIC_SIZE, value).apply()
+
+    /** Tampilkan romanisasi sebagai teks utama. */
+    var lyricAksara: Boolean
+        get() = prefs.getBoolean(KEY_AKSARA, true)
+        set(value) = prefs.edit().putBoolean(KEY_AKSARA, value).apply()
+
+    /** Mode terjemahan lirik: `off`, `id`, atau `en`. */
+    var lyricTranslate: String
+        get() = prefs.getString(KEY_TRANSLATE, "off") ?: "off"
+        set(value) = prefs.edit().putString(KEY_TRANSLATE, value).apply()
+
+    private companion object {
+        const val KEY_TAB = "walkman_tab"
+        const val KEY_TILT = "walkman_tilt"
+        const val KEY_LYRIC_SIZE = "lyric_size"
+        const val KEY_AKSARA = "lyric_aksara"
+        const val KEY_TRANSLATE = "lyric_translate"
+    }
+}

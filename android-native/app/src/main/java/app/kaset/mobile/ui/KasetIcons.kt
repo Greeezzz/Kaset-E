@@ -267,6 +267,25 @@ object KasetIcons {
         }
     }
 
+    val Sparkle: ImageVector by lazy {
+        garis("sparkle") {
+            moveTo(12f, 3f); lineTo(13.6f, 9.4f); lineTo(20f, 11f)
+            lineTo(13.6f, 12.6f); lineTo(12f, 19f); lineTo(10.4f, 12.6f)
+            lineTo(4f, 11f); lineTo(10.4f, 9.4f); close()
+            moveTo(19f, 16.5f); lineTo(19.8f, 19.2f); lineTo(22.5f, 20f)
+            lineTo(19.8f, 20.8f); lineTo(19f, 23.5f)
+        }
+    }
+
+    val Open: ImageVector by lazy {
+        garis("open") {
+            moveTo(14f, 4f); lineTo(20f, 4f); lineTo(20f, 10f)
+            moveTo(20f, 4f); lineTo(11f, 13f)
+            moveTo(17f, 14f); lineTo(17f, 19f); lineTo(5f, 19f); lineTo(5f, 7f)
+            lineTo(10f, 7f)
+        }
+    }
+
     val Note: ImageVector by lazy {
         garis("note") {
             moveTo(9f, 18f); lineTo(9f, 6f); lineTo(19f, 4f); lineTo(19f, 16f)

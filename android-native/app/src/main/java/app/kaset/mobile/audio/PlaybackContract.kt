@@ -16,6 +16,8 @@ const val CMD_JUMP = "app.kaset.JUMP"
 const val CMD_REMOVE_ITEM = "app.kaset.REMOVE_ITEM"
 const val CMD_MOVE_ITEM = "app.kaset.MOVE_ITEM"
 const val CMD_SET_SHUFFLE = "app.kaset.SET_SHUFFLE"
+const val CMD_SET_SHUFFLE_MODE = "app.kaset.SET_SHUFFLE_MODE"
+const val CMD_CLEAR_QUEUE = "app.kaset.CLEAR_QUEUE"
 const val CMD_SET_REPEAT = "app.kaset.SET_REPEAT"
 
 const val ARG_QUEUE_JSON = "queue_json"
@@ -27,6 +29,7 @@ const val ARG_INDEX = "index"
 const val ARG_FROM = "from"
 const val ARG_TO = "to"
 const val ARG_ENABLED = "enabled"
+const val ARG_SHUFFLE_MODE = "shuffle_mode"
 const val ARG_REPEAT = "repeat"
 
 /** Salinan ringan AndroidTrack untuk state service; tidak menyentuh objek UniFFI. */
