@@ -17,6 +17,8 @@ use std::time::Duration;
 
 use gpui::{div, prelude::*, px, Div, SharedString};
 
+use kaset_core::cover_gen::{generate, CoverBar, CoverSpec};
+
 use crate::theme;
 
 /// Batas unduhan bersamaan. Cukup untuk mengisi grid 2×2 dengan cepat tanpa
@@ -352,12 +354,6 @@ async fn unduh(dir: &Path, video_id: &str) -> Option<PathBuf> {
     None
 }
 
-/// Path cover playlist kustom, kalau ada dan lolos validasi.
-pub fn playlist_cover_path(name: &str) -> Option<PathBuf> {
-    let dir = kaset_core::paths::playlist_covers_dir()?;
-    kaset_core::playlist_cover::resolve(&dir, name)
-}
-
 /// Inisial untuk placeholder: "Never Gonna" → "NG".
 fn inisial(label: &str) -> String {
     label
@@ -415,6 +411,132 @@ pub fn playlist_art(
         None => placeholder(size, name).into_any_element(),
     };
     bracket(size, inner)
+}
+
+/// Parse `#RRGGBB` dari spesifikasi core menjadi warna GPUI. Nilai rusak
+/// jatuh ke hitam — cover tetap tergambar, tidak pernah panik.
+fn hex_warna(hex: &str) -> gpui::Rgba {
+    let h = hex.trim_start_matches('#');
+    u32::from_str_radix(h, 16)
+        .map(gpui::rgb)
+        .unwrap_or_else(|_| gpui::rgb(0x000000))
+}
+
+fn warna_bar(b: &CoverBar, spec: &CoverSpec) -> gpui::Rgba {
+    match b.tone {
+        1 => hex_warna(&spec.accent),
+        2 => hex_warna(&spec.line),
+        3 => hex_warna(&spec.bg),
+        _ => hex_warna(&spec.panel),
+    }
+}
+
+/// Cover generatif deterministik dari `kaset-core::cover_gen`.
+///
+/// Geometri dihitung ulang dari id+nama, jadi tidak ada file gambar dan hasil
+/// Android nanti identik tanpa perlu menyimpan spesifikasi di DB.
+pub fn generative(size: f32, spec: &CoverSpec) -> Div {
+    let mut kotak = div()
+        .relative()
+        .size(px(size))
+        .flex_none()
+        .overflow_hidden()
+        .bg(hex_warna(&spec.bg))
+        .border_1()
+        .border_color(hex_warna(&spec.line));
+
+    if spec.grid {
+        for i in 1..4 {
+            let f = i as f32 / 4.0;
+            kotak = kotak
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(size * f))
+                        .top(px(0.0))
+                        .w(px(1.0))
+                        .h_full()
+                        .bg(gpui::rgba(0x33FFFFFF)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(size * f))
+                        .left(px(0.0))
+                        .w_full()
+                        .h(px(1.0))
+                        .bg(gpui::rgba(0x33FFFFFF)),
+                );
+        }
+    }
+
+    for b in &spec.bars {
+        kotak = kotak.child(
+            div()
+                .absolute()
+                .left(px(size * b.x))
+                .top(px(size * b.y))
+                .w(px((size * b.w).max(1.0)))
+                .h(px((size * b.h).max(1.0)))
+                .bg(warna_bar(b, spec)),
+        );
+    }
+
+    kotak
+        .child(
+            div()
+                .absolute()
+                .left(px(size * 0.07))
+                .bottom(px(size * 0.06))
+                .text_color(hex_warna(&spec.accent))
+                .font_family(theme::font_display())
+                .text_size(px((size * 0.2).max(12.0)))
+                .child(SharedString::from(spec.label.clone())),
+        )
+        .child(
+            div()
+                .absolute()
+                .right(px(size * 0.07))
+                .bottom(px(size * 0.06))
+                .text_color(hex_warna(&spec.line))
+                .font_family(theme::font_mono())
+                .text_size(px((size * 0.05).max(7.0)))
+                .child(SharedString::from(spec.serial.clone())),
+        )
+}
+
+/// Cover playlist sesuai `cover_mode`: custom → file, generative → pola,
+/// auto → mosaik/cover pertama.
+pub fn playlist_cover(
+    size: f32,
+    playlist_id: i64,
+    name: &str,
+    custom_file: Option<&str>,
+    video_ids: &[String],
+    mode: &str,
+    cache: &CoverCache,
+) -> Div {
+    match kaset_core::cover_gen::normalisasi_mode(mode) {
+        "generative" => bracket(size, {
+            let spec = generate(Some(playlist_id), name);
+            generative(size, &spec).into_any_element()
+        }),
+        "custom" if custom_file.is_some() => playlist_art(
+            size,
+            name,
+            custom_file,
+            video_ids.first().map(String::as_str),
+            cache,
+        ),
+        _ if custom_file.is_some() => playlist_art(
+            size,
+            name,
+            custom_file,
+            video_ids.first().map(String::as_str),
+            cache,
+        ),
+        _ => mosaic(size, video_ids, name, cache),
+    }
 }
 
 /// Cover yang mengisi penuh wadah (w_full/h_full), tanpa ukuran tetap.

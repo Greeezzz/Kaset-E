@@ -105,6 +105,19 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         "SEQ"
     };
 
+    // Sisi kaset mengikuti CassetteDeck Android: separuh pertama antrean = A,
+    // separuh kedua = B; antrean 1 lagu selalu A.
+    let sisi = match (root.queue_active, root.queue_items.len()) {
+        (Some(i), total) if total > 1 => {
+            if i >= (total + 1) / 2 {
+                "SIDE B"
+            } else {
+                "SIDE A"
+            }
+        }
+        _ => "SIDE A",
+    };
+
     let sudut = if playing {
         (snap.position_ms as f32 / 900.0) * std::f32::consts::TAU
     } else {
@@ -224,6 +237,16 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .font_family(theme::font_mono())
                                 .text_color(led_warna)
                                 .child(SharedString::from(led)),
+                        )
+                        .child(
+                            div()
+                                .px_2()
+                                .border_1()
+                                .border_color(theme::line_strong())
+                                .text_xs()
+                                .font_family(theme::font_mono())
+                                .text_color(theme::lcd_ink())
+                                .child(SharedString::from(sisi)),
                         )
                         .child(
                             div()

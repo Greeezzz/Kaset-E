@@ -111,17 +111,15 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         let pp = pl.clone();
         let ids = cover_ids_playlist(root, &pl);
         let nama_cover = pl.name.clone();
-        let cover = if pl.cover_path.is_some() {
-            covers::playlist_art(
-                170.0,
-                &nama_cover,
-                pl.cover_path.as_deref(),
-                None,
-                &root.covers,
-            )
-        } else {
-            covers::mosaic(170.0, &ids, &nama_cover, &root.covers)
-        };
+        let cover = covers::playlist_cover(
+            170.0,
+            pl.id,
+            &nama_cover,
+            pl.cover_path.as_deref(),
+            &ids,
+            &pl.cover_mode,
+            &root.covers,
+        );
         kartu = kartu.child(
             div()
                 .id(SharedString::from(format!("home-pl-{}", pl.id)))

@@ -1,0 +1,310 @@
+package app.kaset.mobile.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.kaset.mobile.audio.PlaybackUiState
+import app.kaset.mobile.kasetcore.AndroidPlaylist
+import app.kaset.mobile.kasetcore.AndroidTrack
+import app.kaset.mobile.ui.Body13
+import app.kaset.mobile.ui.EmptyState
+import app.kaset.mobile.ui.ErrorBanner
+import app.kaset.mobile.ui.IconBtn
+import app.kaset.mobile.ui.KasetAppModel
+import app.kaset.mobile.ui.KasetButton
+import app.kaset.mobile.ui.KasetIcons
+import app.kaset.mobile.ui.KasetTextField
+import app.kaset.mobile.ui.LoadingDot
+import app.kaset.mobile.ui.Mono10
+import app.kaset.mobile.ui.Mono11
+import app.kaset.mobile.ui.PilihPlaylistDialog
+import app.kaset.mobile.ui.ScreenFrame
+import app.kaset.mobile.ui.SysHead
+import app.kaset.mobile.ui.TrackMenuSheet
+import app.kaset.mobile.ui.TrackRow
+import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetInk
+import app.kaset.mobile.ui.theme.KasetInkMuted
+import app.kaset.mobile.ui.theme.KasetLine
+import kotlinx.coroutines.delay
+
+/**
+ * Pencarian — parity A5.
+ *
+ * Saat kolom kosong: riwayat pencarian lokal (instan, hapus per item / semua).
+ * Saat mengetik: saran katalog dengan debounce 250 ms di model (job lama
+ * dibatalkan, jadi respons basi tidak menimpa), lalu hasil penuh setelah
+ * 450 ms. Menu ⋮ tiap lagu punya pintasan "Lagu terkait".
+ */
+@Composable
+fun SearchScreen(
+    model: KasetAppModel,
+    state: PlaybackUiState,
+    onOpenPlaylist: (AndroidPlaylist) -> Unit,
+    onOpenRelated: (AndroidTrack) -> Unit,
+) {
+    var teks by remember { mutableStateOf(model.query) }
+    var menuTrack by remember { mutableStateOf<AndroidTrack?>(null) }
+    var pilihUntuk by remember { mutableStateOf<AndroidTrack?>(null) }
+
+    LaunchedEffect(teks) {
+        val q = teks.trim()
+        if (q.length < 2) {
+            model.cari("")
+            model.saranCariUntuk("")
+            return@LaunchedEffect
+        }
+        model.saranCariUntuk(q)
+        delay(450)
+        model.cari(q)
+    }
+
+    val kosong = teks.isBlank()
+
+    ScreenFrame(
+        header = {
+            Spacer(Modifier.height(14.dp))
+            Text("02 / CARI", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                KasetTextField(
+                    nilai = teks,
+                    onNilai = { teks = it },
+                    placeholder = "Cari lagu, artis, atau album",
+                    modifier = Modifier.weight(1f),
+                    onIme = { model.cariDanSimpan(teks) },
+                )
+                Spacer(Modifier.width(8.dp))
+                KasetButton("CARI", { model.cariDanSimpan(teks) }, aksen = true)
+            }
+            Spacer(Modifier.height(16.dp))
+        },
+    ) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            val galat = model.galatCari
+            if (galat != null) {
+                ErrorBanner(galat)
+                Spacer(Modifier.height(10.dp))
+            }
+
+            when {
+                kosong -> {
+                    val riwayat = model.riwayatCari.take(10)
+                    if (riwayat.isEmpty()) {
+                        EmptyState(
+                            "SYS//STANDBY",
+                            "Ketik judul lagu atau nama artis. Riwayat pencarian akan muncul di sini.",
+                        )
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SysHead(
+                                "Riwayat Pencarian",
+                                meta = "${model.riwayatCari.size}",
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                "HAPUS SEMUA",
+                                style = Mono10.copy(fontWeight = FontWeight.Bold),
+                                color = KasetInkMuted,
+                                modifier = Modifier.clickable { model.hapusSemuaRiwayatCari() },
+                            )
+                        }
+                        LazyColumn(Modifier.fillMaxSize()) {
+                            itemsIndexed(riwayat) { _, q ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            teks = q
+                                            model.cariDanSimpan(q)
+                                        }
+                                        .padding(vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        q,
+                                        style = Body13,
+                                        color = KasetInk,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconBtn(
+                                        KasetIcons.Close,
+                                        "Hapus riwayat",
+                                        { model.hapusRiwayatCari(q) },
+                                        tint = KasetInkMuted,
+                                        size = 30.dp,
+                                        iconSize = 14.dp,
+                                    )
+                                }
+                                Spacer(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
+                            }
+                        }
+                    }
+                }
+
+                model.sedangCari -> Row(
+                    Modifier.padding(top = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LoadingDot()
+                    Spacer(Modifier.width(10.dp))
+                    Text("MENCARI…", style = Mono10, color = KasetInkMuted)
+                }
+
+                model.hasilCari.isNotEmpty() -> {
+                    if (model.saranCari.isNotEmpty()) {
+                        Text(
+                            "SARAN: " + model.saranCari.take(3).joinToString(" · "),
+                            style = Mono10,
+                            color = KasetInkMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
+                    SysHead("Hasil Pencarian", meta = "${model.hasilCari.size} TRACK")
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        itemsIndexed(model.hasilCari) { i, t ->
+                            TrackRow(
+                                index = i,
+                                track = t,
+                                aktif = state.videoId == t.videoId,
+                                onClick = {
+                                    model.cariDanSimpan(model.query)
+                                    model.putar(model.hasilCari, i)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                aksi = {
+                                    IconBtn(
+                                        if (model.likedIds.contains(t.videoId)) KasetIcons.HeartFilled else KasetIcons.HeartOutline,
+                                        "Suka",
+                                        { model.toggleSuka(t) },
+                                        tint = if (model.likedIds.contains(t.videoId)) KasetAccent else KasetInkMuted,
+                                        size = 34.dp,
+                                        iconSize = 16.dp,
+                                    )
+                                    IconBtn(
+                                        KasetIcons.More,
+                                        "Aksi lagu",
+                                        { menuTrack = t },
+                                        tint = KasetInkMuted,
+                                        size = 34.dp,
+                                        iconSize = 16.dp,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+
+                model.sudahCari -> EmptyState(
+                    "TIDAK ADA HASIL",
+                    "Coba kata kunci lain, atau periksa koneksi.",
+                )
+
+                else -> {
+                    // Mengetik tapi hasil belum tiba: tampilkan saran katalog.
+                    if (model.saranCari.isNotEmpty()) {
+                        SysHead("Saran Katalog", meta = "${model.saranCari.size}")
+                        LazyColumn(Modifier.fillMaxSize()) {
+                            itemsIndexed(model.saranCari) { _, s ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            teks = s
+                                            model.cariDanSimpan(s)
+                                        }
+                                        .padding(vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    IconBtn(
+                                        KasetIcons.Search,
+                                        "Cari",
+                                        { teks = s; model.cariDanSimpan(s) },
+                                        tint = KasetInkMuted,
+                                        size = 28.dp,
+                                        iconSize = 14.dp,
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        s,
+                                        style = Body13,
+                                        color = KasetInk,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            Modifier.padding(top = 24.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            LoadingDot()
+                            Text("MENGAMBIL…", style = Mono10, color = KasetInkMuted)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val menu = menuTrack
+    if (menu != null) {
+        TrackMenuSheet(
+            track = menu,
+            liked = model.likedIds.contains(menu.videoId),
+            onDismiss = { menuTrack = null },
+            onPlayNext = { model.putarBerikutnya(menu) },
+            onQueue = { model.tambahKeAntrean(menu) },
+            onPlaylist = { pilihUntuk = menu },
+            onLike = { model.toggleSuka(menu) },
+            onRelated = { onOpenRelated(menu) },
+        )
+    }
+
+    val untuk = pilihUntuk
+    if (untuk != null) {
+        PilihPlaylistDialog(
+            playlists = model.playlists,
+            onPick = { pl ->
+                model.tambahLaguKePlaylist(pl.id, untuk)
+                pilihUntuk = null
+            },
+            onDismiss = { pilihUntuk = null },
+            onBuatBaru = {
+                model.buatPlaylist("Playlist ${model.playlists.size + 1}") { hasil ->
+                    hasil.onSuccess { pl -> model.tambahLaguKePlaylist(pl.id, untuk) }
+                }
+                pilihUntuk = null
+            },
+        )
+    }
+}

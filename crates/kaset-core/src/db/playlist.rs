@@ -750,6 +750,31 @@ mod tests {
     }
 
     #[test]
+    fn cover_mode_generative_bolak_balik_dari_db() {
+        let db = Db::open_in_memory().unwrap();
+        let p = create(&db, "Pola").unwrap();
+        assert_eq!(p.cover_mode, "auto");
+
+        update_details(&db, p.id, None, None, Some("generative"), Some(None)).unwrap();
+        let lagi = get(&db, p.id).unwrap();
+        assert_eq!(lagi.cover_mode, "generative");
+        assert!(lagi.cover_path.is_none());
+
+        update_details(
+            &db,
+            p.id,
+            None,
+            None,
+            Some("custom"),
+            Some(Some("p1-x.jpg")),
+        )
+        .unwrap();
+        let custom = get(&db, p.id).unwrap();
+        assert_eq!(custom.cover_mode, "custom");
+        assert_eq!(custom.cover_path.as_deref(), Some("p1-x.jpg"));
+    }
+
+    #[test]
     fn playlist_tidak_ada_menghasilkan_not_found() {
         let db = Db::open_in_memory().unwrap();
         assert!(matches!(get(&db, 999), Err(AppError::NotFound(_))));

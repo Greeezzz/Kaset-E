@@ -87,6 +87,30 @@ pub fn track_exists(db: &crate::db::Db, video_id: &str) -> AppResult<bool> {
     })
 }
 
+/// Ambil metadata satu lagu dari tabel `tracks`.
+pub fn get_track(db: &crate::db::Db, video_id: &str) -> AppResult<Option<Track>> {
+    db.with(|c| {
+        let mut stmt = c.prepare(
+            "SELECT video_id, title, artist, album, duration_ms
+             FROM tracks WHERE video_id = ?1",
+        )?;
+        let mut rows = stmt.query([video_id])?;
+        if let Some(r) = rows.next()? {
+            let duration: Option<i64> = r.get(4)?;
+            Ok(Some(Track {
+                video_id: r.get(0)?,
+                title: r.get(1)?,
+                artist: r.get(2)?,
+                album: r.get(3)?,
+                duration_ms: duration.map(|d| d.max(0) as u64),
+                cover_key: Track::cover_key_for(video_id),
+            }))
+        } else {
+            Ok(None)
+        }
+    })
+}
+
 /// Jumlah lagu yang tersimpan — dipakai test dan Settings.
 pub fn track_count(db: &crate::db::Db) -> AppResult<i64> {
     db.with(|c| Ok(c.query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0))?))

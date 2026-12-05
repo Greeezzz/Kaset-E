@@ -1,0 +1,433 @@
+package app.kaset.mobile.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.kaset.mobile.audio.PlaybackController
+import app.kaset.mobile.data.KasetPrefs
+import app.kaset.mobile.data.KasetRepository
+import app.kaset.mobile.kasetcore.AndroidAuthStatus
+import app.kaset.mobile.kasetcore.AndroidImportResult
+import app.kaset.mobile.kasetcore.AndroidLrclibCandidate
+import app.kaset.mobile.kasetcore.AndroidLyrics
+import app.kaset.mobile.kasetcore.AndroidPlaylist
+import app.kaset.mobile.kasetcore.AndroidTrack
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/** State aplikasi A3. Bukan ViewModel: dibuat sekali di `KasetApp` dengan `remember`. */
+class KasetAppModel(
+    private val repo: KasetRepository,
+    val playback: PlaybackController,
+    private val scope: CoroutineScope,
+    val versiApp: String,
+    val prefs: KasetPrefs,
+) {
+    var playlists by mutableStateOf<List<AndroidPlaylist>>(emptyList())
+        private set
+    var recents by mutableStateOf<List<AndroidTrack>>(emptyList())
+        private set
+    var likedTracks by mutableStateOf<List<AndroidTrack>>(emptyList())
+        private set
+    var likedIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    var query by mutableStateOf("")
+    var hasilCari by mutableStateOf<List<AndroidTrack>>(emptyList())
+        private set
+    var sedangCari by mutableStateOf(false)
+        private set
+    var galatCari by mutableStateOf<String?>(null)
+        private set
+    var sudahCari by mutableStateOf(false)
+        private set
+
+    // ------------------------------------------ riwayat & saran pencarian A5
+
+    var riwayatCari by mutableStateOf<List<String>>(emptyList())
+        private set
+    var saranCari by mutableStateOf<List<String>>(emptyList())
+        private set
+    var saranHome by mutableStateOf<List<AndroidTrack>>(emptyList())
+        private set
+    var laguTerkait by mutableStateOf<List<AndroidTrack>>(emptyList())
+        private set
+    var memuatTerkait by mutableStateOf(false)
+        private set
+
+    var statusCore by mutableStateOf("menghubungkan kaset-core…")
+        private set
+    var siap by mutableStateOf(false)
+        private set
+
+    // ------------------------------------------------------------- akun A4
+
+    var auth by mutableStateOf<AndroidAuthStatus?>(null)
+        private set
+    var sibukAuth by mutableStateOf(false)
+        private set
+    var sibukSync by mutableStateOf(false)
+        private set
+    /** Pesan sukses singkat (impor/sync/login). */
+    var pesanAksi by mutableStateOf<String?>(null)
+        private set
+    /** Pesan gagal dengan detail asli dari Rust. */
+    var galatAksi by mutableStateOf<String?>(null)
+        private set
+
+    private var callbackTerakhir: String? = null
+
+    private var cariJob: Job? = null
+    private var saranJob: Job? = null
+    private var autoSyncJob: Job? = null
+    private var pendingSync = false
+
+    fun muatAwal() {
+        scope.launch {
+            statusCore = repo.ping()
+            muatPustaka()
+            riwayatCari = repo.searchHistory()
+            auth = repo.authStatus().getOrNull()
+            siap = true
+            muatSaranHome()
+            // Auto-sync sopan: hanya kalau sudah login, dan tidak menghalangi
+            // pemutaran offline (berjalan di coroutine terpisah).
+            if (auth?.loggedIn == true) sinkron(manual = false)
+        }
+    }
+
+    fun muatPustaka() {
+        scope.launch {
+            playlists = repo.playlists()
+            recents = repo.recents(24)
+            val suka = repo.liked()
+            likedTracks = suka
+            likedIds = suka.map { it.videoId }.toSet()
+        }
+    }
+
+    /** Ping + pustaka: dipakai setelah sync/impor & setelah lagu mulai diputar. */
+    fun segarkan() {
+        scope.launch { statusCore = repo.ping() }
+        muatPustaka()
+    }
+
+    fun hapusRiwayat() {
+        scope.launch {
+            repo.clearHistory()
+            recents = repo.recents(24)
+            pesanAksi = "Riwayat putar dikosongkan"
+        }
+    }
+
+    fun cari(kata: String) {
+        val q = kata.trim()
+        query = kata
+        cariJob?.cancel()
+        if (q.isEmpty()) {
+            hasilCari = emptyList()
+            sudahCari = false
+            galatCari = null
+            return
+        }
+        cariJob = scope.launch {
+            sedangCari = true
+            galatCari = null
+            sudahCari = true
+            repo.search(q)
+                .onSuccess { hasilCari = it }
+                .onFailure { galatCari = repo.pesan(it); hasilCari = emptyList() }
+            sedangCari = false
+        }
+    }
+
+    /** Cari + simpan ke riwayat (tombol CARI, IME, atau tap saran). */
+    fun cariDanSimpan(kata: String) {
+        cari(kata)
+        val q = kata.trim()
+        if (q.isEmpty()) return
+        scope.launch {
+            repo.addSearchHistory(q)
+            riwayatCari = repo.searchHistory()
+        }
+    }
+
+    fun saranCariUntuk(kata: String) {
+        val q = kata.trim()
+        saranJob?.cancel()
+        if (q.length < 2) {
+            saranCari = emptyList()
+            return
+        }
+        saranJob = scope.launch {
+            // Debounce 250 ms; job dibatalkan saat ketikan berikutnya.
+            kotlinx.coroutines.delay(250)
+            saranCari = repo.searchSuggestions(q)
+        }
+    }
+
+    fun hapusRiwayatCari(query: String) {
+        scope.launch {
+            repo.removeSearchHistory(query)
+            riwayatCari = repo.searchHistory()
+        }
+    }
+
+    fun hapusSemuaRiwayatCari() {
+        scope.launch {
+            repo.clearSearchHistory()
+            riwayatCari = emptyList()
+        }
+    }
+
+    /** Saran Beranda dari artis yang sering diputar (network, cache sesi). */
+    fun muatSaranHome(paksa: Boolean = false) {
+        if (!paksa && saranHome.isNotEmpty()) return
+        scope.launch { saranHome = repo.homeRecommendations() }
+    }
+
+    /** Lagu lain dari artis yang sama; hasil disimpan di `laguTerkait`. */
+    fun muatLaguTerkait(videoId: String) {
+        memuatTerkait = true
+        laguTerkait = emptyList()
+        scope.launch {
+            laguTerkait = repo.relatedTracks(videoId).getOrElse { emptyList() }
+            memuatTerkait = false
+        }
+    }
+
+    fun bersihkanTerkait() {
+        laguTerkait = emptyList()
+        memuatTerkait = false
+    }
+
+    fun bersihkanAntrean() {
+        playback.clearQueue()
+    }
+
+    fun putar(daftar: List<AndroidTrack>, mulai: Int) {
+        playback.playQueue(daftar, mulai.coerceIn(0, (daftar.size - 1).coerceAtLeast(0)))
+    }
+
+    fun putarSekarang(track: AndroidTrack) {
+        putar(listOf(track), 0)
+    }
+
+    fun tambahKeAntrean(track: AndroidTrack) {
+        playback.addToQueue(track, playNow = false)
+    }
+
+    /** Sisipkan tepat setelah lagu aktif (parity "Play Next" desktop). */
+    fun putarBerikutnya(track: AndroidTrack) {
+        playback.playNext(track)
+    }
+
+    /** Dipanggil saat lagu mulai diputar: riwayat & status ikut menyegarkan. */
+    fun catatPutarBaru() {
+        muatPustaka()
+    }
+
+    fun toggleSuka(track: AndroidTrack) {
+        scope.launch {
+            val baru = repo.toggleLike(track) ?: return@launch
+            likedIds = if (baru) likedIds + track.videoId else likedIds - track.videoId
+            val suka = repo.liked()
+            likedTracks = suka
+            likedIds = suka.map { it.videoId }.toSet()
+            jadwalkanAutoSync()
+        }
+    }
+
+    fun buatPlaylist(nama: String, selesai: (Result<AndroidPlaylist>) -> Unit = {}) {
+        scope.launch {
+            val hasil = repo.createPlaylist(nama)
+            hasil.onSuccess { playlists = repo.playlists() }
+            if (hasil.isSuccess) jadwalkanAutoSync()
+            selesai(hasil)
+        }
+    }
+
+    fun gantiNamaPlaylist(id: String, nama: String, selesai: (Result<AndroidPlaylist>) -> Unit = {}) {
+        scope.launch {
+            val hasil = repo.renamePlaylist(id, nama)
+            hasil.onSuccess { playlists = repo.playlists() }
+            if (hasil.isSuccess) jadwalkanAutoSync()
+            selesai(hasil)
+        }
+    }
+
+    fun hapusPlaylist(id: String) {
+        scope.launch {
+            repo.deletePlaylist(id)
+            playlists = repo.playlists()
+            jadwalkanAutoSync()
+        }
+    }
+
+    fun tambahLaguKePlaylist(id: String, track: AndroidTrack) {
+        scope.launch {
+            repo.addToPlaylist(id, track)
+            playlists = repo.playlists()
+            jadwalkanAutoSync()
+        }
+    }
+
+    fun hapusLaguDariPlaylist(id: String, videoId: String) {
+        scope.launch {
+            repo.removeFromPlaylist(id, videoId)
+            playlists = repo.playlists()
+            jadwalkanAutoSync()
+        }
+    }
+
+    suspend fun isiPlaylist(id: String): List<AndroidTrack> = repo.playlistTracks(id)
+
+    suspend fun lirik(track: AndroidTrack) = repo.lyrics(track)
+
+    fun pesanError(t: Throwable): String = repo.pesan(t)
+
+    // ------------------------------------------------------------- akun A4
+
+    fun muatAuth() {
+        scope.launch { auth = repo.authStatus().getOrNull() }
+    }
+
+    fun mulaiLogin(redirectUri: String, buka: (String) -> Unit) {
+        if (sibukAuth) return
+        scope.launch {
+            sibukAuth = true
+            galatAksi = null
+            pesanAksi = null
+            repo.oauthUrl(redirectUri)
+                .onSuccess(buka)
+                .onFailure { galatAksi = pesanError(it) }
+            sibukAuth = false
+        }
+    }
+
+    /** Dipanggil dari `AuthCallbackBus`; URL yang sama tidak diproses dua kali. */
+    fun prosesCallback(url: String) {
+        if (url == callbackTerakhir) return
+        callbackTerakhir = url
+        scope.launch {
+            sibukAuth = true
+            galatAksi = null
+            repo.handleOauthCallback(url)
+                .onSuccess { status ->
+                    auth = status
+                    pesanAksi = "Masuk sebagai ${status.email ?: status.name ?: "akun Google"}"
+                    muatPustaka()
+                    sinkron(manual = false)
+                }
+                .onFailure { galatAksi = pesanError(it) }
+            sibukAuth = false
+        }
+    }
+
+    fun sinkron(manual: Boolean = true) {
+        if (auth?.loggedIn != true) {
+            if (manual) galatAksi = "Masuk dengan Google dulu untuk menyinkronkan"
+            return
+        }
+        if (sibukSync) {
+            // Jangan menumpuk request: tandai saja, dijalankan sekali setelah
+            // sync aktif selesai (parity guard D1).
+            pendingSync = true
+            return
+        }
+        scope.launch {
+            sibukSync = true
+            if (manual) {
+                galatAksi = null
+                pesanAksi = null
+            }
+            repo.syncNow()
+                .onSuccess { r ->
+                    auth = repo.authStatus().getOrNull()
+                    segarkan()
+                    if (manual) {
+                        val tarik = r.playlistsPulled + r.tracksPulled +
+                            r.favoritesPulled + r.historyPulled
+                        val kirim = r.playlistsPushed + r.tracksPushed +
+                            r.favoritesPushed + r.historyPushed
+                        val peringatan = r.warnings.firstOrNull()?.let { w -> " · $w" } ?: ""
+                        pesanAksi = "Tarik $tarik • Kirim $kirim$peringatan"
+                    }
+                }
+                .onFailure { if (manual) galatAksi = pesanError(it) }
+            sibukSync = false
+            if (pendingSync) {
+                pendingSync = false
+                sinkron(manual = false)
+            }
+        }
+    }
+
+    /**
+     * Mutasi lokal → auto-sync tertunda 4 dtk. Timer direset setiap mutasi
+     * baru; tidak ada request kalau sesi belum login.
+     */
+    private fun jadwalkanAutoSync() {
+        if (auth?.loggedIn != true) return
+        autoSyncJob?.cancel()
+        autoSyncJob = scope.launch {
+            kotlinx.coroutines.delay(4000)
+            sinkron(manual = false)
+        }
+    }
+
+    fun keluarAkun() {
+        scope.launch {
+            repo.signOut()
+            auth = repo.authStatus().getOrNull()
+            pesanAksi = "Keluar dari akun Google"
+        }
+    }
+
+    // --------------------------------------------------------------- impor A4
+
+    fun imporCsv(nama: String, isi: String, selesai: (AndroidImportResult) -> Unit = {}) {
+        scope.launch {
+            galatAksi = null
+            pesanAksi = null
+            repo.importCsv(nama, isi)
+                .onSuccess { r ->
+                    playlists = repo.playlists()
+                    val lewat = if (r.skipped > 0u) " (${r.skipped} dilewati)" else ""
+                    pesanAksi = "Impor ${r.matched}/${r.total} lagu → ${r.playlistName}$lewat"
+                    jadwalkanAutoSync()
+                    selesai(r)
+                }
+                .onFailure { galatAksi = pesanError(it) }
+        }
+    }
+
+    suspend fun imporLirik(videoId: String, lrc: String): Result<AndroidLyrics> =
+        repo.importLyrics(videoId, lrc)
+
+    suspend fun offsetLirik(videoId: String, offsetMs: Long): Result<AndroidLyrics> =
+        repo.setLyricsOffset(videoId, offsetMs)
+
+    suspend fun hapusLirik(videoId: String): Result<Unit> = repo.deleteLyrics(videoId)
+
+    suspend fun cariLrclib(query: String): Result<List<AndroidLrclibCandidate>> =
+        repo.searchLrclib(query)
+
+    suspend fun pakaiLrclib(
+        videoId: String,
+        synced: String?,
+        plain: String?,
+    ): Result<AndroidLyrics> = repo.applyLrclib(videoId, synced, plain)
+
+    suspend fun terjemahLirik(videoId: String, bahasa: String): Result<List<String>> =
+        repo.translateLyrics(videoId, bahasa)
+
+    fun laporPesan(pesan: String) {
+        pesanAksi = pesan
+    }
+
+    fun laporGalat(pesan: String) {
+        galatAksi = pesan
+    }
+}

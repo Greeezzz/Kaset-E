@@ -15,15 +15,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
+use kaset_core::auth::{self as core_auth, SUPABASE_ANON_KEY, SUPABASE_URL};
 use kaset_core::db::listen::ListenEventSync;
 use kaset_core::db::{self, Db};
 use kaset_core::models::{HistoryEntry, Track};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::{appdata, Root};
 
-const SUPABASE_URL: &str = "https://itqcjpunnnqsnudgbpli.supabase.co";
-const SUPABASE_ANON_KEY: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Iml0cWNqcHVubm5xc251ZGdicGxpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU3OTA1ODYsImV4cCI6MjExMTM2NjU4Nn0.eMipMryNEhrBZP8XD0b3WXXPKrjxjqbGMhy3istV2Ow";
 const CALLBACK_URL: &str = "http://127.0.0.1:3000/callback";
 const UMUR_TOMBSTONE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
@@ -54,22 +53,8 @@ fn avatar_path() -> Option<PathBuf> {
     appdata::data_dir().map(|d| d.join("avatar.img"))
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct Session {
-    pub access_token: String,
-    pub refresh_token: String,
-    pub expires_at: i64,
-    pub user_id: String,
-    pub email: Option<String>,
-    pub name: String,
-    pub avatar_url: Option<String>,
-}
-
-impl Session {
-    fn kedaluwarsa(&self) -> bool {
-        self.expires_at <= sekarang_ms() / 1000 + 60
-    }
-}
+/// Satu definisi sesi untuk desktop & Android (`crates/kaset-core/src/auth.rs`).
+pub type Session = core_auth::Session;
 
 #[derive(Debug, Clone, Default)]
 pub struct AuthState {
@@ -121,6 +106,10 @@ pub enum AuthEvent {
         laporan: Laporan,
     },
     Gagal(String),
+    /// Kode OTP berhasil diminta; UI pindah ke langkah verifikasi.
+    OtpTerkirim,
+    /// Kirim/verifikasi OTP gagal; pesan sudah ramah pengguna.
+    OtpGagal(String),
 }
 
 #[derive(Debug, Default, Clone)]
@@ -140,7 +129,7 @@ impl Laporan {
     }
 }
 
-fn simpan_session(s: &Session) -> Result<(), String> {
+pub(crate) fn simpan_session(s: &Session) -> Result<(), String> {
     let p = session_path().ok_or("folder data tidak tersedia")?;
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -305,46 +294,7 @@ async fn tukar_code(code: &str, verifier: &str) -> Result<Session, String> {
 }
 
 fn parse_session(text: &str) -> Result<Session, String> {
-    #[derive(Deserialize)]
-    struct User {
-        id: String,
-        email: Option<String>,
-        user_metadata: Option<Meta>,
-    }
-    #[derive(Deserialize)]
-    struct Meta {
-        avatar_url: Option<String>,
-        full_name: Option<String>,
-        name: Option<String>,
-    }
-    #[derive(Deserialize)]
-    struct Resp {
-        access_token: String,
-        refresh_token: String,
-        expires_in: i64,
-        user: User,
-    }
-    let r: Resp =
-        serde_json::from_str(text).map_err(|e| format!("respons auth tidak valid: {e}"))?;
-    let meta = r.user.user_metadata.unwrap_or(Meta {
-        avatar_url: None,
-        full_name: None,
-        name: None,
-    });
-    let name = meta
-        .full_name
-        .or(meta.name)
-        .or_else(|| r.user.email.clone())
-        .unwrap_or_else(|| "Pengguna Kaset".into());
-    Ok(Session {
-        access_token: r.access_token,
-        refresh_token: r.refresh_token,
-        expires_at: sekarang_ms() / 1000 + r.expires_in,
-        user_id: r.user.id,
-        email: r.user.email,
-        name,
-        avatar_url: meta.avatar_url,
-    })
+    core_auth::parse_session_payload(text).map_err(|e| e.to_string())
 }
 
 async fn segarkan(session: &mut Session) -> Result<(), String> {
@@ -1128,7 +1078,9 @@ impl Root {
             cx.notify();
             return;
         };
-        if self.auth.syncing {
+        // Guard tunggal: sync manual dan auto tidak boleh berjalan bersamaan.
+        // Kalau ada yang aktif, mutasi ditandai pending dan dijalankan setelahnya.
+        if !self.sync_sched.mulai(std::time::Instant::now()) {
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -1141,6 +1093,7 @@ impl Root {
 
     pub fn keluar_akun(&mut self, cx: &mut gpui::Context<Self>) {
         keluar();
+        self.sync_sched.batal();
         self.auth = AuthState::default();
         self.auth_rx = None;
         self.profile_menu = false;
@@ -1168,12 +1121,34 @@ impl Root {
                     self.auth.session = Some(*s);
                     self.auth.notice = Some("Login berhasil. Menyinkronkan…".into());
                     self.auth.error = None;
+                    self.otp = None;
+                    self.profile_menu = false;
                     self.sinkron_sekarang(cx);
+                    lagi = false;
+                }
+                AuthEvent::OtpTerkirim => {
+                    if let Some(st) = self.otp.as_mut() {
+                        st.busy = false;
+                        st.tahap = crate::otp_dialog::Tahap::Kode;
+                        st.error = None;
+                        st.notice = Some("Kode 6 digit dikirim ke email.".into());
+                        st.kirim_pada = Some(std::time::Instant::now());
+                    }
+                }
+                AuthEvent::OtpGagal(e) => {
+                    if let Some(st) = self.otp.as_mut() {
+                        st.busy = false;
+                        st.notice = None;
+                        st.error = Some(e);
+                    } else {
+                        self.auth.error = Some(e);
+                    }
                     lagi = false;
                 }
                 AuthEvent::Synced { session, laporan } => {
                     self.auth.session = Some(*session);
                     self.auth.syncing = false;
+                    self.sync_sched.selesai(std::time::Instant::now());
                     self.auth.last_sync = Some(chrono::Local::now().format("%H:%M").to_string());
                     self.auth.notice = Some(format!("Tersinkron: {}", laporan.ringkas()));
                     self.auth.error = laporan.peringatan.first().cloned();
@@ -1181,10 +1156,17 @@ impl Root {
                     self.load.playlists = load.playlists;
                     self.saved_dirty = true;
                     self.refresh_saved_ids();
+                    // Perubahan yang ditarik dari cloud harus terlihat tanpa
+                    // perlu pindah layar.
+                    if self.view.is_playlist() || self.view.is_favorites() || self.view.is_history()
+                    {
+                        self.load_collection(cx);
+                    }
                     lagi = false;
                 }
                 AuthEvent::Gagal(e) => {
                     self.auth.syncing = false;
+                    self.sync_sched.selesai(std::time::Instant::now());
                     self.auth.error = Some(e);
                     lagi = false;
                 }

@@ -1,0 +1,53 @@
+# =============================================================================
+# Jembatan UniFFI untuk UI native Android (Tahap A1).
+# =============================================================================
+# Lapisan tipis: semua logika tetap di `kaset-core`. Crate ini hanya memetakan
+# tipe Rust ke record UniFFI dan menyediakan handle yang dipakai Kotlin.
+#
+# Kenapa `cdylib`: Android memuat `.so` lewat JNA (UniFFI Kotlin), sedangkan
+# `staticlib` disediakan untuk kebutuhan CI yang ingin menautkan statis.
+[package]
+name = "kaset-android-ffi"
+version = "0.1.0"
+description = "Jembatan UniFFI kaset-core untuk UI native Android (Kotlin/Compose)."
+authors = ["Kaset"]
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+
+[lib]
+name = "kaset_android_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+kaset-core = { path = "../kaset-core" }
+
+# `cli` hanya dipakai binary uniffi-bindgen; kode bindgen tidak pernah masuk
+# jalur runtime Android dan dibuang linker saat membangun `.so`.
+uniffi = { version = "0.33", features = ["cli"] }
+
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net"] }
+thiserror = "2"
+tracing = "0.1"
+
+# A4: OAuth Supabase (PKCE) + sync dua arah. Semua fitur TLS memakai rustls
+# yang sama dengan `kaset-core`, jadi tidak ada stack TLS kedua di APK.
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+base64 = "0.22"
+getrandom = "0.2"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+url = "2"
+# Hanya untuk memasang CryptoProvider default secara eksplisit, sama seperti
+# `crates/kaset-desktop` — di workspace ini lebih dari satu provider rustls
+# ikut terkompilasi sehingga auto-detect bisa panic.
+rustls = "0.23"
+
+[dev-dependencies]
+tempfile = "3"

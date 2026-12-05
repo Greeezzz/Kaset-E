@@ -27,7 +27,9 @@
 //! pemanggilnya yang di-gate.
 
 pub mod audio_proxy;
+pub mod auth;
 pub mod catalog;
+pub mod cover_gen;
 pub mod db;
 pub mod error;
 pub mod http_client;
@@ -37,9 +39,12 @@ pub mod models;
 pub mod paths;
 pub mod pembaruan;
 pub mod playlist_cover;
+pub mod prefetch;
 pub mod queue;
+pub mod rekomendasi;
 pub mod resolver;
 pub mod state;
+pub mod sync_guard;
 
 #[cfg(test)]
 mod tests {
