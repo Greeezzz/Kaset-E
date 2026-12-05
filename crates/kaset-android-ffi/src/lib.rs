@@ -92,6 +92,9 @@ pub struct AndroidPlaylist {
     pub description: Option<String>,
     pub cover_mode: String,
     pub cover_keys: Vec<String>,
+    /// URL siap render (Coil): mosaik 4 cover pertama, atau `file://` untuk
+    /// cover kustom. Dihitung di Rust supaya UI tidak memanggil FFI per lagu.
+    pub cover_urls: Vec<String>,
 }
 
 /// Satu baris lirik siap render. `time_ms` = 0 untuk lirik non-sinkron.
@@ -175,7 +178,36 @@ fn peta_playlist(p: &Playlist) -> AndroidPlaylist {
         description: p.description.clone(),
         cover_mode: p.cover_mode.clone(),
         cover_keys: p.cover_keys.clone(),
+        cover_urls: url_cover_playlist(p),
     }
+}
+
+/// Thumbnail YouTube cukup `hqdefault` (480×360): mosaik 2×2 paling besar
+/// ~200dp, jadi `maxres` hanya menambah ~150 KB per playlist.
+const THUMB: &str = "https://i.ytimg.com/vi";
+
+/// Terjemahkan cover playlist jadi URL yang bisa langsung dimuat Coil.
+fn url_cover_playlist(p: &Playlist) -> Vec<String> {
+    if p.cover_mode == "custom" {
+        if let (Some(path), Some(dir)) = (p.cover_path.as_deref(), kaset_core::paths::data_dir()) {
+            let berkas = dir.join("playlist_covers").join(path);
+            return vec![format!("file://{}", berkas.display())];
+        }
+    }
+    if p.cover_mode == "generative" {
+        return Vec::new();
+    }
+    p.cover_keys
+        .iter()
+        .take(4)
+        .filter_map(|k| {
+            let id = k.strip_prefix("v:")?;
+            if id.is_empty() {
+                return None;
+            }
+            Some(format!("{THUMB}/{id}/hqdefault.jpg"))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -440,6 +472,13 @@ impl KasetCoreHandle {
         let lagu =
             kaset_core::db::library::list_favorites(&self.state.db).map_err(FfiError::from)?;
         Ok(lagu.iter().map(peta_track).collect())
+    }
+
+    /// Hapus seluruh riwayat putar. Mengembalikan jumlah baris terhapus.
+    pub fn clear_history(&self) -> Result<u64, FfiError> {
+        kaset_core::db::library::clear_history(&self.state.db)
+            .map(|n| n as u64)
+            .map_err(FfiError::from)
     }
 
     pub fn is_liked(&self, video_id: String) -> Result<bool, FfiError> {
@@ -1709,6 +1748,47 @@ mod tests {
             duration_ms: Some(245_000),
             cover_key: Track::cover_key_for("abc123"),
         }
+    }
+
+    #[test]
+    fn cover_playlist_jadi_url_coil() {
+        let pl = Playlist {
+            id: 1,
+            uuid: None,
+            name: "Campur".to_string(),
+            track_count: 5,
+            created_at: 0,
+            updated_at: 0,
+            cover_keys: vec![
+                "v:aaa".to_string(),
+                "v:bbb".to_string(),
+                "v:ccc".to_string(),
+                "v:ddd".to_string(),
+                "v:eee".to_string(),
+            ],
+            description: None,
+            cover_mode: "auto".to_string(),
+            cover_path: None,
+        };
+        let hasil = peta_playlist(&pl);
+        assert_eq!(hasil.cover_urls.len(), 4, "mosaik maksimal 2x2");
+        assert_eq!(
+            hasil.cover_urls[0],
+            "https://i.ytimg.com/vi/aaa/hqdefault.jpg"
+        );
+        assert_eq!(
+            hasil.cover_urls[3],
+            "https://i.ytimg.com/vi/ddd/hqdefault.jpg"
+        );
+
+        let generatif = peta_playlist(&Playlist {
+            cover_mode: "generative".to_string(),
+            ..pl
+        });
+        assert!(
+            generatif.cover_urls.is_empty(),
+            "mode generatif digambar UI"
+        );
     }
 
     fn contoh_android_track(id: &str) -> AndroidTrack {

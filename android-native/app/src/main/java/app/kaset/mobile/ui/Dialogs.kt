@@ -88,10 +88,14 @@ fun TeksInputDialog(
     onDismiss: () -> Unit,
 ) {
     var teks by remember { mutableStateOf(awal) }
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 24.dp)
                 .background(KasetPanel)
                 .border(1.dp, KasetLine)
                 .padding(16.dp),

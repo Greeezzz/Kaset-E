@@ -42,6 +42,9 @@ class KasetRepository(context: Context) {
     suspend fun liked(): List<AndroidTrack> =
         io { it.listLikedTracks() }.getOrElse { emptyList() }
 
+    suspend fun clearHistory(): Long =
+        io { it.clearHistory().toLong() }.getOrElse { 0L }
+
     suspend fun isLiked(videoId: String): Boolean =
         io { it.isLiked(videoId) }.getOrElse { false }
 

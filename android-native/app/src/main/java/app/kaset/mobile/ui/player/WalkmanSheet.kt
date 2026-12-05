@@ -20,6 +20,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -116,9 +120,20 @@ fun WalkmanSheet(
             )
 
             Spacer(Modifier.height(18.dp))
+            var tampilan by remember { mutableStateOf("COVER") }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                CornerBracket(Modifier.size(248.dp)) {
-                    CoverArt(state.coverUrl, state.title, 232.dp)
+                SegTab("COVER", tampilan == "COVER", { tampilan = "COVER" })
+                Spacer(Modifier.width(6.dp))
+                SegTab("DEK KASET", tampilan == "KASET", { tampilan = "KASET" })
+            }
+            Spacer(Modifier.height(12.dp))
+            if (tampilan == "KASET") {
+                CassetteDeck(state)
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    CornerBracket(Modifier.size(248.dp)) {
+                        CoverArt(state.coverUrl, state.title, 232.dp)
+                    }
                 }
             }
 

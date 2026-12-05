@@ -47,6 +47,7 @@ import app.kaset.mobile.ui.Display26
 import app.kaset.mobile.ui.formatTanggal
 import app.kaset.mobile.ui.formatTimer
 import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetAccentInk
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
@@ -88,17 +89,29 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
             .onFailure { model.laporGalat(it.message ?: "berkas LRC tidak bisa dibaca") }
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(KasetBg)
-            .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp),
-    ) {
-        Spacer(Modifier.height(14.dp))
-        Text("04 / SETELAN", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
-        Spacer(Modifier.height(16.dp))
+    Column(Modifier.fillMaxSize().background(KasetBg)) {
+        // Bar atas tetap: status bar tidak pernah tertimpa konten scroll.
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(KasetBg)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp),
+        ) {
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("04 / SETELAN", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, modifier = Modifier.weight(1f))
+                Text(model.statusCore, style = Mono10, color = KasetAccent, maxLines = 1)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+        ) {
 
         val pesan = model.pesanAksi
         if (pesan != null) {
@@ -128,7 +141,11 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                 Text(model.statusCore, style = Mono10, color = KasetAccent)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Mesin audio Media3 + kaset-core (Rust). Semua pustaka tersimpan lokal.",
+                    if (model.auth?.loggedIn == true) {
+                        "Mesin audio Media3 + kaset-core (Rust). Playlist disalin ke cloud setelah sync."
+                    } else {
+                        "Mesin audio Media3 + kaset-core (Rust). Semua pustaka tersimpan lokal."
+                    },
                     style = Body12,
                     color = KasetInkMuted,
                 )
@@ -156,10 +173,10 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
 
         Spacer(Modifier.height(22.dp))
         SysHead("Audio", nomor = "02")
-        SettingRow("Kualitas stream", "HIGH · Opus/AAC", aktif = true)
+        SettingRow("Kualitas stream", "AUTO · dipilih resolver (belum bisa diubah)", aktif = true)
         SettingRow("Prefetch lagu berikutnya", "Aktif saat 75% / sisa 20 dtk", aktif = true)
-        SettingRow("Crossfade", "Nonaktif", aktif = false)
-        SettingRow("Gapless antrean", "Aktif", aktif = true)
+        SettingRow("Crossfade", "Belum tersedia di engine native", aktif = false)
+        SettingRow("Gapless antrean", "Aktif · antrean bersambung tanpa jeda", aktif = true)
 
         Spacer(Modifier.height(22.dp))
         val auth = model.auth
@@ -258,11 +275,17 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         Divider()
         Spacer(Modifier.height(12.dp))
         Text(
-            "Kaset A3 · dibangun untuk arm64-v8a.\nTidak ada telemetri. Data tidak meninggalkan perangkat.",
+            "Kaset Native ${model.versiApp} · arm64-v8a. " +
+                if (model.auth?.loggedIn == true) {
+                    "Cloud sync aktif: playlist, favorit, dan riwayat disalin ke Supabase (${model.auth?.email ?: "akun Google"})."
+                } else {
+                    "Tidak ada telemetri. Data tidak meninggalkan perangkat."
+                },
             style = Mono10,
             color = KasetInkMuted,
         )
         Spacer(Modifier.height(28.dp))
+        }
     }
 }
 
@@ -283,7 +306,7 @@ private fun SettingRow(judul: String, nilai: String, aktif: Boolean) {
                 .background(if (aktif) KasetAccent else KasetPanel2, ChamferShape(4.dp))
                 .padding(horizontal = 8.dp, vertical = 3.dp),
         ) {
-            Text(if (aktif) "ON" else "OFF", style = Mono10.copy(fontSize = 9.sp), color = if (aktif) KasetInk else KasetInkMuted)
+            Text(if (aktif) "ON" else "OFF", style = Mono10.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold), color = if (aktif) KasetAccentInk else KasetInkMuted)
         }
     }
     Divider()

@@ -183,7 +183,12 @@ class KasetMediaService : MediaSessionService() {
         ): ListenableFuture<SessionResult> {
             when (customCommand.customAction) {
                 CMD_SET_QUEUE -> {
-                    val (tracks, start) = runCatching {
+                    // Jalur utama: token → antrean utuh dari QueueHandoff (tanpa
+                    // melewati batas Binder). JSON hanya fallback kompatibilitas.
+                    val dariToken = args.getLong(ARG_TOKEN, 0L)
+                        .takeIf { it > 0L }
+                        ?.let { QueueHandoff.ambil(it) }
+                    val (tracks, start) = dariToken ?: runCatching {
                         decodeQueue(args.getString(ARG_QUEUE_JSON).orEmpty())
                     }.getOrNull() ?: return Futures.immediateFuture(
                         SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE),

@@ -86,6 +86,20 @@ class KasetAppModel(
         }
     }
 
+    /** Ping + pustaka: dipakai setelah sync/impor & setelah lagu mulai diputar. */
+    fun segarkan() {
+        scope.launch { statusCore = repo.ping() }
+        muatPustaka()
+    }
+
+    fun hapusRiwayat() {
+        scope.launch {
+            repo.clearHistory()
+            recents = repo.recents(24)
+            pesanAksi = "Riwayat putar dikosongkan"
+        }
+    }
+
     fun cari(kata: String) {
         val q = kata.trim()
         query = kata
@@ -117,6 +131,16 @@ class KasetAppModel(
 
     fun tambahKeAntrean(track: AndroidTrack) {
         playback.addToQueue(track, playNow = false)
+    }
+
+    /** Sisipkan tepat setelah lagu aktif (parity "Play Next" desktop). */
+    fun putarBerikutnya(track: AndroidTrack) {
+        playback.playNext(track)
+    }
+
+    /** Dipanggil saat lagu mulai diputar: riwayat & status ikut menyegarkan. */
+    fun catatPutarBaru() {
+        muatPustaka()
     }
 
     fun toggleSuka(track: AndroidTrack) {
@@ -225,7 +249,7 @@ class KasetAppModel(
             repo.syncNow()
                 .onSuccess { r ->
                     auth = repo.authStatus().getOrNull()
-                    muatPustaka()
+                    segarkan()
                     if (manual) {
                         val tarik = r.playlistsPulled + r.tracksPulled +
                             r.favoritesPulled + r.historyPulled

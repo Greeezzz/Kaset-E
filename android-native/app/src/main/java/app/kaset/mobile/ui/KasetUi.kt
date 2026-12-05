@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -139,7 +140,7 @@ fun KasetButton(
     val fg = when {
         aksen || aktif -> KasetAccentInk
         enabled -> KasetInk
-        else -> KasetInkMuted.copy(alpha = 0.45f)
+        else -> KasetInkMuted.copy(alpha = 0.62f)
     }
     Box(
         modifier = modifier
@@ -492,6 +493,7 @@ fun SheetPanel(
         modifier = modifier
             .fillMaxSize()
             .background(KasetBg)
+            .statusBarsPadding()
             .padding(horizontal = 16.dp),
     ) {
         Row(
@@ -514,6 +516,31 @@ fun SheetPanel(
 @Composable
 fun Divider() {
     Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
+}
+
+/**
+ * Kerangka layar: header tetap (dengan `statusBarsPadding`) + isi yang boleh
+ * scroll. Ini yang mencegah konten menabrak jam/ikon status bar saat daftar
+ * panjang digulir — padding status bar cukup diterapkan sekali di header,
+ * bukan di dalam item scroll.
+ */
+@Composable
+fun ScreenFrame(
+    modifier: Modifier = Modifier,
+    header: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+    isi: @Composable () -> Unit,
+) {
+    Column(modifier.fillMaxSize().background(KasetBg)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(KasetBg)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp),
+            content = header,
+        )
+        isi()
+    }
 }
 
 @Composable

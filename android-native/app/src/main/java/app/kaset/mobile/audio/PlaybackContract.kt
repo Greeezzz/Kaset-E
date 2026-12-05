@@ -19,6 +19,7 @@ const val CMD_SET_SHUFFLE = "app.kaset.SET_SHUFFLE"
 const val CMD_SET_REPEAT = "app.kaset.SET_REPEAT"
 
 const val ARG_QUEUE_JSON = "queue_json"
+const val ARG_TOKEN = "queue_token"
 const val ARG_START_INDEX = "start_index"
 const val ARG_SEEK_MS = "seek_ms"
 const val ARG_SLEEP_SECONDS = "sleep_seconds"

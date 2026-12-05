@@ -55,6 +55,15 @@ fun KasetApp() {
 
     val state by PlaybackStateHolder.state.collectAsState()
 
+    // Riwayat + kartu Beranda/Pustaka ikut segar tiap lagu mulai diputar.
+    // `record_play` ditulis service di latar; jeda kecil menunggu commit DB.
+    LaunchedEffect(state.videoId) {
+        if (state.videoId != null) {
+            kotlinx.coroutines.delay(700)
+            model.catatPutarBaru()
+        }
+    }
+
     var tab by remember { mutableStateOf("HOME") }
     var walkman by remember { mutableStateOf(false) }
     var antrean by remember { mutableStateOf(false) }
@@ -162,6 +171,7 @@ fun KasetApp() {
                 model = model,
                 onClose = { lirik = false },
                 onSeek = { playback.seekTo(it) },
+                onToggle = { playback.playPause() },
             )
         }
     }
