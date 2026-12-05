@@ -30,6 +30,7 @@ pub struct Diag {
 pub const KEY_TEMA: &str = "tema";
 pub const KEY_AKSEN: &str = "aksen_visual";
 pub const KEY_ANIM: &str = "animasi_ui";
+pub const KEY_GRID: &str = "latar_grid";
 
 fn mode_key(m: theme::Mode) -> &'static str {
     match m {
@@ -90,7 +91,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     );
 
     // ---- TAMPILAN
-    page = page.child(section("TAMPILAN", "Tema & aksen antarmuka"));
+    page = page.child(section("TAMPILAN", "Tema, bahasa, & aksen antarmuka"));
     page = page.child(
         row("TEMA").child(
             div()
@@ -116,6 +117,53 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     .on_click(
                         cx.listener(|this, _, _window, cx| this.set_theme(theme::Mode::Light, cx)),
                     ),
+                ),
+        ),
+    );
+    page = page.child(
+        row(root.t(kaset_core::i18n::Kunci::Bahasa)).child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(
+                    ui::toggle(
+                        "set-bahasa-id",
+                        "INDONESIA",
+                        root.bahasa_aktif() == kaset_core::i18n::Bahasa::Id,
+                    )
+                    .on_click(cx.listener(|this, _, _window, cx| {
+                        this.set_bahasa(kaset_core::i18n::Bahasa::Id, cx)
+                    })),
+                )
+                .child(
+                    ui::toggle(
+                        "set-bahasa-en",
+                        "ENGLISH",
+                        root.bahasa_aktif() == kaset_core::i18n::Bahasa::En,
+                    )
+                    .on_click(cx.listener(|this, _, _window, cx| {
+                        this.set_bahasa(kaset_core::i18n::Bahasa::En, cx)
+                    })),
+                ),
+        ),
+    );
+    page = page.child(
+        row(root.t(kaset_core::i18n::Kunci::LatarGrid)).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    ui::toggle("set-grid", "GRID ENDFIELD", root.grid_bg_aktif())
+                        .on_click(cx.listener(|this, _, _window, cx| this.toggle_grid(cx))),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::muted())
+                        .child("Pola garis 32 px di latar aplikasi. Aman di dua tema."),
                 ),
         ),
     );
@@ -181,6 +229,34 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         ),
     );
 
+    // ---- PEMBARUAN
+    page = page.child(section(
+        root.t(kaset_core::i18n::Kunci::Pembaruan),
+        "Rilis GitHub resmi + verifikasi SHA-256",
+    ));
+    page = page.child(
+        row(&format!("VERSI {}", env!("CARGO_PKG_VERSION"))).child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(
+                    ui::ghost(
+                        "set-cek-update",
+                        root.t(kaset_core::i18n::Kunci::CekPembaruan),
+                    )
+                    .on_click(cx.listener(|this, _, _window, cx| this.cek_pembaruan(cx))),
+                )
+                .child(
+                    ui::ghost("set-buka-rilis", root.t(kaset_core::i18n::Kunci::BukaRilis))
+                        .on_click(cx.listener(|this, _, _window, cx| this.buka_halaman_rilis(cx))),
+                ),
+        ),
+    );
+    if root.update_busy || root.update_status.is_some() || root.update_info.is_some() {
+        page = page.child(update_card(root, cx));
+    }
+
     // ---- DIAGNOSTIK
     page = page.child(section("DIAGNOSTIK", "Angka aktual dari database lokal"));
     page = page.child(
@@ -214,6 +290,87 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .min_h(px(0.0))
         .overflow_y_scroll()
         .child(page)
+}
+
+/// Kartu notifikasi pembaruan gaya Endfield: versi, catatan rilis, status.
+fn update_card(root: &Root, cx: &mut Context<Root>) -> Div {
+    let mut c = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .bg(theme::panel())
+        .border_1()
+        .border_color(theme::accent_text())
+        .child(
+            div()
+                .text_xs()
+                .font_family(theme::font_mono())
+                .text_color(theme::accent_text())
+                .child(SharedString::from(
+                    root.update_info
+                        .as_ref()
+                        .map(|i| {
+                            format!(
+                                "{} {} -> {}",
+                                root.t(kaset_core::i18n::Kunci::VersiTerbaru),
+                                i.versi_sekarang,
+                                i.versi_terbaru
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            root.t(kaset_core::i18n::Kunci::CekPembaruan).to_string()
+                        }),
+                )),
+        );
+    if let Some(i) = root.update_info.as_ref().filter(|i| i.tersedia) {
+        let ringkas: String = i.catatan.lines().take(6).collect::<Vec<_>>().join(
+            "
+",
+        );
+        if !ringkas.trim().is_empty() {
+            c = c.child(
+                div()
+                    .text_xs()
+                    .font_family(theme::font_mono())
+                    .text_color(theme::muted())
+                    .child(SharedString::from(ringkas)),
+            );
+        }
+        c = c.child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(
+                    ui::ghost("update-unduh", root.t(kaset_core::i18n::Kunci::UnduhPasang))
+                        .on_click(cx.listener(|this, _, _window, cx| this.unduh_pembaruan(cx))),
+                )
+                .child(
+                    ui::ghost("update-rilis", root.t(kaset_core::i18n::Kunci::BukaRilis))
+                        .on_click(cx.listener(|this, _, _window, cx| this.buka_halaman_rilis(cx))),
+                ),
+        );
+        if i.checksum.is_none() {
+            c = c.child(
+                div()
+                    .text_xs()
+                    .font_family(theme::font_mono())
+                    .text_color(theme::danger())
+                    .child("Checksum SHA-256 tidak tersedia — unduhan dinonaktifkan."),
+            );
+        }
+    }
+    if let Some(st) = root.update_status.as_ref() {
+        c = c.child(
+            div()
+                .text_xs()
+                .font_family(theme::font_mono())
+                .text_color(theme::muted())
+                .child(SharedString::from(st.clone())),
+        );
+    }
+    c
 }
 
 fn section(title: &str, hint: &str) -> Div {
@@ -305,6 +462,14 @@ fn hitung_diag(root: &Root) -> Diag {
 }
 
 impl Root {
+    pub(crate) fn bahasa_aktif(&self) -> kaset_core::i18n::Bahasa {
+        self.bahasa
+    }
+
+    pub(crate) fn grid_bg_aktif(&self) -> bool {
+        self.grid_bg
+    }
+
     /// Ganti tema + simpan pilihan ke DB (tidak reset saat app dibuka lagi).
     pub(crate) fn set_theme(&mut self, m: theme::Mode, cx: &mut Context<Self>) {
         theme::set_mode(m);
@@ -328,6 +493,27 @@ impl Root {
         self.simpan_pref(KEY_ANIM, v);
         if self.animations_enabled {
             self.ensure_anim_loop(cx);
+        }
+        cx.notify();
+    }
+
+    /// Buka halaman rilis resmi; URL divalidasi dulu (host + repo).
+    pub(crate) fn buka_halaman_rilis(&mut self, cx: &mut Context<Self>) {
+        let url = self
+            .update_info
+            .as_ref()
+            .map(|i| i.halaman_rilis.clone())
+            .unwrap_or_else(|| {
+                format!(
+                    "https://github.com/{}/{}/releases",
+                    kaset_core::pembaruan_rilis::REPO_OWNER,
+                    kaset_core::pembaruan_rilis::REPO_NAME
+                )
+            });
+        if kaset_core::pembaruan_rilis::url_rilis_sah(&url) {
+            let _ = open::that(&url);
+        } else {
+            self.show_toast("URL rilis tidak aman; dibatalkan.", ToastKind::Danger);
         }
         cx.notify();
     }

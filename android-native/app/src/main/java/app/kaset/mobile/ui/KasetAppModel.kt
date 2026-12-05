@@ -7,8 +7,15 @@ import app.kaset.mobile.audio.PlaybackController
 import app.kaset.mobile.data.KasetPrefs
 import app.kaset.mobile.data.KasetRepository
 import app.kaset.mobile.kasetcore.AndroidAuthStatus
+import app.kaset.mobile.kasetcore.AndroidBackupImportResult
+import app.kaset.mobile.kasetcore.AndroidImportCandidate
+import app.kaset.mobile.kasetcore.AndroidImportMatchRow
 import app.kaset.mobile.kasetcore.AndroidImportResult
+import app.kaset.mobile.kasetcore.AndroidDiagnostics
+import app.kaset.mobile.kasetcore.AndroidListeningStats
 import app.kaset.mobile.kasetcore.AndroidLrclibCandidate
+import app.kaset.mobile.kasetcore.AndroidProfileInfo
+import app.kaset.mobile.kasetcore.AndroidReleaseCheck
 import app.kaset.mobile.kasetcore.AndroidLyrics
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidTrack
@@ -76,6 +83,25 @@ class KasetAppModel(
     var galatAksi by mutableStateOf<String?>(null)
         private set
 
+    // ------------------------------------------------------------ parity A7
+
+    var stats by mutableStateOf<AndroidListeningStats?>(null)
+        private set
+    var statsRentang by mutableStateOf("all")
+        private set
+    var sibukStats by mutableStateOf(false)
+        private set
+    var profil by mutableStateOf<AndroidProfileInfo?>(null)
+        private set
+    var diagnostik by mutableStateOf<AndroidDiagnostics?>(null)
+        private set
+    var pembaruan by mutableStateOf<AndroidReleaseCheck?>(null)
+        private set
+    var sibukUpdate by mutableStateOf(false)
+        private set
+    var galatUpdate by mutableStateOf<String?>(null)
+        private set
+
     private var callbackTerakhir: String? = null
 
     private var cariJob: Job? = null
@@ -90,6 +116,10 @@ class KasetAppModel(
             riwayatCari = repo.searchHistory()
             auth = repo.authStatus().getOrNull()
             siap = true
+            muatBahasa()
+            muatProfil()
+            muatDiagnostik()
+            cekPembaruan(silent = true)
             muatSaranHome()
             // Auto-sync sopan: hanya kalau sudah login, dan tidak menghalangi
             // pemutaran offline (berjalan di coroutine terpisah).
@@ -284,6 +314,216 @@ class KasetAppModel(
     suspend fun isiPlaylist(id: String): List<AndroidTrack> = repo.playlistTracks(id)
 
     suspend fun lirik(track: AndroidTrack) = repo.lyrics(track)
+
+    // ------------------------------------------------------------- akun A6
+
+    fun kirimOtp(email: String, selesai: (Result<Unit>) -> Unit) {
+        if (sibukAuth) return
+        scope.launch {
+            sibukAuth = true
+            galatAksi = null
+            val hasil = repo.sendEmailOtp(email)
+            hasil.onFailure { galatAksi = pesanError(it) }
+            sibukAuth = false
+            selesai(hasil)
+        }
+    }
+
+    fun verifikasiOtp(email: String, kode: String, selesai: (Result<AndroidAuthStatus>) -> Unit) {
+        if (sibukAuth) return
+        scope.launch {
+            sibukAuth = true
+            galatAksi = null
+            val hasil = repo.verifyEmailOtp(email, kode)
+            hasil.onSuccess { status ->
+                auth = status
+                pesanAksi = "Masuk sebagai ${status.email ?: status.name ?: "akun Kaset"}"
+                muatPustaka()
+                sinkron(manual = false)
+            }.onFailure { galatAksi = pesanError(it) }
+            sibukAuth = false
+            selesai(hasil)
+        }
+    }
+
+    // ------------------------------------------- bio & cover playlist A6
+
+    fun simpanDetailPlaylist(
+        id: String,
+        nama: String,
+        deskripsi: String,
+        selesai: (Result<AndroidPlaylist>) -> Unit = {},
+    ) {
+        scope.launch {
+            val hasil = repo.updatePlaylistDetails(id, nama, deskripsi)
+            hasil.onSuccess { playlists = repo.playlists() }
+            if (hasil.isSuccess) jadwalkanAutoSync()
+            selesai(hasil)
+        }
+    }
+
+    fun gantiModeCover(id: String, mode: String, selesai: (Result<AndroidPlaylist>) -> Unit = {}) {
+        scope.launch {
+            val hasil = repo.setPlaylistCoverMode(id, mode)
+            hasil.onSuccess { playlists = repo.playlists() }
+            if (hasil.isSuccess) jadwalkanAutoSync()
+            selesai(hasil)
+        }
+    }
+
+    fun gantiCoverKustom(
+        id: String,
+        bytes: ByteArray,
+        ext: String,
+        selesai: (Result<String>) -> Unit = {},
+    ) {
+        scope.launch {
+            val hasil = repo.setPlaylistCustomCover(id, bytes, ext)
+            if (hasil.isSuccess) {
+                playlists = repo.playlists()
+                jadwalkanAutoSync()
+            } else {
+                galatAksi = pesanError(hasil.exceptionOrNull()!!)
+            }
+            selesai(hasil)
+        }
+    }
+
+    // -------------------------------------------------------------- mix A6
+
+    suspend fun bangunMix(ids: List<String>, favorit: Boolean, mode: String, batas: Int) =
+        repo.buildMix(ids, favorit, mode, batas)
+
+    suspend fun simpanMix(nama: String, ids: List<String>): Result<AndroidPlaylist> {
+        val hasil = repo.saveMix(nama, ids)
+        if (hasil.isSuccess) {
+            playlists = repo.playlists()
+            jadwalkanAutoSync()
+        }
+        return hasil
+    }
+
+    // ------------------------------------------------------------ impor A6
+
+    suspend fun imporYoutube(url: String, nama: String?) = repo.importYoutube(url, nama)
+
+    suspend fun parseImpor(teks: String) = repo.importParse(teks)
+
+    suspend fun cocokkanImpor(c: AndroidImportCandidate) = repo.importMatch(c)
+
+    suspend fun simpanImpor(nama: String, tracks: List<AndroidTrack>): Result<AndroidPlaylist> {
+        val hasil = repo.importCommit(nama, tracks)
+        if (hasil.isSuccess) {
+            playlists = repo.playlists()
+            jadwalkanAutoSync()
+        }
+        return hasil
+    }
+
+    suspend fun csvGagal(rows: List<AndroidImportMatchRow>) = repo.failedCsv(rows)
+
+    // ------------------------------------------------------------ backup A6
+
+    suspend fun eksporJson() = repo.exportLibraryJson()
+
+    suspend fun imporJson(teks: String): Result<AndroidBackupImportResult> {
+        val hasil = repo.importLibraryJson(teks)
+        if (hasil.isSuccess) {
+            muatPustaka()
+            jadwalkanAutoSync()
+        }
+        return hasil
+    }
+
+
+    // ------------------------------------------------------------ parity A7
+
+    fun muatBahasa() {
+        scope.launch {
+            val aktif = repo.language()
+            I18n.terapkan(aktif, repo.i18nStrings(aktif))
+        }
+    }
+
+    fun gantiBahasa(kode: String) {
+        scope.launch {
+            val aktif = repo.setLanguage(kode)
+            I18n.terapkan(aktif, repo.i18nStrings(aktif))
+        }
+    }
+
+    fun muatProfil() {
+        scope.launch { profil = repo.profileInfo() }
+    }
+
+    fun gantiNamaProfil(nama: String, selesai: (Result<Unit>) -> Unit = {}) {
+        scope.launch {
+            val r = repo.updateProfileName(nama)
+            if (r.isSuccess) muatProfil() else galatAksi = pesanError(r.exceptionOrNull()!!)
+            selesai(r)
+        }
+    }
+
+    fun gantiAvatar(bytes: ByteArray, ext: String) {
+        scope.launch {
+            repo.setProfileAvatar(bytes, ext)
+                .onSuccess { muatProfil() }
+                .onFailure { galatAksi = pesanError(it) }
+        }
+    }
+
+    fun hapusAvatar() {
+        scope.launch {
+            repo.clearProfileAvatar()
+                .onSuccess { muatProfil() }
+                .onFailure { galatAksi = pesanError(it) }
+        }
+    }
+
+    fun muatStatistik(range: String = statsRentang) {
+        statsRentang = range
+        sibukStats = true
+        scope.launch {
+            stats = repo.listeningStats(range)
+            sibukStats = false
+        }
+    }
+
+    fun eksporStatistik(selesai: (Result<String>) -> Unit) {
+        scope.launch { selesai(repo.exportStatsJson()) }
+    }
+
+    fun imporStatistik(json: String, selesai: (Result<UInt>) -> Unit = {}) {
+        scope.launch {
+            val r = repo.importStatsJson(json)
+            if (r.isSuccess) muatStatistik() else galatAksi = pesanError(r.exceptionOrNull()!!)
+            selesai(r)
+        }
+    }
+
+    fun resetStatistik() {
+        scope.launch {
+            repo.resetListeningStats()
+                .onSuccess { muatStatistik() }
+                .onFailure { galatAksi = pesanError(it) }
+        }
+    }
+
+    fun cekPembaruan(silent: Boolean = false) {
+        if (sibukUpdate) return
+        sibukUpdate = true
+        galatUpdate = null
+        scope.launch {
+            repo.checkUpdate(versiApp)
+                .onSuccess { pembaruan = it }
+                .onFailure { if (!silent) galatUpdate = pesanError(it) }
+            sibukUpdate = false
+        }
+    }
+
+    fun muatDiagnostik() {
+        scope.launch { diagnostik = repo.diagnostics() }
+    }
 
     fun pesanError(t: Throwable): String = repo.pesan(t)
 

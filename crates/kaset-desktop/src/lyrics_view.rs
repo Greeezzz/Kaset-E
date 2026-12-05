@@ -333,6 +333,13 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 )
                 .child(div().flex_1())
                 .child(
+                    ui::ghost(
+                        "lyr-tools-kasetlyric",
+                        root.t(kaset_core::i18n::Kunci::KasetLyric),
+                    )
+                    .on_click(cx.listener(|this, _, _w, cx| this.buka_kasetlyric(cx))),
+                )
+                .child(
                     ui::ghost("lyr-tools-import", "IMPOR .LRC")
                         .on_click(cx.listener(|this, _, _w, cx| this.pick_lyrics_file(cx))),
                 )

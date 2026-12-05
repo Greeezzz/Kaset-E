@@ -236,7 +236,7 @@ pub(crate) fn urai_json(bytes: &[u8]) -> AppResult<HasilAmbil> {
 
 /// Judul penanda entri yang tidak bisa diputar. yt-dlp menuliskannya apa adanya
 /// dalam tanda kurung siku untuk video yang dihapus atau privat.
-fn entri_tidak_tersedia(judul: &str) -> bool {
+pub(crate) fn entri_tidak_tersedia(judul: &str) -> bool {
     let j = judul.trim().to_ascii_lowercase();
     matches!(
         j.as_str(),

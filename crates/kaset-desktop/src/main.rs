@@ -203,6 +203,9 @@ enum SidebarForm {
     ImportYt,
 }
 
+/// Sama dengan `src/lib/kasetlyric.ts`; satu URL, tanpa konfigurasi.
+const KASETLYRIC_URL: &str = "https://arimakaori.github.io/kasetlyric/";
+
 /// Jenis warna strip toast.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ToastKind {
@@ -215,6 +218,12 @@ struct Toast {
     message: String,
     kind: ToastKind,
     at: Instant,
+}
+
+/// Hasil pekerjaan pembaruan (thread tokio -> loop UI).
+enum UpdateEvent {
+    Cek(Result<kaset_core::pembaruan_rilis::InfoPembaruan, String>),
+    Unduh(Result<String, String>),
 }
 
 /// Hasil pekerjaan form (dibaca loop UI dari thread tokio).
@@ -448,6 +457,16 @@ struct Root {
     sync_sched: kaset_core::sync_guard::SyncScheduler,
     /// Dialog login Email OTP 6 digit (D2).
     pub otp: Option<otp_dialog::OtpState>,
+    /// Bahasa UI aktif (D3). Sumber tunggal: `kaset_core::i18n`.
+    bahasa: kaset_core::i18n::Bahasa,
+    /// Latar grid Endfield (D3).
+    grid_bg: bool,
+    /// Info rilis terbaru + status alur pembaruan.
+    update_info: Option<kaset_core::pembaruan_rilis::InfoPembaruan>,
+    update_status: Option<String>,
+    update_busy: bool,
+    update_manual: bool,
+    update_rx: Option<std::sync::mpsc::Receiver<UpdateEvent>>,
     /// Backdrop popover ditutup paksa (dropdown cari disembunyikan).
     search_force_closed: bool,
     /// Popover create di header sidebar.
@@ -598,6 +617,9 @@ impl Root {
                 }
 
                 if root.poll_auth(cx) {
+                    cx.notify();
+                }
+                if root.poll_update(cx) {
                     cx.notify();
                 }
                 // Auto-sync: debounce 4 dtk + guard anti tumpang-tindih. Sync
@@ -990,6 +1012,15 @@ impl Root {
         theme::set_mode(tema_awal);
         covers::set_ticks(aksen);
 
+        // D3: preferensi bahasa/grid + cek rilis latar (silent bila offline).
+        let bahasa_awal = kaset_core::i18n::muat(&state.db);
+        let grid_awal = db::get_setting(&state.db, settings_view::KEY_GRID)
+            .ok()
+            .flatten()
+            .map(|v| !matches!(v.trim(), "0" | "false" | "off"))
+            .unwrap_or(true);
+        let update_rx = Some(mulai_cek_rilis(&rt, env!("CARGO_PKG_VERSION")));
+
         let fav_ids: HashSet<String> = db::library::list_favorites(&state.db)
             .map(|v| v.into_iter().map(|t| t.video_id).collect())
             .unwrap_or_default();
@@ -1075,6 +1106,13 @@ impl Root {
             stats_reset_open: false,
             mix: None,
             otp: None,
+            bahasa: bahasa_awal,
+            grid_bg: grid_awal,
+            update_info: None,
+            update_status: None,
+            update_busy: false,
+            update_manual: false,
+            update_rx,
             kaset_prev: ActiveView::Standby,
             listen_ms: 0,
             listen_id: None,
@@ -1239,6 +1277,172 @@ impl Root {
         let track = trk.to_track();
         self.state.with_queue(|q| q.add_and_play(track));
         self.start_playback(trk, cx);
+    }
+
+    /// Teks UI sesuai bahasa aktif. Layar baru WAJIB lewat sini.
+    pub(crate) fn t(&self, k: kaset_core::i18n::Kunci) -> &'static str {
+        kaset_core::i18n::teks(self.bahasa, k)
+    }
+
+    fn set_bahasa(&mut self, bahasa: kaset_core::i18n::Bahasa, cx: &mut Context<Self>) {
+        if self.bahasa == bahasa {
+            return;
+        }
+        if let Err(e) = kaset_core::i18n::simpan(&self.state.db, bahasa) {
+            self.show_toast(
+                format!("{}: {e}", self.t(kaset_core::i18n::Kunci::GagalMenyimpan)),
+                ToastKind::Danger,
+            );
+        }
+        self.bahasa = bahasa;
+        cx.notify();
+    }
+
+    /// Tombol pintas KasetLyric: buka web lirik di browser default.
+    pub(crate) fn buka_kasetlyric(&mut self, cx: &mut Context<Self>) {
+        match open::that(KASETLYRIC_URL) {
+            Ok(_) => self.show_toast(
+                self.t(kaset_core::i18n::Kunci::KasetLyricTip),
+                ToastKind::Info,
+            ),
+            Err(e) => self.show_toast(format!("Gagal membuka browser: {e}"), ToastKind::Danger),
+        }
+        cx.notify();
+    }
+
+    fn toggle_grid(&mut self, cx: &mut Context<Self>) {
+        self.grid_bg = !self.grid_bg;
+        let nilai = if self.grid_bg { "1" } else { "0" };
+        if let Err(e) = db::set_setting(&self.state.db, settings_view::KEY_GRID, nilai) {
+            self.show_toast(
+                format!("{}: {e}", self.t(kaset_core::i18n::Kunci::GagalMenyimpan)),
+                ToastKind::Danger,
+            );
+        }
+        cx.notify();
+    }
+
+    /// Poll hasil cek/unduh pembaruan. `true` kalau UI berubah.
+    fn poll_update(&mut self, _cx: &mut Context<Self>) -> bool {
+        let Some(rx) = self.update_rx.take() else {
+            return false;
+        };
+        let mut berubah = false;
+        let mut selesai = false;
+        loop {
+            match rx.try_recv() {
+                Ok(UpdateEvent::Cek(hasil)) => {
+                    self.update_busy = false;
+                    selesai = true;
+                    berubah = true;
+                    match hasil {
+                        Ok(info) => {
+                            if !info.tersedia {
+                                self.update_status = Some(
+                                    self.t(kaset_core::i18n::Kunci::TidakAdaPembaruan)
+                                        .to_string(),
+                                );
+                            } else {
+                                self.update_status = None;
+                            }
+                            self.update_info = Some(info);
+                        }
+                        Err(e) => {
+                            if self.update_manual {
+                                self.update_status = Some(format!(
+                                    "{} {e}",
+                                    self.t(kaset_core::i18n::Kunci::GagalCekPembaruan)
+                                ));
+                            }
+                        }
+                    }
+                    self.update_manual = false;
+                }
+                Ok(UpdateEvent::Unduh(hasil)) => {
+                    self.update_busy = false;
+                    selesai = true;
+                    berubah = true;
+                    match hasil {
+                        Ok(path) => {
+                            self.update_status = Some(format!(
+                                "{} {}",
+                                self.t(kaset_core::i18n::Kunci::VerifikasiBerhasil),
+                                path
+                            ));
+                        }
+                        Err(e) => self.update_status = Some(e),
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    selesai = true;
+                    break;
+                }
+            }
+        }
+        if !selesai {
+            self.update_rx = Some(rx);
+        }
+        berubah
+    }
+
+    fn cek_pembaruan(&mut self, cx: &mut Context<Self>) {
+        if self.update_busy {
+            return;
+        }
+        self.update_busy = true;
+        self.update_manual = true;
+        self.update_status = Some(
+            self.t(kaset_core::i18n::Kunci::MemeriksaPembaruan)
+                .to_string(),
+        );
+        self.update_rx = Some(mulai_cek_rilis(&self.rt, env!("CARGO_PKG_VERSION")));
+        cx.notify();
+    }
+
+    /// Unduh installer, verifikasi SHA-256 di Rust, lalu buka. Checksum wajib:
+    /// tanpa checksum tombol hanya menampilkan pesan jelas.
+    fn unduh_pembaruan(&mut self, cx: &mut Context<Self>) {
+        if self.update_busy {
+            return;
+        }
+        let Some(info) = self.update_info.clone() else {
+            return;
+        };
+        let (Some(aset), Some(cs)) = (info.aset.clone(), info.checksum.clone()) else {
+            self.update_status =
+                Some("Rilis ini tidak menyediakan checksum SHA-256; unduhan dibatalkan.".into());
+            cx.notify();
+            return;
+        };
+        self.update_busy = true;
+        self.update_status = Some(self.t(kaset_core::i18n::Kunci::SedangMengunduh).to_string());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let rt = Arc::clone(&self.rt);
+        rt.spawn(async move {
+            let dir = std::env::temp_dir().join("kaset-pembaruan");
+            let hasil = async {
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let nama = kaset_core::pembaruan::nama_berkas_aman(&aset.browser_download_url)
+                    .ok_or_else(|| "nama berkas aset tidak aman".to_string())?;
+                let tujuan = dir.join(nama);
+                kaset_core::pembaruan::unduh_terverifikasi(
+                    &aset.browser_download_url,
+                    &cs.browser_download_url,
+                    &tujuan,
+                    kaset_core::pembaruan::MAKS_UNDUHAN,
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+                let path = tujuan.display().to_string();
+                let _ = open::that(&path);
+                Ok::<String, String>(path)
+            }
+            .await;
+            let _ = tx.send(UpdateEvent::Unduh(hasil));
+        });
+        self.update_rx = Some(rx);
+        cx.notify();
     }
 
     fn show_toast(&mut self, message: impl Into<String>, kind: ToastKind) {
@@ -4839,6 +5043,65 @@ fn teks_dari_keystroke(ks: &gpui::Keystroke) -> Option<char> {
     }
 }
 
+/// Latar grid halus khas Endfield. Garis 1 px, opacity rendah agar tetap
+/// nyaman di Terminal Malam & Terminal Kertas. Mati total saat toggle off.
+fn latar_grid(aktif: bool) -> Div {
+    let mut g = div()
+        .absolute()
+        .top(px(0.0))
+        .left(px(0.0))
+        .w_full()
+        .h_full();
+    if !aktif {
+        return g;
+    }
+    g = g.opacity(0.30);
+    for i in 0..80 {
+        let y = i as f32 * 32.0;
+        g = g.child(
+            div()
+                .absolute()
+                .top(px(y))
+                .left(px(0.0))
+                .w_full()
+                .h(px(1.0))
+                .bg(theme::line()),
+        );
+    }
+    for i in 0..120 {
+        let x = i as f32 * 32.0;
+        g = g.child(
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(0.0))
+                .w(px(1.0))
+                .h_full()
+                .bg(theme::line()),
+        );
+    }
+    g
+}
+
+/// Jalankan cek rilis di runtime tanpa memblokir render.
+fn mulai_cek_rilis(
+    rt: &Arc<tokio::runtime::Runtime>,
+    versi: &str,
+) -> std::sync::mpsc::Receiver<UpdateEvent> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let versi = versi.to_string();
+    rt.spawn(async move {
+        let hasil = kaset_core::pembaruan_rilis::cek_rilis_terbaru(
+            &versi,
+            kaset_core::pembaruan_rilis::Platform::Windows,
+        )
+        .await
+        .map_err(|e| e.to_string());
+        let _ = tx.send(UpdateEvent::Cek(hasil));
+    });
+    rx
+}
+
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.root_focused {
@@ -5084,6 +5347,7 @@ impl Render for Root {
                     cx.notify();
                 }),
             )
+            .child(latar_grid(self.grid_bg))
             .child(top_bar::render(self, window, cx))
             .child(
                 div()

@@ -1,6 +1,7 @@
 package app.kaset.mobile.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,8 @@ import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidTrack
 import app.kaset.mobile.ui.Body12
+import app.kaset.mobile.ui.ChamferShape
+import app.kaset.mobile.ui.CoverArt
 import app.kaset.mobile.ui.Display26
 import app.kaset.mobile.ui.EmptyState
 import app.kaset.mobile.ui.IconBtn
@@ -43,12 +46,16 @@ import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.PilihPlaylistDialog
 import app.kaset.mobile.ui.PlaylistArt
+import androidx.compose.ui.platform.LocalContext
+import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.ScreenFrame
 import app.kaset.mobile.ui.SysHead
 import app.kaset.mobile.ui.TrackMenuSheet
 import app.kaset.mobile.ui.TrackRow
 import app.kaset.mobile.ui.theme.KasetAccent
-import app.kaset.mobile.ui.theme.KasetAccentInk
+import app.kaset.mobile.ui.theme.KasetPanel
+import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetPanelInk
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetPanel
@@ -62,6 +69,7 @@ fun HomeScreen(
     onGoLibrary: () -> Unit,
     onOpenRelated: (AndroidTrack) -> Unit,
 ) {
+    val context = LocalContext.current
     var menuTrack by remember { mutableStateOf<AndroidTrack?>(null) }
     var pilihUntuk by remember { mutableStateOf<AndroidTrack?>(null) }
 
@@ -72,8 +80,13 @@ fun HomeScreen(
         header = {
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(34.dp).background(KasetAccent), contentAlignment = Alignment.Center) {
-                    Text("K", style = Display26, color = KasetAccentInk)
+                val avatar = model.profil?.avatarUrl
+                if (avatar != null) {
+                    CoverArt(avatar, model.profil?.name ?: "K", 34.dp)
+                } else {
+                    Box(Modifier.size(34.dp).background(KasetAccent), contentAlignment = Alignment.Center) {
+                        Text("K", style = Display26, color = KasetAccentInk)
+                    }
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
@@ -99,6 +112,44 @@ fun HomeScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
         ) {
+            val rilis = model.pembaruan
+            if (rilis != null && rilis.available) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(KasetPanel)
+                        .border(1.dp, KasetAccent, ChamferShape(8.dp))
+                        .padding(10.dp),
+                ) {
+                    Text("UPDATE ${rilis.latestVersion} · ANDROID", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+                    if (rilis.notes.isNotBlank()) {
+                        Text(
+                            rilis.notes.lineSequence().take(2).joinToString(" "),
+                            style = Body12,
+                            color = KasetInkMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        "SHA-256: ${if (rilis.checksumAvailable) "TERSEDIA" else "TIDAK ADA"}",
+                        style = Mono10,
+                        color = KasetInkMuted,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    KasetButton("BUKA RILIS", {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(rilis.releaseUrl),
+                                ),
+                            )
+                        }
+                    }, kecil = true, aksen = true)
+                }
+                Spacer(Modifier.height(12.dp))
+            }
             Text("SELAMAT\nMENDENGAR.", style = Display26.copy(fontSize = 34.sp), color = KasetInk)
             Spacer(Modifier.height(4.dp))
             Text(

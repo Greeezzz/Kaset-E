@@ -113,6 +113,8 @@ pub struct Statistik {
     pub per_jam: Vec<JamSibuk>,
     /// Hanya hari yang ada aktivitas, urut naik.
     pub per_hari: Vec<HariSibuk>,
+    /// Jumlah baris `listen_events` mentah dalam rentang (diagnostik).
+    pub event_rows: i64,
 }
 
 /// Baris sesi hasil penggabungan potongan.
@@ -222,6 +224,11 @@ pub fn hitung(
 ) -> AppResult<Statistik> {
     let mulai = rentang.mulai(sekarang_ms);
     let sesi = ambil_sesi(db, mulai)?;
+    let event_rows: i64 = db.with(|c| {
+        let mut st =
+            c.prepare("SELECT COUNT(*) FROM listen_events WHERE (?1 IS NULL OR started_at >= ?1)")?;
+        Ok(st.query_row([mulai], |r| r.get(0))?)
+    })?;
 
     // Hanya sesi yang cukup panjang dihitung sebagai "putaran". Total waktu
     // tetap menjumlahkan SEMUA sesi: mendengar 10 detik memang bukan putaran,
@@ -319,6 +326,7 @@ pub fn hitung(
             .into_iter()
             .map(|(tanggal, total_ms)| HariSibuk { tanggal, total_ms })
             .collect(),
+        event_rows,
     })
 }
 

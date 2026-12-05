@@ -16,6 +16,17 @@ fun bacaTeks(context: Context, uri: Uri): Result<String> = runCatching {
     input.use { it.readBytes().toString(Charsets.UTF_8) }
 }
 
+/** Baca byte gambar cover; batas ukuran ditegakkan di Rust. */
+fun bacaBytes(context: Context, uri: Uri): Result<ByteArray> = runCatching {
+    val input = context.contentResolver.openInputStream(uri)
+        ?: error("berkas tidak bisa dibuka (izin dicabut?)")
+    input.use { it.readBytes() }
+}
+
+/** Ekstensi dari nama tampilan; hanya hint, Rust tetap memeriksa magic bytes. */
+fun ekstensiBerkas(context: Context, uri: Uri): String =
+    namaBerkas(context, uri).substringAfterLast('.', "png").lowercase()
+
 /** Nama tampilan berkas (mis. `Mix Malam.csv`), fallback ke segmen URI. */
 fun namaBerkas(context: Context, uri: Uri): String {
     runCatching {

@@ -1,6 +1,7 @@
 package app.kaset.mobile.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -533,16 +534,34 @@ fun ScreenFrame(
     header: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
     isi: @Composable () -> Unit,
 ) {
-    Column(modifier.fillMaxSize().background(KasetBg)) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(KasetBg)
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp),
-            content = header,
-        )
-        isi()
+    androidx.compose.foundation.layout.Box(modifier.fillMaxSize().background(KasetBg)) {
+        if (Tampilan.grid) {
+            Canvas(Modifier.fillMaxSize()) {
+                val langkah = 32.dp.toPx()
+                val warna = KasetLine.copy(alpha = 0.35f)
+                var x = 0f
+                while (x <= size.width) {
+                    drawLine(warna, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, size.height), 1f)
+                    x += langkah
+                }
+                var y = 0f
+                while (y <= size.height) {
+                    drawLine(warna, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), 1f)
+                    y += langkah
+                }
+            }
+        }
+        Column(Modifier.fillMaxSize()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(KasetBg)
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp),
+                content = header,
+            )
+            isi()
+        }
     }
 }
 

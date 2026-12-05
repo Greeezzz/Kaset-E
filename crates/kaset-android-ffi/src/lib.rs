@@ -28,6 +28,9 @@ use kaset_core::state::AppState;
 
 uniffi::setup_scaffolding!();
 
+pub mod a6;
+pub mod a7;
+
 /// Batas panjang kata kunci, sama dengan jalur Tauri (`commands/search.rs`).
 const MAX_QUERY_LEN: usize = 256;
 
@@ -95,6 +98,9 @@ pub struct AndroidPlaylist {
     /// URL siap render (Coil): mosaik 4 cover pertama, atau `file://` untuk
     /// cover kustom. Dihitung di Rust supaya UI tidak memanggil FFI per lagu.
     pub cover_urls: Vec<String>,
+    /// Spesifikasi cover generatif deterministik (A6). Compose menggambar
+    /// langsung dari record ini; tidak ada rumus pola di Kotlin.
+    pub generative_spec: a6::AndroidGenerativeCover,
 }
 
 /// Satu baris lirik siap render. `time_ms` = 0 untuk lirik non-sinkron.
@@ -196,6 +202,7 @@ fn peta_playlist(p: &Playlist) -> AndroidPlaylist {
         cover_mode: p.cover_mode.clone(),
         cover_keys: p.cover_keys.clone(),
         cover_urls: url_cover_playlist(p),
+        generative_spec: a6::spec_generatif(p),
     }
 }
 

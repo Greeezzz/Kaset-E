@@ -45,10 +45,11 @@ fun KasetBottomNav(aktif: String, onPilih: (String) -> Unit) {
     ) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
         Row(Modifier.fillMaxWidth().height(56.dp)) {
-            TabItem("HOME", "BERANDA", KasetIcons.Home, aktif == "HOME", { onPilih("HOME") }, Modifier.weight(1f))
-            TabItem("SEARCH", "CARI", KasetIcons.Search, aktif == "SEARCH", { onPilih("SEARCH") }, Modifier.weight(1f))
-            TabItem("LIBRARY", "PUSTAKA", KasetIcons.Library, aktif == "LIBRARY", { onPilih("LIBRARY") }, Modifier.weight(1f))
-            TabItem("SETTINGS", "SETELAN", KasetIcons.Settings, aktif == "SETTINGS", { onPilih("SETTINGS") }, Modifier.weight(1f))
+            TabItem("HOME", I18n.t("Beranda", "BERANDA"), KasetIcons.Home, aktif == "HOME", { onPilih("HOME") }, Modifier.weight(1f))
+            TabItem("SEARCH", I18n.t("Cari", "CARI"), KasetIcons.Search, aktif == "SEARCH", { onPilih("SEARCH") }, Modifier.weight(1f))
+            TabItem("LIBRARY", I18n.t("Pustaka", "PUSTAKA"), KasetIcons.Library, aktif == "LIBRARY", { onPilih("LIBRARY") }, Modifier.weight(1f))
+            TabItem("STATS", I18n.t("Statistik", "STATISTIK"), KasetIcons.Stats, aktif == "STATS", { onPilih("STATS") }, Modifier.weight(1f))
+            TabItem("SETTINGS", I18n.t("Setelan", "SETELAN"), KasetIcons.Settings, aktif == "SETTINGS", { onPilih("SETTINGS") }, Modifier.weight(1f))
         }
     }
 }
