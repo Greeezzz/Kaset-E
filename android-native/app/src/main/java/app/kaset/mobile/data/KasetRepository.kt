@@ -3,6 +3,9 @@ package app.kaset.mobile.data
 import android.content.Context
 import app.kaset.mobile.audio.CoreProvider
 import app.kaset.mobile.kasetcore.AndroidAuthStatus
+import app.kaset.mobile.kasetcore.AndroidBackupImportResult
+import app.kaset.mobile.kasetcore.AndroidImportCandidate
+import app.kaset.mobile.kasetcore.AndroidImportMatchRow
 import app.kaset.mobile.kasetcore.AndroidImportResult
 import app.kaset.mobile.kasetcore.AndroidLyrics
 import app.kaset.mobile.kasetcore.AndroidLrclibCandidate
@@ -151,6 +154,70 @@ class KasetRepository(context: Context) {
 
     suspend fun smartShuffle(tracks: List<AndroidTrack>, activeIndex: Int): Result<List<AndroidTrack>> =
         io { it.smartShuffleTracks(tracks, activeIndex.toLong()) }
+
+
+    // ------------------------------------------------------------- konto A6
+
+    suspend fun sendEmailOtp(email: String): Result<Unit> =
+        io { it.sendEmailOtp(email) }
+
+    suspend fun verifyEmailOtp(email: String, token: String): Result<AndroidAuthStatus> =
+        io { it.verifyEmailOtp(email, token) }
+
+    // ------------------------------------------------ bio & cover 3 mode A6
+
+    suspend fun updatePlaylistDetails(
+        id: String,
+        name: String,
+        description: String,
+    ): Result<AndroidPlaylist> = io { it.updatePlaylistDetails(id, name, description) }
+
+    suspend fun setPlaylistCoverMode(id: String, mode: String): Result<AndroidPlaylist> =
+        io { it.setPlaylistCoverMode(id, mode) }
+
+    suspend fun setPlaylistCustomCover(
+        id: String,
+        bytes: ByteArray,
+        ext: String,
+    ): Result<String> = io { it.setPlaylistCustomCover(id, bytes, ext) }
+
+    // ---------------------------------------------------------------- mix A6
+
+    suspend fun buildMix(
+        sourceIds: List<String>,
+        includeFavorites: Boolean,
+        mode: String,
+        limit: Int,
+    ): Result<List<AndroidTrack>> = io {
+        it.buildMixTracks(sourceIds, includeFavorites, mode, limit.toUInt())
+    }
+
+    suspend fun saveMix(name: String, trackIds: List<String>): Result<AndroidPlaylist> =
+        io { it.saveMixPlaylist(name, trackIds) }
+
+    // -------------------------------------------------------------- impor A6
+
+    suspend fun importYoutube(url: String, name: String?): Result<AndroidImportResult> =
+        io { it.importYoutubeUrl(url, name) }
+
+    suspend fun importParse(raw: String): Result<List<AndroidImportCandidate>> =
+        io { it.importParseText(raw) }
+
+    suspend fun importMatch(candidate: AndroidImportCandidate): Result<AndroidImportMatchRow> =
+        io { it.importMatchCandidate(candidate) }
+
+    suspend fun importCommit(name: String, tracks: List<AndroidTrack>): Result<AndroidPlaylist> =
+        io { it.importCommitMatched(name, tracks) }
+
+    suspend fun failedCsv(rows: List<AndroidImportMatchRow>): Result<String> =
+        io { it.exportFailedImportCsv(rows) }
+
+    // ------------------------------------------------------------- backup A6
+
+    suspend fun exportLibraryJson(): Result<String> = io { it.exportLibraryJson() }
+
+    suspend fun importLibraryJson(json: String): Result<AndroidBackupImportResult> =
+        io { it.importLibraryJson(json) }
 
     /** Pesan error ringkas untuk UI (UniFFI membungkus detail dengan awalan). */
     fun pesan(t: Throwable): String {

@@ -38,6 +38,14 @@ class KasetPrefs(context: Context) {
         get() = prefs.getString(KEY_TRANSLATE, "off") ?: "off"
         set(value) = prefs.edit().putString(KEY_TRANSLATE, value).apply()
 
+    /** Sortir lagu per playlist: URUTAN / JUDUL / ARTIS / DURASI. */
+    fun sortPlaylist(id: String): String =
+        prefs.getString("sort_$id", "URUTAN") ?: "URUTAN"
+
+    fun setSortPlaylist(id: String, nilai: String) {
+        prefs.edit().putString("sort_$id", nilai).apply()
+    }
+
     private companion object {
         const val KEY_TAB = "walkman_tab"
         const val KEY_TILT = "walkman_tilt"

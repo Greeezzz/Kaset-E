@@ -17,7 +17,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -33,8 +37,10 @@ import app.kaset.mobile.data.bukaOAuth
 import app.kaset.mobile.data.namaBerkas
 import app.kaset.mobile.ui.Divider
 import app.kaset.mobile.ui.ErrorBanner
+import app.kaset.mobile.ui.ImportSheet
 import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.KasetButton
+import app.kaset.mobile.ui.OtpDialog
 import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
@@ -60,6 +66,37 @@ import app.kaset.mobile.ui.theme.KasetPanel2
 fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var otpBuka by remember { mutableStateOf(false) }
+    var imporBuka by remember { mutableStateOf(false) }
+
+    // Backup JSON: tulis langsung ke URI yang dipilih pengguna.
+    val eksporJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            model.eksporJson()
+                .onSuccess { isi ->
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out -> out.write(isi.toByteArray()) }
+                    }.onSuccess { model.laporPesan("Cadangan JSON tersimpan") }
+                        .onFailure { model.laporGalat(it.message ?: "gagal menulis berkas") }
+                }
+                .onFailure { model.laporGalat(model.pesanError(it)) }
+        }
+    }
+    val imporJson = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        bacaTeks(context, uri)
+            .onSuccess { teks ->
+                scope.launch {
+                    model.imporJson(teks)
+                        .onSuccess {
+                            model.laporPesan("Cadangan dipulihkan: ${it.playlistsCreated} playlist, ${it.tracksAdded} lagu, ${it.favoritesAdded} favorit")
+                        }
+                        .onFailure { model.laporGalat(model.pesanError(it)) }
+                }
+            }
+            .onFailure { model.laporGalat(it.message ?: "berkas JSON tidak bisa dibaca") }
+    }
 
     // CSV: isi berkas dibaca di sini lalu dikirim sebagai teks ke Rust.
     val pemilihCsv = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -229,19 +266,43 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                 color = KasetInkMuted,
             )
             Spacer(Modifier.height(10.dp))
-            KasetButton(
-                if (model.sibukAuth) "MEMBUKA BROWSER…" else "MASUK DENGAN GOOGLE",
-                {
-                    model.mulaiLogin("kaset://auth/callback") { url -> bukaOAuth(context, url) }
-                },
-                kecil = true,
-                aksen = true,
-                enabled = !model.sibukAuth,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                KasetButton(
+                    if (model.sibukAuth) "MEMBUKA BROWSER…" else "MASUK DENGAN GOOGLE",
+                    {
+                        model.mulaiLogin("kaset://auth/callback") { url -> bukaOAuth(context, url) }
+                    },
+                    kecil = true,
+                    aksen = true,
+                    enabled = !model.sibukAuth,
+                )
+                KasetButton(
+                    "MASUK DENGAN EMAIL (KODE OTP)",
+                    { otpBuka = true },
+                    kecil = true,
+                    enabled = !model.sibukAuth,
+                )
+            }
         }
 
         Spacer(Modifier.height(22.dp))
-        SysHead("Impor Berkas", nomor = "04", meta = "CSV · LRC")
+        SysHead("Impor Playlist", nomor = "04", meta = "TAUTAN · BERKAS 4 TAHAP")
+        Text(
+            "Impor playlist YouTube lewat tautan, atau berkas CSV/JSON dengan pencocokan bertahap, " +
+                "review, dan ekspor baris gagal.",
+            style = Body12,
+            color = KasetInkMuted,
+        )
+        Spacer(Modifier.height(8.dp))
+        KasetButton(
+            "BUKA IMPOR PLAYLIST",
+            { imporBuka = true },
+            kecil = true,
+            aksen = true,
+        )
+
+        Spacer(Modifier.height(22.dp))
+        SysHead("Impor Berkas", nomor = "05", meta = "CSV · LRC")
         Text(
             "Berkas dibaca lewat ContentResolver, isinya dikirim sebagai teks ke kaset-core. " +
                 "CSV playlist (Exportify/Spotify) dicocokkan ke YouTube, LRC disimpan untuk lagu aktif.",
@@ -272,6 +333,32 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
 
         Spacer(Modifier.height(22.dp))
+        SysHead("Cadangan Pustaka", nomor = "06", meta = "JSON")
+        Text(
+            "Ekspor seluruh favorit + playlist ke satu berkas JSON, atau pulihkan tanpa menghapus data yang ada.",
+            style = Body12,
+            color = KasetInkMuted,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            KasetButton(
+                "EKSPOR JSON",
+                { eksporJson.launch("kaset-cadangan.json") },
+                kecil = true,
+                aksen = true,
+            )
+            KasetButton(
+                "IMPOR JSON",
+                {
+                    imporJson.launch(
+                        arrayOf("application/json", "text/*", "application/octet-stream", "*/*"),
+                    )
+                },
+                kecil = true,
+            )
+        }
+
+        Spacer(Modifier.height(22.dp))
         Divider()
         Spacer(Modifier.height(12.dp))
         Text(
@@ -287,6 +374,9 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         Spacer(Modifier.height(28.dp))
         }
     }
+
+    if (otpBuka) OtpDialog(model) { otpBuka = false }
+    if (imporBuka) ImportSheet(model) { imporBuka = false }
 }
 
 @Composable

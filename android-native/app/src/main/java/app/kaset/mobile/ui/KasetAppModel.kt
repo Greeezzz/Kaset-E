@@ -7,6 +7,9 @@ import app.kaset.mobile.audio.PlaybackController
 import app.kaset.mobile.data.KasetPrefs
 import app.kaset.mobile.data.KasetRepository
 import app.kaset.mobile.kasetcore.AndroidAuthStatus
+import app.kaset.mobile.kasetcore.AndroidBackupImportResult
+import app.kaset.mobile.kasetcore.AndroidImportCandidate
+import app.kaset.mobile.kasetcore.AndroidImportMatchRow
 import app.kaset.mobile.kasetcore.AndroidImportResult
 import app.kaset.mobile.kasetcore.AndroidLrclibCandidate
 import app.kaset.mobile.kasetcore.AndroidLyrics
@@ -284,6 +287,126 @@ class KasetAppModel(
     suspend fun isiPlaylist(id: String): List<AndroidTrack> = repo.playlistTracks(id)
 
     suspend fun lirik(track: AndroidTrack) = repo.lyrics(track)
+
+    // ------------------------------------------------------------- akun A6
+
+    fun kirimOtp(email: String, selesai: (Result<Unit>) -> Unit) {
+        if (sibukAuth) return
+        scope.launch {
+            sibukAuth = true
+            galatAksi = null
+            val hasil = repo.sendEmailOtp(email)
+            hasil.onFailure { galatAksi = pesanError(it) }
+            sibukAuth = false
+            selesai(hasil)
+        }
+    }
+
+    fun verifikasiOtp(email: String, kode: String, selesai: (Result<AndroidAuthStatus>) -> Unit) {
+        if (sibukAuth) return
+        scope.launch {
+            sibukAuth = true
+            galatAksi = null
+            val hasil = repo.verifyEmailOtp(email, kode)
+            hasil.onSuccess { status ->
+                auth = status
+                pesanAksi = "Masuk sebagai ${status.email ?: status.name ?: "akun Kaset"}"
+                muatPustaka()
+                sinkron(manual = false)
+            }.onFailure { galatAksi = pesanError(it) }
+            sibukAuth = false
+            selesai(hasil)
+        }
+    }
+
+    // ------------------------------------------- bio & cover playlist A6
+
+    fun simpanDetailPlaylist(
+        id: String,
+        nama: String,
+        deskripsi: String,
+        selesai: (Result<AndroidPlaylist>) -> Unit = {},
+    ) {
+        scope.launch {
+            val hasil = repo.updatePlaylistDetails(id, nama, deskripsi)
+            hasil.onSuccess { playlists = repo.playlists() }
+            if (hasil.isSuccess) jadwalkanAutoSync()
+            selesai(hasil)
+        }
+    }
+
+    fun gantiModeCover(id: String, mode: String, selesai: (Result<AndroidPlaylist>) -> Unit = {}) {
+        scope.launch {
+            val hasil = repo.setPlaylistCoverMode(id, mode)
+            hasil.onSuccess { playlists = repo.playlists() }
+            if (hasil.isSuccess) jadwalkanAutoSync()
+            selesai(hasil)
+        }
+    }
+
+    fun gantiCoverKustom(
+        id: String,
+        bytes: ByteArray,
+        ext: String,
+        selesai: (Result<String>) -> Unit = {},
+    ) {
+        scope.launch {
+            val hasil = repo.setPlaylistCustomCover(id, bytes, ext)
+            if (hasil.isSuccess) {
+                playlists = repo.playlists()
+                jadwalkanAutoSync()
+            } else {
+                galatAksi = pesanError(hasil.exceptionOrNull()!!)
+            }
+            selesai(hasil)
+        }
+    }
+
+    // -------------------------------------------------------------- mix A6
+
+    suspend fun bangunMix(ids: List<String>, favorit: Boolean, mode: String, batas: Int) =
+        repo.buildMix(ids, favorit, mode, batas)
+
+    suspend fun simpanMix(nama: String, ids: List<String>): Result<AndroidPlaylist> {
+        val hasil = repo.saveMix(nama, ids)
+        if (hasil.isSuccess) {
+            playlists = repo.playlists()
+            jadwalkanAutoSync()
+        }
+        return hasil
+    }
+
+    // ------------------------------------------------------------ impor A6
+
+    suspend fun imporYoutube(url: String, nama: String?) = repo.importYoutube(url, nama)
+
+    suspend fun parseImpor(teks: String) = repo.importParse(teks)
+
+    suspend fun cocokkanImpor(c: AndroidImportCandidate) = repo.importMatch(c)
+
+    suspend fun simpanImpor(nama: String, tracks: List<AndroidTrack>): Result<AndroidPlaylist> {
+        val hasil = repo.importCommit(nama, tracks)
+        if (hasil.isSuccess) {
+            playlists = repo.playlists()
+            jadwalkanAutoSync()
+        }
+        return hasil
+    }
+
+    suspend fun csvGagal(rows: List<AndroidImportMatchRow>) = repo.failedCsv(rows)
+
+    // ------------------------------------------------------------ backup A6
+
+    suspend fun eksporJson() = repo.exportLibraryJson()
+
+    suspend fun imporJson(teks: String): Result<AndroidBackupImportResult> {
+        val hasil = repo.importLibraryJson(teks)
+        if (hasil.isSuccess) {
+            muatPustaka()
+            jadwalkanAutoSync()
+        }
+        return hasil
+    }
 
     fun pesanError(t: Throwable): String = repo.pesan(t)
 

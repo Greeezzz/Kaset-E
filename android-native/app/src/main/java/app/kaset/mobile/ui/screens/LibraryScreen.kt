@@ -50,11 +50,14 @@ import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.KasetIcons
 import app.kaset.mobile.ui.KasetTextField
 import app.kaset.mobile.ui.KonfirmasiDialog
+import app.kaset.mobile.ui.ImportSheet
 import app.kaset.mobile.ui.LoadingDot
+import app.kaset.mobile.ui.MixPlaylistSheet
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.PilihPlaylistDialog
 import app.kaset.mobile.ui.PlaylistArt
+import app.kaset.mobile.ui.PlaylistEditDialog
 import app.kaset.mobile.ui.ScreenFrame
 import app.kaset.mobile.ui.SegTab
 import app.kaset.mobile.ui.TeksInputDialog
@@ -82,6 +85,9 @@ fun LibraryScreen(
     var buatBaru by remember { mutableStateOf(false) }
     var menuUntuk by remember { mutableStateOf<AndroidPlaylist?>(null) }
     var gantiNama by remember { mutableStateOf<AndroidPlaylist?>(null) }
+    var edit by remember { mutableStateOf<AndroidPlaylist?>(null) }
+    var mixBuka by remember { mutableStateOf(false) }
+    var imporBuka by remember { mutableStateOf(false) }
     var hapus by remember { mutableStateOf<AndroidPlaylist?>(null) }
     var hapusRiwayat by remember { mutableStateOf(false) }
     var sortir by remember { mutableStateOf(SORT_TERBARU) }
@@ -118,15 +124,9 @@ fun LibraryScreen(
                         color = KasetInkMuted,
                     )
                 }
-                KasetButton(
-                    "IMPOR",
-                    {
-                        pemilihCsv.launch(
-                            arrayOf("text/*", "application/csv", "application/octet-stream"),
-                        )
-                    },
-                    kecil = true,
-                )
+                KasetButton("MIX", { mixBuka = true }, kecil = true)
+                Spacer(Modifier.width(6.dp))
+                KasetButton("IMPOR", { imporBuka = true }, kecil = true)
                 Spacer(Modifier.width(6.dp))
                 KasetButton("+ BARU", { buatBaru = true }, kecil = true, aksen = true)
             }
@@ -239,13 +239,27 @@ fun LibraryScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(menu.name.uppercase(), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
-                Text("${menu.trackCount} LAGU", style = Mono10, color = KasetInkMuted)
+                Text("${menu.trackCount} LAGU · ${menu.coverMode.uppercase()}", style = Mono10, color = KasetInkMuted)
                 Spacer(Modifier.height(4.dp))
+                KasetButton("EDIT DETAIL & COVER", { edit = menu; menuUntuk = null }, kecil = true, aksen = true)
                 KasetButton("GANTI NAMA", { gantiNama = menu; menuUntuk = null }, kecil = true)
                 KasetButton("HAPUS PLAYLIST", { hapus = menu; menuUntuk = null }, kecil = true)
                 KasetButton("TUTUP", { menuUntuk = null }, kecil = true, aksen = true)
             }
         }
+    }
+
+    val untukEdit = edit
+    if (untukEdit != null) {
+        PlaylistEditDialog(model, untukEdit) { edit = null }
+    }
+
+    if (mixBuka) {
+        MixPlaylistSheet(model) { mixBuka = false }
+    }
+
+    if (imporBuka) {
+        ImportSheet(model) { imporBuka = false }
     }
 
     if (buatBaru) {
@@ -341,8 +355,9 @@ fun PlaylistDetailScreen(
     var gantiNama by remember { mutableStateOf(false) }
     var hapus by remember { mutableStateOf(false) }
     var menuPlaylist by remember { mutableStateOf(false) }
+    var editDetail by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
-    var sortir by remember { mutableStateOf("URUTAN") }
+    var sortir by remember(playlist.id) { mutableStateOf(model.prefs.sortPlaylist(playlist.id)) }
     var menuTrack by remember { mutableStateOf<AndroidTrack?>(null) }
     var pilihUntuk by remember { mutableStateOf<AndroidTrack?>(null) }
 
@@ -406,6 +421,16 @@ fun PlaylistDetailScreen(
                         style = Mono10,
                         color = KasetInkMuted,
                     )
+                    val bio = playlist.description.orEmpty().trim()
+                    if (bio.isNotEmpty()) {
+                        Text(
+                            bio,
+                            style = Body12,
+                            color = KasetInkMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 
@@ -420,7 +445,10 @@ fun PlaylistDetailScreen(
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("URUTAN", "JUDUL", "ARTIS", "DURASI").forEach { s ->
-                    SegTab(s, sortir == s, { sortir = s })
+                    SegTab(s, sortir == s, {
+                        sortir = s
+                        model.prefs.setSortPlaylist(playlist.id, s)
+                    })
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -507,11 +535,16 @@ fun PlaylistDetailScreen(
                 Text(playlist.name.uppercase(), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
                 Text("${tracks.size} LAGU · MODE COVER ${playlist.coverMode.uppercase()}", style = Mono10, color = KasetInkMuted)
                 Spacer(Modifier.height(4.dp))
+                KasetButton("EDIT DETAIL & COVER", { editDetail = true; menuPlaylist = false }, kecil = true, aksen = true)
                 KasetButton("GANTI NAMA", { gantiNama = true; menuPlaylist = false }, kecil = true)
                 KasetButton("HAPUS PLAYLIST", { hapus = true; menuPlaylist = false }, kecil = true)
                 KasetButton("TUTUP", { menuPlaylist = false }, kecil = true, aksen = true)
             }
         }
+    }
+
+    if (editDetail) {
+        PlaylistEditDialog(model, playlist) { editDetail = false }
     }
 
     if (gantiNama) {

@@ -1,6 +1,6 @@
 # Parity Checklist — Desktop GPUI vs Android Compose
 
-Status per akhir **D2 (Gelombang 2)** — Desktop D1/D2 + Android A5 selesai, Android A6 menyusul. Legenda: `[x]` selesai & terverifikasi,
+Status per akhir **A6 (Gelombang 2)** — Desktop D1/D2 + Android A5/A6 selesai. Sisa G3: statistik, tema Kertas, crossfade. Legenda: `[x]` selesai & terverifikasi,
 `[-]` sebagian, `[ ]` belum ada. Kolom **Gel.** = gelombang target parity
 (G1 = D1/A5, G2 = D2/A6, G3 = D3/A7).
 
@@ -36,14 +36,14 @@ Referensi kode:
 |---|---|---|---|
 | Playlist CRUD (buat/rename/hapus) | [x] | [x] | — |
 | Tambah/hapus lagu playlist | [x] | [x] | — |
-| Filter + sortir kolom | [x] (`TrackSort`, filter) | [-] (sort di layar, tanpa filter teks) | G2 |
+| Filter + sortir kolom | [x] (`TrackSort`, filter) | **[x] A6** (filter teks + sortir persisten per playlist via `KasetPrefs`) | — |
 | Favorit (toggle ♥) | [x] | [x] | — |
 | Riwayat putar + hapus riwayat | [x] | [x] `clearHistory` | — |
-| Impor tautan playlist YouTube | [x] | [ ] | G2 |
-| Impor CSV | [x] (`import_dialog`) | [x] `importCsvPlaylist` | — |
-| Mix playlist (gabung beberapa sumber) | [x] `mix_dialog.rs` | [ ] | G3 |
-| Cover playlist 3 mode: auto mosaik / custom upload / **generatif deterministik** | **[x] D2** | [-] (mosaik 4 cover; mode dari sync) | G2 (A6) |
-| Deskripsi playlist | [x] | [-] (field ada di core, UI baca) | G2 |
+| Impor tautan playlist YouTube | [x] | **[x] A6** (InnerTube `browse`, tanpa yt-dlp) | — |
+| Impor CSV 4 tahap (parse → cocok + BATAL → review → simpan) | [x] (`import_dialog`) | **[x] A6** (`ImportSheet`, ekspor baris gagal .CSV) | — |
+| Mix playlist (gabung beberapa sumber) | [x] `mix_dialog.rs` | **[x] A6** (`MixPlaylistSheet`, 3 pola + batas) | — |
+| Cover playlist 3 mode: auto mosaik / custom upload / **generatif deterministik** | **[x] D2** | **[x] A6** (Canvas dari `generative_spec`, upload byte → Rust) | — |
+| Deskripsi playlist | [x] | **[x] A6** (edit bio + tampil di header detail) | — |
 
 ## 4. Player & Dek Kaset
 
@@ -85,7 +85,7 @@ Referensi kode:
 | Fitur | Desktop | Android | Gel. |
 |---|---|---|---|
 | Login Google (Supabase PKCE) | [x] | [x] | — |
-| **Login Email OTP 6 digit (kirim/verifikasi, sesi sama dengan Google)** | **[x] D2** | [ ] | G2 (A6) |
+| **Login Email OTP 6 digit (kirim/verifikasi, sesi sama dengan Google)** | **[x] D2** | **[x] A6** (dialog 2 tahap + cooldown) | — |
 | Refresh token otomatis | [x] | [x] | — |
 | Sync manual (tombol) | [x] | [x] | — |
 | **Auto-sync saat startup (non-blocking)** | **[x]** (sudah ada, D1 diverifikasi) | [x] `muatAwal` | — |
@@ -114,7 +114,7 @@ Referensi kode:
 | Animasi taktis (bisa dimatikan) | [x] | [x] | — |
 | Preferensi tab Walkman + efek tilt 3D | [-] | **[x] A5** (SharedPreferences + SensorManager) | — |
 | Diagnostik DB/resolver/cache | [x] | [-] (status core + versi) | G2 |
-| Backup/restore JSON | [x] | [ ] | G3 |
+| Backup/restore JSON | [x] | **[x] A6** (EKSPOR/IMPOR via `CreateDocument`/`OpenDocument`) | — |
 | Toast/notifikasi aksi | [x] | [x] | — |
 
 ## 9. Integrasi OS / Rilis
@@ -142,6 +142,12 @@ Referensi kode:
   identik `auth.json`, auto-sync setelah verifikasi) dan cover playlist
   generatif deterministik (`kaset-core::cover_gen`, FNV-1a) dengan pilihan mode
   auto/custom/generative di dialog edit + render di sidebar, beranda, header.
+- **A6 selesai** (Android, Gelombang 2): login Email OTP 6 digit lewat
+  `kaset-core::auth` (sesi `auth.json` sama), bio + cover 3 mode
+  (`Canvas` dari `AndroidGenerativeCover`, upload byte → JPEG 512 di Rust),
+  sortir persisten per playlist, mix playlist 3 pola, impor tautan YouTube
+  via InnerTube `browse` + impor berkas 4 tahap dengan progres/BATAL/ekspor
+  CSV gagal, serta backup/restore JSON.
 - **A5 selesai** (Android, Gelombang 1): lirik lengkap (offset persisten,
   hapus/fetch ulang, cari LRCLIB manual, terjemahan ID/EN, aksara/latin,
   layar penuh + 3 ukuran teks, pintasan KasetLyric), pencarian pintar
@@ -150,6 +156,5 @@ Referensi kode:
   Walkman + tilt giroskop, auto-sync debounce 4 dtk dengan guard pending.
 - **A4.5 selesai** (Android): antrean besar lewat `QueueHandoff`, mosaik cover
   playlist dari Rust, hapus riwayat, prefetch 3 entri, SIDE A/B, safe-area.
-- Gap tersisa: Statistik (Android, G3), Mix playlist & impor tautan YouTube
-  (G2), tema Terminal Kertas + cover kustom (G2), filter/sortir pustaka (G2),
-  crossfade eksplisit & backup JSON (G3).
+- Gap tersisa: Statistik (Android, G3), tema Terminal Kertas (G2),
+  crossfade eksplisit (G3), dan signing rilis APK (G3).
