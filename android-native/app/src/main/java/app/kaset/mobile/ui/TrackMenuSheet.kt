@@ -72,9 +72,8 @@ fun TrackMenuSheet(
             MenuRow(
                 if (liked) KasetIcons.HeartFilled else KasetIcons.HeartOutline,
                 if (liked) "Hapus dari suka" else "Suka",
-                { jalankan(onLike) },
                 tint = if (liked) KasetAccent else KasetInk,
-            )
+            ) { jalankan(onLike) }
             if (onRemoveFromPlaylist != null) {
                 MenuRow(KasetIcons.Close, "Hapus dari playlist") { jalankan(onRemoveFromPlaylist) }
             }
