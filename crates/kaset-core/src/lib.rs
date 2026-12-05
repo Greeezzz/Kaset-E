@@ -37,9 +37,11 @@ pub mod models;
 pub mod paths;
 pub mod pembaruan;
 pub mod playlist_cover;
+pub mod prefetch;
 pub mod queue;
 pub mod resolver;
 pub mod state;
+pub mod sync_guard;
 
 #[cfg(test)]
 mod tests {

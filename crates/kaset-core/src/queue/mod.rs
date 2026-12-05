@@ -503,6 +503,25 @@ impl QueueManager {
         self.current()
     }
 
+    /// Lagi berikutnya TANPA memindahkan cursor — dipakai prefetch.
+    ///
+    /// Semantiknya sama dengan [`QueueManager::advance`] ditambah aturan
+    /// prefetch: `RepeatMode::One` mengulang lagu yang sama, jadi tidak ada
+    /// URL baru untuk disiapkan dan hasilnya `None`.
+    pub fn peek_next(&self) -> Option<&QueueItem> {
+        if self.order.is_empty() || self.repeat == RepeatMode::One {
+            return None;
+        }
+        let idx = if self.cursor + 1 < self.order.len() {
+            self.cursor + 1
+        } else if self.repeat == RepeatMode::All {
+            0
+        } else {
+            return None;
+        };
+        self.order.get(idx).and_then(|&i| self.items.get(i))
+    }
+
     /// Lagi sebelumnya. Tidak membungkus dari awal, sesuai kebiasaan player:
     /// di lagu pertama, "previous" mengulang lagu aktif.
     pub fn retreat(&mut self) -> Option<&QueueItem> {

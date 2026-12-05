@@ -436,6 +436,12 @@ struct Root {
     pub auth: auth_sync::AuthState,
     pub auth_rx: Option<std::sync::mpsc::Receiver<auth_sync::AuthEvent>>,
     auth_boot: bool,
+    /// Cache URL stream lagu berikutnya (D1: prefetch).
+    prefetch: Arc<Mutex<kaset_core::prefetch::PrefetchCache>>,
+    /// `video_id` yang terakhir dicoba di-prefetch (guard anti resolve ulang).
+    prefetch_id: Option<String>,
+    /// Debounce + guard auto-sync Supabase (D1).
+    sync_sched: kaset_core::sync_guard::SyncScheduler,
     /// Backdrop popover ditutup paksa (dropdown cari disembunyikan).
     search_force_closed: bool,
     /// Popover create di header sidebar.
@@ -588,6 +594,11 @@ impl Root {
                 if root.poll_auth(cx) {
                     cx.notify();
                 }
+                // Auto-sync: debounce 4 dtk + guard anti tumpang-tindih. Sync
+                // manual sedang jalan → `mulai` menolak dan menandai pending.
+                if root.auth.session.is_some() && root.sync_sched.siap(Instant::now()) {
+                    root.sinkron_sekarang(cx);
+                }
 
                 // Delta mendengar: akumulasi lokal, flush tiap 15 dtk / pause /
                 // ganti lagu supaya tidak menulis DB tiap tick.
@@ -739,6 +750,9 @@ impl Root {
                     }
                 }
 
+                // Prefetch URL lagu berikutnya saat ambang tercapai.
+                root.maybe_prefetch();
+
                 // Hasil pencarian datang dari thread tokio; buang yang sudah usang.
                 let outcome = root.search_result.lock().ok().and_then(|mut g| g.take());
                 if let Some((gen, res)) = outcome {
@@ -809,6 +823,7 @@ impl Root {
                     root.form_ok = o.ok;
                     if o.ok {
                         root.load = muat_playlist(&root.state);
+                        root.jadwalkan_auto_sync();
                     }
                     if let Some(id) = o.playlist_id {
                         let pl = root.load.playlists.iter().find(|p| p.id == id).cloned();
@@ -1063,6 +1078,9 @@ impl Root {
             auth: auth_sync::AuthState::load(),
             auth_rx: None,
             auth_boot: false,
+            prefetch: Arc::new(Mutex::new(kaset_core::prefetch::PrefetchCache::new())),
+            prefetch_id: None,
+            sync_sched: kaset_core::sync_guard::SyncScheduler::default(),
             search_force_closed: false,
             create_menu: false,
             lyrics_open: false,
@@ -1784,6 +1802,7 @@ impl Root {
                         tracing::info!(playlist_id = pl.id, name = %pl.name, "playlist dibuat");
                         self.load = muat_playlist(&self.state);
                         self.saved_dirty = true;
+                        self.jadwalkan_auto_sync();
                         let row = self.load.playlists.iter().find(|p| p.id == pl.id).cloned();
                         self.form_status = Some(format!("Playlist \"{}\" dibuat.", pl.name));
                         self.form_ok = true;
@@ -2137,6 +2156,15 @@ impl Root {
             .position(|t| t.video_id == track.video_id);
         self.selected_track = Some(track.clone());
         self.resolving_track_id = Some(track.video_id.clone());
+        // Prefetch berlaku per lagu aktif; lagu baru boleh memicu prefetch lagi.
+        self.prefetch_id = None;
+        // URL lagu ini mungkin sudah disiapkan prefetch — pakai kalau masih valid
+        // supaya perpindahan lagu tidak menunggu InnerTube.
+        let prefetched = self
+            .prefetch
+            .lock()
+            .ok()
+            .and_then(|mut c| c.ambil(&track.video_id, db::now_ms()));
         // Ganti lagu = lirik lama tidak berlaku.
         self.lyrics_state = lyrics::LyricsState::Idle;
         self.lyrics_active = None;
@@ -2175,7 +2203,7 @@ impl Root {
             tracing::info!(video_id = %video_id, title = %title, "resolve stream dimulai");
 
             // Pastikan resolver asli sudah siap kalau user klik cepat saat startup.
-            if !state.resolver_is_live() {
+            if prefetched.is_none() && !state.resolver_is_live() {
                 state.upgrade_resolver_prefer_aac().await;
             }
 
@@ -2183,7 +2211,15 @@ impl Root {
                 return;
             }
 
-            let mut resolved = match state.resolver().resolve(&video_id, Quality::High).await {
+            let mut resolved = match prefetched {
+                Some(r) => {
+                    tracing::info!(
+                        video_id = %video_id,
+                        "prefetch valid; resolve InnerTube dilewati"
+                    );
+                    r
+                }
+                None => match state.resolver().resolve(&video_id, Quality::High).await {
                 Ok(r) => r,
                 Err(e) => {
                     let pesan = e.to_string();
@@ -2211,6 +2247,7 @@ impl Root {
                         return;
                     }
                 }
+                },
             };
 
             if play_gen.load(Ordering::SeqCst) != gen {
@@ -2434,6 +2471,75 @@ impl Root {
             .with_queue(|q| q.retreat().map(|it| TrackRow::from_track(&it.track)));
         if let Some(track) = prev {
             self.start_playback(track, cx);
+        }
+    }
+
+    /// Siapkan URL lagu berikutnya saat lagu aktif ≥75% atau sisa <20 detik.
+    ///
+    /// `peek_next` sudah menghormati urutan aktif (termasuk shuffle/SMART) dan
+    /// mengembalikan `None` untuk repeat-one / akhir antrean, jadi di sini tidak
+    /// perlu logika pemilihan lagu sendiri.
+    fn maybe_prefetch(&mut self) {
+        if !matches!(self.audio_snap.status, PlaybackStatus::Playing) {
+            return;
+        }
+        let durasi = self
+            .selected_track
+            .as_ref()
+            .and_then(|t| t.duration_ms)
+            .unwrap_or(0);
+        if !kaset_core::prefetch::saatnya_prefetch(self.audio_snap.position_ms, durasi) {
+            return;
+        }
+        let Some(berikut) = self
+            .state
+            .with_queue(|q| q.peek_next().map(|it| it.track.clone()))
+        else {
+            return;
+        };
+        if self.prefetch_id.as_deref() == Some(berikut.video_id.as_str()) {
+            return;
+        }
+        let sekarang = db::now_ms();
+        if self
+            .prefetch
+            .lock()
+            .map(|c| c.ada(&berikut.video_id, sekarang))
+            .unwrap_or(false)
+        {
+            self.prefetch_id = Some(berikut.video_id.clone());
+            return;
+        }
+        self.prefetch_id = Some(berikut.video_id.clone());
+
+        let state = Arc::clone(&self.state);
+        let cache = Arc::clone(&self.prefetch);
+        let video_id = berikut.video_id.clone();
+        self.rt.spawn(async move {
+            if !state.resolver_is_live() {
+                state.upgrade_resolver_prefer_aac().await;
+            }
+            match state.resolver().resolve(&video_id, Quality::High).await {
+                Ok(stream) => {
+                    let sekarang = db::now_ms();
+                    if stream.is_expired(sekarang) {
+                        tracing::warn!(video_id = %video_id, "prefetch kedaluwarsa; dibuang");
+                        return;
+                    }
+                    if let Ok(mut c) = cache.lock() {
+                        c.simpan(stream, &video_id, sekarang);
+                    }
+                    tracing::info!(video_id = %video_id, "prefetch siap");
+                }
+                Err(e) => tracing::warn!(video_id = %video_id, error = %e, "prefetch gagal"),
+            }
+        });
+    }
+
+    /// Catat mutasi lokal yang ikut disinkronkan ke Supabase (debounce 4 dtk).
+    fn jadwalkan_auto_sync(&mut self) {
+        if self.auth.session.is_some() {
+            self.sync_sched.catat_mutasi(Instant::now());
         }
     }
 
@@ -4022,6 +4128,7 @@ impl Root {
             }
         }
         self.selesaikan_cover(id, cx);
+        self.jadwalkan_auto_sync();
         self.show_toast("Cover playlist diperbarui", ToastKind::Ok);
     }
 
@@ -4050,6 +4157,7 @@ impl Root {
             kaset_core::playlist_cover::remove(&dir, &old);
         }
         self.selesaikan_cover(id, cx);
+        self.jadwalkan_auto_sync();
         self.show_toast("Cover dihapus", ToastKind::Info);
     }
 
@@ -4179,6 +4287,7 @@ impl Root {
             Ok(()) => {
                 self.load = muat_playlist(&self.state);
                 self.saved_dirty = true;
+                self.jadwalkan_auto_sync();
                 if let Some(pl) = self.load.playlists.iter().find(|p| p.id == pid) {
                     self.show_toast(format!("Ditambahkan ke {}", pl.name), ToastKind::Ok);
                 }
@@ -4215,6 +4324,7 @@ impl Root {
                 }
                 self.load = muat_playlist(&self.state);
                 self.saved_dirty = true;
+                self.jadwalkan_auto_sync();
                 self.close_overlay(cx);
             }
             Err(e) => {
@@ -4338,6 +4448,7 @@ impl Root {
             Ok(()) => {
                 self.load = muat_playlist(&self.state);
                 self.saved_dirty = true;
+                self.jadwalkan_auto_sync();
                 if let Some(sel) = self.selected_playlist.as_mut() {
                     if sel.id == id {
                         sel.name = name.clone();
@@ -4375,6 +4486,7 @@ impl Root {
             Ok(()) => {
                 self.load = muat_playlist(&self.state);
                 self.saved_dirty = true;
+                self.jadwalkan_auto_sync();
                 if self.selected_playlist.as_ref().map(|p| p.id) == Some(id) {
                     self.selected_playlist = None;
                     self.tracks.clear();
@@ -4402,6 +4514,7 @@ impl Root {
         };
         match hasil {
             Ok(now_fav) => {
+                self.jadwalkan_auto_sync();
                 if now_fav {
                     self.fav_ids.insert(trk.video_id.clone());
                     self.show_toast("Ditambahkan ke favorit", ToastKind::Ok);
@@ -4481,6 +4594,7 @@ impl Root {
             Ok(_) => {
                 self.load = muat_playlist(&self.state);
                 self.saved_dirty = true;
+                self.jadwalkan_auto_sync();
                 self.load_collection(cx);
                 self.show_toast("Lagu dihapus dari playlist", ToastKind::Ok);
             }

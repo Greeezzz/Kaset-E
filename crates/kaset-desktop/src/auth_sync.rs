@@ -1128,7 +1128,9 @@ impl Root {
             cx.notify();
             return;
         };
-        if self.auth.syncing {
+        // Guard tunggal: sync manual dan auto tidak boleh berjalan bersamaan.
+        // Kalau ada yang aktif, mutasi ditandai pending dan dijalankan setelahnya.
+        if !self.sync_sched.mulai(std::time::Instant::now()) {
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -1141,6 +1143,7 @@ impl Root {
 
     pub fn keluar_akun(&mut self, cx: &mut gpui::Context<Self>) {
         keluar();
+        self.sync_sched.batal();
         self.auth = AuthState::default();
         self.auth_rx = None;
         self.profile_menu = false;
@@ -1174,6 +1177,7 @@ impl Root {
                 AuthEvent::Synced { session, laporan } => {
                     self.auth.session = Some(*session);
                     self.auth.syncing = false;
+                    self.sync_sched.selesai(std::time::Instant::now());
                     self.auth.last_sync = Some(chrono::Local::now().format("%H:%M").to_string());
                     self.auth.notice = Some(format!("Tersinkron: {}", laporan.ringkas()));
                     self.auth.error = laporan.peringatan.first().cloned();
@@ -1181,10 +1185,17 @@ impl Root {
                     self.load.playlists = load.playlists;
                     self.saved_dirty = true;
                     self.refresh_saved_ids();
+                    // Perubahan yang ditarik dari cloud harus terlihat tanpa
+                    // perlu pindah layar.
+                    if self.view.is_playlist() || self.view.is_favorites() || self.view.is_history()
+                    {
+                        self.load_collection(cx);
+                    }
                     lagi = false;
                 }
                 AuthEvent::Gagal(e) => {
                     self.auth.syncing = false;
+                    self.sync_sched.selesai(std::time::Instant::now());
                     self.auth.error = Some(e);
                     lagi = false;
                 }
