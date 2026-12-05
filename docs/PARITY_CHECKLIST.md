@@ -1,6 +1,6 @@
 # Parity Checklist — Desktop GPUI vs Android Compose
 
-Status per akhir **A6 (Gelombang 2)** — Desktop D1/D2 + Android A5/A6 selesai. Sisa G3: statistik, tema Kertas, crossfade. Legenda: `[x]` selesai & terverifikasi,
+Status per akhir **D3 (Gelombang 3 Desktop)** — Desktop D1/D2/D3 + Android A5/A6 selesai. Sisa G3: statistik + tema Kertas + crossfade di Android (A7). Legenda: `[x]` selesai & terverifikasi,
 `[-]` sebagian, `[ ]` belum ada. Kolom **Gel.** = gelombang target parity
 (G1 = D1/A5, G2 = D2/A6, G3 = D3/A7).
 
@@ -78,7 +78,7 @@ Referensi kode:
 | Cari lirik di lrclib (UI) + hapus/fetch ulang | [x] | **[x] A5** | — |
 | Impor lirik kustom (`.lrc`) | [-] (via dialog desktop) | [x] `importCustomLyrics` | — |
 | Layar penuh + 3 ukuran teks | [x] | **[x] A5** | — |
-| Pintasan KasetLyric (browser) | [x] | **[x] A5** | — |
+| Pintasan KasetLyric (browser) | **[x] D3** (tombol di panel lirik → `https://arimakaori.github.io/kasetlyric/`) | **[x] A5** | — |
 
 ## 6. Akun & Cloud Sync
 
@@ -110,6 +110,8 @@ Referensi kode:
 | Fitur | Desktop | Android | Gel. |
 |---|---|---|---|
 | Tema Terminal Malam / Terminal Kertas | [x] | [ ] (satu tema "Terminal Malam") | G2 |
+| **Bahasa UI Indonesia / English (live, persisten)** | **[x] D3** (`kaset-core::i18n`, toggle Setelan) | [ ] | G3/A7 |
+| **Latar grid Endfield (toggle persisten)** | **[x] D3** (`latar_grid`, aman 2 tema) | [ ] | G3/A7 |
 | Garis aksen visual | [x] | [-] | G3 |
 | Animasi taktis (bisa dimatikan) | [x] | [x] | — |
 | Preferensi tab Walkman + efek tilt 3D | [-] | **[x] A5** (SharedPreferences + SensorManager) | — |
@@ -126,6 +128,8 @@ Referensi kode:
 | Media key / headset | [x] | [x] `ForwardingPlayer` | — |
 | Ikon titlebar/taskbar | [x] | [x] launcher icon | — |
 | Auto-update yt-dlp | [x] | [x] (resolver bersama core) | — |
+| **Cek rilis GitHub + pilih aset + banner pembaruan** | **[x] D3** (`kaset-core::pembaruan_rilis`, cek startup silent + tombol manual) | [ ] | G3/A7 |
+| **Unduh + verifikasi SHA-256 sebelum menjalankan installer** | **[x] D3** (`pembaruan::unduh_terverifikasi`, checksum wajib, host allowlist) | [ ] | G3/A7 |
 | Distribusi | installer `.exe` | APK arm64 (CI, <20 MB) | G3 (signing rilis) |
 
 ---
@@ -137,6 +141,14 @@ Referensi kode:
   repeat), auto-sync debounce 4 dtk + guard pending di
   `kaset-core::sync_guard`, refresh pustaka setelah tarik cloud, dan label
   `SIDE A/B` di Dek Kaset desktop.
+- **D3 selesai** (Desktop, Gelombang 3): bahasa UI ID/EN lewat
+  `kaset-core::i18n` (kunci `&'static str`, fallback `Id`, persist di tabel
+  settings `bahasa`) dengan toggle live di Setelan; cek rilis GitHub lewat
+  `kaset-core::pembaruan_rilis` (semver + validasi host/repo + pemilihan aset
+  Windows `.exe`/`.msi` & Android `.apk`) yang memakai
+  `pembaruan::unduh_terverifikasi` (SHA-256 wajib, file dihapus bila tidak
+  cocok) dengan cek silent saat startup + tombol manual; latar grid Endfield
+  (toggle persisten `latar_grid`); dan tombol pintas KasetLyric di panel lirik.
 - **D2 selesai** (Desktop, Gelombang 2): login Email OTP 6 digit lewat
   `kaset-core::auth` (validasi, `/auth/v1/otp`, `/auth/v1/verify`, parsing sesi
   identik `auth.json`, auto-sync setelah verifikasi) dan cover playlist
@@ -156,5 +168,6 @@ Referensi kode:
   Walkman + tilt giroskop, auto-sync debounce 4 dtk dengan guard pending.
 - **A4.5 selesai** (Android): antrean besar lewat `QueueHandoff`, mosaik cover
   playlist dari Rust, hapus riwayat, prefetch 3 entri, SIDE A/B, safe-area.
-- Gap tersisa: Statistik (Android, G3), tema Terminal Kertas (G2),
-  crossfade eksplisit (G3), dan signing rilis APK (G3).
+- Gap tersisa: Android A7 (bahasa/grid/updater via UniFFI), Statistik Android,
+  tema Terminal Kertas Android (G2), crossfade eksplisit (G3), dan signing
+  rilis APK (G3).
