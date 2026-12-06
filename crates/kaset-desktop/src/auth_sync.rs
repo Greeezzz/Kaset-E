@@ -423,13 +423,76 @@ async fn segarkan(session: &mut Session) -> Result<(), String> {
     Ok(())
 }
 
-async fn unduh_avatar(url: &str) -> Result<(), String> {
-    let client = reqwest::Client::new();
-    let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
+/// Batas ukuran avatar. Lebih dari ini bukan foto profil, dan tanpa batas
+/// server jahat bisa memaksa aplikasi menulis berkas raksasa ke disk.
+const MAKS_AVATAR: usize = 2 * 1024 * 1024;
+
+/// Avatar harus https tanpa kredensial di URL-nya.
+fn avatar_url_sah(url: &str) -> bool {
+    match url::Url::parse(url) {
+        Ok(u) => {
+            u.scheme() == "https"
+                && u.host_str().is_some()
+                && u.username().is_empty()
+                && u.password().is_none()
+        }
+        Err(_) => false,
+    }
+}
+
+/// Tipe konten yang boleh disimpan sebagai avatar.
+fn avatar_tipe_sah(tipe: Option<&str>) -> bool {
+    tipe.map(|t| t.trim().to_ascii_lowercase().starts_with("image/"))
+        .unwrap_or(false)
+}
+
+async fn unduh_avatar_bytes(url: &str) -> Result<Vec<u8>, String> {
+    if !avatar_url_sah(url) {
+        return Err("avatar harus https".into());
+    }
+    let client = kaset_core::http_client::new_client_with_timeout(Duration::from_secs(20))
+        .map_err(|e| e.to_string())?;
+    ambil_avatar_dari(&client, url).await
+}
+
+/// Bagian jaringan yang tidak peduli skema, supaya bisa diuji lewat server
+/// loopback `http://` tanpa melonggarkan aturan `unduh_avatar_bytes`.
+async fn ambil_avatar_dari(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
+    let mut resp = client.get(url).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("avatar {}", resp.status()));
     }
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    let tipe = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+    if !avatar_tipe_sah(tipe.as_deref()) {
+        return Err("avatar bukan gambar".into());
+    }
+    if resp
+        .content_length()
+        .is_some_and(|n| n > MAKS_AVATAR as u64)
+    {
+        return Err("avatar terlalu besar".into());
+    }
+    // `Content-Length` bisa bohong atau tidak ada (chunked), jadi batas tetap
+    // ditegakkan saat byte mengalir.
+    let mut isi = Vec::new();
+    while let Some(bagian) = resp.chunk().await.map_err(|e| e.to_string())? {
+        if isi.len() + bagian.len() > MAKS_AVATAR {
+            return Err("avatar terlalu besar".into());
+        }
+        isi.extend_from_slice(&bagian);
+    }
+    if isi.is_empty() {
+        return Err("avatar kosong".into());
+    }
+    Ok(isi)
+}
+
+async fn unduh_avatar(url: &str) -> Result<(), String> {
+    let bytes = unduh_avatar_bytes(url).await?;
     let p = avatar_path().ok_or("folder data tidak tersedia")?;
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -1808,5 +1871,93 @@ mod tests {
             Some("https://a/x.jpg"),
             Some("https://a/y.jpg")
         ));
+    }
+
+    #[test]
+    fn avatar_wajib_https_tanpa_kredensial() {
+        assert!(avatar_url_sah("https://lh3.googleusercontent.com/a.jpg"));
+        assert!(!avatar_url_sah("http://lh3.googleusercontent.com/a.jpg"));
+        assert!(!avatar_url_sah("file:///C:/Windows/win.ini"));
+        assert!(!avatar_url_sah("https://user:pass@contoh.id/a.jpg"));
+        assert!(!avatar_url_sah("bukan url"));
+    }
+
+    #[test]
+    fn avatar_hanya_tipe_gambar() {
+        assert!(avatar_tipe_sah(Some("image/png")));
+        assert!(avatar_tipe_sah(Some("IMAGE/JPEG; charset=binary")));
+        assert!(!avatar_tipe_sah(Some("text/html")));
+        assert!(!avatar_tipe_sah(None));
+    }
+
+    /// Server loopback yang membalas satu kali dengan tipe + isi tertentu.
+    async fn layani_avatar(tipe: &'static str, isi: Vec<u8>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let alamat = listener.local_addr().expect("alamat");
+        tokio::spawn(async move {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            // Request harus dibaca dulu: menutup socket dengan data masuk yang
+            // belum dibaca membuat Windows mengirim RST.
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                match stream.read(&mut chunk).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        buf.extend_from_slice(&chunk[..n]);
+                        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let kepala = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {tipe}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                isi.len()
+            );
+            let _ = stream.write_all(kepala.as_bytes()).await;
+            let _ = stream.write_all(&isi).await;
+            let _ = stream.shutdown().await;
+        });
+        format!("http://{alamat}")
+    }
+
+    fn klien_uji() -> reqwest::Client {
+        kaset_core::http_client::new_client_with_timeout(Duration::from_secs(5)).expect("klien")
+    }
+
+    #[tokio::test]
+    async fn avatar_gambar_kecil_diterima() {
+        let isi = vec![0x89, 0x50, 0x4E, 0x47];
+        let url = layani_avatar("image/png", isi.clone()).await;
+        assert_eq!(
+            ambil_avatar_dari(&klien_uji(), &url).await.expect("avatar"),
+            isi
+        );
+    }
+
+    #[tokio::test]
+    async fn avatar_bukan_gambar_ditolak() {
+        let url = layani_avatar("text/html", b"<html></html>".to_vec()).await;
+        let err = ambil_avatar_dari(&klien_uji(), &url)
+            .await
+            .expect_err("html harus ditolak");
+        assert!(err.contains("bukan gambar"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn avatar_kebesaran_ditolak() {
+        let url = layani_avatar("image/png", vec![0u8; MAKS_AVATAR + 1]).await;
+        let err = ambil_avatar_dari(&klien_uji(), &url)
+            .await
+            .expect_err("2 MB + 1 harus ditolak");
+        assert!(err.contains("terlalu besar"), "{err}");
     }
 }
