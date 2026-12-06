@@ -2,7 +2,6 @@ package app.kaset.mobile.audio
 
 import android.content.Intent
 import android.graphics.Bitmap
-import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.annotation.OptIn
@@ -65,6 +64,13 @@ class KasetMediaService : MediaSessionService() {
     private var repeatMode = "off"
     private var shuffle = false
     private var shuffleMode = "off"
+    /**
+     * Jumlah lagu Antrean Spesial tepat setelah [currentIndex]. Lagu di segmen
+     * ini selalu diputar lebih dulu (FIFO) sebelum antrean biasa, dan otomatis
+     * keluar saat sudah diputar / di-skip maju. [queue] tetap satu daftar agar
+     * MediaSession & UI cukup memakai satu snapshot.
+     */
+    private var priorityCount = 0
     /** Urutan asli sebelum diacak, supaya OFF bisa memulihkannya. */
     private var queueAsli: List<QueueTrack> = emptyList()
     private var queueTouched = false
@@ -183,6 +189,8 @@ class KasetMediaService : MediaSessionService() {
                 .add(SessionCommand(CMD_SET_SHUFFLE_MODE, Bundle.EMPTY))
                 .add(SessionCommand(CMD_CLEAR_QUEUE, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SET_REPEAT, Bundle.EMPTY))
+                .add(SessionCommand(CMD_ENQUEUE_PRIORITY, Bundle.EMPTY))
+                .add(SessionCommand(CMD_CLEAR_PRIORITY, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -222,6 +230,12 @@ class KasetMediaService : MediaSessionService() {
                 CMD_SET_SHUFFLE_MODE -> setShuffleMode(args.getString(ARG_SHUFFLE_MODE).orEmpty())
                 CMD_CLEAR_QUEUE -> clearQueue()
                 CMD_SET_REPEAT -> setRepeat(args.getString(ARG_REPEAT).orEmpty())
+                CMD_ENQUEUE_PRIORITY -> {
+                    val track = args.getString(ARG_TRACK_JSON)?.let { decodeQueueTrack(it) }
+                    if (track != null) enqueuePriority(track, args.getBoolean(ARG_PLAY_NEXT, false))
+                }
+
+                CMD_CLEAR_PRIORITY -> clearPriorityQueue()
                 else -> return super.onCustomCommand(session, controller, customCommand, args)
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -282,9 +296,10 @@ class KasetMediaService : MediaSessionService() {
     private fun setQueue(tracks: List<QueueTrack>, startIndex: Int) {
         queueTouched = true
         val sebelumnya = PlaybackStateHolder.state.value.videoId
-        queue = tracks
-        queueAsli = tracks
+        queueAsli = tracks.toList()
+        priorityCount = 0
         if (tracks.isEmpty()) {
+            queue = emptyList()
             flushListen(minMs = 1_000L, resetTrack = true)
             resolveJob?.cancel()
             player.stop()
@@ -292,11 +307,24 @@ class KasetMediaService : MediaSessionService() {
             PlaybackStateHolder.reset()
             return
         }
-        currentIndex = startIndex.coerceIn(0, tracks.lastIndex)
+        val mulai = startIndex.coerceIn(0, tracks.lastIndex)
+        // Shuffle ON/SMART: lagu yang diklik tetap diputar duluan, sisa antrean
+        // langsung diacak. `queueAsli` menyimpan urutan asli supaya mematikan
+        // shuffle nanti memulihkan urutan playlist.
+        val acak = shuffleMode != "off" && tracks.size > 1
+        queue = if (acak) {
+            buildList {
+                add(tracks[mulai])
+                addAll(tracks.filterIndexed { i, _ -> i != mulai }.shuffled())
+            }
+        } else {
+            tracks
+        }
+        currentIndex = if (acak) 0 else mulai
         syncQueueState()
         simpanAntrean()
         // Menambah lagu ke antrean tidak boleh memotong lagu yang sedang main.
-        if (tracks[currentIndex].videoId == sebelumnya && player.mediaItemCount > 0) return
+        if (queue[currentIndex].videoId == sebelumnya && player.mediaItemCount > 0) return
         playCurrent(0L)
     }
 
@@ -307,11 +335,69 @@ class KasetMediaService : MediaSessionService() {
                 queue = queue,
                 total = queue.size,
                 index = currentIndex,
+                priorityCount = priorityCount,
                 shuffle = shuffle,
                 shuffleMode = shuffleMode,
                 repeatMode = repeatMode,
             )
         }
+    }
+
+    /** Sisip lagu ke Antrean Spesial (depan = Putar Berikutnya, belakang = FIFO). */
+    private fun enqueuePriority(track: QueueTrack, diDepan: Boolean) {
+        if (queue.isEmpty() || currentIndex !in queue.indices) {
+            setQueue(listOf(track), 0)
+            return
+        }
+        val mulai = (currentIndex + 1).coerceIn(0, queue.size)
+        val posisi = if (diDepan) mulai else (mulai + priorityCount).coerceAtMost(queue.size)
+        val daftar = queue.toMutableList()
+        daftar.add(posisi, track)
+        queue = daftar
+        priorityCount++
+        // Jaga urutan dasar agar Shuffle OFF tidak menghidupkan lagi lagu lama.
+        if (queueAsli.isNotEmpty()) {
+            val dasar = queueAsli.toMutableList()
+            val aktifId = queue.getOrNull(currentIndex)?.videoId
+            val dasarAktif = dasar.indexOfFirst { it.videoId == aktifId }
+            val sisip = if (dasarAktif >= 0) {
+                (dasarAktif + if (diDepan) 1 else priorityCount).coerceIn(0, dasar.size)
+            } else {
+                dasar.size
+            }
+            dasar.add(sisip, track)
+            queueAsli = dasar
+        }
+        syncQueueState()
+        simpanAntrean()
+        if (player.mediaItemCount == 0) playCurrent(0L)
+    }
+
+    /** Kosongkan Antrean Spesial; playback & antrean biasa tidak tersentuh. */
+    private fun clearPriorityQueue() {
+        if (priorityCount <= 0) return
+        val mulai = (currentIndex + 1).coerceAtLeast(0)
+        val sampai = (mulai + priorityCount).coerceAtMost(queue.size)
+        val dihapus = if (mulai < sampai) queue.subList(mulai, sampai).toList() else emptyList()
+        if (dihapus.isEmpty()) {
+            priorityCount = 0
+            syncQueueState()
+            return
+        }
+        val daftar = queue.toMutableList()
+        for (i in sampai - 1 downTo mulai) daftar.removeAt(i)
+        queue = daftar
+        priorityCount = 0
+        if (queueAsli.isNotEmpty()) {
+            val dasar = queueAsli.toMutableList()
+            for (t in dihapus) {
+                val i = dasar.indexOf(t)
+                if (i >= 0) dasar.removeAt(i)
+            }
+            queueAsli = dasar
+        }
+        syncQueueState()
+        simpanAntrean()
     }
 
     private fun playCurrent(startPositionMs: Long = 0L, isRetry: Boolean = false) {
@@ -370,9 +456,9 @@ class KasetMediaService : MediaSessionService() {
                         .setTitle(track.title)
                         .setArtist(track.artist)
                         .setAlbumTitle(track.album)
-                        .setArtworkUri(
-                            track.coverUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
-                        )
+                        // Artwork TIDAK memakai `setArtworkUri`: URL mentah 4:3
+                        // membuat lockscreen memasang bar hitam kiri-kanan.
+                        // `loadArtwork` memasang JPEG persegi 1:1 setelah siap.
                         .build(),
                 )
                 .build()
@@ -402,8 +488,17 @@ class KasetMediaService : MediaSessionService() {
             return
         }
         when {
-            currentIndex < queue.lastIndex -> currentIndex++
-            repeatMode == "all" -> currentIndex = 0
+            currentIndex < queue.lastIndex -> {
+                // Masuk ke lagu Antrean Spesial = lagu itu keluar dari antrean spesial.
+                if (priorityCount > 0) priorityCount--
+                currentIndex++
+            }
+
+            repeatMode == "all" -> {
+                currentIndex = 0
+                priorityCount = 0
+            }
+
             else -> {
                 player.pause()
                 PlaybackStateHolder.edit { it.copy(isPlaying = false, status = "ended") }
@@ -420,6 +515,8 @@ class KasetMediaService : MediaSessionService() {
             player.seekTo(0L)
             return
         }
+        // Mundur = antrean spesial dilebur ke antrean biasa (tidak ada "undo").
+        priorityCount = 0
         currentIndex = when {
             currentIndex > 0 -> currentIndex - 1
             repeatMode == "all" -> queue.lastIndex
@@ -433,6 +530,13 @@ class KasetMediaService : MediaSessionService() {
 
     private fun jumpTo(index: Int) {
         if (index !in queue.indices) return
+        val delta = index - currentIndex
+        priorityCount = when {
+            delta == 0 -> priorityCount
+            // Lompat ke dalam segmen spesial: lagu yang dilewati ikut keluar.
+            delta in 1..priorityCount -> priorityCount - delta
+            else -> 0
+        }
         currentIndex = index
         syncQueueState()
         playCurrent(0L)
@@ -441,26 +545,38 @@ class KasetMediaService : MediaSessionService() {
     private fun removeQueueItem(index: Int) {
         if (index !in queue.indices) return
         val daftar = queue.toMutableList()
+        val dihapus = daftar[index]
         val sedangDiputar = index == currentIndex
+        val segAwal = currentIndex + 1
+        val segAkhir = segAwal + priorityCount
         daftar.removeAt(index)
         queue = daftar
+        if (queueAsli.isNotEmpty()) {
+            val i = queueAsli.indexOf(dihapus)
+            if (i >= 0) queueAsli = queueAsli.filterIndexed { j, _ -> j != i }
+        }
 
         if (queue.isEmpty()) {
             resolveJob?.cancel()
             player.stop()
             player.clearMediaItems()
             currentIndex = -1
+            priorityCount = 0
             PlaybackStateHolder.reset()
             simpanAntrean()
             return
         }
 
         if (sedangDiputar) {
+            // Pengganti menempati posisi yang sama; kalau ia item spesial,
+            // ia otomatis keluar dari segmen karena sudah jadi lagu aktif.
+            if (priorityCount > 0) priorityCount--
             currentIndex = index.coerceAtMost(queue.lastIndex)
             syncQueueState()
             simpanAntrean()
             playCurrent(0L)
         } else {
+            if (index in segAwal until segAkhir && priorityCount > 0) priorityCount--
             if (index < currentIndex) currentIndex--
             syncQueueState()
             simpanAntrean()
@@ -472,6 +588,13 @@ class KasetMediaService : MediaSessionService() {
         val daftar = queue.toMutableList()
         daftar.add(to, daftar.removeAt(from))
         queue = daftar
+        // Geser di dalam satu segmen aman; geser lintas segmen / menyentuh lagu
+        // aktif membuat segmen spesial dilebur ke antrean biasa.
+        val segAwal = currentIndex + 1
+        val segAkhir = segAwal + priorityCount
+        val tetap = from != currentIndex && to != currentIndex &&
+            ((from in segAwal until segAkhir) == (to in segAwal until segAkhir))
+        if (!tetap) priorityCount = 0
         currentIndex = when {
             currentIndex == from -> to
             from < currentIndex && to >= currentIndex -> currentIndex - 1
@@ -517,32 +640,71 @@ class KasetMediaService : MediaSessionService() {
                 }.getOrNull()
             }
             if (hasil != null && queue.size == dasar.size) {
-                queue = hasil.map { QueueTrack.from(it) }
-                currentIndex =
-                    queue.indexOfFirst { it.videoId == aktifId }.coerceAtLeast(0)
+                // Hasil SMART juga tidak boleh mengacak Antrean Spesial.
+                terapkanUrutan("smart", hasil.map { QueueTrack.from(it) }, aktifId)
+            } else {
+                shuffleMode = "smart"
+                shuffle = true
+                syncQueueState()
+                simpanAntrean()
             }
-            shuffleMode = "smart"
-            shuffle = true
-            syncQueueState()
-            simpanAntrean()
         }
     }
 
+    /**
+     * Terapkan mode acak HANYA pada antrean biasa. Lagu aktif dan segmen
+     * Antrean Spesial tetap di posisinya, apa pun modenya.
+     */
     private fun terapkanUrutan(mode: String, dasar: List<QueueTrack>, aktifId: String?) {
-        val aktif = dasar.firstOrNull { it.videoId == aktifId }
-        queue = when (mode) {
-            "acak" -> {
-                val sisa = dasar.filter { it.videoId != aktifId }.shuffled()
-                if (aktif != null) listOf(aktif) + sisa else sisa
-            }
-            else -> dasar
+        val aktif = queue.getOrNull(currentIndex) ?: dasar.firstOrNull { it.videoId == aktifId }
+        val spesial = if (priorityCount > 0) {
+            val mulai = currentIndex + 1
+            val sampai = (mulai + priorityCount).coerceAtMost(queue.size)
+            if (mulai < sampai) queue.subList(mulai, sampai).toList() else emptyList()
+        } else {
+            emptyList()
         }
-        currentIndex = if (queue.isEmpty()) -1
-        else queue.indexOfFirst { it.videoId == aktifId }.coerceAtLeast(0)
+
+        val dasarNormal = dasar.toMutableList()
+        for (s in spesial) {
+            val i = dasarNormal.indexOf(s)
+            if (i >= 0) dasarNormal.removeAt(i)
+        }
+        val posisiAktif = aktif?.let { a ->
+            dasarNormal.indexOfFirst { it.videoId == a.videoId }
+        } ?: -1
+        val sebelum = if (posisiAktif > 0) dasarNormal.subList(0, posisiAktif) else emptyList()
+        val sesudah = if (posisiAktif >= 0) {
+            dasarNormal.subList(posisiAktif + 1, dasarNormal.size)
+        } else {
+            dasarNormal
+        }
+        val sesudahBaru = if (mode == "acak") sesudah.shuffled() else sesudah
+
+        queue = builtList(sebelum, aktif, spesial, sesudahBaru)
+        priorityCount = spesial.size
+        currentIndex = when {
+            queue.isEmpty() -> -1
+            else -> queue.indexOfFirst { it.videoId == aktifId }.coerceAtLeast(0)
+        }
         shuffleMode = mode
         shuffle = mode != "off"
         syncQueueState()
         simpanAntrean()
+    }
+
+    private fun builtList(
+        sebelum: List<QueueTrack>,
+        aktif: QueueTrack?,
+        spesial: List<QueueTrack>,
+        sesudah: List<QueueTrack>,
+    ): List<QueueTrack> {
+        val hasil = ArrayList<QueueTrack>(sebelum.size + 1 + spesial.size + sesudah.size)
+        hasil.addAll(sebelum)
+        if (aktif != null) hasil.add(aktif)
+        hasil.addAll(spesial)
+        hasil.addAll(sesudah)
+        return hasil
     }
 
     /** Kompatibilitas pemanggil lama: `true` = acak, `false` = off. */
@@ -558,6 +720,7 @@ class KasetMediaService : MediaSessionService() {
         queue = emptyList()
         queueAsli = emptyList()
         currentIndex = -1
+        priorityCount = 0
         shuffleMode = "off"
         shuffle = false
         PlaybackStateHolder.reset()
@@ -600,6 +763,8 @@ class KasetMediaService : MediaSessionService() {
         if (posisi < durasi * 3 / 4 && sisa > 20_000L) return
 
         val nextIndex = when {
+            // Antrean Spesial selalu lebih dulu (FIFO tepat setelah lagu aktif).
+            priorityCount > 0 && currentIndex + 1 <= queue.lastIndex -> currentIndex + 1
             currentIndex in 0 until queue.lastIndex -> currentIndex + 1
             repeatMode == "all" && queue.isNotEmpty() -> 0
             else -> return
@@ -724,20 +889,35 @@ class KasetMediaService : MediaSessionService() {
         }
     }
 
-    /** Downscale 256x256 JPEG agar aman untuk Binder & RAM. */
-    private suspend fun ambilArtwork(url: String): ByteArray? = runCatching {
+    /**
+     * Cover lockscreen/notification: unduh versi HD, buang bar letterbox 4:3,
+     * lalu center-crop persegi 512 px. `maxresdefault` bisa 404 → fallback
+     * otomatis ke `sddefault`/`hqdefault`.
+     */
+    private suspend fun ambilArtwork(url: String): ByteArray? {
+        val kandidat = listOfNotNull(coverUrlHd(url), coverUrlAman(url)).distinct()
+        for (u in kandidat) {
+            val hasil = runCatching { unduhKotak(u) }.getOrNull()
+            if (hasil != null) return hasil
+        }
+        return null
+    }
+
+    private suspend fun unduhKotak(url: String): ByteArray? {
         val request = ImageRequest.Builder(this)
             .data(url)
-            .size(256, 256)
+            .size(1024, 1024)
             .allowHardware(false)
             .build()
         val result = imageLoader.execute(request) as? SuccessResult ?: return null
-        val bitmap = result.drawable.toBitmap(256, 256)
+        val sumber = result.drawable.toBitmap()
+        val kotak = buatArtworkKotak(sumber, 512)
         val out = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
-        bitmap.recycle()
-        out.toByteArray()
-    }.getOrNull()
+        kotak.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        if (kotak !== sumber) kotak.recycle()
+        sumber.recycle()
+        return out.toByteArray()
+    }
 
     // ------------------------------------------------------------ sleep timer
 
@@ -864,6 +1044,7 @@ class KasetMediaService : MediaSessionService() {
 
             queue = tersimpan.tracks.map { QueueTrack.from(it) }
             queueAsli = queue
+            priorityCount = 0
             currentIndex = tersimpan.currentIndex.toInt().coerceIn(0, queue.lastIndex)
             repeatMode = tersimpan.repeat
             shuffle = tersimpan.shuffle

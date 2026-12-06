@@ -19,6 +19,10 @@ const val CMD_SET_SHUFFLE = "app.kaset.SET_SHUFFLE"
 const val CMD_SET_SHUFFLE_MODE = "app.kaset.SET_SHUFFLE_MODE"
 const val CMD_CLEAR_QUEUE = "app.kaset.CLEAR_QUEUE"
 const val CMD_SET_REPEAT = "app.kaset.SET_REPEAT"
+/** Antrean Spesial (prioritas): sisip satu lagu setelah lagu aktif. */
+const val CMD_ENQUEUE_PRIORITY = "app.kaset.ENQUEUE_PRIORITY"
+/** Kosongkan Antrean Spesial tanpa menyentuh antrean biasa & playback. */
+const val CMD_CLEAR_PRIORITY = "app.kaset.CLEAR_PRIORITY"
 
 const val ARG_QUEUE_JSON = "queue_json"
 const val ARG_TOKEN = "queue_token"
@@ -31,6 +35,9 @@ const val ARG_TO = "to"
 const val ARG_ENABLED = "enabled"
 const val ARG_SHUFFLE_MODE = "shuffle_mode"
 const val ARG_REPEAT = "repeat"
+const val ARG_TRACK_JSON = "track_json"
+/** `true` = sisip di depan Antrean Spesial (Putar Berikutnya). */
+const val ARG_PLAY_NEXT = "play_next"
 
 /** Salinan ringan AndroidTrack untuk state service; tidak menyentuh objek UniFFI. */
 data class QueueTrack(
@@ -80,14 +87,16 @@ fun encodeQueue(tracks: List<AndroidTrack>, startIndex: Int): String {
     val arr = JSONArray()
     tracks.forEach { t ->
         arr.put(
-            JSONObject().apply {
-                put("videoId", t.videoId)
-                put("title", t.title)
-                put("artist", t.artist)
-                put("album", t.album ?: JSONObject.NULL)
-                put("durationMs", t.durationMs ?: 0L)
-                put("coverUrl", t.coverUrl)
-            },
+            trackJson(
+                QueueTrack(
+                    videoId = t.videoId,
+                    title = t.title,
+                    artist = t.artist,
+                    album = t.album,
+                    durationMs = t.durationMs ?: 0L,
+                    coverUrl = t.coverUrl,
+                ),
+            ),
         )
     }
     return JSONObject()
@@ -95,6 +104,30 @@ fun encodeQueue(tracks: List<AndroidTrack>, startIndex: Int): String {
         .put("startIndex", startIndex)
         .toString()
 }
+
+private fun trackJson(t: QueueTrack): JSONObject = JSONObject().apply {
+    put("videoId", t.videoId)
+    put("title", t.title)
+    put("artist", t.artist)
+    put("album", t.album ?: JSONObject.NULL)
+    put("durationMs", t.durationMs)
+    put("coverUrl", t.coverUrl)
+}
+
+/** Satu lagu untuk `CMD_ENQUEUE_PRIORITY` (payload kecil, aman lewat Binder). */
+fun encodeQueueTrack(t: QueueTrack): String = trackJson(t).toString()
+
+fun decodeQueueTrack(json: String): QueueTrack? = runCatching {
+    val o = JSONObject(json)
+    QueueTrack(
+        videoId = o.getString("videoId"),
+        title = o.optString("title"),
+        artist = o.optString("artist"),
+        album = o.optString("album").takeIf { it.isNotBlank() && it != "null" },
+        durationMs = o.optLong("durationMs"),
+        coverUrl = o.optString("coverUrl"),
+    )
+}.getOrNull()
 
 fun decodeQueue(json: String): Pair<List<QueueTrack>, Int> {
     val root = JSONObject(json)

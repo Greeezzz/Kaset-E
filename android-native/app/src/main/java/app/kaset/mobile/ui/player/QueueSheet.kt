@@ -30,7 +30,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +45,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.audio.QueueTrack
+import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.ChamferShape
 import app.kaset.mobile.ui.CoverArt
 import app.kaset.mobile.ui.EmptyState
@@ -68,6 +68,16 @@ import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel
 import kotlinx.coroutines.delay
 
+/**
+ * Antrean dua lapis:
+ * 1. SEDANG DIPUTAR — lagu aktif.
+ * 2. ANTREAN SPESIAL — "Putar Berikutnya" / "Tambah ke Antrean" (FIFO),
+ *    diputar lebih dulu dan tidak ikut diacak; punya BERSIHKAN sendiri.
+ * 3. SELANJUTNYA — sisa antrean biasa/playlist (tanpa lagu yang sudah lewat).
+ *
+ * Semua indeks yang dikirim ke service adalah indeks global `state.queue`,
+ * jadi jump/remove/move tetap satu sumber kebenaran.
+ */
 @Composable
 fun QueueSheet(
     state: PlaybackUiState,
@@ -78,14 +88,25 @@ fun QueueSheet(
     onShuffleMode: (String) -> Unit,
     onRepeat: (String) -> Unit,
     onClear: () -> Unit,
+    onClearPriority: () -> Unit,
 ) {
     var konfirmasiBersih by remember { mutableStateOf(false) }
 
     val nowPlaying = state.queue.getOrNull(state.index)
-    val upNextStart = if (nowPlaying != null) state.index + 1 else 0
-    val upNext = remember(state.queue, upNextStart) {
-        if (upNextStart in 0..state.queue.size) {
-            state.queue.subList(upNextStart, state.queue.size)
+    val specialStart = if (nowPlaying != null) state.index + 1 else 0
+    val specialSize = state.priorityCount
+        .coerceIn(0, (state.queue.size - specialStart).coerceAtLeast(0))
+    val special = remember(state.queue, specialStart, specialSize) {
+        if (specialSize > 0) {
+            state.queue.subList(specialStart, specialStart + specialSize)
+        } else {
+            emptyList()
+        }
+    }
+    val normalStart = specialStart + specialSize
+    val normal = remember(state.queue, normalStart) {
+        if (normalStart in 0..state.queue.size) {
+            state.queue.subList(normalStart, state.queue.size)
         } else {
             emptyList()
         }
@@ -96,19 +117,25 @@ fun QueueSheet(
     val defaultItemHeightPx = with(density) { 62.dp.toPx() }
     val autoScrollEdgePx = with(density) { 52.dp.toPx() }
 
-    var draggingIndex by remember { mutableStateOf<Int?>(null) }
+    // -1 = tidak menyeret; 0 = Antrean Spesial; 1 = antrean biasa.
+    var dragSection by remember { mutableStateOf(-1) }
+    var dragLocal by remember { mutableStateOf(0) }
     var dragDeltaY by remember { mutableFloatStateOf(0f) }
 
-    val latestUpNext by rememberUpdatedState(upNext)
-    val latestUpNextStart by rememberUpdatedState(upNextStart)
-    val latestOnMove by rememberUpdatedState(onMove)
+    // Indeks baris di LazyColumn (header & spacer ikut sebagai item):
+    // 0 = kartu Sedang Diputar, 1 = header spesial, 2.. = baris spesial,
+    // lalu spacer, header SELANJUTNYA, dan baris antrean biasa.
+    val specialBase = 2
+    val normalHeaderIndex = if (special.isNotEmpty()) specialBase + special.size + 1 else 1
+    val normalBase = normalHeaderIndex + 1
 
-    // Auto-scroll halus saat jari mendekati tepi atas/bawah LazyColumn.
-    LaunchedEffect(draggingIndex != null) {
-        while (draggingIndex != null) {
-            val cur = draggingIndex ?: break
+    LaunchedEffect(dragSection, dragLocal) {
+        while (dragSection >= 0) {
+            val section = dragSection
+            val local = dragLocal
+            val lazyIndex = (if (section == 0) specialBase else normalBase) + local
             val info = listState.layoutInfo
-            val itemInfo = info.visibleItemsInfo.firstOrNull { it.index == cur }
+            val itemInfo = info.visibleItemsInfo.firstOrNull { it.index == lazyIndex }
             if (itemInfo != null) {
                 val top = itemInfo.offset + dragDeltaY
                 val bottom = top + itemInfo.size
@@ -119,28 +146,89 @@ fun QueueSheet(
                 }
                 if (scrollStep != 0f) {
                     val scrolled = listState.scrollBy(scrollStep)
-                    if (scrolled != 0f) {
-                        dragDeltaY += scrolled
-                    }
+                    if (scrolled != 0f) dragDeltaY += scrolled
                 }
             }
             delay(16L)
         }
     }
 
+    fun dragModifierFor(
+        section: Int,
+        base: Int,
+        lazyBase: Int,
+        daftar: List<QueueTrack>,
+        track: QueueTrack,
+    ): Modifier = Modifier.pointerInput(track, daftar.size, base, lazyBase) {
+        detectDragGestures(
+            onDragStart = {
+                val i = daftar.indexOfFirst { it === track }
+                if (i >= 0) {
+                    dragSection = section
+                    dragLocal = i
+                    dragDeltaY = 0f
+                }
+            },
+            onDragEnd = {
+                dragSection = -1
+                dragDeltaY = 0f
+            },
+            onDragCancel = {
+                dragSection = -1
+                dragDeltaY = 0f
+            },
+            onDrag = { change, dragAmount ->
+                change.consume()
+                if (dragSection != section) return@detectDragGestures
+                dragDeltaY += dragAmount.y
+                val visible = listState.layoutInfo.visibleItemsInfo
+
+                while (dragDeltaY > 0f && dragLocal < daftar.size - 1) {
+                    val curInfo = visible.firstOrNull { it.index == lazyBase + dragLocal }
+                    val nextInfo = visible.firstOrNull { it.index == lazyBase + dragLocal + 1 }
+                    val stepPx = nextInfo?.size?.toFloat()
+                        ?: curInfo?.size?.toFloat()
+                        ?: defaultItemHeightPx
+                    if (dragDeltaY > stepPx * 0.55f) {
+                        onMove(base + dragLocal, base + dragLocal + 1)
+                        dragLocal += 1
+                        dragDeltaY -= stepPx
+                    } else {
+                        break
+                    }
+                }
+
+                while (dragDeltaY < 0f && dragLocal > 0) {
+                    val curInfo = visible.firstOrNull { it.index == lazyBase + dragLocal }
+                    val prevInfo = visible.firstOrNull { it.index == lazyBase + dragLocal - 1 }
+                    val stepPx = prevInfo?.size?.toFloat()
+                        ?: curInfo?.size?.toFloat()
+                        ?: defaultItemHeightPx
+                    if (dragDeltaY < -stepPx * 0.55f) {
+                        onMove(base + dragLocal, base + dragLocal - 1)
+                        dragLocal -= 1
+                        dragDeltaY += stepPx
+                    } else {
+                        break
+                    }
+                }
+            },
+        )
+    }
+
+    fun rowModifierFor(isDragging: Boolean, scale: Float, elev: Float, animate: Modifier): Modifier =
+        animate
+            .zIndex(if (isDragging) 1f else 0f)
+            .graphicsLayer {
+                translationY = if (isDragging) dragDeltaY else 0f
+                scaleX = scale
+                scaleY = scale
+                shadowElevation = elev
+            }
+
     SheetPanel(
         judul = I18n.t("Antrean", "Antrean"),
         onTutup = onClose,
-        aksi = {
-            Box(
-                Modifier
-                    .background(KasetPanel, ChamferShape(6.dp))
-                    .border(1.dp, KasetLine, ChamferShape(6.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            ) {
-                Text("${state.queue.size} ITEM", style = Mono10, color = KasetInkMuted, maxLines = 1)
-            }
-        },
     ) {
         Column(Modifier.fillMaxSize().navigationBarsPadding()) {
             Row(
@@ -188,155 +276,156 @@ fun QueueSheet(
                 }
             }
 
-            if (state.queue.isEmpty()) {
+            if (state.queue.isEmpty() || nowPlaying == null) {
                 EmptyState(I18n.p("ANTREAN KOSONG", "QUEUE EMPTY"), I18n.p("Tambahkan lagu dari pencarian atau playlist.", "Add tracks from search or a playlist."))
             } else {
-                if (nowPlaying != null) {
-                    Text(
-                        I18n.p("SEDANG DIPUTAR", "NOW PLAYING"),
-                        style = Mono10.copy(fontWeight = FontWeight.Bold),
-                        color = KasetAccent,
-                        modifier = Modifier.padding(bottom = 4.dp),
-                    )
-                    NowPlayingQueueCard(
-                        index = state.index,
-                        track = nowPlaying,
-                        isPlaying = state.isPlaying,
-                        onJump = { onJump(state.index) },
-                        onRemove = { onRemove(state.index) },
-                    )
-                    Spacer(Modifier.height(12.dp))
-                }
-
-                Row(
-                    Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        I18n.p("SELANJUTNYA", "UP NEXT"),
-                        style = Mono10.copy(fontWeight = FontWeight.Bold),
-                        color = KasetInkMuted,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "${upNext.size} ${I18n.p("LAGU", "TRACKS")}",
-                        style = Mono10,
-                        color = KasetInkDim,
-                    )
-                }
-
-                if (upNext.isEmpty()) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(KasetPanel)
-                            .border(1.dp, KasetLine, RoundedCornerShape(12.dp))
-                            .padding(14.dp),
-                    ) {
-                        Text(
-                            I18n.p("Tidak ada lagu berikutnya di antrean.", "No upcoming tracks in queue."),
-                            style = app.kaset.mobile.ui.Body12,
-                            color = KasetInkMuted,
-                        )
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                    item(key = "now-header") {
+                        Column {
+                            Text(
+                                I18n.p("SEDANG DIPUTAR", "NOW PLAYING"),
+                                style = Mono10.copy(fontWeight = FontWeight.Bold),
+                                color = KasetAccent,
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
+                            NowPlayingQueueCard(
+                                index = state.index,
+                                track = nowPlaying,
+                                isPlaying = state.isPlaying,
+                                onJump = { onJump(state.index) },
+                                onRemove = { onRemove(state.index) },
+                            )
+                            Spacer(Modifier.height(12.dp))
+                        }
                     }
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
+
+                    if (special.isNotEmpty()) {
+                        item(key = "special-header") {
+                            Row(
+                                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    I18n.p("ANTREAN SPESIAL", "PRIORITY QUEUE"),
+                                    style = Mono10.copy(fontWeight = FontWeight.Bold),
+                                    color = KasetAccent,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "${special.size} ${I18n.p("LAGU", "TRACKS")}",
+                                    style = Mono10,
+                                    color = KasetInkDim,
+                                )
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    I18n.p("BERSIHKAN", "CLEAR"),
+                                    style = Mono10.copy(fontWeight = FontWeight.Bold),
+                                    color = KasetInkMuted,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .clickable { onClearPriority() }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
                         itemsIndexed(
-                            items = upNext,
-                            key = { _, t -> "${t.videoId}_${System.identityHashCode(t)}" },
-                        ) { upNextIndex, t ->
-                            val isDragging = draggingIndex == upNextIndex
+                            items = special,
+                            key = { _, t -> "p_${t.videoId}_${System.identityHashCode(t)}" },
+                        ) { idx, t ->
+                            val isDragging = dragSection == 0 && dragLocal == idx
                             val scale by animateFloatAsState(
                                 targetValue = if (isDragging && Tampilan.animasi) 1.03f else 1f,
                                 animationSpec = KasetMotion.tweenSpec(KasetMotion.FAST_MS),
-                                label = "queueDragScale",
+                                label = "queueDragScaleP",
                             )
                             val elev by animateFloatAsState(
                                 targetValue = if (isDragging && Tampilan.animasi) 12f else 0f,
                                 animationSpec = KasetMotion.tweenSpec(KasetMotion.FAST_MS),
-                                label = "queueDragElev",
+                                label = "queueDragElevP",
                             )
-                            val rowModifier = (if (Tampilan.animasi) Modifier.animateItem() else Modifier)
-                                .zIndex(if (isDragging) 1f else 0f)
-                                .graphicsLayer {
-                                    translationY = if (isDragging) dragDeltaY else 0f
-                                    scaleX = scale
-                                    scaleY = scale
-                                    shadowElevation = elev
-                                }
-
                             UpNextQueueRow(
-                                displayNumber = upNextStart + upNextIndex + 1,
+                                displayNumber = specialStart + idx + 1,
                                 track = t,
                                 isDragging = isDragging,
-                                modifier = rowModifier,
-                                dragHandleModifier = Modifier.pointerInput(t) {
-                                    detectDragGestures(
-                                        onDragStart = {
-                                            val startIdx = latestUpNext.indexOfFirst { it === t }
-                                            if (startIdx >= 0) {
-                                                draggingIndex = startIdx
-                                                dragDeltaY = 0f
-                                            }
-                                        },
-                                        onDragEnd = {
-                                            draggingIndex = null
-                                            dragDeltaY = 0f
-                                        },
-                                        onDragCancel = {
-                                            draggingIndex = null
-                                            dragDeltaY = 0f
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            var cur = draggingIndex ?: return@detectDragGestures
-                                            dragDeltaY += dragAmount.y
+                                modifier = rowModifierFor(
+                                    isDragging,
+                                    scale,
+                                    elev,
+                                    if (Tampilan.animasi) Modifier.animateItem() else Modifier,
+                                ),
+                                dragHandleModifier = dragModifierFor(0, specialStart, specialBase, special, t),
+                                onJump = { onJump(specialStart + idx) },
+                                onRemove = { onRemove(specialStart + idx) },
+                            )
+                        }
+                        item(key = "special-spacer") { Spacer(Modifier.height(10.dp)) }
+                    }
 
-                                            val visible = listState.layoutInfo.visibleItemsInfo
-                                            val listSize = latestUpNext.size
+                    item(key = "next-header") {
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                I18n.p("SELANJUTNYA", "UP NEXT"),
+                                style = Mono10.copy(fontWeight = FontWeight.Bold),
+                                color = KasetInkMuted,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "${normal.size} ${I18n.p("LAGU", "TRACKS")}",
+                                style = Mono10,
+                                color = KasetInkDim,
+                            )
+                        }
+                    }
 
-                                            while (dragDeltaY > 0f && cur < listSize - 1) {
-                                                val curInfo = visible.firstOrNull { it.index == cur }
-                                                val nextInfo = visible.firstOrNull { it.index == cur + 1 }
-                                                val stepPx = nextInfo?.size?.toFloat()
-                                                    ?: curInfo?.size?.toFloat()
-                                                    ?: defaultItemHeightPx
-                                                if (dragDeltaY > stepPx * 0.55f) {
-                                                    val base = latestUpNextStart
-                                                    latestOnMove(base + cur, base + cur + 1)
-                                                    cur += 1
-                                                    draggingIndex = cur
-                                                    dragDeltaY -= stepPx
-                                                } else {
-                                                    break
-                                                }
-                                            }
-
-                                            while (dragDeltaY < 0f && cur > 0) {
-                                                val curInfo = visible.firstOrNull { it.index == cur }
-                                                val prevInfo = visible.firstOrNull { it.index == cur - 1 }
-                                                val stepPx = prevInfo?.size?.toFloat()
-                                                    ?: curInfo?.size?.toFloat()
-                                                    ?: defaultItemHeightPx
-                                                if (dragDeltaY < -stepPx * 0.55f) {
-                                                    val base = latestUpNextStart
-                                                    latestOnMove(base + cur, base + cur - 1)
-                                                    cur -= 1
-                                                    draggingIndex = cur
-                                                    dragDeltaY += stepPx
-                                                } else {
-                                                    break
-                                                }
-                                            }
-                                        },
-                                    )
-                                },
-                                onJump = { onJump(upNextStart + upNextIndex) },
-                                onRemove = { onRemove(upNextStart + upNextIndex) },
+                    if (normal.isEmpty()) {
+                        item(key = "next-empty") {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(KasetPanel)
+                                    .border(1.dp, KasetLine, RoundedCornerShape(12.dp))
+                                    .padding(14.dp),
+                            ) {
+                                Text(
+                                    I18n.p("Tidak ada lagu berikutnya di antrean.", "No upcoming tracks in queue."),
+                                    style = Body12,
+                                    color = KasetInkMuted,
+                                )
+                            }
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = normal,
+                            key = { _, t -> "n_${t.videoId}_${System.identityHashCode(t)}" },
+                        ) { idx, t ->
+                            val isDragging = dragSection == 1 && dragLocal == idx
+                            val scale by animateFloatAsState(
+                                targetValue = if (isDragging && Tampilan.animasi) 1.03f else 1f,
+                                animationSpec = KasetMotion.tweenSpec(KasetMotion.FAST_MS),
+                                label = "queueDragScaleN",
+                            )
+                            val elev by animateFloatAsState(
+                                targetValue = if (isDragging && Tampilan.animasi) 12f else 0f,
+                                animationSpec = KasetMotion.tweenSpec(KasetMotion.FAST_MS),
+                                label = "queueDragElevN",
+                            )
+                            UpNextQueueRow(
+                                displayNumber = normalStart + idx + 1,
+                                track = t,
+                                isDragging = isDragging,
+                                modifier = rowModifierFor(
+                                    isDragging,
+                                    scale,
+                                    elev,
+                                    if (Tampilan.animasi) Modifier.animateItem() else Modifier,
+                                ),
+                                dragHandleModifier = dragModifierFor(1, normalStart, normalBase, normal, t),
+                                onJump = { onJump(normalStart + idx) },
+                                onRemove = { onRemove(normalStart + idx) },
                             )
                         }
                     }
@@ -358,7 +447,7 @@ fun QueueSheet(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "Playback berhenti dan semua lagu di antrean dihapus. Riwayat & favorit tidak terpengaruh.",
-                    style = app.kaset.mobile.ui.Body12,
+                    style = Body12,
                     color = KasetInkMuted,
                 )
                 Spacer(Modifier.height(12.dp))
@@ -421,7 +510,7 @@ private fun NowPlayingQueueCard(
         Column(Modifier.weight(1f)) {
             Text(
                 track.title,
-                style = app.kaset.mobile.ui.Body12.copy(fontWeight = FontWeight.SemiBold),
+                style = Body12.copy(fontWeight = FontWeight.SemiBold),
                 color = KasetAccent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -487,7 +576,7 @@ private fun UpNextQueueRow(
         Column(Modifier.weight(1f)) {
             Text(
                 track.title,
-                style = app.kaset.mobile.ui.Body12.copy(fontWeight = FontWeight.SemiBold),
+                style = Body12.copy(fontWeight = FontWeight.SemiBold),
                 color = KasetInk,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

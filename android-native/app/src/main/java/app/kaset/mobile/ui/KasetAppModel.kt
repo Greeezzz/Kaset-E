@@ -237,6 +237,11 @@ class KasetAppModel(
         playback.clearQueue()
     }
 
+    /** Kosongkan hanya Antrean Spesial; lagu aktif & antrean biasa tetap. */
+    fun bersihkanAntreanSpesial() {
+        playback.clearPriorityQueue()
+    }
+
     fun putar(daftar: List<AndroidTrack>, mulai: Int) {
         playback.playQueue(daftar, mulai.coerceIn(0, (daftar.size - 1).coerceAtLeast(0)))
     }

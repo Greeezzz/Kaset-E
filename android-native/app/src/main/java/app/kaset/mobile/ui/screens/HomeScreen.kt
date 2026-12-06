@@ -121,7 +121,7 @@ fun HomeScreen(
                         ) {
                             Box(Modifier.size(6.dp).clip(CircleShape).background(KasetAccent))
                             Text(
-                                "${state.total} ${I18n.p("ANTREAN", "QUEUED")}",
+                                I18n.p("ANTREAN", "QUEUED"),
                                 style = Mono10.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
                                 color = KasetAccent,
                                 maxLines = 1,
