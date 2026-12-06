@@ -26,6 +26,9 @@ object I18n {
     fun t(kunci: String): String = strings[kunci] ?: kunci
 
     fun t(kunci: String, fallback: String): String = strings[kunci] ?: fallback
+
+    /** Pasangan ID/EN untuk label spesifik Android yang belum ada di `Kunci`. */
+    fun p(id: String, en: String): String = if (code == "en") en else id
 }
 
 /** Toggle tampilan global (persisten di [app.kaset.mobile.data.KasetPrefs]). */

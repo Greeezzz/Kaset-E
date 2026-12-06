@@ -146,7 +146,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "04 / SETELAN",
+                    "04 / ${I18n.t("Setelan", "SETELAN").uppercase()}",
                     style = Mono11.copy(fontWeight = FontWeight.Bold),
                     color = KasetInk,
                     maxLines = 1,
@@ -254,25 +254,25 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
 
         Spacer(Modifier.height(22.dp))
-        SysHead(I18n.t("Tampilan", "TAMPILAN"), nomor = "00", meta = "BAHASA · ENDFIELD")
+        SysHead(I18n.t("Tampilan", "TAMPILAN"), nomor = "00", meta = "${I18n.t("Bahasa", "BAHASA")} · ENDFIELD")
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SegTab("INDONESIA", I18n.code == "id", { model.gantiBahasa("id") })
             SegTab("ENGLISH", I18n.code == "en", { model.gantiBahasa("en") })
         }
         Spacer(Modifier.height(6.dp))
-        ToggleBaris("Latar grid", Tampilan.grid) {
+        ToggleBaris(I18n.t("LatarGrid", "Latar grid"), Tampilan.grid) {
             Tampilan.grid = !Tampilan.grid
             model.prefs.gridEnabled = Tampilan.grid
         }
-        ToggleBaris("Aksen visual", Tampilan.aksen) {
+        ToggleBaris(I18n.t("AksenVisual", "Aksen visual"), Tampilan.aksen) {
             Tampilan.aksen = !Tampilan.aksen
             model.prefs.accentEnabled = Tampilan.aksen
         }
-        ToggleBaris("Animasi UI / dek", Tampilan.animasi) {
+        ToggleBaris(I18n.t("Animasi", "Animasi UI / dek"), Tampilan.animasi) {
             Tampilan.animasi = !Tampilan.animasi
             model.prefs.animationsEnabled = Tampilan.animasi
         }
-        ToggleBaris("Garis sudut cover", Tampilan.sudutCover) {
+        ToggleBaris(I18n.p("Garis sudut cover", "Cover corner brackets"), Tampilan.sudutCover) {
             Tampilan.sudutCover = !Tampilan.sudutCover
             model.prefs.coverCorners = Tampilan.sudutCover
         }
@@ -374,7 +374,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
 
         Spacer(Modifier.height(22.dp))
-        SysHead("Impor", nomor = "04", meta = "YOUTUBE · CSV · LRC")
+        SysHead(I18n.p("Impor", "Import"), nomor = "04", meta = "YOUTUBE · CSV · LRC")
         Text(
             "Impor playlist dari tautan YouTube atau berkas CSV/JSON (4 tahap: parse, cocokkan, review, ekspor gagal), " +
                 "atau muat berkas lirik .lrc untuk lagu yang sedang diputar.",
@@ -401,7 +401,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
 
         Spacer(Modifier.height(22.dp))
-        SysHead("Cadangan Pustaka", nomor = "05", meta = "JSON")
+        SysHead(I18n.t("DataBackup", "Cadangan Pustaka"), nomor = "05", meta = "JSON")
         Text(
             "Ekspor seluruh favorit + playlist ke satu berkas JSON, atau pulihkan tanpa menghapus data yang ada.",
             style = Body12,

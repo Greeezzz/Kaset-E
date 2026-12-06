@@ -31,6 +31,7 @@ import app.kaset.mobile.kasetcore.AndroidTrack
 import app.kaset.mobile.ui.Body13
 import app.kaset.mobile.ui.EmptyState
 import app.kaset.mobile.ui.ErrorBanner
+import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.KasetButton
@@ -86,18 +87,18 @@ fun SearchScreen(
     ScreenFrame(
         header = {
             Spacer(Modifier.height(14.dp))
-            Text("02 / CARI", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+            Text("02 / ${I18n.t("Cari", "CARI").uppercase()}", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 KasetTextField(
                     nilai = teks,
                     onNilai = { teks = it },
-                    placeholder = "Cari lagu, artis, atau album",
+                    placeholder = I18n.t("CariLagu", "Cari lagu, artis, atau album"),
                     modifier = Modifier.weight(1f),
                     onIme = { model.cariDanSimpan(teks) },
                 )
                 Spacer(Modifier.width(8.dp))
-                KasetButton("CARI", { model.cariDanSimpan(teks) }, aksen = true)
+                KasetButton(I18n.t("Cari", "CARI"), { model.cariDanSimpan(teks) }, aksen = true)
             }
             Spacer(Modifier.height(16.dp))
         },
@@ -115,17 +116,17 @@ fun SearchScreen(
                     if (riwayat.isEmpty()) {
                         EmptyState(
                             "SYS//STANDBY",
-                            "Ketik judul lagu atau nama artis. Riwayat pencarian akan muncul di sini.",
+                            I18n.p("Ketik judul lagu atau nama artis. Riwayat pencarian akan muncul di sini.", "Type a song title or artist. Search history will appear here."),
                         )
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             SysHead(
-                                "Riwayat Pencarian",
+                                I18n.t("RiwayatPencarian", "Riwayat Pencarian"),
                                 meta = "${model.riwayatCari.size}",
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
-                                "HAPUS SEMUA",
+                                I18n.t("HapusRiwayat", "HAPUS SEMUA"),
                                 style = Mono10.copy(fontWeight = FontWeight.Bold),
                                 color = KasetInkMuted,
                                 modifier = Modifier

@@ -44,6 +44,7 @@ import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.ChamferShape
 import app.kaset.mobile.ui.CoverArt
 import app.kaset.mobile.ui.Display26
+import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetIcons
@@ -141,7 +142,7 @@ fun WalkmanSheet(
                     onTabChange("COVER")
                 })
                 Spacer(Modifier.width(6.dp))
-                SegTab("DEK KASET", tampilan == "KASET", {
+                SegTab(I18n.t("DekKaset", "DEK KASET"), tampilan == "KASET", {
                     tampilan = "KASET"
                     onTabChange("KASET")
                 })
@@ -163,6 +164,7 @@ fun WalkmanSheet(
                 CassetteDeck(state, tiltEnabled = tiltEnabled)
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    val perluCrop43 = state.coverUrl?.contains("i.ytimg.com") == true
                     CornerBracket(Modifier.size(248.dp)) {
                         CoverArt(
                             thumbTajam(state.coverUrl),
@@ -171,8 +173,9 @@ fun WalkmanSheet(
                             modifier = Modifier
                                 .clipToBounds()
                                 .graphicsLayer {
-                                    scaleX = 1.36f
-                                    scaleY = 1.36f
+                                    val s = if (perluCrop43) 1.36f else 1.0f
+                                    scaleX = s
+                                    scaleY = s
                                 },
                         )
                     }
@@ -334,8 +337,8 @@ fun WalkmanSheet(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            KasetButton("LIRIK", { ketuk(); onLyrics() }, modifier = Modifier.weight(1f))
-            KasetButton("ANTREAN (${state.total})", { ketuk(); onQueue() }, modifier = Modifier.weight(1f), aksen = true)
+            KasetButton(I18n.t("Lirik", "LIRIK"), { ketuk(); onLyrics() }, modifier = Modifier.weight(1f))
+            KasetButton("${I18n.t("Antrean", "ANTREAN")} (${state.total})", { ketuk(); onQueue() }, modifier = Modifier.weight(1f), aksen = true)
         }
     }
 

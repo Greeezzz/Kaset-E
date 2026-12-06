@@ -44,6 +44,7 @@ import app.kaset.mobile.ui.Divider
 import app.kaset.mobile.ui.Display20
 import app.kaset.mobile.ui.EmptyState
 import app.kaset.mobile.ui.ErrorBanner
+import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.KasetButton
@@ -118,18 +119,18 @@ fun LibraryScreen(
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("03 / PUSTAKA", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+                    Text("03 / ${I18n.t("Pustaka", "PUSTAKA").uppercase()}", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        "${model.playlists.size} PLAYLIST · ${model.likedTracks.size} SUKA",
+                        "${model.playlists.size} PLAYLIST · ${model.likedTracks.size} ${I18n.p("SUKA", "LIKES")}",
                         style = Mono10,
                         color = KasetInkMuted,
                     )
                 }
                 KasetButton("MIX", { mixBuka = true }, kecil = true)
                 Spacer(Modifier.width(6.dp))
-                KasetButton("IMPOR", { imporBuka = true }, kecil = true)
+                KasetButton(I18n.p("IMPOR", "IMPORT"), { imporBuka = true }, kecil = true)
                 Spacer(Modifier.width(6.dp))
-                KasetButton("+ BARU", { buatBaru = true }, kecil = true, aksen = true)
+                KasetButton(I18n.p("+ BARU", "+ NEW"), { buatBaru = true }, kecil = true, aksen = true)
             }
             val galat = model.galatAksi
             if (galat != null) {

@@ -39,6 +39,7 @@ import app.kaset.mobile.audio.QueueTrack
 import app.kaset.mobile.ui.ChamferShape
 import app.kaset.mobile.ui.CoverArt
 import app.kaset.mobile.ui.EmptyState
+import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetIcons
 import app.kaset.mobile.ui.Mono10
@@ -64,7 +65,7 @@ fun QueueSheet(
     onClear: () -> Unit,
 ) {
     var konfirmasiBersih by remember { mutableStateOf(false) }
-    SheetPanel(judul = "Antrean", onTutup = onClose) {
+    SheetPanel(judul = I18n.t("Antrean", "Antrean"), onTutup = onClose) {
         Column(Modifier.fillMaxSize().navigationBarsPadding()) {
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -100,7 +101,7 @@ fun QueueSheet(
                 Spacer(Modifier.weight(1f))
                 if (state.queue.isNotEmpty()) {
                     Text(
-                        "BERSIHKAN",
+                        I18n.t("BersihkanAntrean", "BERSIHKAN"),
                         style = Mono10.copy(fontWeight = FontWeight.Bold),
                         color = KasetInkMuted,
                         modifier = Modifier
@@ -112,7 +113,7 @@ fun QueueSheet(
             }
 
             if (state.queue.isEmpty()) {
-                EmptyState("ANTREAN KOSONG", "Tambahkan lagu dari pencarian atau playlist.")
+                EmptyState(I18n.p("ANTREAN KOSONG", "QUEUE EMPTY"), I18n.p("Tambahkan lagu dari pencarian atau playlist.", "Add tracks from search or a playlist."))
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
                     itemsIndexed(state.queue, key = { i, t -> "${i}_${t.videoId}" }) { i, t ->

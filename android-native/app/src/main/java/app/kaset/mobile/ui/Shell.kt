@@ -85,9 +85,10 @@ private fun TabItem(
         )
         Text(
             label,
-            style = Mono10.copy(fontSize = 9.sp, letterSpacing = 0.8.sp),
+            style = Mono10.copy(fontSize = 9.sp, letterSpacing = 0.6.sp),
             color = if (aktif) KasetInk else KasetInkMuted,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

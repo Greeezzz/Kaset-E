@@ -67,7 +67,7 @@ fun OtpDialog(model: KasetAppModel, onDismiss: () -> Unit) {
                 .border(1.dp, KasetLine)
                 .padding(16.dp),
         ) {
-            Text("MASUK DENGAN EMAIL", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+            Text(I18n.t("MasukEmail", "MASUK DENGAN EMAIL"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
             Text(
                 "Kode 6 digit dikirim lewat Supabase. Sesi yang dihasilkan sama dengan login Google.",
                 style = Body12,
@@ -134,11 +134,11 @@ fun OtpDialog(model: KasetAppModel, onDismiss: () -> Unit) {
 
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                KasetButton("BATAL", onDismiss, kecil = true, enabled = !sibuk)
+                KasetButton(I18n.t("Batal", "BATAL"), onDismiss, kecil = true, enabled = !sibuk)
                 Spacer(Modifier.width(8.dp))
                 if (tahap == "EMAIL") {
                     KasetButton(
-                        if (sibuk) "MENGIRIM…" else "KIRIM KODE",
+                        if (sibuk) I18n.p("MENGIRIM…", "SENDING…") else I18n.t("KirimKode", "KIRIM KODE"),
                         {
                             if (sibuk) return@KasetButton
                             if (!email.contains('@')) {

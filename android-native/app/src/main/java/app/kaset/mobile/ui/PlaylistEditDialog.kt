@@ -83,7 +83,7 @@ fun PlaylistEditDialog(model: KasetAppModel, playlist: AndroidPlaylist, onDismis
                 .border(1.dp, KasetLine)
                 .padding(16.dp),
         ) {
-            Text("EDIT PLAYLIST", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+            Text(I18n.t("EditPlaylist", "EDIT PLAYLIST"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
             Spacer(Modifier.height(12.dp))
             KasetTextField(
                 nilai = nama,
@@ -99,7 +99,7 @@ fun PlaylistEditDialog(model: KasetAppModel, playlist: AndroidPlaylist, onDismis
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(14.dp))
-            Text("MODE COVER", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+            Text(I18n.t("ModeCover", "MODE COVER"), style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SegTab("AUTO", mode == "auto", {
@@ -141,10 +141,10 @@ fun PlaylistEditDialog(model: KasetAppModel, playlist: AndroidPlaylist, onDismis
 
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                KasetButton("BATAL", onDismiss, kecil = true, enabled = !sibuk)
+                KasetButton(I18n.t("Batal", "BATAL"), onDismiss, kecil = true, enabled = !sibuk)
                 Spacer(Modifier.width(8.dp))
                 KasetButton(
-                    if (sibuk) "MENYIMPAN…" else "SIMPAN",
+                    if (sibuk) I18n.p("MENYIMPAN…", "SAVING…") else I18n.t("Simpan", "SIMPAN"),
                     {
                         if (sibuk) return@KasetButton
                         val bersih = nama.trim()
