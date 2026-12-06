@@ -1237,4 +1237,39 @@ mod tests {
         assert_eq!(push.len(), 1);
         assert!(!push[0]["deleted_at"].is_null());
     }
+
+    #[test]
+    fn push_playlist_memakai_baris_setelah_merge_bukan_snapshot_lama() {
+        let db = db_uji();
+        db::playlist::create_with_uuid(&db, "Lokal Lama", "uuid-d4", None).unwrap();
+        raw(&db, |c| {
+            c.execute(
+                "UPDATE playlists SET updated_at = ?1 WHERE uuid = ?2",
+                (1_000, "uuid-d4"),
+            )
+            .map(|_| ())
+        })
+        .unwrap();
+
+        let cloud = CloudPlaylist {
+            client_uuid: "uuid-d4".into(),
+            name: "Cloud Baru".into(),
+            description: None,
+            cover_mode: Some("auto".into()),
+            updated_at: ms_ke_iso(2_000),
+            deleted_at: None,
+        };
+        assert_eq!(terapkan_playlist_cloud(&db, &[cloud]), 1);
+
+        // Push susun dari DB setelah merge: nilai dan timestamp harus milik
+        // baris cloud, bukan snapshot sebelum merge.
+        let push = susun_push_playlist(&db, "uid", 0);
+        let baris = push
+            .iter()
+            .find(|v| v["client_uuid"] == "uuid-d4")
+            .expect("baris playlist ikut di-push");
+        assert_eq!(baris["name"], "Cloud Baru");
+        assert_eq!(baris["updated_at"], ms_ke_iso(2_000));
+        assert!(baris["deleted_at"].is_null());
+    }
 }
