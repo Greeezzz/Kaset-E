@@ -394,6 +394,13 @@ pub struct PlaylistTrackRef {
 /// Terapkan tombstone dari cloud ke lokal. Baris yang masih hidup
 /// di-soft-delete dulu, lalu hard-delete; baris tanpa tombstone tidak disentuh.
 #[tauri::command]
+pub async fn sync_favorites(
+    state: State<'_, AppState>,
+) -> AppResult<Vec<crate::db::sync::SyncFavoriteRow>> {
+    crate::db::sync::favorites(&state.db)
+}
+
+#[tauri::command]
 pub async fn sync_apply_tombstones(
     state: State<'_, AppState>,
     playlist_uuids: Vec<String>,

@@ -370,6 +370,7 @@ pub fn run() {
             commands::hapus_riwayat_cloud,
             commands::history_count,
             commands::sync_tombstones,
+            commands::sync_favorites,
             commands::sync_apply_tombstones,
             commands::create_playlist,
             commands::create_playlist_with_uuid,

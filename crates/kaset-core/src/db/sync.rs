@@ -16,6 +16,7 @@ use rusqlite::params;
 use crate::db::{playlist, Db};
 use crate::error::{AppError, AppResult};
 use crate::models::Track;
+use serde::Serialize;
 
 /// Satu baris `playlist_tracks` hidup, siap dikirim ke cloud.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +32,8 @@ pub struct SyncTrackRow {
 }
 
 /// Satu baris `favorites` hidup, siap dikirim ke cloud.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SyncFavoriteRow {
     pub video_id: String,
     pub title: String,
@@ -498,6 +500,19 @@ mod tests {
         // Cloud yang lebih baru tetap menang.
         assert!(apply_favorite(&db, "v2", "A", "B", None, Some(1000), i64::MAX).unwrap());
         assert!(crate::db::library::is_favorite(&db, "v2").unwrap());
+    }
+
+    #[test]
+    fn favorit_sinkron_membawa_updated_at_asli() {
+        let db = db();
+        apply_favorite(&db, "v-up", "A", "B", None, Some(1_000), 1_700_000_000_123).unwrap();
+        let rows = favorites(&db).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].video_id, "v-up");
+        assert_eq!(
+            rows[0].updated_at, 1_700_000_000_123,
+            "timestamp push harus milik baris lokal, bukan waktu sync"
+        );
     }
 
     #[test]
