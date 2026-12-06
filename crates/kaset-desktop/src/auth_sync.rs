@@ -18,7 +18,7 @@ use base64::Engine;
 use kaset_core::auth::{self as core_auth, SUPABASE_ANON_KEY, SUPABASE_URL};
 use kaset_core::db::listen::ListenEventSync;
 use kaset_core::db::{self, Db};
-use kaset_core::models::{HistoryEntry, Track};
+use kaset_core::models::HistoryEntry;
 use serde::Deserialize;
 
 use crate::{appdata, Root};
@@ -546,21 +546,183 @@ fn favorit_lokal(
     })
 }
 
-fn track_model(
-    video_id: &str,
-    title: &str,
-    artist: &str,
-    album: Option<&str>,
-    duration: Option<i64>,
-) -> Track {
-    Track {
-        video_id: video_id.to_string(),
-        title: title.to_string(),
-        artist: artist.to_string(),
-        album: album.map(|s| s.to_string()),
-        duration_ms: duration.filter(|d| *d >= 0).map(|d| d as u64),
-        cover_key: Track::cover_key_for(video_id),
+/// Terapkan playlist hidup dari cloud lewat primitif core.
+///
+/// Primitif ini yang memegang aturan last-write-wins dan `deleted_at = NULL`
+/// hanya ketika cloud benar-benar lebih baru, jadi tombstone lokal yang lebih
+/// baru tidak bisa dihidupkan kembali oleh snapshot cloud lama.
+fn terapkan_playlist_cloud(db: &Db, rows: &[CloudPlaylist]) -> usize {
+    let mut berubah = 0;
+    for cloud in rows {
+        let desk = cloud
+            .description
+            .as_deref()
+            .filter(|s| !s.trim().is_empty());
+        let cover = cloud.cover_mode.as_deref().unwrap_or("auto");
+        let diterapkan = db::sync::apply_playlist(
+            db,
+            &cloud.client_uuid,
+            &cloud.name,
+            desk,
+            cover,
+            iso_ke_ms(&cloud.updated_at),
+        )
+        .unwrap_or(false);
+        berubah += usize::from(diterapkan);
     }
+    berubah
+}
+
+/// Terapkan track cloud: tombstone di-hard-delete, baris hidup lewat LWW core.
+fn terapkan_track_cloud(db: &Db, rows: &[CloudTrack]) -> usize {
+    let mut berubah = 0;
+    for ct in rows {
+        if ct.deleted_at.is_some() {
+            let _ = db::sync::hapus_permanen_track(db, &ct.playlist_client_uuid, &ct.video_id);
+            continue;
+        }
+        let baris = db::sync::BarisTrackSync {
+            playlist_uuid: &ct.playlist_client_uuid,
+            video_id: &ct.video_id,
+            title: &ct.title,
+            artist: &ct.artist,
+            album: ct.album.as_deref(),
+            duration_ms: ct.duration_ms.unwrap_or(-1),
+            position: ct.position.unwrap_or(-1),
+            updated_at: iso_ke_ms(&ct.updated_at),
+        };
+        if db::sync::apply_track(db, &baris).unwrap_or(false) {
+            berubah += 1;
+        }
+    }
+    berubah
+}
+
+/// Terapkan favorit cloud: tombstone di-hard-delete, baris hidup lewat LWW core.
+fn terapkan_favorit_cloud(db: &Db, rows: &[CloudFavorite]) -> usize {
+    let mut berubah = 0;
+    for cf in rows {
+        if cf.deleted_at.is_some() {
+            let _ = db::sync::hapus_permanen_favorit(db, &cf.video_id);
+            continue;
+        }
+        let diterapkan = db::sync::apply_favorite(
+            db,
+            &cf.video_id,
+            &cf.title,
+            &cf.artist,
+            cf.album.as_deref(),
+            cf.duration_ms,
+            iso_ke_ms(&cf.updated_at),
+        )
+        .unwrap_or(false);
+        berubah += usize::from(diterapkan);
+    }
+    berubah
+}
+
+/// Susun payload push playlist dari kondisi DB **setelah** merge.
+fn susun_push_playlist(db: &Db, uid: &str, batas: i64) -> Vec<serde_json::Value> {
+    let mut push = Vec::new();
+    if let Ok(lokal) = baris_playlist(db) {
+        for l in lokal {
+            push.push(serde_json::json!({
+                "user_id": uid,
+                "client_uuid": l.uuid,
+                "name": l.name,
+                "description": l.description.filter(|s| !s.is_empty()),
+                "cover_mode": l.cover_mode,
+                "updated_at": ms_ke_iso(l.updated_at),
+                "deleted_at": null,
+            }));
+        }
+    }
+    if let Ok(tomb) = db::playlist::list_tombstones(db) {
+        for t in tomb.into_iter().filter(|t| t.deleted_at >= batas) {
+            push.push(serde_json::json!({
+                "user_id": uid,
+                "client_uuid": t.uuid,
+                "name": t.name,
+                "description": t.description,
+                "cover_mode": t.cover_mode,
+                "updated_at": ms_ke_iso(t.deleted_at),
+                "deleted_at": ms_ke_iso(t.deleted_at),
+            }));
+        }
+    }
+    push
+}
+
+/// Susun payload push track dari kondisi DB setelah merge.
+fn susun_push_track(db: &Db, uid: &str, batas: i64) -> Vec<serde_json::Value> {
+    let mut push = Vec::new();
+    if let Ok(lokal) = track_playlist(db) {
+        for (pl_uuid, vid, title, artist, album, dur, pos, up) in lokal {
+            push.push(serde_json::json!({
+                "user_id": uid,
+                "playlist_client_uuid": pl_uuid,
+                "video_id": vid,
+                "title": title,
+                "artist": artist,
+                "album": album,
+                "duration_ms": dur,
+                "position": pos,
+                "updated_at": ms_ke_iso(up),
+                "deleted_at": null,
+            }));
+        }
+    }
+    if let Ok(tomb) = db::playlist::list_track_tombstones(db) {
+        for t in tomb.into_iter().filter(|t| t.deleted_at >= batas) {
+            push.push(serde_json::json!({
+                "user_id": uid,
+                "playlist_client_uuid": t.playlist_uuid,
+                "video_id": t.video_id,
+                "title": t.title,
+                "artist": t.artist,
+                "album": t.album,
+                "duration_ms": t.duration_ms,
+                "position": t.position,
+                "updated_at": ms_ke_iso(t.deleted_at),
+                "deleted_at": ms_ke_iso(t.deleted_at),
+            }));
+        }
+    }
+    push
+}
+
+/// Susun payload push favorit dari kondisi DB setelah merge.
+fn susun_push_favorit(db: &Db, uid: &str, batas: i64) -> Vec<serde_json::Value> {
+    let mut push = Vec::new();
+    if let Ok(lokal) = favorit_lokal(db) {
+        for (vid, title, artist, album, dur, up) in lokal {
+            push.push(serde_json::json!({
+                "user_id": uid,
+                "video_id": vid,
+                "title": title,
+                "artist": artist,
+                "album": album,
+                "duration_ms": dur,
+                "updated_at": ms_ke_iso(up),
+                "deleted_at": null,
+            }));
+        }
+    }
+    if let Ok(tomb) = db::library::list_tombstones(db) {
+        for t in tomb.into_iter().filter(|t| t.deleted_at >= batas) {
+            push.push(serde_json::json!({
+                "user_id": uid,
+                "video_id": t.video_id,
+                "title": t.title,
+                "artist": t.artist,
+                "album": t.album,
+                "duration_ms": t.duration_ms,
+                "updated_at": ms_ke_iso(t.deleted_at),
+                "deleted_at": ms_ke_iso(t.deleted_at),
+            }));
+        }
+    }
+    push
 }
 
 async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan), String> {
@@ -615,68 +777,12 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
     .and_then(|v| serde_json::from_value::<Vec<CloudPlaylist>>(v).ok())
     .unwrap_or_default();
 
-    let lokal = baris_playlist(db)?;
-    for cloud in &cloud_playlists {
-        let cloud_ms = iso_ke_ms(&cloud.updated_at);
-        let ada = lokal.iter().find(|l| l.uuid == cloud.client_uuid);
-        if ada.map(|l| l.updated_at < cloud_ms).unwrap_or(true) {
-            let desk = cloud.description.clone().unwrap_or_default();
-            let cover = cloud.cover_mode.clone().unwrap_or_else(|| "auto".into());
-            if let Ok(Some(id)) = db::playlist::id_by_uuid(db, &cloud.client_uuid) {
-                let _ = raw(db, |c| {
-                    c.execute(
-                        "UPDATE playlists SET name=?1, description=?2, cover_mode=?3, updated_at=?4, deleted_at=NULL WHERE id=?5",
-                        (cloud.name.clone(), desk.clone(), cover.clone(), cloud_ms, id),
-                    )
-                    .map(|_| ())
-                });
-            } else {
-                let _ = db::playlist::create_with_uuid(
-                    db,
-                    &cloud.name,
-                    &cloud.client_uuid,
-                    (!desk.is_empty()).then_some(desk.as_str()),
-                );
-                if let Ok(Some(id)) = db::playlist::id_by_uuid(db, &cloud.client_uuid) {
-                    let _ = raw(db, |c| {
-                        c.execute(
-                            "UPDATE playlists SET cover_mode=?1, updated_at=?2 WHERE id=?3",
-                            (cover, cloud_ms, id),
-                        )
-                        .map(|_| ())
-                    });
-                }
-            }
-            lap.playlist += 1;
-        }
-    }
+    // Merge lewat primitif core: tombstone lokal yang lebih baru menang, dan
+    // baris cloud yang lebih baru menghidupkan baris lama (bukan duplikat).
+    lap.playlist += terapkan_playlist_cloud(db, &cloud_playlists);
 
-    // Push playlist lokal (termasuk tombstone ≤ 30 hari).
-    let mut push_pl = Vec::new();
-    for l in &lokal {
-        push_pl.push(serde_json::json!({
-            "user_id": uid,
-            "client_uuid": l.uuid,
-            "name": l.name,
-            "description": l.description.clone().filter(|s| !s.is_empty()),
-            "cover_mode": l.cover_mode,
-            "updated_at": ms_ke_iso(l.updated_at),
-            "deleted_at": null,
-        }));
-    }
-    if let Ok(tomb) = db::playlist::list_tombstones(db) {
-        for t in tomb.into_iter().filter(|t| t.deleted_at >= batas) {
-            push_pl.push(serde_json::json!({
-                "user_id": uid,
-                "client_uuid": t.uuid,
-                "name": t.name,
-                "description": t.description,
-                "cover_mode": t.cover_mode,
-                "updated_at": ms_ke_iso(t.deleted_at),
-                "deleted_at": ms_ke_iso(t.deleted_at),
-            }));
-        }
-    }
+    // Push dibaca ulang dari DB setelah merge, bukan dari snapshot sebelum merge.
+    let push_pl = susun_push_playlist(db, &uid, batas);
     if !push_pl.is_empty() {
         if let Err(e) = panggil(
             &client,
@@ -708,104 +814,10 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
     .and_then(|v| serde_json::from_value::<Vec<CloudTrack>>(v).ok())
     .unwrap_or_default();
 
-    for ct in &cloud_tracks {
-        let Some(pl_id) = db::playlist::id_by_uuid(db, &ct.playlist_client_uuid)
-            .ok()
-            .flatten()
-        else {
-            continue;
-        };
-        let cloud_ms = iso_ke_ms(&ct.updated_at);
-        let lokal_row: Option<(Option<i64>, i64)> = raw(db, |c| {
-            let mut stmt = c.prepare(
-                "SELECT deleted_at, updated_at FROM playlist_tracks WHERE playlist_id=?1 AND video_id=?2",
-            )?;
-            let mut rows = stmt.query((pl_id, ct.video_id.as_str()))?;
-            Ok(rows
-                .next()?
-                .map(|r| (r.get(0).unwrap_or(None), r.get(1).unwrap_or(0))))
-        })?;
-        if ct.deleted_at.is_some() {
-            let _ = db::sync::hapus_permanen_track(db, &ct.playlist_client_uuid, &ct.video_id);
-            continue;
-        }
-        if lokal_row.map(|(_, up)| up < cloud_ms).unwrap_or(true) {
-            let t = track_model(
-                &ct.video_id,
-                &ct.title,
-                &ct.artist,
-                ct.album.as_deref(),
-                ct.duration_ms,
-            );
-            let _ = db::tracks::ensure_track(db, &t);
-            if lokal_row.is_some() {
-                let _ = raw(db, |c| {
-                    c.execute(
-                        "UPDATE playlist_tracks SET deleted_at=NULL, updated_at=?1 WHERE playlist_id=?2 AND video_id=?3",
-                        (cloud_ms, pl_id, ct.video_id.clone()),
-                    )
-                    .map(|_| ())
-                });
-            } else {
-                let pos: i64 = raw(db, |c| {
-                    let max: i64 = c.query_row(
-                        "SELECT COALESCE(MAX(position)+1,0) FROM playlist_tracks WHERE playlist_id=?1",
-                        [pl_id],
-                        |r| r.get(0),
-                    )?;
-                    let target = ct.position.unwrap_or(max).max(0);
-                    let taken: i64 = c.query_row(
-                        "SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id=?1 AND position=?2",
-                        (pl_id, target),
-                        |r| r.get(0),
-                    )?;
-                    Ok(if taken > 0 { max } else { target })
-                })
-                .unwrap_or(0);
-                let _ = raw(db, |c| {
-                    c.execute(
-                        "INSERT OR IGNORE INTO playlist_tracks (playlist_id, video_id, position, added_at, updated_at)
-                         VALUES (?1,?2,?3,?4,?4)",
-                        (pl_id, ct.video_id.clone(), pos, cloud_ms),
-                    )
-                    .map(|_| ())
-                });
-            }
-            lap.playlist += 0;
-        }
-    }
+    terapkan_track_cloud(db, &cloud_tracks);
 
-    let mut push_tr = Vec::new();
-    for (pl_uuid, vid, title, artist, album, dur, pos, up) in track_playlist(db)? {
-        push_tr.push(serde_json::json!({
-            "user_id": uid,
-            "playlist_client_uuid": pl_uuid,
-            "video_id": vid,
-            "title": title,
-            "artist": artist,
-            "album": album,
-            "duration_ms": dur,
-            "position": pos,
-            "updated_at": ms_ke_iso(up),
-            "deleted_at": null,
-        }));
-    }
-    if let Ok(tomb) = db::playlist::list_track_tombstones(db) {
-        for t in tomb.into_iter().filter(|t| t.deleted_at >= batas) {
-            push_tr.push(serde_json::json!({
-                "user_id": uid,
-                "playlist_client_uuid": t.playlist_uuid,
-                "video_id": t.video_id,
-                "title": t.title,
-                "artist": t.artist,
-                "album": t.album,
-                "duration_ms": t.duration_ms,
-                "position": t.position,
-                "updated_at": ms_ke_iso(t.deleted_at),
-                "deleted_at": ms_ke_iso(t.deleted_at),
-            }));
-        }
-    }
+    // Push dibaca ulang setelah merge (termasuk tombstone ≤ 30 hari).
+    let push_tr = susun_push_track(db, &uid, batas);
     if !push_tr.is_empty() {
         if let Err(e) = panggil(
             &client,
@@ -837,66 +849,10 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
     .and_then(|v| serde_json::from_value::<Vec<CloudFavorite>>(v).ok())
     .unwrap_or_default();
 
-    for cf in &cloud_fav {
-        let cloud_ms = iso_ke_ms(&cf.updated_at);
-        if cf.deleted_at.is_some() {
-            let _ = db::sync::hapus_permanen_favorit(db, &cf.video_id);
-            continue;
-        }
-        let lokal_up: Option<i64> = raw(db, |c| {
-            let mut stmt = c.prepare(
-                "SELECT updated_at FROM favorites WHERE video_id=?1 AND deleted_at IS NULL",
-            )?;
-            let mut rows = stmt.query([cf.video_id.as_str()])?;
-            Ok(rows.next()?.map(|r| r.get(0).unwrap_or(0)))
-        })?;
-        if lokal_up.map(|up| up < cloud_ms).unwrap_or(true) {
-            let t = track_model(
-                &cf.video_id,
-                &cf.title,
-                &cf.artist,
-                cf.album.as_deref(),
-                cf.duration_ms,
-            );
-            let _ = db::library::add_favorite(db, &t);
-            let _ = raw(db, |c| {
-                c.execute(
-                    "UPDATE favorites SET updated_at=?1 WHERE video_id=?2",
-                    (cloud_ms, cf.video_id.clone()),
-                )
-                .map(|_| ())
-            });
-            lap.favorit += 1;
-        }
-    }
+    lap.favorit += terapkan_favorit_cloud(db, &cloud_fav);
 
-    let mut push_fav = Vec::new();
-    for (vid, title, artist, album, dur, up) in favorit_lokal(db)? {
-        push_fav.push(serde_json::json!({
-            "user_id": uid,
-            "video_id": vid,
-            "title": title,
-            "artist": artist,
-            "album": album,
-            "duration_ms": dur,
-            "updated_at": ms_ke_iso(up),
-            "deleted_at": null,
-        }));
-    }
-    if let Ok(tomb) = db::library::list_tombstones(db) {
-        for t in tomb.into_iter().filter(|t| t.deleted_at >= batas) {
-            push_fav.push(serde_json::json!({
-                "user_id": uid,
-                "video_id": t.video_id,
-                "title": t.title,
-                "artist": t.artist,
-                "album": t.album,
-                "duration_ms": t.duration_ms,
-                "updated_at": ms_ke_iso(t.deleted_at),
-                "deleted_at": ms_ke_iso(t.deleted_at),
-            }));
-        }
-    }
+    // Push dibaca ulang setelah merge (termasuk tombstone ≤ 30 hari).
+    let push_fav = susun_push_favorit(db, &uid, batas);
     if !push_fav.is_empty() {
         if let Err(e) = panggil(
             &client,
@@ -1212,5 +1168,73 @@ mod tests {
         assert_eq!(s.email.as_deref(), Some("x@y.z"));
         assert_eq!(s.name, "Chelo");
         assert!(s.expires_at > 0);
+    }
+
+    fn db_uji() -> Db {
+        Db::open_in_memory().expect("db memori")
+    }
+
+    #[test]
+    fn tombstone_playlist_lokal_tidak_dihidupkan_cloud_lama() {
+        let db = db_uji();
+        db::playlist::create_with_uuid(&db, "Lokal", "uuid-pl", None).unwrap();
+        db::playlist::soft_delete_by_uuid(&db, "uuid-pl").unwrap();
+
+        let cloud = CloudPlaylist {
+            client_uuid: "uuid-pl".into(),
+            name: "Cloud lama".into(),
+            description: None,
+            cover_mode: Some("auto".into()),
+            updated_at: ms_ke_iso(1_000),
+            deleted_at: None,
+        };
+        assert_eq!(terapkan_playlist_cloud(&db, &[cloud]), 0);
+
+        let del: Option<i64> = raw(&db, |c| {
+            c.query_row(
+                "SELECT deleted_at FROM playlists WHERE uuid = ?1",
+                ["uuid-pl"],
+                |r| r.get(0),
+            )
+        })
+        .unwrap();
+        assert!(del.is_some(), "tombstone lokal harus tetap terhapus");
+
+        let push = susun_push_playlist(&db, "uid", 0);
+        let hidup = push
+            .iter()
+            .filter(|v| v["client_uuid"] == "uuid-pl" && v["deleted_at"].is_null())
+            .count();
+        assert_eq!(hidup, 0, "tidak boleh ada baris hidup untuk tombstones");
+        assert_eq!(push.len(), 1);
+        assert!(!push[0]["deleted_at"].is_null());
+    }
+
+    #[test]
+    fn tombstone_favorit_lokal_tidak_dihidupkan_cloud_lama() {
+        let db = db_uji();
+        db::sync::apply_favorite(&db, "vid-fav", "A", "B", None, Some(1_000), 500).unwrap();
+        db::library::remove_favorite(&db, "vid-fav").unwrap();
+
+        let cloud = CloudFavorite {
+            video_id: "vid-fav".into(),
+            title: "A".into(),
+            artist: "B".into(),
+            album: None,
+            duration_ms: Some(1_000),
+            updated_at: ms_ke_iso(400),
+            deleted_at: None,
+        };
+        assert_eq!(terapkan_favorit_cloud(&db, &[cloud]), 0);
+        assert!(!db::library::is_favorite(&db, "vid-fav").unwrap());
+
+        let push = susun_push_favorit(&db, "uid", 0);
+        let hidup = push
+            .iter()
+            .filter(|v| v["video_id"] == "vid-fav" && v["deleted_at"].is_null())
+            .count();
+        assert_eq!(hidup, 0);
+        assert_eq!(push.len(), 1);
+        assert!(!push[0]["deleted_at"].is_null());
     }
 }

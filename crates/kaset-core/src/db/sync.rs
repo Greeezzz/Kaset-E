@@ -259,10 +259,10 @@ pub fn apply_favorite(
     duration_ms: Option<i64>,
     updated_at: i64,
 ) -> AppResult<bool> {
+    // Tombstone lokal ikut dibandingkan: hapus di perangkat ini tidak boleh
+    // dihidupkan lagi oleh baris cloud yang lebih lama.
     let lokal: Option<i64> = db.with(|c| {
-        let mut stmt = c.prepare(
-            "SELECT updated_at FROM favorites WHERE video_id = ?1 AND deleted_at IS NULL",
-        )?;
+        let mut stmt = c.prepare("SELECT updated_at FROM favorites WHERE video_id = ?1")?;
         let mut rows = stmt.query([video_id])?;
         Ok(rows.next()?.map(|r| r.get(0).unwrap_or(0)))
     })?;
@@ -426,7 +426,8 @@ mod tests {
         crate::db::library::remove_favorite(&db, "v1").unwrap();
         assert!(!crate::db::library::is_favorite(&db, "v1").unwrap());
 
-        assert!(apply_favorite(&db, "v1", "A", "B", None, Some(1000), 900).unwrap());
+        // Harus lebih baru dari tombstone (waktu hapus) agar hidup lagi.
+        assert!(apply_favorite(&db, "v1", "A", "B", None, Some(1000), i64::MAX).unwrap());
         assert!(crate::db::library::is_favorite(&db, "v1").unwrap());
         assert_eq!(favorites(&db).unwrap().len(), 1);
     }
@@ -481,6 +482,22 @@ mod tests {
             .unwrap();
         assert_eq!(sisa, 0);
         assert_eq!(hapus_permanen_favorit(&db, "v-hp").unwrap(), 0);
+    }
+
+    #[test]
+    fn favorit_tombstone_lokal_tidak_dihidupkan_cloud_yang_lama() {
+        let db = db();
+        apply_favorite(&db, "v2", "A", "B", None, Some(1000), 500).unwrap();
+        crate::db::library::remove_favorite(&db, "v2").unwrap();
+
+        // Tombstone lokal lebih baru dari baris cloud: cloud tidak boleh
+        // menghidupkan kembali favorit.
+        assert!(!apply_favorite(&db, "v2", "A", "B", None, Some(1000), 400).unwrap());
+        assert!(!crate::db::library::is_favorite(&db, "v2").unwrap());
+
+        // Cloud yang lebih baru tetap menang.
+        assert!(apply_favorite(&db, "v2", "A", "B", None, Some(1000), i64::MAX).unwrap());
+        assert!(crate::db::library::is_favorite(&db, "v2").unwrap());
     }
 
     #[test]
