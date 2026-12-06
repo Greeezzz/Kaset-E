@@ -2,6 +2,7 @@ package app.kaset.mobile.ui.player
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,8 +19,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,6 +83,7 @@ fun WalkmanSheet(
 ) {
     val haptic = LocalHapticFeedback.current
     fun ketuk() = haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    var detailGalat by remember { mutableStateOf<String?>(null) }
 
     Column(
         Modifier
@@ -157,7 +162,7 @@ fun WalkmanSheet(
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     CornerBracket(Modifier.size(248.dp)) {
-                        CoverArt(state.coverUrl, state.title, 232.dp)
+                        CoverArt(thumbBersih(state.coverUrl), state.title, 232.dp)
                     }
                 }
             }
@@ -196,9 +201,16 @@ fun WalkmanSheet(
                     Modifier
                         .fillMaxWidth()
                         .background(KasetDanger.copy(alpha = 0.12f))
+                        .clickable { detailGalat = galat }
                         .padding(10.dp),
                 ) {
-                    Text(galat, style = Mono10, color = KasetInk, maxLines = 3)
+                    Text(
+                        galat,
+                        style = Mono10,
+                        color = KasetInk,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 
@@ -314,7 +326,37 @@ fun WalkmanSheet(
             KasetButton("ANTREAN (${state.total})", { ketuk(); onQueue() }, modifier = Modifier.weight(1f), aksen = true)
         }
     }
+
+    val detail = detailGalat
+    if (detail != null) {
+        AlertDialog(
+            onDismissRequest = { detailGalat = null },
+            title = { Text("DETAIL ERROR") },
+            text = {
+                Column(
+                    Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(detail, style = Mono10, color = KasetInk)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { detailGalat = null }) { Text("TUTUP") }
+            },
+        )
+    }
 }
+
+/**
+ * Thumbnail `hqdefault`/`sddefault` YouTube berformat 4:3 dan sering membawa
+ * bar hitam bawaan untuk video 16:9. `mqdefault` 16:9 bersih, lalu
+ * `ContentScale.Crop` memotong sisi tanpa menyisakan letterbox.
+ */
+private fun thumbBersih(url: String?): String? = url
+    ?.replace("hqdefault.jpg", "mqdefault.jpg")
+    ?.replace("sddefault.jpg", "mqdefault.jpg")
+    ?.replace("maxresdefault.jpg", "mqdefault.jpg")
 
 /** Input jam berhenti `hh:mm`; dipakai sekali untuk menghitung detik target. */
 @Composable
