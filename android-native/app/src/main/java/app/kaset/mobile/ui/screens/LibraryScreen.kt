@@ -2,11 +2,15 @@ package app.kaset.mobile.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,9 +22,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -28,20 +36,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.data.bacaTeks
 import app.kaset.mobile.data.namaBerkas
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidTrack
+import app.kaset.mobile.ui.AccentHairline
 import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.Body13
 import app.kaset.mobile.ui.Divider
 import app.kaset.mobile.ui.Display20
+import app.kaset.mobile.ui.Display26
 import app.kaset.mobile.ui.EmptyState
 import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.I18n
@@ -66,8 +81,10 @@ import app.kaset.mobile.ui.TeksInputDialog
 import app.kaset.mobile.ui.TrackMenuSheet
 import app.kaset.mobile.ui.TrackRow
 import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetAccentSoft
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetInk
+import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel
@@ -116,31 +133,64 @@ fun LibraryScreen(
 
     ScreenFrame(
         header = {
-            Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
-                    Text("03 / ${I18n.t("Pustaka", "PUSTAKA").uppercase()}", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    AccentHairline()
+                    Text("03 / ${I18n.t("Pustaka", "PUSTAKA").uppercase()}", style = Display20, color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         "${model.playlists.size} PLAYLIST · ${model.likedTracks.size} ${I18n.p("SUKA", "LIKES")}",
                         style = Mono10,
-                        color = KasetInkMuted,
+                        color = KasetInkDim,
                     )
                 }
-                KasetButton("MIX", { mixBuka = true }, kecil = true)
-                Spacer(Modifier.width(6.dp))
-                KasetButton(I18n.p("IMPOR", "IMPORT"), { imporBuka = true }, kecil = true)
-                Spacer(Modifier.width(6.dp))
-                KasetButton(I18n.p("+ BARU", "+ NEW"), { buatBaru = true }, kecil = true, aksen = true)
+                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    KasetButton("MIX", { mixBuka = true }, kecil = true)
+                    KasetButton(I18n.p("IMPOR", "IMPORT"), { imporBuka = true }, kecil = true)
+                    KasetButton(I18n.p("+ BARU", "+ NEW"), { buatBaru = true }, kecil = true, aksen = true)
+                }
             }
             val galat = model.galatAksi
             if (galat != null) {
                 Spacer(Modifier.height(10.dp))
-                ErrorBanner(galat)
+                ErrorBanner(galat, onDismiss = { model.bersihkanGalatAksi() })
             }
             Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("PLAYLIST", "DISUKAI", "RIWAYAT").forEach { t ->
-                    SegTab(t, tab == t, { tab = t })
+            // Sleek Segmented Control (1:1 mockup)
+            val segShape = RoundedCornerShape(12.dp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(segShape)
+                    .background(KasetPanel2)
+                    .border(1.dp, KasetLine, segShape)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf(
+                    "PLAYLIST" to I18n.p("Playlist", "Playlists"),
+                    "DISUKAI" to I18n.p("Disukai", "Liked"),
+                    "RIWAYAT" to I18n.p("Riwayat", "History"),
+                ).forEach { (id, label) ->
+                    val aktif = tab == id
+                    val tabShape = RoundedCornerShape(8.dp)
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                            .clip(tabShape)
+                            .background(if (aktif) KasetPanel else Color.Transparent)
+                            .clickable { tab = id },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label,
+                            style = Mono10.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                            color = if (aktif) KasetInk else KasetInkMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -319,28 +369,47 @@ fun LibraryScreen(
 
 @Composable
 private fun PlaylistRow(pl: AndroidPlaylist, onOpen: () -> Unit, onMenu: () -> Unit) {
+    val cardShape = RoundedCornerShape(14.dp)
+    val isCustom = pl.coverMode.equals("custom", ignoreCase = true)
     Row(
         Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
+            .clip(cardShape)
             .background(KasetPanel)
+            .border(1.dp, KasetLine, cardShape)
             .clickable(onClick = onOpen)
-            .padding(10.dp),
+            .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlaylistArt(pl, 48.dp)
-        Spacer(Modifier.width(10.dp))
+        PlaylistArt(pl, 54.dp)
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 pl.name,
-                style = Body13.copy(fontWeight = FontWeight.SemiBold),
+                style = Body13.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold),
                 color = KasetInk,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text("${pl.trackCount} LAGU · ${pl.coverMode.uppercase()}", style = Mono10, color = KasetInkMuted)
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("${pl.trackCount} ${I18n.p("lagu", "tracks")}", style = Mono10.copy(fontSize = 11.sp), color = KasetInkMuted)
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (isCustom) KasetAccentSoft else KasetPanel2)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        pl.coverMode.uppercase(),
+                        style = Mono10.copy(fontSize = 9.5.sp),
+                        color = if (isCustom) KasetAccent else KasetInkDim,
+                    )
+                }
+            }
         }
-        IconBtn(KasetIcons.More, "Menu playlist ${pl.name}", onMenu, tint = KasetInkMuted, size = 40.dp, iconSize = 18.dp)
+        IconBtn(KasetIcons.More, "Menu playlist ${pl.name}", onMenu, tint = KasetInkDim, size = 40.dp, iconSize = 18.dp)
     }
 }
 
@@ -382,112 +451,172 @@ fun PlaylistDetailScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(KasetBg)) {
-        // Header tetap: padding status bar hanya di sini, bukan di item scroll.
-        PlaylistDetailHeader(
-            playlist = playlist,
-            jumlah = tracks.size,
-            onBack = onBack,
-            onMenu = { menuPlaylist = true },
+    val listState = rememberLazyListState()
+    val tampilJudulAtas by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 220 }
+    }
+    val totalDurasiMs = remember(tracks) {
+        tracks.sumOf { (it.durationMs ?: 0L).coerceAtLeast(0L) }
+    }
+    val creator = model.profil?.name?.takeIf { it.isNotBlank() }
+        ?: model.auth?.name?.takeIf { it.isNotBlank() }
+        ?: "Kaset"
+
+    Box(Modifier.fillMaxSize().background(KasetBg)) {
+        // Atmospheric tint wash behind hero cover (1:1 mockup)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(260.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to KasetAccent.copy(alpha = 0.08f),
+                        1f to Color.Transparent,
+                    ),
+                ),
         )
-        Divider()
-
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                PlaylistArt(playlist, 64.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        KasetButton(
-                            "PUTAR SEMUA",
-                            { if (tampil.isNotEmpty()) model.putar(tampil, 0) },
-                            aksen = true,
-                            kecil = true,
-                            enabled = tampil.isNotEmpty(),
-                        )
-                        KasetButton(
-                            "ACAK",
-                            {
-                                if (tampil.isNotEmpty()) {
-                                    model.putar(tampil.shuffled(), 0)
-                                }
-                            },
-                            kecil = true,
-                            enabled = tampil.isNotEmpty(),
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "${tampil.size}/${tracks.size} LAGU TAMPIL",
-                        style = Mono10,
-                        color = KasetInkMuted,
-                    )
-                    val bio = playlist.description.orEmpty().trim()
-                    if (bio.isNotEmpty()) {
-                        Text(
-                            bio,
-                            style = Body12,
-                            color = KasetInkMuted,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-            KasetTextField(
-                nilai = filter,
-                onNilai = { filter = it },
-                placeholder = "Cari di playlist ini…",
-                modifier = Modifier.fillMaxWidth(),
-                onIme = {},
+        Column(Modifier.fillMaxSize()) {
+            PlaylistDetailHeader(
+                judul = playlist.name,
+                tampilJudul = tampilJudulAtas,
+                onBack = onBack,
+                onMenu = { menuPlaylist = true },
             )
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("URUTAN", "JUDUL", "ARTIS", "DURASI").forEach { s ->
-                    SegTab(s, sortir == s, {
-                        sortir = s
-                        model.prefs.setSortPlaylist(playlist.id, s)
-                    })
+
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                item(key = "detail_hero") {
+                    Column(Modifier.fillMaxWidth()) {
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            PlaylistArt(playlist, 128.dp)
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                playlist.name,
+                                style = Display26.copy(fontSize = 22.sp),
+                                color = KasetInk,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            val durasiTeks = formatDurasiPlaylist(totalDurasiMs)
+                            Text(
+                                buildString {
+                                    append(creator)
+                                    append(" · ")
+                                    append("${tracks.size} ${I18n.p("lagu", "tracks")}")
+                                    if (durasiTeks != null) {
+                                        append(" · ")
+                                        append(durasiTeks)
+                                    }
+                                },
+                                style = Mono10.copy(fontSize = 11.sp),
+                                color = KasetInkMuted,
+                                textAlign = TextAlign.Center,
+                            )
+                            val bio = playlist.description.orEmpty().trim()
+                            if (bio.isNotEmpty()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    bio,
+                                    style = Body12,
+                                    color = KasetInkMuted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            KasetButton(
+                                I18n.p("PUTAR SEMUA", "PLAY ALL"),
+                                { if (tampil.isNotEmpty()) model.putar(tampil, 0) },
+                                aksen = true,
+                                enabled = tampil.isNotEmpty(),
+                                modifier = Modifier.weight(1f),
+                            )
+                            KasetButton(
+                                I18n.p("ACAK", "SHUFFLE"),
+                                {
+                                    if (tampil.isNotEmpty()) {
+                                        model.putar(tampil.shuffled(), 0)
+                                    }
+                                },
+                                enabled = tampil.isNotEmpty(),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+                        KasetTextField(
+                            nilai = filter,
+                            onNilai = { filter = it },
+                            placeholder = I18n.p("Cari di playlist ini…", "Search in this playlist…"),
+                            modifier = Modifier.fillMaxWidth(),
+                            onIme = {},
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        ) {
+                            listOf("URUTAN", "JUDUL", "ARTIS", "DURASI").forEach { s ->
+                                SegTab(s, sortir == s, {
+                                    sortir = s
+                                    model.prefs.setSortPlaylist(playlist.id, s)
+                                })
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
                 }
-            }
-            Spacer(Modifier.height(8.dp))
 
-            when {
-                memuat -> Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    LoadingDot()
-                    Spacer(Modifier.width(10.dp))
-                    Text("MEMUAT…", style = Mono10, color = KasetInkMuted)
-                }
+                when {
+                    memuat -> item(key = "detail_loading") {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            LoadingDot()
+                            Spacer(Modifier.width(10.dp))
+                            Text("MEMUAT…", style = Mono10, color = KasetInkMuted)
+                        }
+                    }
 
-                tracks.isEmpty() -> EmptyState("PLAYLIST KOSONG", "Cari lagu lalu simpan ke playlist ini.")
+                    tracks.isEmpty() -> item(key = "detail_empty") {
+                        EmptyState("PLAYLIST KOSONG", "Cari lagu lalu simpan ke playlist ini.")
+                    }
 
-                tampil.isEmpty() -> EmptyState("TIDAK ADA HASIL", "Tidak ada lagu yang cocok dengan filter.")
+                    tampil.isEmpty() -> item(key = "detail_no_match") {
+                        EmptyState("TIDAK ADA HASIL", "Tidak ada lagu yang cocok dengan filter.")
+                    }
 
-                else -> LazyColumn(Modifier.fillMaxSize()) {
-                    itemsIndexed(tampil, key = { i, t -> "pl_${i}_${t.videoId}" }) { i, t ->
+                    else -> itemsIndexed(tampil, key = { i, t -> "pl_${i}_${t.videoId}" }) { i, t ->
                         TrackRow(
                             index = i,
                             track = t,
                             aktif = state.videoId == t.videoId,
-                            // Antrean yang dikirim = seluruh daftar yang tampil
-                            // (bukan potongan), jadi posisi 20/400 tetap utuh.
+                            isPlaying = state.isPlaying,
                             onClick = { model.putar(tampil, i) },
                             aksi = {
                                 IconBtn(
                                     KasetIcons.More,
                                     "Aksi lagu",
                                     { menuTrack = t },
-                                    tint = KasetInkMuted,
-                                    size = 36.dp,
+                                    tint = KasetInkDim,
+                                    size = 40.dp,
                                     iconSize = 16.dp,
                                 )
                             },
                         )
                     }
                 }
+                item(key = "detail_bottom_pad") { Spacer(Modifier.height(16.dp)) }
             }
         }
     }
@@ -578,36 +707,52 @@ fun PlaylistDetailScreen(
 
 @Composable
 private fun PlaylistDetailHeader(
-    playlist: AndroidPlaylist,
-    jumlah: Int,
+    judul: String,
+    tampilJudul: Boolean,
     onBack: () -> Unit,
     onMenu: () -> Unit,
 ) {
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
-            .background(KasetBg)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconBtn(KasetIcons.ArrowBack, "Kembali", onBack)
-            Column(Modifier.weight(1f)) {
-                Text(
-                    playlist.name,
-                    style = Display20,
-                    color = KasetInk,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text("$jumlah LAGU · DETAIL PLAYLIST", style = Mono10, color = KasetInkMuted)
+        IconBtn(KasetIcons.ArrowBack, "Kembali", onBack, size = 40.dp)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Crossfade(
+                targetState = tampilJudul,
+                animationSpec = app.kaset.mobile.ui.KasetMotion.tweenSpec(app.kaset.mobile.ui.KasetMotion.FAST_MS),
+                label = "detailHeaderTitle",
+            ) { showTitle ->
+                if (showTitle) {
+                    Text(
+                        judul,
+                        style = Body13.copy(fontWeight = FontWeight.Bold),
+                        color = KasetInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Text(
+                        I18n.p("DETAIL PLAYLIST", "PLAYLIST DETAIL"),
+                        style = Mono10.copy(fontSize = 10.5.sp, letterSpacing = 1.2.sp),
+                        color = KasetInkMuted,
+                    )
+                }
             }
-            IconBtn(KasetIcons.More, "Menu playlist", onMenu, tint = KasetInkMuted, size = 40.dp, iconSize = 18.dp)
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
+        IconBtn(KasetIcons.More, "Menu playlist", onMenu, tint = KasetInkMuted, size = 40.dp, iconSize = 18.dp)
     }
+}
+
+private fun formatDurasiPlaylist(totalMs: Long): String? {
+    if (totalMs <= 0L) return null
+    val totalMin = totalMs / 60_000L
+    if (totalMin <= 0L) return null
+    val jam = totalMin / 60L
+    val menit = totalMin % 60L
+    val jLabel = I18n.p("j", "h")
+    return if (jam > 0) "${jam}$jLabel ${menit}m" else "${menit}m"
 }

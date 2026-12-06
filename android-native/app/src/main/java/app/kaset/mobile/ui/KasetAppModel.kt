@@ -254,9 +254,12 @@ class KasetAppModel(
         playback.playNext(track)
     }
 
-    /** Dipanggil saat lagu mulai diputar: riwayat & status ikut menyegarkan. */
+    /** Dipanggil saat lagu mulai diputar: riwayat & statistik ikut menyegarkan. */
     fun catatPutarBaru() {
         muatPustaka()
+        if (stats != null) {
+            scope.launch { stats = repo.listeningStats(statsRentang) }
+        }
     }
 
     fun toggleSuka(track: AndroidTrack) {

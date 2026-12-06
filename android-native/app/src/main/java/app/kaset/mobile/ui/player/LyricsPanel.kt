@@ -1,6 +1,15 @@
 package app.kaset.mobile.ui.player
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -58,6 +67,7 @@ import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.KasetIcons
+import app.kaset.mobile.ui.KasetMotion
 import app.kaset.mobile.ui.KasetTextField
 import app.kaset.mobile.ui.LoadingDot
 import app.kaset.mobile.ui.Mono10
@@ -101,6 +111,7 @@ fun LyricsPanel(
     var galat by remember { mutableStateOf<String?>(null) }
     var ikutOtomatis by remember { mutableStateOf(true) }
     var layarPenuh by remember { mutableStateOf(false) }
+    var kalibrasiBuka by remember { mutableStateOf(false) }
     var bukaLrclib by remember { mutableStateOf(false) }
     var konfirmasiHapus by remember { mutableStateOf(false) }
     var terjemahan by remember(state.videoId) { mutableStateOf<List<String>>(emptyList()) }
@@ -277,81 +288,88 @@ fun LyricsPanel(
                         )
                     }
                     if (baris.isNotEmpty()) {
-                        Text(
-                            if (offset == 0L) "OFFSET 0"
-                            else "OFFSET ${if (offset > 0) "+" else ""}${offset}ms",
-                            style = Mono10.copy(fontWeight = FontWeight.Bold),
-                            color = if (offset == 0L) KasetInkMuted else KasetAccent,
+                        KasetChip(
+                            if (offset == 0L) "KALIBRASI" else "KALIBRASI (${if (offset > 0) "+" else ""}${offset}ms)",
+                            onClick = { kalibrasiBuka = !kalibrasiBuka },
+                            aktif = kalibrasiBuka || offset != 0L,
                         )
                     }
                 }
                 Spacer(Modifier.height(8.dp))
 
-                // Baris 1: offset sinkronisasi.
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item { KasetChip("−1 dtk", { ubahOffset(-1000) }) }
-                    item { KasetChip("−100ms", { ubahOffset(-100) }) }
-                    item { KasetChip("RESET", { ubahOffset(-offset) }) }
-                    item { KasetChip("+100ms", { ubahOffset(100) }) }
-                    item { KasetChip("+1 dtk", { ubahOffset(1000) }) }
-                }
-                Spacer(Modifier.height(6.dp))
+                AnimatedVisibility(
+                    visible = kalibrasiBuka,
+                    enter = expandVertically(KasetMotion.tweenSpec()) + fadeIn(KasetMotion.tweenSpec()),
+                    exit = shrinkVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) + fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
+                ) {
+                    Column {
+                        // Baris 1: offset sinkronisasi (tersembunyi rapi di dalam panel lipat).
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item { KasetChip("−1 dtk", { ubahOffset(-1000) }) }
+                            item { KasetChip("−100ms", { ubahOffset(-100) }) }
+                            item { KasetChip("RESET", { ubahOffset(-offset) }) }
+                            item { KasetChip("+100ms", { ubahOffset(100) }) }
+                            item { KasetChip("+1 dtk", { ubahOffset(1000) }) }
+                        }
+                        Spacer(Modifier.height(6.dp))
 
-                // Baris 2: mode tampilan & aksi lirik.
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item {
-                        KasetChip(
-                            if (latin) "LATIN" else "AKSARA",
-                            {
-                                latin = !latin
-                                model.prefs.lyricAksara = !latin
-                            },
-                            aktif = latin,
-                        )
+                        // Baris 2: mode tampilan & aksi lirik (dalam panel kalibrasi lipat).
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item {
+                                KasetChip(
+                                    if (latin) "LATIN" else "AKSARA",
+                                    {
+                                        latin = !latin
+                                        model.prefs.lyricAksara = !latin
+                                    },
+                                    aktif = latin,
+                                )
+                            }
+                            item {
+                                KasetChip(
+                                    when (modeTerjemah) {
+                                        "id" -> "TERJEMAH: ID"
+                                        "en" -> "TERJEMAH: EN"
+                                        else -> "TERJEMAH: OFF"
+                                    },
+                                    {
+                                        modeTerjemah = when (modeTerjemah) {
+                                            "off" -> "id"
+                                            "id" -> "en"
+                                            else -> "off"
+                                        }
+                                        model.prefs.lyricTranslate = modeTerjemah
+                                    },
+                                    aktif = modeTerjemah != "off",
+                                )
+                            }
+                            item {
+                                KasetChip(
+                                    when (ukuran) {
+                                        0 -> "TEKS KECIL"
+                                        2 -> "TEKS BESAR"
+                                        else -> "TEKS SEDANG"
+                                    },
+                                    {
+                                        ukuran = (ukuran + 1) % 3
+                                        model.prefs.lyricSize = ukuran
+                                    },
+                                )
+                            }
+                            item { KasetChip("LRCLIB", { bukaLrclib = true }) }
+                            item {
+                                KasetChip(
+                                    "IMPOR .LRC",
+                                    { pemilihLrc.launch(arrayOf("text/*", "application/octet-stream", "*/*")) },
+                                )
+                            }
+                            item { KasetChip("HAPUS", { konfirmasiHapus = true }) }
+                            item { KasetChip(if (layarPenuh) "NORMAL" else "LAYAR PENUH", { layarPenuh = !layarPenuh }) }
+                            item { KasetChip("KASETLYRIC", { bukaKasetLyric() }) }
+                        }
+                        Spacer(Modifier.height(8.dp))
                     }
-                    item {
-                        KasetChip(
-                            when (modeTerjemah) {
-                                "id" -> "TERJEMAH: ID"
-                                "en" -> "TERJEMAH: EN"
-                                else -> "TERJEMAH: OFF"
-                            },
-                            {
-                                modeTerjemah = when (modeTerjemah) {
-                                    "off" -> "id"
-                                    "id" -> "en"
-                                    else -> "off"
-                                }
-                                model.prefs.lyricTranslate = modeTerjemah
-                            },
-                            aktif = modeTerjemah != "off",
-                        )
-                    }
-                    item {
-                        KasetChip(
-                            when (ukuran) {
-                                0 -> "TEKS KECIL"
-                                2 -> "TEKS BESAR"
-                                else -> "TEKS SEDANG"
-                            },
-                            {
-                                ukuran = (ukuran + 1) % 3
-                                model.prefs.lyricSize = ukuran
-                            },
-                        )
-                    }
-                    item { KasetChip("LRCLIB", { bukaLrclib = true }) }
-                    item {
-                        KasetChip(
-                            "IMPOR .LRC",
-                            { pemilihLrc.launch(arrayOf("text/*", "application/octet-stream", "*/*")) },
-                        )
-                    }
-                    item { KasetChip("HAPUS", { konfirmasiHapus = true }) }
-                    item { KasetChip(if (layarPenuh) "NORMAL" else "LAYAR PENUH", { layarPenuh = !layarPenuh }) }
-                    item { KasetChip("KASETLYRIC", { bukaKasetLyric() }) }
                 }
-                Spacer(Modifier.height(8.dp))
             }
 
             val g = galat
@@ -412,6 +430,20 @@ fun LyricsPanel(
                                     )
                                     Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
+                                        val lyricColor by animateColorAsState(
+                                            targetValue = when {
+                                                aktif -> KasetAccent
+                                                lewat -> KasetInk.copy(alpha = 0.28f)
+                                                else -> KasetInk.copy(alpha = 0.55f)
+                                            },
+                                            animationSpec = KasetMotion.colorSpec(KasetMotion.MED_MS),
+                                            label = "lyricColor",
+                                        )
+                                        val lyricScale by animateFloatAsState(
+                                            targetValue = if (aktif) 1.03f else 1f,
+                                            animationSpec = KasetMotion.floatSpec(KasetMotion.MED_MS),
+                                            label = "lyricScale",
+                                        )
                                         Text(
                                             utama,
                                             style = TextStyle(
@@ -421,12 +453,13 @@ fun LyricsPanel(
                                                 lineHeight =
                                                     (if (aktif) ukuranAktif else ukuranUtama) * 1.35f,
                                             ),
-                                            color = when {
-                                                aktif -> KasetAccent
-                                                lewat -> KasetInk.copy(alpha = 0.28f)
-                                                else -> KasetInk.copy(alpha = 0.55f)
-                                            },
+                                            color = lyricColor,
                                             textAlign = TextAlign.Start,
+                                            modifier = Modifier.graphicsLayer {
+                                                scaleX = lyricScale
+                                                scaleY = lyricScale
+                                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                            },
                                         )
                                         if (!kedua.isNullOrBlank()) {
                                             Text(

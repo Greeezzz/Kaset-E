@@ -436,12 +436,28 @@ impl KasetCoreHandle {
         }))
     }
 
-    /// Catat satu putaran ke riwayat (`history` + `listen_events` lewat core).
+    /// Catat satu putaran ke riwayat (`history` lewat core).
     pub fn record_play(&self, track: AndroidTrack) -> Result<(), FfiError> {
         let t = peta_ke_track(&track);
         kaset_core::db::tracks::ensure_track(&self.state.db, &t).map_err(FfiError::from)?;
         kaset_core::db::library::record_play(&self.state.db, &t).map_err(FfiError::from)?;
         Ok(())
+    }
+
+    /// Catat potongan waktu dengar (`listen_events`) ke database lokal.
+    pub fn record_listen_delta(
+        &self,
+        track: AndroidTrack,
+        delta_ms: i64,
+        started_at_ms: i64,
+    ) -> Result<(), FfiError> {
+        let t = peta_ke_track(&track);
+        if t.video_id.trim().is_empty() || delta_ms <= 0 {
+            return Ok(());
+        }
+        kaset_core::db::tracks::ensure_track(&self.state.db, &t).map_err(FfiError::from)?;
+        kaset_core::db::listen::catat_delta(&self.state.db, &t.video_id, delta_ms, started_at_ms)
+            .map_err(FfiError::from)
     }
 
     /// Ambil lirik dari cache SQLite; kalau kosong, ambil dari LRCLIB lalu simpan.
@@ -2534,5 +2550,23 @@ mod tests {
         assert_eq!(a.album_name.as_deref(), Some("Album"));
         assert!(a.synced);
         assert_eq!(a.lrc, "[00:01.00]Satu");
+    }
+
+    #[test]
+    fn record_listen_delta_menambah_statistik() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle =
+            KasetCoreHandle::init(dir.path().to_string_lossy().to_string()).expect("init handle");
+        let track = contoh_android_track("stat1");
+        let now = kaset_core::db::now_ms();
+        handle
+            .record_listen_delta(track, 35_000, now - 35_000)
+            .expect("record listen delta");
+        let stats = handle
+            .get_listening_stats("all".into(), 420)
+            .expect("get listening stats");
+        assert_eq!(stats.total_ms, 35_000);
+        assert_eq!(stats.total_plays, 1);
+        assert_eq!(stats.unique_tracks, 1);
     }
 }

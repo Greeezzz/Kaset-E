@@ -37,4 +37,5 @@ object Tampilan {
     var aksen by mutableStateOf(true)
     var animasi by mutableStateOf(true)
     var sudutCover by mutableStateOf(true)
+    var darkTheme by mutableStateOf(true)
 }
