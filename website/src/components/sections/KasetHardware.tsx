@@ -30,18 +30,18 @@ export function KasetHardware() {
             </h2>
             <p className="mt-3 max-w-[58ch] font-sans text-[14.5px] leading-[1.6] text-ink-muted">
               A real mesh, not a picture. Procedurally modelled from the KASET-E blueprint at
-              true 100×64×8.5mm scale, then exported to glTF for the web. Spin the reels, run
+              true 100×64×12.5mm scale, then exported to glTF for the web. Spin the reels, run
               fast-forward, or drag to inspect the shell from any angle.
             </p>
             <p className="mono-label mt-4 flex flex-wrap gap-x-4 gap-y-1 text-ink-muted">
-              <ScrambleText text="23,956 TRIANGLES" trigger="view" durationMs={420} />
+              <ScrambleText text="25,596 TRIANGLES" trigger="view" durationMs={420} />
               <ScrambleText
                 text="GLTF 2.0 // NO DRACO"
                 trigger="view"
                 durationMs={520}
                 className="text-ink"
               />
-              <ScrambleText text="562 KB PAYLOAD" trigger="view" durationMs={600} />
+              <ScrambleText text="657 KB PAYLOAD" trigger="view" durationMs={600} />
             </p>
           </HudReveal>
         </div>

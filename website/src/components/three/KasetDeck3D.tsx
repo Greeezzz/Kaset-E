@@ -12,16 +12,17 @@ import { cn } from "@/lib/cn";
 /* ===========================================================================
    KasetDeck3D — interactive 3D cassette hardware inspection block.
 
-   Model space (glTF, Y-up): width X = 1.00, height Y = 0.64, depth Z = 0.085.
+   Model space (glTF, Y-up): width X = 0.10, height Y = 0.064, depth Z = 0.0125
+   — the file is authored in metres, so the scene is normalised to 1.0 wide on
+   load and every camera/light number below keeps working unchanged.
    Front face looks toward +Z, so a camera on +Z sees the label head-on.
 
-   Reel spin axis is Z (verified from the export): in Blender the reels rotate
-   about +Y, and Blender (x, y, z) maps to glTF (x, z, -y), so Blender +Y
-   becomes glTF -Z. Each reel mesh is centred on its own origin, so setting
-   rotation.z spins it in place with no orbital drift.
+   Reel nodes are baked in world space (geometry carries the offset), so each
+   hub is re-parented onto a pivot at its own centre; rotating that pivot spins
+   the reel in place instead of orbiting around the model origin.
    =========================================================================== */
 
-const MODEL_URL = "/models/kaset.glb";
+const MODEL_URL = "/models/kaset_hero.glb";
 const BASE_SPIN = 1.15;      // rad/s at idle
 const HOVER_BOOST = 1.45;    // pointer-hover multiplier
 const FFWD_MULT = 3;         // FFWD button multiplier
@@ -29,7 +30,7 @@ const D2R = Math.PI / 180;
 
 type DeckMode = "SPINNING" | "FFWD 3.0X" | "PAUSED";
 
-/** Per-material fixes for the three defects baked into the Blender export. */
+/** Per-material fixes for the lookdev export (Forma + Blender). */
 type MaterialPatch = {
   readonly color?: string;
   readonly roughness?: number;
@@ -37,21 +38,35 @@ type MaterialPatch = {
   readonly opacity?: number;
   readonly transparent?: boolean;
   readonly depthWrite?: boolean;
+  readonly transmission?: number;
+  readonly thickness?: number;
+  readonly ior?: number;
+  readonly envMapIntensity?: number;
 };
 
 const MATERIAL_PATCHES: Readonly<Record<string, MaterialPatch>> = {
-  // Washed the window interior to grey and muddied the sprockets.
-  Mat_Window_Glass: {
+  // Crystal-clear acrylic: no transmission at all. Three.js would otherwise run
+  // a full-scene transmissionRenderTarget pass every frame (frosted look + a
+  // second scene render); a 14% alpha shell reads just as glassy for ~free.
+  glass_acrylic: {
+    color: "#ffffff",
     transparent: true,
-    opacity: 0.08,
-    roughness: 0.28,
-    metalness: 0.05,
+    opacity: 0.14,
+    roughness: 0.08,
+    metalness: 0.08,
+    envMapIntensity: 0.9,
+    transmission: 0,
+    thickness: 0,
     depthWrite: false,
   },
-  // Keep the brand yellow vivid instead of the pastel the export produced.
-  Mat_Accent_Yellow: { color: "#ffe600", roughness: 0.36 },
-  // Deepen the five trapezoid recesses so they read as real holes.
-  Mat_Recess_Black: { color: "#070709", roughness: 0.72 },
+  // Brand yellow, lifted from the satin export tone to the Kaset accent.
+  label_yellow: { color: "#ffe600", roughness: 0.44 },
+  reel_yellow: { color: "#ffe600", roughness: 0.78 },
+  // Molded ABS shell + window bezel.
+  shell_abs: { color: "#26262c", roughness: 0.5 },
+  bezel_black: { color: "#070709", roughness: 0.72 },
+  screw_metal: { color: "#151518", roughness: 0.3, metalness: 0.9 },
+  tape_dark: { color: "#25252d", roughness: 0.55, metalness: 0 },
 };
 
 /**
@@ -103,6 +118,22 @@ function applyMaterialPatches(root: THREE.Object3D): void {
       if (patch.transparent !== undefined) material.transparent = patch.transparent;
       if (patch.opacity !== undefined) material.opacity = patch.opacity;
       if (patch.depthWrite !== undefined) material.depthWrite = patch.depthWrite;
+
+      // HDRI is a subtle fill here; full-strength reflections blow out the hubs.
+      if ("envMapIntensity" in material) {
+        (material as THREE.MeshStandardMaterial).envMapIntensity = patch.envMapIntensity ?? 0.45;
+      }
+
+      if (material instanceof THREE.MeshPhysicalMaterial) {
+        // Transmission off: no transmissionRenderTarget pass, no frosted pane.
+        if (patch.transmission !== undefined) material.transmission = patch.transmission;
+        if (patch.thickness !== undefined) material.thickness = patch.thickness;
+        if (patch.ior !== undefined) material.ior = patch.ior;
+        if (patch.transmission === 0) {
+          material.clearcoat = 0;
+          material.clearcoatRoughness = 1;
+        }
+      }
       material.needsUpdate = true;
     }
   });
@@ -113,11 +144,13 @@ function KasetModel({
   fast,
   hovered,
   reduceMotion,
+  active,
 }: {
   readonly playing: boolean;
   readonly fast: boolean;
   readonly hovered: boolean;
   readonly reduceMotion: boolean;
+  readonly active: boolean;
 }) {
   const { scene } = useGLTF(MODEL_URL);
   const { viewport } = useThree();
@@ -128,12 +161,25 @@ function KasetModel({
     const cloned = scene.clone(true);
     detachMaterials(cloned);
     applyMaterialPatches(cloned);
+    // Flat printed parts must not receive their own shadow: a shadow-acne
+    // crease across the yellow label is the classic symptom.
+    const FLAT_PARTS = new Set(["label", "strip", "backing", "glass"]);
     cloned.traverse((object) => {
-      if (object instanceof THREE.Mesh) {
-        object.castShadow = true;
-        object.receiveShadow = true;
-      }
+      if (!(object instanceof THREE.Mesh)) return;
+      const flat = FLAT_PARTS.has(object.name);
+      object.castShadow = !flat;
+      object.receiveShadow = !flat;
     });
+
+    // The export is authored at 100 mm wide; normalise to 1.0 so the camera,
+    // lights and contact shadow below keep their original framing.
+    const box = new THREE.Box3().setFromObject(cloned);
+    const size = box.getSize(new THREE.Vector3());
+    const centre = box.getCenter(new THREE.Vector3());
+    const unit = size.x > 1e-6 ? 1 / size.x : 1;
+    cloned.scale.setScalar(unit);
+    cloned.position.set(-centre.x * unit, -centre.y * unit, -centre.z * unit);
+
     return cloned;
   }, [scene]);
 
@@ -143,10 +189,30 @@ function KasetModel({
   });
 
   useEffect(() => {
-    reels.current = {
-      left: clonedScene.getObjectByName("Reel_Left") ?? null,
-      right: clonedScene.getObjectByName("Reel_Right") ?? null,
+    // Hubs carry their position in the mesh data, so swap in a pivot at the
+    // geometry centre: rotating the pivot spins the reel in place.
+    const toPivot = (name: string): THREE.Object3D | null => {
+      const mesh = clonedScene.getObjectByName(name);
+      if (!(mesh instanceof THREE.Mesh) || !mesh.parent) return null;
+
+      mesh.geometry.computeBoundingBox();
+      const bounds = mesh.geometry.boundingBox;
+      if (!bounds) return null;
+
+      const offset = bounds.getCenter(new THREE.Vector3());
+      const pivot = new THREE.Object3D();
+      pivot.position.copy(offset);
+      mesh.parent.add(pivot);
+      mesh.position.sub(offset);
+      pivot.add(mesh);
+      return pivot;
     };
+
+    const hubs = ["hub", "hub.001", "hub001", "Reel_Right"];
+    const resolved = hubs.map(toPivot).filter((o): o is THREE.Object3D => o !== null);
+    const left = resolved[0] ?? null;
+    const right = resolved[1] ?? null;
+    reels.current = { left, right };
     return () => {
       reels.current = { left: null, right: null };
     };
@@ -156,10 +222,29 @@ function KasetModel({
   const velocity = useRef(0);
   const clock = useRef(0);
 
-  // Fit the 1.0-wide model inside ~86% of whatever width the viewport allows.
-  const fit = Math.min(1, viewport.width / 1.18);
+  // Cloned materials belong to this component: drop them on unmount so HMR and
+  // route changes do not accumulate VRAM. Geometries stay shared with useGLTF.
+  useEffect(
+    () => () => {
+      clonedScene.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of materials) material.dispose();
+      });
+    },
+    [clonedScene],
+  );
+
+  // Fit the normalised 1.0 × 0.64 model to whichever side of the panel binds
+  // first, so the deck reads as a hero on desktop and never clips on mobile.
+  const fit = Math.min(
+    (viewport.width * 0.92) / 1.0,
+    (viewport.height * 0.78) / 0.64,
+  );
 
   useFrame((_, delta) => {
+    if (!active) return;
+
     const dt = Math.min(delta, 1 / 20);
     clock.current += dt;
 
@@ -253,8 +338,23 @@ export function KasetDeck3D({ className }: { readonly className?: string }) {
   });
   const [fast, setFast] = useState(false);
   const [hovered, setHovered] = useState(false);
+  const [inView, setInView] = useState(true);
 
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const shellRef = useRef<HTMLDivElement | null>(null);
+
+  // Stop the render loop when the deck scrolls away: no GPU work, no reel spin.
+  useEffect(() => {
+    const element = shellRef.current;
+    if (!element || typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(
+      (entries) => setInView(entries[0]?.isIntersecting ?? true),
+      { rootMargin: "200px 0px" },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   const mode: DeckMode = !playing ? "PAUSED" : fast ? "FFWD 3.0X" : "SPINNING";
   const tone: "live" | "fast" | "idle" = !playing ? "idle" : fast ? "fast" : "live";
@@ -284,6 +384,7 @@ export function KasetDeck3D({ className }: { readonly className?: string }) {
 
   return (
     <div
+      ref={shellRef}
       className={cn(
         "relative p-px chamfer-md bg-line",
         className,
@@ -299,7 +400,8 @@ export function KasetDeck3D({ className }: { readonly className?: string }) {
           <Canvas
             flat
             shadows
-            dpr={[1, 1.75]}
+            dpr={[1, 1.5]}
+            frameloop={inView ? "always" : "never"}
             gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
             camera={{ position: [0, 0, 1.75], fov: 34, near: 0.1, far: 20 }}
             className="!absolute inset-0"
@@ -307,7 +409,7 @@ export function KasetDeck3D({ className }: { readonly className?: string }) {
             <ambientLight intensity={0.55} />
             <directionalLight
               position={[1.6, 1.9, 2.2]}
-              intensity={2.1}
+              intensity={1.15}
               castShadow
               shadow-mapSize-width={1024}
               shadow-mapSize-height={1024}
@@ -317,12 +419,13 @@ export function KasetDeck3D({ className }: { readonly className?: string }) {
               shadow-camera-right={1.1}
               shadow-camera-top={1.1}
               shadow-camera-bottom={-1.1}
-              shadow-bias={-0.0008}
+              shadow-bias={-0.0004}
+              shadow-normalBias={0.02}
             />
             {/* Cool fill from the front-right keeps the charcoal readable. */}
-            <pointLight position={[-1.7, 0.4, 1.5]} intensity={3.2} color="#cfe2ff" />
+            <pointLight position={[-1.7, 0.4, 1.5]} intensity={1.6} color="#cfe2ff" />
             {/* Warm rim separates the shell from the panel behind it. */}
-            <pointLight position={[0.9, -1.4, -1.6]} intensity={4.5} color="#ffd9a0" />
+            <pointLight position={[0.9, -1.4, -1.6]} intensity={2.2} color="#ffd9a0" />
 
             <Suspense fallback={null}>
               <KasetModel
@@ -330,10 +433,11 @@ export function KasetDeck3D({ className }: { readonly className?: string }) {
                 fast={fast}
                 hovered={hovered}
                 reduceMotion={reduceMotion}
+                active={inView}
               />
               {/* HDRI is only a subtle fill; a CDN hiccup must not blank the deck. */}
               <Suspense fallback={null}>
-                <Environment preset="studio" environmentIntensity={0.45} />
+                <Environment preset="studio" environmentIntensity={0.45} resolution={128} frames={1} />
               </Suspense>
               <ContactShadows
                 position={[0, -0.325, 0]}
@@ -341,7 +445,8 @@ export function KasetDeck3D({ className }: { readonly className?: string }) {
                 scale={2.0}
                 blur={1.9}
                 far={0.9}
-                resolution={512}
+                resolution={256}
+                frames={1}
                 color="#000000"
               />
             </Suspense>
@@ -396,7 +501,7 @@ export function KasetDeck3D({ className }: { readonly className?: string }) {
           </button>
 
           <span className="mono-label ml-auto hidden text-ink-muted sm:inline">
-            100×64×8.5MM {"//"} 23.9K TRIS
+            100×64×12.5MM {"//"} 25.6K TRIS
           </span>
         </div>
       </div>
