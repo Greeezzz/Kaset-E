@@ -136,11 +136,11 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
 
             val st = model.stats
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                SegTab(I18n.t("HariIni", "HARI INI"), model.statsRentang == "today") { model.muatStatistik("today") }
-                SegTab(I18n.t("Minggu", "MINGGU"), model.statsRentang == "week") { model.muatStatistik("week") }
-                SegTab(I18n.t("Bulan", "BULAN"), model.statsRentang == "month") { model.muatStatistik("month") }
-                SegTab(I18n.t("Tahun", "TAHUN"), model.statsRentang == "year") { model.muatStatistik("year") }
-                SegTab(I18n.t("Semua", "SEMUA"), model.statsRentang == "all") { model.muatStatistik("all") }
+                SegTab(I18n.t("HariIni", "HARI INI"), model.statsRentang == "today", onClick = { model.muatStatistik("today") })
+                SegTab(I18n.t("Minggu", "MINGGU"), model.statsRentang == "week", onClick = { model.muatStatistik("week") })
+                SegTab(I18n.t("Bulan", "BULAN"), model.statsRentang == "month", onClick = { model.muatStatistik("month") })
+                SegTab(I18n.t("Tahun", "TAHUN"), model.statsRentang == "year", onClick = { model.muatStatistik("year") })
+                SegTab(I18n.t("Semua", "SEMUA"), model.statsRentang == "all", onClick = { model.muatStatistik("all") })
             }
             Spacer(Modifier.height(14.dp))
 
