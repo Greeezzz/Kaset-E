@@ -115,8 +115,12 @@ pub fn url_rilis_sah(url: &str) -> bool {
             .starts_with(&format!("/{REPO_OWNER}/{REPO_NAME}/releases/"))
 }
 
-/// Pilih installer yang cocok: setup.exe → msi → exe untuk Windows, APK
+/// Pilih installer yang cocok: `*-setup.exe` → msi untuk Windows, APK
 /// (non-unsigned) untuk Android.
+///
+/// `.exe` polos sengaja tidak dipakai sebagai fallback: di halaman rilis bisa
+/// ada biner lain (portable, helper, update sig) yang bukan installer dan akan
+/// gagal atau berbahaya kalau dibuka.
 pub fn pilih_aset(assets: &[AsetRilis], platform: Platform) -> Option<AsetRilis> {
     let cocok = |a: &&AsetRilis, akhiran: &str| {
         a.name.to_ascii_lowercase().ends_with(akhiran) && url_aset_sah(&a.browser_download_url)
@@ -126,7 +130,6 @@ pub fn pilih_aset(assets: &[AsetRilis], platform: Platform) -> Option<AsetRilis>
             .iter()
             .find(|a| cocok(a, "-setup.exe"))
             .or_else(|| assets.iter().find(|a| cocok(a, ".msi")))
-            .or_else(|| assets.iter().find(|a| cocok(a, ".exe")))
             .cloned(),
         Platform::Android => assets
             .iter()
@@ -283,7 +286,6 @@ mod tests {
         let daftar = vec![
             aset("kaset_1.2.3_amd64.deb"),
             aset("Kaset_1.2.3_x64-setup.exe"),
-            aset("Kaset_1.2.3_x64.msi"),
         ];
         let w = pilih_aset(&daftar, Platform::Windows).unwrap();
         assert_eq!(w.name, "Kaset_1.2.3_x64-setup.exe");
@@ -292,6 +294,25 @@ mod tests {
         assert_eq!(
             pilih_aset(&apk, Platform::Android).unwrap().name,
             "kaset-arm64.apk"
+        );
+    }
+
+    #[test]
+    fn windows_tidak_memakai_exe_polos_sebagai_installer() {
+        // Biner portable/helper di halaman rilis bukan installer.
+        let hanya_exe = vec![aset("Kaset_1.2.3_x64.exe")];
+        assert!(
+            pilih_aset(&hanya_exe, Platform::Windows).is_none(),
+            "exe polos tidak boleh dipilih"
+        );
+
+        let ada_msi = vec![
+            aset("Kaset_1.2.3_x64.exe"),
+            aset("Kaset_1.2.3_x64_en-US.msi"),
+        ];
+        assert_eq!(
+            pilih_aset(&ada_msi, Platform::Windows).unwrap().name,
+            "Kaset_1.2.3_x64_en-US.msi"
         );
     }
 
