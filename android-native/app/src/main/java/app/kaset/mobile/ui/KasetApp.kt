@@ -1,6 +1,14 @@
 package app.kaset.mobile.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -101,50 +109,73 @@ fun KasetApp() {
     val track = state.sebagaiTrack()
     val liked = track != null && model.likedIds.contains(track.videoId)
 
-    Box(Modifier.fillMaxSize().background(KasetBg)) {
+    val bgColor by animateColorAsState(
+        targetValue = KasetBg,
+        animationSpec = KasetMotion.colorSpec(KasetMotion.SHEET_MS),
+        label = "themeBg",
+    )
+
+    Box(Modifier.fillMaxSize().background(bgColor)) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
-                val buka = detail
-                when {
-                    buka != null -> PlaylistDetailScreen(
-                        model = model,
-                        state = state,
-                        playlist = buka,
-                        onBack = { detail = null },
-                    )
+                val routeKey = detail?.let { "DETAIL_${it.id}" } ?: tab
+                AnimatedContent(
+                    targetState = routeKey,
+                    transitionSpec = {
+                        (fadeIn(KasetMotion.tweenSpec(KasetMotion.MED_MS)) +
+                            slideInVertically(KasetMotion.tweenSpec(KasetMotion.MED_MS)) { it / 30 })
+                            .togetherWith(fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)))
+                    },
+                    label = "tabTransition",
+                ) { key ->
+                    val buka = detail
+                    when {
+                        key.startsWith("DETAIL_") && buka != null -> PlaylistDetailScreen(
+                            model = model,
+                            state = state,
+                            playlist = buka,
+                            onBack = { detail = null },
+                        )
 
-                    tab == "HOME" -> HomeScreen(
-                        model = model,
-                        state = state,
-                        onOpenPlaylist = { detail = it },
-                        onOpenPlayer = { antrean = true },
-                        onGoLibrary = { tab = "LIBRARY" },
-                        onOpenRelated = { terkait = it },
-                    )
+                        key == "HOME" -> HomeScreen(
+                            model = model,
+                            state = state,
+                            onOpenPlaylist = { detail = it },
+                            onOpenPlayer = { antrean = true },
+                            onGoLibrary = { tab = "LIBRARY" },
+                            onOpenRelated = { terkait = it },
+                        )
 
-                    tab == "STATS" -> StatsScreen(
-                        model = model,
-                        state = state,
-                    )
+                        key == "STATS" -> StatsScreen(
+                            model = model,
+                            state = state,
+                        )
 
-                    tab == "SEARCH" -> SearchScreen(
-                        model = model,
-                        state = state,
-                        onOpenPlaylist = { detail = it },
-                        onOpenRelated = { terkait = it },
-                    )
+                        key == "SEARCH" -> SearchScreen(
+                            model = model,
+                            state = state,
+                            onOpenPlaylist = { detail = it },
+                            onOpenRelated = { terkait = it },
+                        )
 
-                    tab == "LIBRARY" -> LibraryScreen(
-                        model = model,
-                        state = state,
-                        onOpenPlaylist = { detail = it },
-                    )
+                        key == "LIBRARY" -> LibraryScreen(
+                            model = model,
+                            state = state,
+                            onOpenPlaylist = { detail = it },
+                        )
 
-                    else -> SettingsScreen(model = model, state = state)
+                        else -> SettingsScreen(model = model, state = state)
+                    }
                 }
             }
 
-            if (state.videoId != null) {
+            AnimatedVisibility(
+                visible = state.videoId != null,
+                enter = slideInVertically(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)) { it } +
+                    fadeIn(KasetMotion.tweenSpec(KasetMotion.MED_MS)),
+                exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it } +
+                    fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
+            ) {
                 MiniPlayerBar(
                     state = state,
                     onOpen = { walkman = true },
@@ -159,7 +190,13 @@ fun KasetApp() {
             }
         }
 
-        if (walkman) {
+        AnimatedVisibility(
+            visible = walkman,
+            enter = slideInVertically(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)) { it / 4 } +
+                fadeIn(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)),
+            exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
+                fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
+        ) {
             WalkmanSheet(
                 state = state,
                 liked = liked,
@@ -181,7 +218,13 @@ fun KasetApp() {
             )
         }
 
-        if (antrean) {
+        AnimatedVisibility(
+            visible = antrean,
+            enter = slideInVertically(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)) { it / 4 } +
+                fadeIn(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)),
+            exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
+                fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
+        ) {
             QueueSheet(
                 state = state,
                 onClose = { antrean = false },
@@ -195,19 +238,33 @@ fun KasetApp() {
         }
 
         val asalTerkait = terkait
-        if (asalTerkait != null) {
-            RelatedSheet(
-                model = model,
-                state = state,
-                asal = asalTerkait,
-                onClose = {
-                    terkait = null
-                    model.bersihkanTerkait()
-                },
-            )
+        AnimatedVisibility(
+            visible = asalTerkait != null,
+            enter = slideInVertically(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)) { it / 4 } +
+                fadeIn(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)),
+            exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
+                fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
+        ) {
+            if (asalTerkait != null) {
+                RelatedSheet(
+                    model = model,
+                    state = state,
+                    asal = asalTerkait,
+                    onClose = {
+                        terkait = null
+                        model.bersihkanTerkait()
+                    },
+                )
+            }
         }
 
-        if (lirik) {
+        AnimatedVisibility(
+            visible = lirik,
+            enter = slideInVertically(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)) { it / 4 } +
+                fadeIn(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)),
+            exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
+                fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
+        ) {
             LyricsPanel(
                 state = state,
                 model = model,

@@ -2,6 +2,7 @@ package app.kaset.mobile.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -55,6 +56,7 @@ import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetChip
+import app.kaset.mobile.ui.KasetMotion
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.PanelBox
@@ -325,11 +327,17 @@ private fun JamBars(st: AndroidListeningStats) {
     Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.Bottom) {
         st.perJam.forEach { ms ->
             val isPeak = ms > 0 && ms == max
+            val targetH = 5f + (ms.toFloat() / max) * 48f
+            val animH = animateFloatAsState(
+                targetValue = targetH,
+                animationSpec = KasetMotion.floatSpec(KasetMotion.MED_MS),
+                label = "jamBar",
+            ).value
             Box(
                 Modifier
                     .weight(1f)
                     .padding(horizontal = 1.dp)
-                    .height((5 + (ms.toFloat() / max) * 48).dp)
+                    .height(animH.dp)
                     .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
                     .background(
                         when {

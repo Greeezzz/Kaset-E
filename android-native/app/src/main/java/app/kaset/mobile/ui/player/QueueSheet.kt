@@ -45,6 +45,7 @@ import app.kaset.mobile.ui.EmptyState
 import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetIcons
+import app.kaset.mobile.ui.MiniEqualizer
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.SegTab
 import app.kaset.mobile.ui.SheetPanel
@@ -139,6 +140,7 @@ fun QueueSheet(
                             index = i,
                             track = t,
                             aktif = i == state.index,
+                            isPlaying = state.isPlaying,
                             onJump = { onJump(i) },
                             onRemove = { onRemove(i) },
                             onMove = onMove,
@@ -185,6 +187,7 @@ private fun QueueRow(
     index: Int,
     track: QueueTrack,
     aktif: Boolean,
+    isPlaying: Boolean,
     onJump: () -> Unit,
     onRemove: () -> Unit,
     onMove: (Int, Int) -> Unit,
@@ -240,13 +243,21 @@ private fun QueueRow(
         ) {
             Icon(KasetIcons.DragHandle, contentDescription = "Geser urutan lagu", tint = KasetInkDim, modifier = Modifier.size(16.dp))
         }
-        Text(
-            (index + 1).toString().padStart(2, '0'),
-            style = Mono10,
-            color = if (aktif) KasetAccent else KasetInkDim,
-            maxLines = 1,
-            modifier = Modifier.width(34.dp),
-        )
+        Box(
+            Modifier.width(34.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (aktif && isPlaying) {
+                MiniEqualizer(playing = true)
+            } else {
+                Text(
+                    (index + 1).toString().padStart(2, '0'),
+                    style = Mono10,
+                    color = if (aktif) KasetAccent else KasetInkDim,
+                    maxLines = 1,
+                )
+            }
+        }
         CoverArt(track.coverUrl, track.title, 42.dp, radius = 9.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {

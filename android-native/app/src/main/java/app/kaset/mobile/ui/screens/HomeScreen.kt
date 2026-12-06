@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.sp
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidTrack
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.graphics.graphicsLayer
 import app.kaset.mobile.ui.AccentHairline
 import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.ChamferShape
@@ -49,6 +51,7 @@ import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.KasetIcons
+import app.kaset.mobile.ui.KasetMotion
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.PilihPlaylistDialog
@@ -57,8 +60,10 @@ import androidx.compose.ui.platform.LocalContext
 import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.ScreenFrame
 import app.kaset.mobile.ui.SysHead
+import app.kaset.mobile.ui.Tampilan
 import app.kaset.mobile.ui.TrackMenuSheet
 import app.kaset.mobile.ui.TrackRow
+import app.kaset.mobile.ui.tactilePress
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
 import app.kaset.mobile.ui.theme.KasetAccentSoft
@@ -260,21 +265,35 @@ fun HomeScreen(
                 SysHead(I18n.t("Rekomendasi", "Saran Untukmu"), nomor = "01", meta = "${model.saranHome.size} TRACK")
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     model.saranHome.take(6).forEachIndexed { i, t ->
+                        val isLiked = model.likedIds.contains(t.videoId)
+                        val heartScale = remember(t.videoId) { Animatable(1f) }
+                        LaunchedEffect(isLiked) {
+                            if (Tampilan.animasi && isLiked) {
+                                heartScale.snapTo(1f)
+                                heartScale.animateTo(1.22f, KasetMotion.tweenSpec(90))
+                                heartScale.animateTo(1f, KasetMotion.tweenSpec(KasetMotion.FAST_MS))
+                            } else {
+                                heartScale.snapTo(1f)
+                            }
+                        }
                         TrackRow(
                             index = i,
                             track = t,
                             aktif = state.videoId == t.videoId,
+                            isPlaying = state.isPlaying,
                             onClick = { model.putar(model.saranHome, i) },
                             modifier = Modifier.fillMaxWidth(),
                             aksi = {
-                                IconBtn(
-                                    if (model.likedIds.contains(t.videoId)) KasetIcons.HeartFilled else KasetIcons.HeartOutline,
-                                    "Suka",
-                                    { model.toggleSuka(t) },
-                                    tint = if (model.likedIds.contains(t.videoId)) KasetAccent else KasetInkDim,
-                                    size = 40.dp,
-                                    iconSize = 16.dp,
-                                )
+                                Box(Modifier.graphicsLayer { scaleX = heartScale.value; scaleY = heartScale.value }) {
+                                    IconBtn(
+                                        if (isLiked) KasetIcons.HeartFilled else KasetIcons.HeartOutline,
+                                        "Suka",
+                                        { model.toggleSuka(t) },
+                                        tint = if (isLiked) KasetAccent else KasetInkDim,
+                                        size = 40.dp,
+                                        iconSize = 16.dp,
+                                    )
+                                }
                                 IconBtn(
                                     KasetIcons.More,
                                     "Aksi lagu",
@@ -348,6 +367,7 @@ fun HomeScreen(
                         index = i,
                         track = t,
                         aktif = state.videoId == t.videoId,
+                        isPlaying = state.isPlaying,
                         onClick = { model.putar(model.likedTracks, i) },
                     )
                 }
@@ -400,6 +420,7 @@ private fun QuickResumeTile(
     val shape = RoundedCornerShape(12.dp)
     Row(
         modifier = modifier
+            .tactilePress()
             .clip(shape)
             .background(KasetPanel)
             .border(1.dp, KasetLine, shape)

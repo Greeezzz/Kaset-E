@@ -2,6 +2,9 @@ package app.kaset.mobile.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +12,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,11 +24,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -447,6 +453,17 @@ fun PlaylistDetailScreen(
         }
     }
 
+    val listState = rememberLazyListState()
+    val tampilJudulAtas by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 220 }
+    }
+    val totalDurasiMs = remember(tracks) {
+        tracks.sumOf { (it.durationMs ?: 0L).coerceAtLeast(0L) }
+    }
+    val creator = model.profil?.name?.takeIf { it.isNotBlank() }
+        ?: model.auth?.name?.takeIf { it.isNotBlank() }
+        ?: "Kaset"
+
     Box(Modifier.fillMaxSize().background(KasetBg)) {
         // Atmospheric tint wash behind hero cover (1:1 mockup)
         Box(
@@ -462,120 +479,146 @@ fun PlaylistDetailScreen(
         )
         Column(Modifier.fillMaxSize()) {
             PlaylistDetailHeader(
+                judul = playlist.name,
+                tampilJudul = tampilJudulAtas,
                 onBack = onBack,
                 onMenu = { menuPlaylist = true },
             )
 
-            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                Column(
-                    Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    PlaylistArt(playlist, 128.dp)
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        playlist.name,
-                        style = Display26.copy(fontSize = 22.sp),
-                        color = KasetInk,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "${tracks.size} ${I18n.p("LAGU", "TRACKS")} · ${playlist.coverMode.uppercase()}",
-                        style = Mono10.copy(fontSize = 11.sp),
-                        color = KasetInkMuted,
-                    )
-                    val bio = playlist.description.orEmpty().trim()
-                    if (bio.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            bio,
-                            style = Body12,
-                            color = KasetInkMuted,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                item(key = "detail_hero") {
+                    Column(Modifier.fillMaxWidth()) {
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            PlaylistArt(playlist, 128.dp)
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                playlist.name,
+                                style = Display26.copy(fontSize = 22.sp),
+                                color = KasetInk,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            val durasiTeks = formatDurasiPlaylist(totalDurasiMs)
+                            Text(
+                                buildString {
+                                    append(creator)
+                                    append(" · ")
+                                    append("${tracks.size} ${I18n.p("lagu", "tracks")}")
+                                    if (durasiTeks != null) {
+                                        append(" · ")
+                                        append(durasiTeks)
+                                    }
+                                },
+                                style = Mono10.copy(fontSize = 11.sp),
+                                color = KasetInkMuted,
+                                textAlign = TextAlign.Center,
+                            )
+                            val bio = playlist.description.orEmpty().trim()
+                            if (bio.isNotEmpty()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    bio,
+                                    style = Body12,
+                                    color = KasetInkMuted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            KasetButton(
+                                I18n.p("PUTAR SEMUA", "PLAY ALL"),
+                                { if (tampil.isNotEmpty()) model.putar(tampil, 0) },
+                                aksen = true,
+                                enabled = tampil.isNotEmpty(),
+                                modifier = Modifier.weight(1f),
+                            )
+                            KasetButton(
+                                I18n.p("ACAK", "SHUFFLE"),
+                                {
+                                    if (tampil.isNotEmpty()) {
+                                        model.putar(tampil.shuffled(), 0)
+                                    }
+                                },
+                                enabled = tampil.isNotEmpty(),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+                        KasetTextField(
+                            nilai = filter,
+                            onNilai = { filter = it },
+                            placeholder = I18n.p("Cari di playlist ini…", "Search in this playlist…"),
+                            modifier = Modifier.fillMaxWidth(),
+                            onIme = {},
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        ) {
+                            listOf("URUTAN", "JUDUL", "ARTIS", "DURASI").forEach { s ->
+                                SegTab(s, sortir == s, {
+                                    sortir = s
+                                    model.prefs.setSortPlaylist(playlist.id, s)
+                                })
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+
+                when {
+                    memuat -> item(key = "detail_loading") {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            LoadingDot()
+                            Spacer(Modifier.width(10.dp))
+                            Text("MEMUAT…", style = Mono10, color = KasetInkMuted)
+                        }
+                    }
+
+                    tracks.isEmpty() -> item(key = "detail_empty") {
+                        EmptyState("PLAYLIST KOSONG", "Cari lagu lalu simpan ke playlist ini.")
+                    }
+
+                    tampil.isEmpty() -> item(key = "detail_no_match") {
+                        EmptyState("TIDAK ADA HASIL", "Tidak ada lagu yang cocok dengan filter.")
+                    }
+
+                    else -> itemsIndexed(tampil, key = { i, t -> "pl_${i}_${t.videoId}" }) { i, t ->
+                        TrackRow(
+                            index = i,
+                            track = t,
+                            aktif = state.videoId == t.videoId,
+                            isPlaying = state.isPlaying,
+                            onClick = { model.putar(tampil, i) },
+                            aksi = {
+                                IconBtn(
+                                    KasetIcons.More,
+                                    "Aksi lagu",
+                                    { menuTrack = t },
+                                    tint = KasetInkDim,
+                                    size = 40.dp,
+                                    iconSize = 16.dp,
+                                )
+                            },
                         )
                     }
                 }
-
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    KasetButton(
-                        I18n.p("PUTAR SEMUA", "PLAY ALL"),
-                        { if (tampil.isNotEmpty()) model.putar(tampil, 0) },
-                        aksen = true,
-                        enabled = tampil.isNotEmpty(),
-                        modifier = Modifier.weight(1f),
-                    )
-                    KasetButton(
-                        I18n.p("ACAK", "SHUFFLE"),
-                        {
-                            if (tampil.isNotEmpty()) {
-                                model.putar(tampil.shuffled(), 0)
-                            }
-                        },
-                        enabled = tampil.isNotEmpty(),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                Spacer(Modifier.height(14.dp))
-                KasetTextField(
-                    nilai = filter,
-                    onNilai = { filter = it },
-                    placeholder = I18n.p("Cari di playlist ini…", "Search in this playlist…"),
-                    modifier = Modifier.fillMaxWidth(),
-                    onIme = {},
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                ) {
-                    listOf("URUTAN", "JUDUL", "ARTIS", "DURASI").forEach { s ->
-                        SegTab(s, sortir == s, {
-                            sortir = s
-                            model.prefs.setSortPlaylist(playlist.id, s)
-                        })
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-
-                when {
-                    memuat -> Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        LoadingDot()
-                        Spacer(Modifier.width(10.dp))
-                        Text("MEMUAT…", style = Mono10, color = KasetInkMuted)
-                    }
-
-                    tracks.isEmpty() -> EmptyState("PLAYLIST KOSONG", "Cari lagu lalu simpan ke playlist ini.")
-
-                    tampil.isEmpty() -> EmptyState("TIDAK ADA HASIL", "Tidak ada lagu yang cocok dengan filter.")
-
-                    else -> LazyColumn(Modifier.fillMaxSize()) {
-                        itemsIndexed(tampil, key = { i, t -> "pl_${i}_${t.videoId}" }) { i, t ->
-                            TrackRow(
-                                index = i,
-                                track = t,
-                                aktif = state.videoId == t.videoId,
-                                onClick = { model.putar(tampil, i) },
-                                aksi = {
-                                    IconBtn(
-                                        KasetIcons.More,
-                                        "Aksi lagu",
-                                        { menuTrack = t },
-                                        tint = KasetInkDim,
-                                        size = 40.dp,
-                                        iconSize = 16.dp,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
+                item(key = "detail_bottom_pad") { Spacer(Modifier.height(16.dp)) }
             }
         }
     }
@@ -666,6 +709,8 @@ fun PlaylistDetailScreen(
 
 @Composable
 private fun PlaylistDetailHeader(
+    judul: String,
+    tampilJudul: Boolean,
     onBack: () -> Unit,
     onMenu: () -> Unit,
 ) {
@@ -677,13 +722,42 @@ private fun PlaylistDetailHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconBtn(KasetIcons.ArrowBack, "Kembali", onBack, size = 40.dp)
-        Text(
-            I18n.p("DETAIL PLAYLIST", "PLAYLIST DETAIL"),
-            style = Mono10.copy(fontSize = 10.5.sp, letterSpacing = 1.2.sp),
-            color = KasetInkMuted,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.weight(1f),
-        )
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            AnimatedVisibility(
+                visible = tampilJudul,
+                enter = fadeIn(app.kaset.mobile.ui.KasetMotion.tweenSpec(app.kaset.mobile.ui.KasetMotion.FAST_MS)),
+                exit = fadeOut(app.kaset.mobile.ui.KasetMotion.tweenSpec(app.kaset.mobile.ui.KasetMotion.FAST_MS)),
+            ) {
+                Text(
+                    judul,
+                    style = Body13.copy(fontWeight = FontWeight.Bold),
+                    color = KasetInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            AnimatedVisibility(
+                visible = !tampilJudul,
+                enter = fadeIn(app.kaset.mobile.ui.KasetMotion.tweenSpec(app.kaset.mobile.ui.KasetMotion.FAST_MS)),
+                exit = fadeOut(app.kaset.mobile.ui.KasetMotion.tweenSpec(app.kaset.mobile.ui.KasetMotion.FAST_MS)),
+            ) {
+                Text(
+                    I18n.p("DETAIL PLAYLIST", "PLAYLIST DETAIL"),
+                    style = Mono10.copy(fontSize = 10.5.sp, letterSpacing = 1.2.sp),
+                    color = KasetInkMuted,
+                )
+            }
+        }
         IconBtn(KasetIcons.More, "Menu playlist", onMenu, tint = KasetInkMuted, size = 40.dp, iconSize = 18.dp)
     }
+}
+
+private fun formatDurasiPlaylist(totalMs: Long): String? {
+    if (totalMs <= 0L) return null
+    val totalMin = totalMs / 60_000L
+    if (totalMin <= 0L) return null
+    val jam = totalMin / 60L
+    val menit = totalMin % 60L
+    val jLabel = I18n.p("j", "h")
+    return if (jam > 0) "${jam}$jLabel ${menit}m" else "${menit}m"
 }

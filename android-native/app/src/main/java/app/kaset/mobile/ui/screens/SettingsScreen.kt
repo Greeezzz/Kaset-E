@@ -1,5 +1,12 @@
 package app.kaset.mobile.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -55,6 +63,7 @@ import app.kaset.mobile.ui.ImportSheet
 import app.kaset.mobile.ui.Tampilan
 import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.KasetButton
+import app.kaset.mobile.ui.KasetMotion
 import app.kaset.mobile.ui.OtpDialog
 import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.Mono10
@@ -92,6 +101,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
     var imporBuka by remember { mutableStateOf(false) }
     var namaDialog by remember { mutableStateOf(false) }
     var namaBaru by remember { mutableStateOf("") }
+    var diagTerbuka by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { model.muatDiagnostik() }
 
@@ -327,17 +337,10 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
 
         Spacer(Modifier.height(22.dp))
-        SysHead("Audio", nomor = "02")
-        SettingRow("Kualitas stream", "AUTO · dipilih resolver (belum bisa diubah)", aktif = true)
-        SettingRow("Prefetch lagu berikutnya", "Aktif saat 75% / sisa 20 dtk", aktif = true)
-        SettingRow("Crossfade", "Belum tersedia di engine native", aktif = false)
-        SettingRow("Gapless antrean", "Aktif · antrean bersambung tanpa jeda", aktif = true)
-
-        Spacer(Modifier.height(22.dp))
         val auth = model.auth
         SysHead(
             "Akun Google",
-            nomor = "03",
+            nomor = "02",
             meta = when {
                 auth?.loggedIn == true -> "AKTIF"
                 auth == null -> "MEMERIKSA…"
@@ -404,7 +407,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
 
         Spacer(Modifier.height(22.dp))
-        SysHead(I18n.p("Impor", "Import"), nomor = "04", meta = "YOUTUBE · CSV · LRC")
+        SysHead(I18n.p("Impor", "Import"), nomor = "03", meta = "YOUTUBE · CSV · LRC")
         Text(
             "Impor playlist dari tautan YouTube atau berkas CSV/JSON (4 tahap: parse, cocokkan, review, ekspor gagal), " +
                 "atau muat berkas lirik .lrc untuk lagu yang sedang diputar.",
@@ -431,7 +434,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
 
         Spacer(Modifier.height(22.dp))
-        SysHead(I18n.t("DataBackup", "Cadangan Pustaka"), nomor = "05", meta = "JSON")
+        SysHead(I18n.t("DataBackup", "Cadangan Pustaka"), nomor = "04", meta = "JSON")
         Text(
             "Ekspor seluruh favorit + playlist ke satu berkas JSON, atau pulihkan tanpa menghapus data yang ada.",
             style = Body12,
@@ -457,7 +460,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
 
         Spacer(Modifier.height(22.dp))
-        SysHead(I18n.t("Pembaruan", "PEMBARUAN"), nomor = "06", meta = "GITHUB · SHA-256")
+        SysHead(I18n.t("Pembaruan", "PEMBARUAN"), nomor = "05", meta = "GITHUB · SHA-256")
         Text(
             if (model.pembaruan?.available == true) {
                 "Versi ${model.pembaruan?.latestVersion} tersedia (sekarang ${model.versiApp}). " +
@@ -486,21 +489,58 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
 
         Spacer(Modifier.height(22.dp))
-        SysHead(I18n.t("Diagnostik", "DIAGNOSTIK"), nomor = "07", meta = "CORE")
         val d = model.diagnostik
-        if (d == null) {
-            Text("Membaca metrik…", style = Mono10, color = KasetInkMuted)
-        } else {
-            SettingRow("Playlist", "${d.playlists}", d.playlists > 0)
-            SettingRow("Lagu tersimpan", "${d.tracks}", d.tracks > 0)
-            SettingRow("Favorit", "${d.favorites}", d.favorites > 0)
-            SettingRow("Riwayat putar", "${d.history}", d.history > 0)
-            SettingRow("Database", "${d.dbSizeBytes / 1024u} KB", true)
-            SettingRow("Katalog", if (d.catalogLive) "LIVE" else "MOCK", d.catalogLive)
-            d.lastCatalogError?.let { Text("KATALOG: $it", style = Mono10, color = KasetDanger) }
-            d.lastResolverError?.let { Text("RESOLVER: $it", style = Mono10, color = KasetDanger) }
-            Spacer(Modifier.height(6.dp))
-            Text(d.dbPath, style = Mono10, color = KasetInkMuted)
+        PanelBox(Modifier.fillMaxWidth()) {
+            Column {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { diagTerbuka = !diagTerbuka }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            I18n.p("Diagnostik / Info Teknis", "Diagnostics / Tech Info"),
+                            style = Body13.copy(fontWeight = FontWeight.SemiBold),
+                            color = KasetInk,
+                        )
+                        Text(
+                            if (d != null) {
+                                "kaset-core · ${d.tracks} ${I18n.p("lagu", "tracks")} · ${d.playlists} playlist"
+                            } else {
+                                coreVersi
+                            },
+                            style = Mono10,
+                            color = KasetInkDim,
+                        )
+                    }
+                    Text(
+                        if (diagTerbuka) "▲" else "▼",
+                        style = Mono10,
+                        color = KasetInkMuted,
+                    )
+                }
+                AnimatedVisibility(
+                    visible = diagTerbuka,
+                    enter = expandVertically(KasetMotion.tweenSpec()) + fadeIn(KasetMotion.tweenSpec()),
+                    exit = shrinkVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) + fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
+                ) {
+                    Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Divider()
+                        Spacer(Modifier.height(4.dp))
+                        if (d == null) {
+                            Text("Membaca metrik…", style = Mono10, color = KasetInkMuted)
+                        } else {
+                            Text("Playlist: ${d.playlists} · Lagu: ${d.tracks} · Favorit: ${d.favorites} · Riwayat: ${d.history}", style = Mono10, color = KasetInkMuted)
+                            Text("Database: ${d.dbSizeBytes / 1024u} KB · Katalog: ${if (d.catalogLive) "LIVE" else "MOCK"}", style = Mono10, color = KasetInkMuted)
+                            d.lastCatalogError?.let { Text("KATALOG: $it", style = Mono10, color = KasetDanger) }
+                            d.lastResolverError?.let { Text("RESOLVER: $it", style = Mono10, color = KasetDanger) }
+                            Text(d.dbPath, style = Mono10, color = KasetInkDim)
+                        }
+                    }
+                }
+            }
         }
 
         Spacer(Modifier.height(22.dp))
@@ -546,29 +586,6 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
 }
 
 @Composable
-private fun SettingRow(judul: String, nilai: String, aktif: Boolean) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(judul, style = Body13.copy(fontWeight = FontWeight.SemiBold), color = KasetInk)
-            Text(nilai, style = Mono10, color = KasetInkMuted)
-        }
-        Box(
-            Modifier
-                .background(if (aktif) KasetAccent else KasetPanel2, ChamferShape(4.dp))
-                .padding(horizontal = 8.dp, vertical = 3.dp),
-        ) {
-            Text(if (aktif) "ON" else "OFF", style = Mono10.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold), color = if (aktif) KasetAccentInk else KasetInkMuted)
-        }
-    }
-    Divider()
-}
-
-@Composable
 private fun BannerSukses(pesan: String, onDismiss: (() -> Unit)? = null) {
     Row(
         Modifier
@@ -596,6 +613,21 @@ private fun BannerSukses(pesan: String, onDismiss: (() -> Unit)? = null) {
 
 @Composable
 private fun ToggleBaris(judul: String, aktif: Boolean, onClick: () -> Unit) {
+    val trackBg by animateColorAsState(
+        targetValue = if (aktif) KasetAccent else KasetPanel3,
+        animationSpec = KasetMotion.colorSpec(KasetMotion.FAST_MS),
+        label = "switchTrack",
+    )
+    val trackBorder by animateColorAsState(
+        targetValue = if (aktif) KasetAccent else KasetLineStrong,
+        animationSpec = KasetMotion.colorSpec(KasetMotion.FAST_MS),
+        label = "switchBorder",
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (aktif) 20.dp else 0.dp,
+        animationSpec = KasetMotion.dpSpec(KasetMotion.FAST_MS),
+        label = "switchThumb",
+    )
     Row(
         Modifier
             .fillMaxWidth()
@@ -609,13 +641,14 @@ private fun ToggleBaris(judul: String, aktif: Boolean, onClick: () -> Unit) {
                 .width(44.dp)
                 .height(24.dp)
                 .clip(RoundedCornerShape(999.dp))
-                .background(if (aktif) KasetAccent else KasetPanel3)
-                .border(1.dp, if (aktif) KasetAccent else KasetLineStrong, RoundedCornerShape(999.dp))
+                .background(trackBg)
+                .border(1.dp, trackBorder, RoundedCornerShape(999.dp))
                 .padding(2.dp),
-            contentAlignment = if (aktif) Alignment.CenterEnd else Alignment.CenterStart,
+            contentAlignment = Alignment.CenterStart,
         ) {
             Box(
                 Modifier
+                    .offset(x = thumbOffset)
                     .size(18.dp)
                     .clip(CircleShape)
                     .background(if (aktif) KasetAccentInk else KasetInkMuted),

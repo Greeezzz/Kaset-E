@@ -1,5 +1,13 @@
 package app.kaset.mobile.ui.player
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,6 +61,7 @@ import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetIcons
+import app.kaset.mobile.ui.KasetMotion
 import app.kaset.mobile.ui.KasetSeekBar
 import app.kaset.mobile.ui.KasetTextField
 import app.kaset.mobile.ui.Mono10
@@ -60,6 +69,7 @@ import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.SegTab
 import app.kaset.mobile.ui.Tampilan
 import app.kaset.mobile.ui.formatTimer
+import app.kaset.mobile.ui.tactilePress
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
 import app.kaset.mobile.ui.theme.KasetAccentSoft
@@ -212,31 +222,50 @@ fun WalkmanSheet(
                 }
             }
             Spacer(Modifier.height(12.dp))
-            if (tampilan == "KASET") {
-                CassetteDeck(state, tiltEnabled = tiltEnabled)
-            } else {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    val perluCrop43 = state.coverUrl?.contains("i.ytimg.com") == true
-                    val boxMod = Modifier.size(256.dp)
-                    val coverContent: @Composable () -> Unit = {
-                        CoverArt(
-                            thumbTajam(state.coverUrl),
-                            state.title,
-                            244.dp,
-                            radius = 16.dp,
-                            modifier = Modifier
-                                .clipToBounds()
-                                .graphicsLayer {
-                                    val s = if (perluCrop43) 1.36f else 1.0f
-                                    scaleX = s
-                                    scaleY = s
-                                },
+            AnimatedContent(
+                targetState = tampilan,
+                transitionSpec = {
+                    (fadeIn(KasetMotion.tweenSpec(KasetMotion.MED_MS)) +
+                        scaleIn(KasetMotion.tweenSpec(KasetMotion.MED_MS), initialScale = 0.97f))
+                        .togetherWith(
+                            fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) +
+                                scaleOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS), targetScale = 0.97f),
                         )
-                    }
-                    if (Tampilan.sudutCover) {
-                        CornerBracket(boxMod) { coverContent() }
-                    } else {
-                        Box(boxMod, contentAlignment = Alignment.Center) { coverContent() }
+                },
+                label = "walkmanStage",
+            ) { mode ->
+                if (mode == "KASET") {
+                    CassetteDeck(state, tiltEnabled = tiltEnabled)
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        val perluCrop43 = state.coverUrl?.contains("i.ytimg.com") == true
+                        val boxMod = Modifier.size(256.dp)
+                        val coverContent: @Composable () -> Unit = {
+                            Crossfade(
+                                targetState = state.coverUrl,
+                                animationSpec = KasetMotion.tweenSpec(KasetMotion.MED_MS),
+                                label = "walkmanCover",
+                            ) { url ->
+                                CoverArt(
+                                    thumbTajam(url),
+                                    state.title,
+                                    244.dp,
+                                    radius = 16.dp,
+                                    modifier = Modifier
+                                        .clipToBounds()
+                                        .graphicsLayer {
+                                            val s = if (perluCrop43) 1.36f else 1.0f
+                                            scaleX = s
+                                            scaleY = s
+                                        },
+                                )
+                            }
+                        }
+                        if (Tampilan.sudutCover) {
+                            CornerBracket(boxMod) { coverContent() }
+                        } else {
+                            Box(boxMod, contentAlignment = Alignment.Center) { coverContent() }
+                        }
                     }
                 }
             }
@@ -259,12 +288,25 @@ fun WalkmanSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                val heartScale = remember { Animatable(1f) }
+                LaunchedEffect(liked) {
+                    if (liked && Tampilan.animasi) {
+                        heartScale.animateTo(1.22f, KasetMotion.floatSpec(90))
+                        heartScale.animateTo(1f, KasetMotion.floatSpec(140))
+                    } else {
+                        heartScale.snapTo(1f)
+                    }
+                }
                 IconBtn(
                     if (liked) KasetIcons.HeartFilled else KasetIcons.HeartOutline,
                     if (liked) "Hapus dari favorit" else "Favoritkan",
                     { ketuk(); onLike() },
                     tint = if (liked) KasetDanger else KasetInkMuted,
                     size = 44.dp,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = heartScale.value
+                        scaleY = heartScale.value
+                    },
                 )
             }
 
@@ -320,18 +362,27 @@ fun WalkmanSheet(
                 IconBtn(KasetIcons.Previous, "Lagu sebelumnya", { ketuk(); onPrev() }, size = 48.dp, iconSize = 24.dp)
                 Box(
                     Modifier
+                        .tactilePress(scaleDown = 0.93f)
                         .size(64.dp)
-                        .background(KasetAccent, ChamferShape(14.dp)),
+                        .background(KasetAccent, ChamferShape(14.dp))
+                        .clickable { ketuk(); onToggle() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    IconBtn(
-                        if (state.isPlaying) KasetIcons.Pause else KasetIcons.Play,
-                        if (state.isPlaying) "Jeda" else "Putar",
-                        { ketuk(); onToggle() },
-                        tint = KasetAccentInk,
-                        size = 64.dp,
-                        iconSize = 28.dp,
-                    )
+                    AnimatedContent(
+                        targetState = state.isPlaying,
+                        transitionSpec = {
+                            fadeIn(KasetMotion.tweenSpec(KasetMotion.FAST_MS))
+                                .togetherWith(fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)))
+                        },
+                        label = "walkmanPlayIcon",
+                    ) { playing ->
+                        androidx.compose.material3.Icon(
+                            if (playing) KasetIcons.Pause else KasetIcons.Play,
+                            contentDescription = if (playing) "Jeda" else "Putar",
+                            tint = KasetAccentInk,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
                 }
                 IconBtn(KasetIcons.Next, "Lagu berikutnya", { ketuk(); onNext() }, size = 48.dp, iconSize = 24.dp)
                 IconBtn(

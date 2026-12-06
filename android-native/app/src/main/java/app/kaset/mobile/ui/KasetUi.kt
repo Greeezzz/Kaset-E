@@ -1,5 +1,11 @@
 package app.kaset.mobile.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -172,6 +178,7 @@ fun KasetButton(
     }
     Box(
         modifier = modifier
+            .tactilePress(enabled = enabled)
             .height(if (kecil) 34.dp else 44.dp)
             .clip(shape)
             .background(bg)
@@ -219,12 +226,28 @@ fun KasetChip(teks: String, onClick: () -> Unit = {}, modifier: Modifier = Modif
 @Composable
 fun SegTab(teks: String, aktif: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(999.dp)
+    val bg by animateColorAsState(
+        targetValue = if (aktif) KasetAccentSoft else Color.Transparent,
+        animationSpec = KasetMotion.colorSpec(KasetMotion.FAST_MS),
+        label = "segBg",
+    )
+    val borderCol by animateColorAsState(
+        targetValue = if (aktif) KasetAccent else KasetLine,
+        animationSpec = KasetMotion.colorSpec(KasetMotion.FAST_MS),
+        label = "segBorder",
+    )
+    val fgCol by animateColorAsState(
+        targetValue = if (aktif) KasetAccent else KasetInkMuted,
+        animationSpec = KasetMotion.colorSpec(KasetMotion.FAST_MS),
+        label = "segFg",
+    )
     Box(
         modifier = modifier
+            .tactilePress(scaleDown = 0.96f)
             .height(30.dp)
             .clip(shape)
-            .background(if (aktif) KasetAccentSoft else Color.Transparent)
-            .border(1.dp, if (aktif) KasetAccent else KasetLine, shape)
+            .background(bg)
+            .border(1.dp, borderCol, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
@@ -232,7 +255,7 @@ fun SegTab(teks: String, aktif: Boolean, onClick: () -> Unit, modifier: Modifier
         Text(
             teks.uppercase(),
             style = Mono10.copy(fontWeight = if (aktif) FontWeight.Bold else FontWeight.Medium),
-            color = if (aktif) KasetAccent else KasetInkMuted,
+            color = fgCol,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -483,6 +506,44 @@ fun LoadingDot(modifier: Modifier = Modifier) {
     )
 }
 
+/** Mini equalizer 3-bar hanya untuk 1 baris lagu aktif. */
+@Composable
+fun MiniEqualizer(playing: Boolean, modifier: Modifier = Modifier) {
+    val anim = playing && Tampilan.animasi
+    val inf = if (anim) rememberInfiniteTransition(label = "miniEq") else null
+    val b1 = inf?.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(420), RepeatMode.Reverse),
+        label = "eq1",
+    )?.value ?: 0.55f
+    val b2 = inf?.animateFloat(
+        initialValue = 0.9f,
+        targetValue = 0.3f,
+        animationSpec = infiniteRepeatable(tween(360), RepeatMode.Reverse),
+        label = "eq2",
+    )?.value ?: 0.85f
+    val b3 = inf?.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(tween(480), RepeatMode.Reverse),
+        label = "eq3",
+    )?.value ?: 0.45f
+
+    Canvas(modifier.size(width = 14.dp, height = 12.dp)) {
+        val bw = 2.5.dp.toPx()
+        val gap = (size.width - bw * 3f) / 2f
+        listOf(b1, b2, b3).forEachIndexed { idx, frac ->
+            val bh = size.height * frac.coerceIn(0.2f, 1f)
+            drawRect(
+                color = KasetAccent,
+                topLeft = androidx.compose.ui.geometry.Offset(idx * (bw + gap), size.height - bh),
+                size = Size(bw, bh),
+            )
+        }
+    }
+}
+
 @Composable
 fun TrackRow(
     index: Int,
@@ -490,6 +551,7 @@ fun TrackRow(
     aktif: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isPlaying: Boolean = false,
     aksi: (@Composable () -> Unit)? = null,
 ) {
     val rowShape = RoundedCornerShape(12.dp)
@@ -512,13 +574,21 @@ fun TrackRow(
             )
             Spacer(Modifier.width(6.dp))
         }
-        Text(
-            (index + 1).toString().padStart(2, '0'),
-            style = Mono10,
-            color = if (aktif) KasetAccent else KasetInkDim,
-            maxLines = 1,
-            modifier = Modifier.width(if (aktif) 26.dp else 32.dp),
-        )
+        Box(
+            Modifier.width(if (aktif) 26.dp else 32.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (aktif && isPlaying) {
+                MiniEqualizer(playing = true)
+            } else {
+                Text(
+                    (index + 1).toString().padStart(2, '0'),
+                    style = Mono10,
+                    color = if (aktif) KasetAccent else KasetInkDim,
+                    maxLines = 1,
+                )
+            }
+        }
         CoverArt(track.coverUrl, track.title, 46.dp, radius = 10.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {

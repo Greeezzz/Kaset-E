@@ -1,5 +1,8 @@
 package app.kaset.mobile.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -74,6 +77,16 @@ private fun TabItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val indWidth by animateDpAsState(
+        targetValue = if (aktif) 28.dp else 0.dp,
+        animationSpec = KasetMotion.dpSpec(KasetMotion.FAST_MS),
+        label = "navIndicator",
+    )
+    val tintColor by animateColorAsState(
+        targetValue = if (aktif) KasetAccent else KasetInkDim,
+        animationSpec = KasetMotion.colorSpec(KasetMotion.FAST_MS),
+        label = "navTint",
+    )
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -83,7 +96,7 @@ private fun TabItem(
     ) {
         Box(
             Modifier
-                .width(28.dp)
+                .width(indWidth)
                 .height(2.5.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(if (aktif) KasetAccent else Color.Transparent),
@@ -92,14 +105,14 @@ private fun TabItem(
         Icon(
             icon,
             contentDescription = label,
-            tint = if (aktif) KasetAccent else KasetInkDim,
+            tint = tintColor,
             modifier = Modifier.size(20.dp),
         )
         Spacer(Modifier.height(3.dp))
         Text(
             label,
             style = Mono10.copy(fontSize = 9.5.sp, letterSpacing = 0.5.sp),
-            color = if (aktif) KasetAccent else KasetInkDim,
+            color = tintColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -114,9 +127,14 @@ fun MiniPlayerBar(
     onToggle: () -> Unit,
     onNext: () -> Unit,
 ) {
-    val fraction = if (state.durationMs > 0) {
+    val targetFraction = if (state.durationMs > 0) {
         (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
+    val fraction = animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = KasetMotion.floatSpec(KasetMotion.MED_MS),
+        label = "miniProgress",
+    ).value
     val cardShape = RoundedCornerShape(16.dp)
 
     Box(
@@ -188,6 +206,7 @@ fun MiniPlayerBar(
                 Spacer(Modifier.width(4.dp))
                 Box(
                     Modifier
+                        .tactilePress(scaleDown = 0.92f)
                         .size(40.dp)
                         .clip(ChamferShape(7.dp))
                         .background(KasetAccent)
