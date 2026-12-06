@@ -95,7 +95,7 @@ fn skeleton_saran(root: &Root) -> Div {
 
 pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     // ---- 01: playlist terakhir diputar ----
-    let mut urut: Vec<_> = root.load.playlists.iter().cloned().collect();
+    let mut urut: Vec<_> = root.load.playlists.to_vec();
     if !root.last_played.is_empty() {
         urut.sort_by(|a, b| {
             let la = root.last_played.get(&a.id).copied().unwrap_or(0);

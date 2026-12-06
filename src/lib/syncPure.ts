@@ -67,6 +67,20 @@ export function snapshotPreferensi(p: PreferensiLokal): string {
   });
 }
 
+/**
+ * Field yang boleh ikut push. `null` berarti setting itu belum ada di
+ * perangkat ini; mengirimnya ke Supabase akan mengosongkan nilai cloud yang
+ * mungkin diisi perangkat lain.
+ */
+export function fieldPreferensi(p: PreferensiLokal): Partial<PreferensiLokal> {
+  const out: Partial<PreferensiLokal> = {};
+  for (const key of ["theme", "accent", "lang", "quality"] as const) {
+    const nilai = p[key];
+    if (nilai != null) out[key] = nilai;
+  }
+  return out;
+}
+
 /** Bandingkan preferensi lokal dengan snapshot terakhir yang disinkronkan. */
 export function prefsBerubah(p: PreferensiLokal, snapshot: string | null | undefined): boolean {
   if (!snapshot) return false;
@@ -123,12 +137,23 @@ export function kelompokPlaylistSenama<T extends PlaylistCloud>(cloud: T[]): T[]
  * Pilih satu keeper dari kelompok nama sama.
  *
  * Prioritas: UUID yang masih ada di lokal, lalu `updated_at` terbaru, lalu
- * urutan cloud. Fungsi ini hanya dipakai pembersihan duplikat lama.
+ * `client_uuid` terkecil. Tie-break UUID membuat hasil tidak bergantung pada
+ * urutan baris yang kebetulan dikirim Supabase. Fungsi ini hanya dipakai
+ * pembersihan duplikat lama.
  */
 export function pilihKeeper<T extends PlaylistCloud>(group: T[], lokalUuids: Set<string>): T {
-  const lokal = group.find((cp) => lokalUuids.has(cp.client_uuid));
+  const lokal = group
+    .filter((cp) => lokalUuids.has(cp.client_uuid))
+    .sort((a, b) => urutUuid(a.client_uuid, b.client_uuid))[0];
   if (lokal) return lokal;
-  return [...group].sort((a, b) => waktu(b.updated_at) - waktu(a.updated_at))[0];
+  return [...group].sort(
+    (a, b) => waktu(b.updated_at) - waktu(a.updated_at) || urutUuid(a.client_uuid, b.client_uuid),
+  )[0];
+}
+
+/** Urutan byte stabil; `localeCompare` bisa berubah mengikuti locale mesin. */
+function urutUuid(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function waktu(raw: string | null | undefined): number {

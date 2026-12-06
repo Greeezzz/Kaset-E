@@ -38,6 +38,9 @@ const MAX_INFLIGHT: usize = 4;
 const MAX_BYTES: usize = 5 * 1024 * 1024;
 const TANGGA: &[&str] = &["maxresdefault", "sddefault", "hqdefault", "mqdefault"];
 
+/// Hasil unduhan cover untuk diambil loop UI: (video_id, path).
+type HasilCover = (String, Option<PathBuf>);
+
 pub struct CoverCache {
     paths: HashMap<String, PathBuf>,
     thumb_paths: HashMap<String, PathBuf>,
@@ -48,7 +51,7 @@ pub struct CoverCache {
     pending: HashSet<String>,
     thumbs: HashSet<String>,
     failed: HashSet<String>,
-    done: Arc<Mutex<Vec<(String, Option<PathBuf>)>>>,
+    done: Arc<Mutex<Vec<HasilCover>>>,
 }
 
 impl Default for CoverCache {

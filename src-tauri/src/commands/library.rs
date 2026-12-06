@@ -133,7 +133,21 @@ pub async fn import_history(state: State<'_, AppState>, entry: HistoryEntry) -> 
 
 #[tauri::command]
 pub async fn clear_history(state: State<'_, AppState>) -> AppResult<usize> {
-    library::clear_history(&state.db)
+    // Riwayat dan statistik mendengar satu paket privasi.
+    let (riwayat, _) = library::clear_history_dan_stats(&state.db)?;
+    Ok(riwayat)
+}
+
+/// Hapus riwayat putar + statistik mendengar di cloud untuk sesi aktif.
+///
+/// Dipisah dari `clear_history` karena butuh jaringan dan token; kalau lokal
+/// sudah bersih tapi cloud gagal, frontend menampilkan error tanpa mengulang
+/// penghapusan lokal.
+#[tauri::command]
+pub async fn hapus_riwayat_cloud(access_token: String, user_id: String) -> AppResult<()> {
+    kaset_core::auth::hapus_riwayat_cloud(&access_token, &user_id)
+        .await
+        .map_err(|e| AppError::Network(e.to_string()))
 }
 
 #[tauri::command]
@@ -379,6 +393,13 @@ pub struct PlaylistTrackRef {
 
 /// Terapkan tombstone dari cloud ke lokal. Baris yang masih hidup
 /// di-soft-delete dulu, lalu hard-delete; baris tanpa tombstone tidak disentuh.
+#[tauri::command]
+pub async fn sync_favorites(
+    state: State<'_, AppState>,
+) -> AppResult<Vec<crate::db::sync::SyncFavoriteRow>> {
+    crate::db::sync::favorites(&state.db)
+}
+
 #[tauri::command]
 pub async fn sync_apply_tombstones(
     state: State<'_, AppState>,

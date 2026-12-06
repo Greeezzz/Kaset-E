@@ -252,6 +252,11 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       return null as T;
     case "list_favorites":
       return mockLib.favorites as T;
+    case "sync_favorites":
+      return mockLib.favorites.map((f) => ({
+        ...f,
+        updatedAt: Date.now(),
+      })) as T;
     case "is_favorite":
       return mockLib.favorites.some((f) => f.videoId === args?.videoId) as T;
     case "toggle_favorite": {
@@ -287,6 +292,8 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
     case "clear_history":
       mockLib.history = [];
       return 0 as T;
+    case "hapus_riwayat_cloud":
+      return undefined as T;
     case "history_count":
       return mockLib.history.length as T;
     case "list_playlists":

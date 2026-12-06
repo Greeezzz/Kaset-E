@@ -18,7 +18,7 @@ use base64::Engine;
 use kaset_core::auth::{self as core_auth, SUPABASE_ANON_KEY, SUPABASE_URL};
 use kaset_core::db::listen::ListenEventSync;
 use kaset_core::db::{self, Db};
-use kaset_core::models::{HistoryEntry, Track};
+use kaset_core::models::HistoryEntry;
 use serde::Deserialize;
 
 use crate::{appdata, Root};
@@ -129,13 +129,39 @@ impl Laporan {
     }
 }
 
+/// Tulis berkas sesi dengan izin hanya-pemilik (0600) di Unix.
+///
+/// `fs::write` mengikuti umask, jadi di sistem dengan umask longgar token
+/// Supabase bisa terbaca pengguna lain. Windows tidak punya mode POSIX; folder
+/// data pengguna sudah dibatasi ACL.
+fn tulis_privat(p: &std::path::Path, isi: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(p)?;
+        f.write_all(isi)?;
+        // Berkas lama bisa saja dibuat dengan mode lebih longgar.
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600))?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(p, isi)
+    }
+}
+
 pub(crate) fn simpan_session(s: &Session) -> Result<(), String> {
     let p = session_path().ok_or("folder data tidak tersedia")?;
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
-    std::fs::write(p, json).map_err(|e| e.to_string())
+    tulis_privat(&p, json.as_bytes()).map_err(|e| e.to_string())
 }
 
 pub fn keluar() {
@@ -164,9 +190,17 @@ fn buka_browser(url: &str) -> Result<(), String> {
     open::that(url).map_err(|e| e.to_string())
 }
 
+/// Nonce sekali pakai untuk satu sesi login.
+fn nonce_acak() -> Result<String, String> {
+    let mut raw = [0u8; 16];
+    getrandom::getrandom(&mut raw).map_err(|e| e.to_string())?;
+    Ok(b64url(&raw))
+}
+
 /// Mulai login Google lewat Supabase PKCE. Loopback server berjalan maksimal 5 menit.
 pub fn mulai_login(tx: Sender<AuthEvent>) -> Result<(), String> {
     let (verifier, challenge) = pkce()?;
+    let nonce = nonce_acak()?;
     let listener = TcpListener::bind("127.0.0.1:3000")
         .map_err(|e| format!("port 3000 tidak bisa dipakai: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -182,7 +216,7 @@ pub fn mulai_login(tx: Sender<AuthEvent>) -> Result<(), String> {
             return;
         }
 
-        let code = match tunggu_code(listener) {
+        let code = match tunggu_code(listener, &nonce) {
             Ok(c) => c,
             Err(e) => {
                 let _ = tx.send(AuthEvent::Gagal(e));
@@ -217,54 +251,121 @@ pub fn mulai_login(tx: Sender<AuthEvent>) -> Result<(), String> {
     Ok(())
 }
 
-fn tunggu_code(listener: TcpListener) -> Result<String, String> {
+/// Batas baca satu permintaan callback. Request browser normal jauh di bawah
+/// ini; batasnya menjaga buffer tidak tumbuh tanpa henti.
+const MAKS_PERMINTAAN: usize = 8192;
+
+/// Keputusan atas satu permintaan HTTP ke loopback.
+#[derive(Debug, PartialEq, Eq)]
+enum PermintaanCallback {
+    /// `/callback`: sajikan halaman jembatan, jangan sentuh kode di URL-nya.
+    Halaman,
+    /// `/_terima` dengan nonce benar: kode siap ditukar.
+    Terima(String),
+    /// `/_terima` dengan nonce benar tapi login gagal di sisi Supabase.
+    Gagal(String),
+    Tolak,
+}
+
+/// Putuskan apa yang harus dilakukan atas satu permintaan callback.
+///
+/// Kode di `/callback?code=...` sengaja **tidak** dipercaya: siapa pun di mesin
+/// ini bisa membuka URL itu, dan `state` tidak bisa dipakai karena GoTrue
+/// menimpanya dengan ID flow miliknya. Kode baru diterima lewat `/_terima`
+/// yang membawa nonce acak; nonce itu hanya ada di halaman jembatan, yang
+/// tidak bisa dibaca skrip lintas origin dan tidak boleh dibingkai iframe.
+fn periksa_permintaan(target: &str, nonce: &str) -> PermintaanCallback {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    match path {
+        "/callback" => PermintaanCallback::Halaman,
+        "/_terima" => {
+            let mut n = None;
+            let mut code = None;
+            let mut pesan = None;
+            for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
+                match k.as_ref() {
+                    "n" => n = Some(v.into_owned()),
+                    "code" => code = Some(v.into_owned()),
+                    "pesan" => pesan = Some(v.into_owned()),
+                    _ => {}
+                }
+            }
+            if n.as_deref() != Some(nonce) {
+                return PermintaanCallback::Tolak;
+            }
+            match (code, pesan) {
+                (Some(c), _) if !c.is_empty() => PermintaanCallback::Terima(c),
+                (_, Some(p)) if !p.trim().is_empty() => PermintaanCallback::Gagal(p),
+                _ => PermintaanCallback::Tolak,
+            }
+        }
+        _ => PermintaanCallback::Tolak,
+    }
+}
+
+/// Halaman jembatan: membaca `code` dari query di sisi browser lalu
+/// mengirimnya kembali bersama nonce. Tidak ada teks dari URL yang
+/// dipantulkan server, jadi tidak ada jalur XSS di sini.
+fn halaman_jembatan(nonce: &str) -> String {
+    format!(
+        "<!doctype html><meta charset=utf-8><title>Kaset</title><body style=\"font-family:system-ui;background:#0B0F14;color:#E9E5DC;display:grid;place-items:center;height:100vh;margin:0\"><div style=\"text-align:center\"><h2 style=\"color:#FFE600\">KASET</h2><p id=\"status\">Menyambungkan ke Kaset...</p></div><script>const q=new URLSearchParams(location.search);const el=document.getElementById('status');const kode=q.get('code');const kirim=(s)=>fetch('/_terima?n={nonce}&'+s).then(r=>r.ok?null:Promise.reject()).then(()=>{{el.textContent='Login berhasil. Kembali ke Kaset.';setTimeout(()=>window.close(),1500);}}).catch(()=>{{el.textContent='Gagal menghubungkan ke Kaset.';}});if(kode){{kirim('code='+encodeURIComponent(kode));}}else{{el.textContent=q.get('error_description')||'Kode OAuth tidak ditemukan.';kirim('pesan='+encodeURIComponent(el.textContent));}}</script>"
+    )
+}
+
+fn balasan(status: &str, tipe: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {tipe}\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: frame-ancestors 'none'\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+fn kirim_balasan(stream: &mut std::net::TcpStream, isi: &str) {
+    let _ = stream.write_all(isi.as_bytes());
+    let _ = stream.flush();
+}
+
+fn tunggu_code(listener: TcpListener, nonce: &str) -> Result<String, String> {
     let mulai = Instant::now();
     while mulai.elapsed() < Duration::from_secs(300) {
         match listener.accept() {
             Ok((mut stream, _)) => {
-                let mut buf = [0u8; 8192];
+                let mut buf = [0u8; MAKS_PERMINTAAN];
                 let n = stream.read(&mut buf).unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]);
-                let path = req
+                let target = req
                     .lines()
                     .next()
                     .and_then(|l| l.split_whitespace().nth(1))
                     .unwrap_or("/");
-                let full = format!("http://127.0.0.1:3000{path}");
-                let parsed = url::Url::parse(&full).map_err(|e| e.to_string())?;
-                let mut code = None;
-                let mut err = None;
-                for (k, v) in parsed.query_pairs() {
-                    match k.as_ref() {
-                        "code" => code = Some(v.to_string()),
-                        "error_description" | "error" => err = Some(v.to_string()),
-                        _ => {}
+                match periksa_permintaan(target, nonce) {
+                    PermintaanCallback::Halaman => {
+                        let body = halaman_jembatan(nonce);
+                        kirim_balasan(
+                            &mut stream,
+                            &balasan("200 OK", "text/html; charset=utf-8", &body),
+                        );
+                    }
+                    PermintaanCallback::Terima(code) => {
+                        kirim_balasan(
+                            &mut stream,
+                            &balasan("200 OK", "text/plain; charset=utf-8", "ok"),
+                        );
+                        return Ok(code);
+                    }
+                    PermintaanCallback::Gagal(pesan) => {
+                        kirim_balasan(
+                            &mut stream,
+                            &balasan("200 OK", "text/plain; charset=utf-8", "ok"),
+                        );
+                        return Err(pesan);
+                    }
+                    PermintaanCallback::Tolak => {
+                        kirim_balasan(
+                            &mut stream,
+                            &balasan("400 Bad Request", "text/plain; charset=utf-8", "ditolak"),
+                        );
                     }
                 }
-                let (status, pesan) = if code.is_some() {
-                    ("200 OK", "Login berhasil. Kembali ke Kaset.")
-                } else {
-                    (
-                        "400 Bad Request",
-                        err.as_deref().unwrap_or("Kode OAuth tidak ditemukan."),
-                    )
-                };
-                let body = format!(
-                    "<!doctype html><meta charset=utf-8><title>Kaset</title><body style=\"font-family:system-ui;background:#0B0F14;color:#E9E5DC;display:grid;place-items:center;height:100vh;margin:0\"><div style=\"text-align:center\"><h2 style=\"color:#FFE600\">KASET</h2><p>{pesan}</p></div>"
-                );
-                let resp = format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(resp.as_bytes());
-                let _ = stream.flush();
-                if let Some(c) = code {
-                    return Ok(c);
-                }
-                if let Some(e) = err {
-                    return Err(e);
-                }
-                return Err("callback tanpa kode".into());
             }
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(150));
@@ -322,13 +423,76 @@ async fn segarkan(session: &mut Session) -> Result<(), String> {
     Ok(())
 }
 
-async fn unduh_avatar(url: &str) -> Result<(), String> {
-    let client = reqwest::Client::new();
-    let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
+/// Batas ukuran avatar. Lebih dari ini bukan foto profil, dan tanpa batas
+/// server jahat bisa memaksa aplikasi menulis berkas raksasa ke disk.
+const MAKS_AVATAR: usize = 2 * 1024 * 1024;
+
+/// Avatar harus https tanpa kredensial di URL-nya.
+fn avatar_url_sah(url: &str) -> bool {
+    match url::Url::parse(url) {
+        Ok(u) => {
+            u.scheme() == "https"
+                && u.host_str().is_some()
+                && u.username().is_empty()
+                && u.password().is_none()
+        }
+        Err(_) => false,
+    }
+}
+
+/// Tipe konten yang boleh disimpan sebagai avatar.
+fn avatar_tipe_sah(tipe: Option<&str>) -> bool {
+    tipe.map(|t| t.trim().to_ascii_lowercase().starts_with("image/"))
+        .unwrap_or(false)
+}
+
+async fn unduh_avatar_bytes(url: &str) -> Result<Vec<u8>, String> {
+    if !avatar_url_sah(url) {
+        return Err("avatar harus https".into());
+    }
+    let client = kaset_core::http_client::new_client_with_timeout(Duration::from_secs(20))
+        .map_err(|e| e.to_string())?;
+    ambil_avatar_dari(&client, url).await
+}
+
+/// Bagian jaringan yang tidak peduli skema, supaya bisa diuji lewat server
+/// loopback `http://` tanpa melonggarkan aturan `unduh_avatar_bytes`.
+async fn ambil_avatar_dari(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
+    let mut resp = client.get(url).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("avatar {}", resp.status()));
     }
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    let tipe = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+    if !avatar_tipe_sah(tipe.as_deref()) {
+        return Err("avatar bukan gambar".into());
+    }
+    if resp
+        .content_length()
+        .is_some_and(|n| n > MAKS_AVATAR as u64)
+    {
+        return Err("avatar terlalu besar".into());
+    }
+    // `Content-Length` bisa bohong atau tidak ada (chunked), jadi batas tetap
+    // ditegakkan saat byte mengalir.
+    let mut isi = Vec::new();
+    while let Some(bagian) = resp.chunk().await.map_err(|e| e.to_string())? {
+        if isi.len() + bagian.len() > MAKS_AVATAR {
+            return Err("avatar terlalu besar".into());
+        }
+        isi.extend_from_slice(&bagian);
+    }
+    if isi.is_empty() {
+        return Err("avatar kosong".into());
+    }
+    Ok(isi)
+}
+
+async fn unduh_avatar(url: &str) -> Result<(), String> {
+    let bytes = unduh_avatar_bytes(url).await?;
     let p = avatar_path().ok_or("folder data tidak tersedia")?;
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -389,6 +553,27 @@ pub fn mulai_sync(db: Arc<Db>, session: Session, tx: Sender<AuthEvent>) {
                 let _ = tx.send(AuthEvent::Gagal(e));
             }
         }
+    });
+}
+
+/// Hapus riwayat cloud di thread sendiri; UI memantau lewat channel.
+///
+/// Tidak memakai `auth_rx` supaya hasil sync yang sedang berjalan tidak
+/// tercampur atau hilang saat tombol hapus ditekan.
+pub fn mulai_hapus_riwayat_cloud(session: Session, tx: Sender<Result<(), String>>) {
+    std::thread::spawn(move || {
+        let hasil = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())
+            .and_then(|rt| {
+                rt.block_on(core_auth::hapus_riwayat_cloud(
+                    &session.access_token,
+                    &session.user_id,
+                ))
+                .map_err(|e| e.to_string())
+            });
+        let _ = tx.send(hasil);
     });
 }
 
@@ -474,21 +659,21 @@ fn baris_playlist(db: &Db) -> Result<Vec<BarisPlaylist>, String> {
     })
 }
 
-fn track_playlist(
-    db: &Db,
-) -> Result<
-    Vec<(
-        String,
-        String,
-        String,
-        String,
-        Option<String>,
-        i64,
-        i64,
-        i64,
-    )>,
+/// (uuid playlist, video_id, judul, artis, album, durasi, posisi, updated_at)
+type BarisTrackPlaylist = (
     String,
-> {
+    String,
+    String,
+    String,
+    Option<String>,
+    i64,
+    i64,
+    i64,
+);
+/// (video_id, judul, artis, album, durasi, updated_at)
+type BarisFavorit = (String, String, String, Option<String>, i64, i64);
+
+fn track_playlist(db: &Db) -> Result<Vec<BarisTrackPlaylist>, String> {
     raw(db, |c| {
         let mut stmt = c.prepare(
             "SELECT p.uuid, pt.video_id, t.title, t.artist, t.album,
@@ -518,9 +703,7 @@ fn track_playlist(
     })
 }
 
-fn favorit_lokal(
-    db: &Db,
-) -> Result<Vec<(String, String, String, Option<String>, i64, i64)>, String> {
+fn favorit_lokal(db: &Db) -> Result<Vec<BarisFavorit>, String> {
     raw(db, |c| {
         let mut stmt = c.prepare(
             "SELECT f.video_id, t.title, t.artist, t.album,
@@ -546,20 +729,426 @@ fn favorit_lokal(
     })
 }
 
-fn track_model(
-    video_id: &str,
-    title: &str,
-    artist: &str,
-    album: Option<&str>,
-    duration: Option<i64>,
-) -> Track {
-    Track {
-        video_id: video_id.to_string(),
-        title: title.to_string(),
-        artist: artist.to_string(),
-        album: album.map(|s| s.to_string()),
-        duration_ms: duration.filter(|d| *d >= 0).map(|d| d as u64),
-        cover_key: Track::cover_key_for(video_id),
+/// Terapkan playlist hidup dari cloud lewat primitif core.
+///
+/// Primitif ini yang memegang aturan last-write-wins dan `deleted_at = NULL`
+/// hanya ketika cloud benar-benar lebih baru, jadi tombstone lokal yang lebih
+/// baru tidak bisa dihidupkan kembali oleh snapshot cloud lama.
+fn terapkan_playlist_cloud(db: &Db, rows: &[CloudPlaylist]) -> usize {
+    let mut berubah = 0;
+    for cloud in rows {
+        let desk = cloud
+            .description
+            .as_deref()
+            .filter(|s| !s.trim().is_empty());
+        let cover = cloud.cover_mode.as_deref().unwrap_or("auto");
+        let diterapkan = db::sync::apply_playlist(
+            db,
+            &cloud.client_uuid,
+            &cloud.name,
+            desk,
+            cover,
+            iso_ke_ms(&cloud.updated_at),
+        )
+        .unwrap_or(false);
+        berubah += usize::from(diterapkan);
+    }
+    berubah
+}
+
+/// Terapkan track cloud: tombstone di-hard-delete, baris hidup lewat LWW core.
+fn terapkan_track_cloud(db: &Db, rows: &[CloudTrack]) -> usize {
+    let mut berubah = 0;
+    for ct in rows {
+        if ct.deleted_at.is_some() {
+            let _ = db::sync::hapus_permanen_track(db, &ct.playlist_client_uuid, &ct.video_id);
+            continue;
+        }
+        let baris = db::sync::BarisTrackSync {
+            playlist_uuid: &ct.playlist_client_uuid,
+            video_id: &ct.video_id,
+            title: &ct.title,
+            artist: &ct.artist,
+            album: ct.album.as_deref(),
+            duration_ms: ct.duration_ms.unwrap_or(-1),
+            position: ct.position.unwrap_or(-1),
+            updated_at: iso_ke_ms(&ct.updated_at),
+        };
+        if db::sync::apply_track(db, &baris).unwrap_or(false) {
+            berubah += 1;
+        }
+    }
+    berubah
+}
+
+/// Terapkan favorit cloud: tombstone di-hard-delete, baris hidup lewat LWW core.
+fn terapkan_favorit_cloud(db: &Db, rows: &[CloudFavorite]) -> usize {
+    let mut berubah = 0;
+    for cf in rows {
+        if cf.deleted_at.is_some() {
+            let _ = db::sync::hapus_permanen_favorit(db, &cf.video_id);
+            continue;
+        }
+        let diterapkan = db::sync::apply_favorite(
+            db,
+            &cf.video_id,
+            &cf.title,
+            &cf.artist,
+            cf.album.as_deref(),
+            cf.duration_ms,
+            iso_ke_ms(&cf.updated_at),
+        )
+        .unwrap_or(false);
+        berubah += usize::from(diterapkan);
+    }
+    berubah
+}
+
+/// Susun payload push playlist dari kondisi DB **setelah** merge.
+fn susun_push_playlist(db: &Db, uid: &str, batas: i64) -> Vec<serde_json::Value> {
+    let mut push = Vec::new();
+    if let Ok(lokal) = baris_playlist(db) {
+        for l in lokal {
+            push.push(serde_json::json!({
+                "user_id": uid,
+                "client_uuid": l.uuid,
+                "name": l.name,
+                "description": l.description.filter(|s| !s.is_empty()),
+                "cover_mode": l.cover_mode,
+                "updated_at": ms_ke_iso(l.updated_at),
+                "deleted_at": null,
+            }));
+        }
+    }
+    if let Ok(tomb) = db::playlist::list_tombstones(db) {
+        for t in tomb.into_iter().filter(|t| t.deleted_at >= batas) {
+            push.push(serde_json::json!({
+                "user_id": uid,
+                "client_uuid": t.uuid,
+                "name": t.name,
+                "description": t.description,
+                "cover_mode": t.cover_mode,
+                "updated_at": ms_ke_iso(t.deleted_at),
+                "deleted_at": ms_ke_iso(t.deleted_at),
+            }));
+        }
+    }
+    push
+}
+
+/// Susun payload push track dari kondisi DB setelah merge.
+fn susun_push_track(db: &Db, uid: &str, batas: i64) -> Vec<serde_json::Value> {
+    let mut push = Vec::new();
+    if let Ok(lokal) = track_playlist(db) {
+        for (pl_uuid, vid, title, artist, album, dur, pos, up) in lokal {
+            push.push(serde_json::json!({
+                "user_id": uid,
+                "playlist_client_uuid": pl_uuid,
+                "video_id": vid,
+                "title": title,
+                "artist": artist,
+                "album": album,
+                "duration_ms": dur,
+                "position": pos,
+                "updated_at": ms_ke_iso(up),
+                "deleted_at": null,
+            }));
+        }
+    }
+    if let Ok(tomb) = db::playlist::list_track_tombstones(db) {
+        for t in tomb.into_iter().filter(|t| t.deleted_at >= batas) {
+            push.push(serde_json::json!({
+                "user_id": uid,
+                "playlist_client_uuid": t.playlist_uuid,
+                "video_id": t.video_id,
+                "title": t.title,
+                "artist": t.artist,
+                "album": t.album,
+                "duration_ms": t.duration_ms,
+                "position": t.position,
+                "updated_at": ms_ke_iso(t.deleted_at),
+                "deleted_at": ms_ke_iso(t.deleted_at),
+            }));
+        }
+    }
+    push
+}
+
+/// Susun payload push favorit dari kondisi DB setelah merge.
+fn susun_push_favorit(db: &Db, uid: &str, batas: i64) -> Vec<serde_json::Value> {
+    let mut push = Vec::new();
+    if let Ok(lokal) = favorit_lokal(db) {
+        for (vid, title, artist, album, dur, up) in lokal {
+            push.push(serde_json::json!({
+                "user_id": uid,
+                "video_id": vid,
+                "title": title,
+                "artist": artist,
+                "album": album,
+                "duration_ms": dur,
+                "updated_at": ms_ke_iso(up),
+                "deleted_at": null,
+            }));
+        }
+    }
+    if let Ok(tomb) = db::library::list_tombstones(db) {
+        for t in tomb.into_iter().filter(|t| t.deleted_at >= batas) {
+            push.push(serde_json::json!({
+                "user_id": uid,
+                "video_id": t.video_id,
+                "title": t.title,
+                "artist": t.artist,
+                "album": t.album,
+                "duration_ms": t.duration_ms,
+                "updated_at": ms_ke_iso(t.deleted_at),
+                "deleted_at": ms_ke_iso(t.deleted_at),
+            }));
+        }
+    }
+    push
+}
+
+/// Empat preferensi yang ikut `cloud_user_preferences`, kuncinya sama dengan
+/// Tauri (`src/lib/supabase.ts`) supaya satu baris cloud dipakai dua klien.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+struct PreferensiLokal {
+    theme: Option<String>,
+    accent: Option<String>,
+    lang: Option<String>,
+    quality: Option<String>,
+}
+
+/// Serialisasi snapshot dengan urutan kunci yang sama seperti
+/// `snapshotPreferensi` di `src/lib/syncPure.ts`.
+fn snapshot_preferensi(p: &PreferensiLokal) -> String {
+    serde_json::json!({
+        "theme": p.theme,
+        "accent": p.accent,
+        "lang": p.lang,
+        "quality": p.quality,
+    })
+    .to_string()
+}
+
+/// Preferensi lokal dianggap berubah hanya kalau berbeda dari snapshot terakhir
+/// yang sudah disinkronkan. Tanpa snapshot, belum ada pembanding.
+fn prefs_berubah(p: &PreferensiLokal, snapshot: Option<&str>) -> bool {
+    let Some(s) = snapshot else {
+        return false;
+    };
+    match serde_json::from_str::<PreferensiLokal>(s) {
+        Ok(lama) => lama != *p,
+        Err(_) => true,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum KeputusanPreferensi {
+    Terapkan(PreferensiLokal),
+    Push(i64),
+    Diam,
+}
+
+/// Aturan last-write-wins preferensi: cloud hanya menang kalau `updated_at`-nya
+/// lebih besar dari waktu perubahan lokal; push hanya kalau lokal berubah.
+fn putuskan_preferensi(
+    lokal: &PreferensiLokal,
+    snapshot: Option<&str>,
+    stamp_ms: i64,
+    cloud: Option<(&PreferensiLokal, i64)>,
+    sekarang_ms: i64,
+) -> KeputusanPreferensi {
+    let berubah = prefs_berubah(lokal, snapshot);
+    let lokal_ms = if berubah { sekarang_ms } else { stamp_ms };
+    if let Some((cloud_pref, cloud_ms)) = cloud {
+        if cloud_ms > lokal_ms {
+            return KeputusanPreferensi::Terapkan(cloud_pref.clone());
+        }
+    }
+    if berubah || snapshot.is_none() {
+        let waktu = if lokal_ms > 0 { lokal_ms } else { sekarang_ms };
+        return KeputusanPreferensi::Push(waktu);
+    }
+    KeputusanPreferensi::Diam
+}
+
+/// Profil hanya di-push kalau berubah. Avatar yang hilang tidak bisa
+/// dikosongkan lewat push field-null, jadi perubahan itu diabaikan.
+fn profil_perlu_push(
+    nama_terkirim: Option<&str>,
+    nama: &str,
+    avatar_terkirim: Option<&str>,
+    avatar: Option<&str>,
+) -> bool {
+    nama_terkirim != Some(nama) || (avatar.is_some() && avatar_terkirim != avatar)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CloudPreferensi {
+    theme: Option<String>,
+    accent: Option<String>,
+    lang: Option<String>,
+    quality: Option<String>,
+    updated_at: String,
+}
+
+impl CloudPreferensi {
+    fn lokal(&self) -> PreferensiLokal {
+        PreferensiLokal {
+            theme: self.theme.clone(),
+            accent: self.accent.clone(),
+            lang: self.lang.clone(),
+            quality: self.quality.clone(),
+        }
+    }
+}
+
+fn simpan_preferensi_lokal(db: &Db, nilai: &PreferensiLokal) -> Result<(), String> {
+    for (key, value) in [
+        ("theme", nilai.theme.as_deref()),
+        ("accent", nilai.accent.as_deref()),
+        ("lang", nilai.lang.as_deref()),
+        ("quality", nilai.quality.as_deref()),
+    ] {
+        if let Some(v) = value {
+            db::set_setting(db, key, v).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+async fn sinkron_profil_dan_preferensi(
+    db: &Db,
+    client: &reqwest::Client,
+    uid: &str,
+    token: &str,
+    sesi: &Session,
+    lap: &mut Laporan,
+) {
+    let lokal = PreferensiLokal {
+        theme: db::get_setting(db, "theme").ok().flatten(),
+        accent: db::get_setting(db, "accent").ok().flatten(),
+        lang: db::get_setting(db, "lang").ok().flatten(),
+        quality: db::get_setting(db, "quality").ok().flatten(),
+    };
+    let stamp = db::get_setting(db, "prefs_updated_at")
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0);
+    let snapshot = db::get_setting(db, "prefs_snapshot").ok().flatten();
+
+    let cloud = panggil(
+        client,
+        reqwest::Method::GET,
+        &format!(
+            "cloud_user_preferences?user_id=eq.{uid}&select=theme,accent,lang,quality,updated_at"
+        ),
+        token,
+        None,
+        None,
+    )
+    .await
+    .ok()
+    .and_then(|v| serde_json::from_value::<Vec<CloudPreferensi>>(v).ok())
+    .and_then(|mut rows| rows.pop());
+
+    let cloud_lokal = cloud.as_ref().map(CloudPreferensi::lokal);
+    let cloud_ms = cloud
+        .as_ref()
+        .map(|c| iso_ke_ms(&c.updated_at))
+        .unwrap_or(0);
+
+    match putuskan_preferensi(
+        &lokal,
+        snapshot.as_deref(),
+        stamp,
+        cloud_lokal.as_ref().map(|p| (p, cloud_ms)),
+        sekarang_ms(),
+    ) {
+        KeputusanPreferensi::Terapkan(nilai) => {
+            if let Err(e) = simpan_preferensi_lokal(db, &nilai) {
+                lap.peringatan.push(format!("preferensi: {e}"));
+            } else {
+                let _ = db::set_setting(db, "prefs_updated_at", &cloud_ms.to_string());
+                let _ = db::set_setting(db, "prefs_snapshot", &snapshot_preferensi(&nilai));
+            }
+        }
+        KeputusanPreferensi::Push(waktu) => {
+            // Hanya field yang ada; field null bisa mengosongkan setting cloud.
+            let mut body = serde_json::json!({
+                "user_id": uid,
+                "updated_at": ms_ke_iso(waktu),
+            });
+            for (key, value) in [
+                ("theme", lokal.theme.as_deref()),
+                ("accent", lokal.accent.as_deref()),
+                ("lang", lokal.lang.as_deref()),
+                ("quality", lokal.quality.as_deref()),
+            ] {
+                if let Some(v) = value {
+                    body[key] = serde_json::json!(v);
+                }
+            }
+            match panggil(
+                client,
+                reqwest::Method::POST,
+                "cloud_user_preferences?on_conflict=user_id",
+                token,
+                Some(body),
+                Some("resolution=merge-duplicates,return=minimal"),
+            )
+            .await
+            {
+                Ok(_) => {
+                    let _ = db::set_setting(db, "prefs_updated_at", &waktu.to_string());
+                    let _ = db::set_setting(db, "prefs_snapshot", &snapshot_preferensi(&lokal));
+                }
+                Err(e) => lap.peringatan.push(format!("preferensi: {e}")),
+            }
+        }
+        KeputusanPreferensi::Diam => {}
+    }
+
+    let nama_terkirim = db::get_setting(db, "profil_nama_terkirim").ok().flatten();
+    let avatar_terkirim = db::get_setting(db, "profil_avatar_terkirim").ok().flatten();
+    if !profil_perlu_push(
+        nama_terkirim.as_deref(),
+        &sesi.name,
+        avatar_terkirim.as_deref(),
+        sesi.avatar_url.as_deref(),
+    ) {
+        return;
+    }
+
+    // Timestamp = saat perubahan terdeteksi, bukan `now()` tiap sync.
+    let mut body = serde_json::json!({
+        "user_id": uid,
+        "updated_at": ms_ke_iso(sekarang_ms()),
+    });
+    if nama_terkirim.as_deref() != Some(sesi.name.as_str()) {
+        body["display_name"] = serde_json::json!(sesi.name);
+    }
+    if sesi.avatar_url.is_some() && avatar_terkirim.as_deref() != sesi.avatar_url.as_deref() {
+        body["avatar_url"] = serde_json::json!(sesi.avatar_url);
+    }
+    match panggil(
+        client,
+        reqwest::Method::POST,
+        "cloud_user_preferences?on_conflict=user_id",
+        token,
+        Some(body),
+        Some("resolution=merge-duplicates,return=minimal"),
+    )
+    .await
+    {
+        Ok(_) => {
+            let _ = db::set_setting(db, "profil_nama_terkirim", &sesi.name);
+            if let Some(a) = &sesi.avatar_url {
+                let _ = db::set_setting(db, "profil_avatar_terkirim", a);
+            }
+        }
+        Err(e) => lap.peringatan.push(format!("profil: {e}")),
     }
 }
 
@@ -591,7 +1180,7 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
                     if let Ok(Some(id)) = db::playlist::id_by_uuid(db, &r.client_uuid) {
                         let lokal = db::playlist::get(db, id).ok();
                         if lokal.map(|l| l.updated_at <= del_ms).unwrap_or(true) {
-                            let _ = db::playlist::hard_delete_by_uuid(db, &r.client_uuid);
+                            let _ = db::sync::hapus_permanen_playlist(db, &r.client_uuid);
                         }
                     }
                 }
@@ -615,68 +1204,12 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
     .and_then(|v| serde_json::from_value::<Vec<CloudPlaylist>>(v).ok())
     .unwrap_or_default();
 
-    let lokal = baris_playlist(db)?;
-    for cloud in &cloud_playlists {
-        let cloud_ms = iso_ke_ms(&cloud.updated_at);
-        let ada = lokal.iter().find(|l| l.uuid == cloud.client_uuid);
-        if ada.map(|l| l.updated_at < cloud_ms).unwrap_or(true) {
-            let desk = cloud.description.clone().unwrap_or_default();
-            let cover = cloud.cover_mode.clone().unwrap_or_else(|| "auto".into());
-            if let Ok(Some(id)) = db::playlist::id_by_uuid(db, &cloud.client_uuid) {
-                let _ = raw(db, |c| {
-                    c.execute(
-                        "UPDATE playlists SET name=?1, description=?2, cover_mode=?3, updated_at=?4, deleted_at=NULL WHERE id=?5",
-                        (cloud.name.clone(), desk.clone(), cover.clone(), cloud_ms, id),
-                    )
-                    .map(|_| ())
-                });
-            } else {
-                let _ = db::playlist::create_with_uuid(
-                    db,
-                    &cloud.name,
-                    &cloud.client_uuid,
-                    (!desk.is_empty()).then_some(desk.as_str()),
-                );
-                if let Ok(Some(id)) = db::playlist::id_by_uuid(db, &cloud.client_uuid) {
-                    let _ = raw(db, |c| {
-                        c.execute(
-                            "UPDATE playlists SET cover_mode=?1, updated_at=?2 WHERE id=?3",
-                            (cover, cloud_ms, id),
-                        )
-                        .map(|_| ())
-                    });
-                }
-            }
-            lap.playlist += 1;
-        }
-    }
+    // Merge lewat primitif core: tombstone lokal yang lebih baru menang, dan
+    // baris cloud yang lebih baru menghidupkan baris lama (bukan duplikat).
+    lap.playlist += terapkan_playlist_cloud(db, &cloud_playlists);
 
-    // Push playlist lokal (termasuk tombstone ≤ 30 hari).
-    let mut push_pl = Vec::new();
-    for l in &lokal {
-        push_pl.push(serde_json::json!({
-            "user_id": uid,
-            "client_uuid": l.uuid,
-            "name": l.name,
-            "description": l.description.clone().filter(|s| !s.is_empty()),
-            "cover_mode": l.cover_mode,
-            "updated_at": ms_ke_iso(l.updated_at),
-            "deleted_at": null,
-        }));
-    }
-    if let Ok(tomb) = db::playlist::list_tombstones(db) {
-        for t in tomb.into_iter().filter(|t| t.deleted_at >= batas) {
-            push_pl.push(serde_json::json!({
-                "user_id": uid,
-                "client_uuid": t.uuid,
-                "name": t.name,
-                "description": t.description,
-                "cover_mode": t.cover_mode,
-                "updated_at": ms_ke_iso(t.deleted_at),
-                "deleted_at": ms_ke_iso(t.deleted_at),
-            }));
-        }
-    }
+    // Push dibaca ulang dari DB setelah merge, bukan dari snapshot sebelum merge.
+    let push_pl = susun_push_playlist(db, &uid, batas);
     if !push_pl.is_empty() {
         if let Err(e) = panggil(
             &client,
@@ -708,104 +1241,10 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
     .and_then(|v| serde_json::from_value::<Vec<CloudTrack>>(v).ok())
     .unwrap_or_default();
 
-    for ct in &cloud_tracks {
-        let Some(pl_id) = db::playlist::id_by_uuid(db, &ct.playlist_client_uuid)
-            .ok()
-            .flatten()
-        else {
-            continue;
-        };
-        let cloud_ms = iso_ke_ms(&ct.updated_at);
-        let lokal_row: Option<(Option<i64>, i64)> = raw(db, |c| {
-            let mut stmt = c.prepare(
-                "SELECT deleted_at, updated_at FROM playlist_tracks WHERE playlist_id=?1 AND video_id=?2",
-            )?;
-            let mut rows = stmt.query((pl_id, ct.video_id.as_str()))?;
-            Ok(rows
-                .next()?
-                .map(|r| (r.get(0).unwrap_or(None), r.get(1).unwrap_or(0))))
-        })?;
-        if ct.deleted_at.is_some() {
-            let _ = db::playlist::hard_delete_track(db, pl_id, &ct.video_id);
-            continue;
-        }
-        if lokal_row.map(|(_, up)| up < cloud_ms).unwrap_or(true) {
-            let t = track_model(
-                &ct.video_id,
-                &ct.title,
-                &ct.artist,
-                ct.album.as_deref(),
-                ct.duration_ms,
-            );
-            let _ = db::tracks::ensure_track(db, &t);
-            if lokal_row.is_some() {
-                let _ = raw(db, |c| {
-                    c.execute(
-                        "UPDATE playlist_tracks SET deleted_at=NULL, updated_at=?1 WHERE playlist_id=?2 AND video_id=?3",
-                        (cloud_ms, pl_id, ct.video_id.clone()),
-                    )
-                    .map(|_| ())
-                });
-            } else {
-                let pos: i64 = raw(db, |c| {
-                    let max: i64 = c.query_row(
-                        "SELECT COALESCE(MAX(position)+1,0) FROM playlist_tracks WHERE playlist_id=?1",
-                        [pl_id],
-                        |r| r.get(0),
-                    )?;
-                    let target = ct.position.unwrap_or(max).max(0);
-                    let taken: i64 = c.query_row(
-                        "SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id=?1 AND position=?2",
-                        (pl_id, target),
-                        |r| r.get(0),
-                    )?;
-                    Ok(if taken > 0 { max } else { target })
-                })
-                .unwrap_or(0);
-                let _ = raw(db, |c| {
-                    c.execute(
-                        "INSERT OR IGNORE INTO playlist_tracks (playlist_id, video_id, position, added_at, updated_at)
-                         VALUES (?1,?2,?3,?4,?4)",
-                        (pl_id, ct.video_id.clone(), pos, cloud_ms),
-                    )
-                    .map(|_| ())
-                });
-            }
-            lap.playlist += 0;
-        }
-    }
+    terapkan_track_cloud(db, &cloud_tracks);
 
-    let mut push_tr = Vec::new();
-    for (pl_uuid, vid, title, artist, album, dur, pos, up) in track_playlist(db)? {
-        push_tr.push(serde_json::json!({
-            "user_id": uid,
-            "playlist_client_uuid": pl_uuid,
-            "video_id": vid,
-            "title": title,
-            "artist": artist,
-            "album": album,
-            "duration_ms": dur,
-            "position": pos,
-            "updated_at": ms_ke_iso(up),
-            "deleted_at": null,
-        }));
-    }
-    if let Ok(tomb) = db::playlist::list_track_tombstones(db) {
-        for t in tomb.into_iter().filter(|t| t.deleted_at >= batas) {
-            push_tr.push(serde_json::json!({
-                "user_id": uid,
-                "playlist_client_uuid": t.playlist_uuid,
-                "video_id": t.video_id,
-                "title": t.title,
-                "artist": t.artist,
-                "album": t.album,
-                "duration_ms": t.duration_ms,
-                "position": t.position,
-                "updated_at": ms_ke_iso(t.deleted_at),
-                "deleted_at": ms_ke_iso(t.deleted_at),
-            }));
-        }
-    }
+    // Push dibaca ulang setelah merge (termasuk tombstone ≤ 30 hari).
+    let push_tr = susun_push_track(db, &uid, batas);
     if !push_tr.is_empty() {
         if let Err(e) = panggil(
             &client,
@@ -837,66 +1276,10 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
     .and_then(|v| serde_json::from_value::<Vec<CloudFavorite>>(v).ok())
     .unwrap_or_default();
 
-    for cf in &cloud_fav {
-        let cloud_ms = iso_ke_ms(&cf.updated_at);
-        if cf.deleted_at.is_some() {
-            let _ = db::library::hard_delete_favorite(db, &cf.video_id);
-            continue;
-        }
-        let lokal_up: Option<i64> = raw(db, |c| {
-            let mut stmt = c.prepare(
-                "SELECT updated_at FROM favorites WHERE video_id=?1 AND deleted_at IS NULL",
-            )?;
-            let mut rows = stmt.query([cf.video_id.as_str()])?;
-            Ok(rows.next()?.map(|r| r.get(0).unwrap_or(0)))
-        })?;
-        if lokal_up.map(|up| up < cloud_ms).unwrap_or(true) {
-            let t = track_model(
-                &cf.video_id,
-                &cf.title,
-                &cf.artist,
-                cf.album.as_deref(),
-                cf.duration_ms,
-            );
-            let _ = db::library::add_favorite(db, &t);
-            let _ = raw(db, |c| {
-                c.execute(
-                    "UPDATE favorites SET updated_at=?1 WHERE video_id=?2",
-                    (cloud_ms, cf.video_id.clone()),
-                )
-                .map(|_| ())
-            });
-            lap.favorit += 1;
-        }
-    }
+    lap.favorit += terapkan_favorit_cloud(db, &cloud_fav);
 
-    let mut push_fav = Vec::new();
-    for (vid, title, artist, album, dur, up) in favorit_lokal(db)? {
-        push_fav.push(serde_json::json!({
-            "user_id": uid,
-            "video_id": vid,
-            "title": title,
-            "artist": artist,
-            "album": album,
-            "duration_ms": dur,
-            "updated_at": ms_ke_iso(up),
-            "deleted_at": null,
-        }));
-    }
-    if let Ok(tomb) = db::library::list_tombstones(db) {
-        for t in tomb.into_iter().filter(|t| t.deleted_at >= batas) {
-            push_fav.push(serde_json::json!({
-                "user_id": uid,
-                "video_id": t.video_id,
-                "title": t.title,
-                "artist": t.artist,
-                "album": t.album,
-                "duration_ms": t.duration_ms,
-                "updated_at": ms_ke_iso(t.deleted_at),
-                "deleted_at": ms_ke_iso(t.deleted_at),
-            }));
-        }
-    }
+    // Push dibaca ulang setelah merge (termasuk tombstone ≤ 30 hari).
+    let push_fav = susun_push_favorit(db, &uid, batas);
     if !push_fav.is_empty() {
         if let Err(e) = panggil(
             &client,
@@ -967,21 +1350,8 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
         }
     }
 
-    // 6. Preferensi profil + statistik mendengar (cloud dua arah).
-    let _ = panggil(
-        &client,
-        reqwest::Method::POST,
-        "cloud_user_preferences?on_conflict=user_id",
-        &token,
-        Some(serde_json::json!({
-            "user_id": uid,
-            "display_name": session.name,
-            "avatar_url": session.avatar_url,
-            "updated_at": ms_ke_iso(sekarang_ms()),
-        })),
-        Some("resolution=merge-duplicates,return=minimal"),
-    )
-    .await;
+    // 6. Preferensi profil (last-write-wins) + statistik mendengar.
+    sinkron_profil_dan_preferensi(db, &client, &uid, &token, &session, &mut lap).await;
 
     if let Ok(events) = db::listen::ekspor_event(db, 2000) {
         let rows: Vec<_> = events
@@ -1102,6 +1472,7 @@ impl Root {
 
     /// Dipanggil timer 250 ms; tidak menambah timer baru.
     pub fn poll_auth(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        let ada_berubah = self.poll_hapus_riwayat_cloud(cx);
         if !self.auth_boot {
             self.auth_boot = true;
             if self.auth.session.is_some() {
@@ -1110,7 +1481,7 @@ impl Root {
             }
         }
         let Some(rx) = self.auth_rx.take() else {
-            return false;
+            return ada_berubah;
         };
         let mut berubah = false;
         let mut lagi = true;
@@ -1175,7 +1546,30 @@ impl Root {
         if lagi {
             self.auth_rx = Some(rx);
         }
-        berubah
+        ada_berubah || berubah
+    }
+
+    /// Cek hasil hapus riwayat cloud tanpa menahan timer.
+    fn poll_hapus_riwayat_cloud(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        let Some(rx) = self.hapus_riwayat_rx.take() else {
+            return false;
+        };
+        match rx.try_recv() {
+            Ok(Ok(())) => false,
+            Ok(Err(e)) => {
+                self.show_toast(
+                    format!("Riwayat cloud gagal dihapus: {e}"),
+                    crate::ToastKind::Danger,
+                );
+                cx.notify();
+                true
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.hapus_riwayat_rx = Some(rx);
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+        }
     }
 }
 
@@ -1200,6 +1594,90 @@ mod tests {
     }
 
     #[test]
+    fn kode_di_callback_tidak_langsung_diterima() {
+        // Siapa pun di mesin ini bisa membuka `/callback?code=...`; kode dari
+        // permintaan itu tidak boleh langsung dipakai.
+        assert_eq!(
+            periksa_permintaan("/callback?code=dipasang-asing", "nn"),
+            PermintaanCallback::Halaman
+        );
+        assert_eq!(
+            periksa_permintaan("/callback?error=access_denied", "nn"),
+            PermintaanCallback::Halaman
+        );
+    }
+
+    #[test]
+    fn kode_diterima_hanya_dengan_nonce_benar() {
+        assert_eq!(
+            periksa_permintaan("/_terima?n=nn&code=abc", "nn"),
+            PermintaanCallback::Terima("abc".into())
+        );
+        assert_eq!(
+            periksa_permintaan("/_terima?n=salah&code=abc", "nn"),
+            PermintaanCallback::Tolak
+        );
+        assert_eq!(
+            periksa_permintaan("/_terima?n=nn", "nn"),
+            PermintaanCallback::Tolak
+        );
+        assert_eq!(
+            periksa_permintaan("/_terima?n=nn&code=", "nn"),
+            PermintaanCallback::Tolak
+        );
+        assert_eq!(
+            periksa_permintaan("/_terima?n=nn&pesan=akses%20ditolak", "nn"),
+            PermintaanCallback::Gagal("akses ditolak".into())
+        );
+        assert_eq!(periksa_permintaan("/lain", "nn"), PermintaanCallback::Tolak);
+    }
+
+    #[test]
+    fn halaman_jembatan_membawa_nonce_dan_tidak_bisa_diiframe() {
+        let html = halaman_jembatan("nonce-uji");
+        assert!(html.contains("/_terima?n=nonce-uji"));
+        // Teks galat dibaca browser lewat `location.search`, bukan oleh server.
+        assert!(html.contains("error_description"));
+
+        let resp = balasan("200 OK", "text/html; charset=utf-8", &html);
+        assert!(resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(resp.contains("X-Frame-Options: DENY"));
+        assert!(resp.contains("frame-ancestors 'none'"));
+        assert!(resp.contains(&format!("Content-Length: {}", html.len())));
+    }
+
+    #[test]
+    fn nonce_acak_berbeda_tiap_sesi() {
+        let a = nonce_acak().unwrap();
+        let b = nonce_acak().unwrap();
+        assert_eq!(a.len(), 22, "16 byte base64url tanpa padding");
+        assert_ne!(a, b);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auth_json_hanya_bisa_dibaca_pemilik() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let p = dir.path().join("auth.json");
+        tulis_privat(&p, b"{\"access_token\":\"a\"}").expect("tulis");
+        let mode = |path: &std::path::Path| {
+            std::fs::metadata(path)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!(mode(&p), 0o600);
+
+        // Menulis ulang berkas lama yang longgar harus mengetatkan mode.
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        tulis_privat(&p, b"{\"access_token\":\"b\"}").expect("tulis ulang");
+        assert_eq!(mode(&p), 0o600);
+    }
+
+    #[test]
     fn parse_session_mengambil_profil_google() {
         let json = r#"{
             "access_token":"a","refresh_token":"r","expires_in":3600,
@@ -1212,5 +1690,274 @@ mod tests {
         assert_eq!(s.email.as_deref(), Some("x@y.z"));
         assert_eq!(s.name, "Chelo");
         assert!(s.expires_at > 0);
+    }
+
+    fn db_uji() -> Db {
+        Db::open_in_memory().expect("db memori")
+    }
+
+    #[test]
+    fn tombstone_playlist_lokal_tidak_dihidupkan_cloud_lama() {
+        let db = db_uji();
+        db::playlist::create_with_uuid(&db, "Lokal", "uuid-pl", None).unwrap();
+        db::playlist::soft_delete_by_uuid(&db, "uuid-pl").unwrap();
+
+        let cloud = CloudPlaylist {
+            client_uuid: "uuid-pl".into(),
+            name: "Cloud lama".into(),
+            description: None,
+            cover_mode: Some("auto".into()),
+            updated_at: ms_ke_iso(1_000),
+            deleted_at: None,
+        };
+        assert_eq!(terapkan_playlist_cloud(&db, &[cloud]), 0);
+
+        let del: Option<i64> = raw(&db, |c| {
+            c.query_row(
+                "SELECT deleted_at FROM playlists WHERE uuid = ?1",
+                ["uuid-pl"],
+                |r| r.get(0),
+            )
+        })
+        .unwrap();
+        assert!(del.is_some(), "tombstone lokal harus tetap terhapus");
+
+        let push = susun_push_playlist(&db, "uid", 0);
+        let hidup = push
+            .iter()
+            .filter(|v| v["client_uuid"] == "uuid-pl" && v["deleted_at"].is_null())
+            .count();
+        assert_eq!(hidup, 0, "tidak boleh ada baris hidup untuk tombstones");
+        assert_eq!(push.len(), 1);
+        assert!(!push[0]["deleted_at"].is_null());
+    }
+
+    #[test]
+    fn tombstone_favorit_lokal_tidak_dihidupkan_cloud_lama() {
+        let db = db_uji();
+        db::sync::apply_favorite(&db, "vid-fav", "A", "B", None, Some(1_000), 500).unwrap();
+        db::library::remove_favorite(&db, "vid-fav").unwrap();
+
+        let cloud = CloudFavorite {
+            video_id: "vid-fav".into(),
+            title: "A".into(),
+            artist: "B".into(),
+            album: None,
+            duration_ms: Some(1_000),
+            updated_at: ms_ke_iso(400),
+            deleted_at: None,
+        };
+        assert_eq!(terapkan_favorit_cloud(&db, &[cloud]), 0);
+        assert!(!db::library::is_favorite(&db, "vid-fav").unwrap());
+
+        let push = susun_push_favorit(&db, "uid", 0);
+        let hidup = push
+            .iter()
+            .filter(|v| v["video_id"] == "vid-fav" && v["deleted_at"].is_null())
+            .count();
+        assert_eq!(hidup, 0);
+        assert_eq!(push.len(), 1);
+        assert!(!push[0]["deleted_at"].is_null());
+    }
+
+    #[test]
+    fn push_playlist_memakai_baris_setelah_merge_bukan_snapshot_lama() {
+        let db = db_uji();
+        db::playlist::create_with_uuid(&db, "Lokal Lama", "uuid-d4", None).unwrap();
+        raw(&db, |c| {
+            c.execute(
+                "UPDATE playlists SET updated_at = ?1 WHERE uuid = ?2",
+                (1_000, "uuid-d4"),
+            )
+            .map(|_| ())
+        })
+        .unwrap();
+
+        let cloud = CloudPlaylist {
+            client_uuid: "uuid-d4".into(),
+            name: "Cloud Baru".into(),
+            description: None,
+            cover_mode: Some("auto".into()),
+            updated_at: ms_ke_iso(2_000),
+            deleted_at: None,
+        };
+        assert_eq!(terapkan_playlist_cloud(&db, &[cloud]), 1);
+
+        // Push susun dari DB setelah merge: nilai dan timestamp harus milik
+        // baris cloud, bukan snapshot sebelum merge.
+        let push = susun_push_playlist(&db, "uid", 0);
+        let baris = push
+            .iter()
+            .find(|v| v["client_uuid"] == "uuid-d4")
+            .expect("baris playlist ikut di-push");
+        assert_eq!(baris["name"], "Cloud Baru");
+        assert_eq!(baris["updated_at"], ms_ke_iso(2_000));
+        assert!(baris["deleted_at"].is_null());
+    }
+
+    fn prefs(theme: &str, accent: &str) -> PreferensiLokal {
+        PreferensiLokal {
+            theme: Some(theme.into()),
+            accent: Some(accent.into()),
+            lang: Some("id".into()),
+            quality: Some("auto".into()),
+        }
+    }
+
+    #[test]
+    fn preferensi_tidak_berubah_tidak_di_push() {
+        let lokal = prefs("dark", "1");
+        let snapshot = snapshot_preferensi(&lokal);
+        assert_eq!(
+            putuskan_preferensi(&lokal, Some(&snapshot), 1_000, None, 2_000),
+            KeputusanPreferensi::Diam
+        );
+        // Cloud lama juga tidak boleh menimpa.
+        assert_eq!(
+            putuskan_preferensi(&lokal, Some(&snapshot), 1_000, Some((&lokal, 900)), 2_000),
+            KeputusanPreferensi::Diam
+        );
+    }
+
+    #[test]
+    fn preferensi_cloud_lebih_baru_menang() {
+        let lokal = prefs("dark", "1");
+        let cloud = prefs("light", "0");
+        let snapshot = snapshot_preferensi(&lokal);
+        assert_eq!(
+            putuskan_preferensi(&lokal, Some(&snapshot), 1_000, Some((&cloud, 5_000)), 2_000),
+            KeputusanPreferensi::Terapkan(cloud)
+        );
+    }
+
+    #[test]
+    fn preferensi_dua_sisi_berubah_updated_at_terbesar_menang() {
+        let lokal = prefs("light", "1");
+        let cloud = prefs("dark", "0");
+        let snapshot = snapshot_preferensi(&prefs("dark", "1"));
+        assert!(prefs_berubah(&lokal, Some(&snapshot)));
+
+        // Lokal berubah pada detik 5_000, cloud 4_000: lokal menang dan
+        // timestamp push memakai waktu perubahan, bukan waktu cloud.
+        assert_eq!(
+            putuskan_preferensi(&lokal, Some(&snapshot), 1_000, Some((&cloud, 4_000)), 5_000),
+            KeputusanPreferensi::Push(5_000)
+        );
+        // Cloud lebih baru dari perubahan lokal: cloud menang.
+        assert_eq!(
+            putuskan_preferensi(&lokal, Some(&snapshot), 1_000, Some((&cloud, 6_000)), 5_000),
+            KeputusanPreferensi::Terapkan(cloud)
+        );
+    }
+
+    #[test]
+    fn profil_hanya_di_push_saat_berubah() {
+        assert!(!profil_perlu_push(
+            Some("Chelo"),
+            "Chelo",
+            Some("https://a/x.jpg"),
+            Some("https://a/x.jpg")
+        ));
+        assert!(!profil_perlu_push(
+            Some("Chelo"),
+            "Chelo",
+            Some("https://a/x.jpg"),
+            None
+        ));
+        assert!(profil_perlu_push(Some("Chelo"), "Chelo Baru", None, None));
+        assert!(profil_perlu_push(
+            Some("Chelo"),
+            "Chelo",
+            Some("https://a/x.jpg"),
+            Some("https://a/y.jpg")
+        ));
+    }
+
+    #[test]
+    fn avatar_wajib_https_tanpa_kredensial() {
+        assert!(avatar_url_sah("https://lh3.googleusercontent.com/a.jpg"));
+        assert!(!avatar_url_sah("http://lh3.googleusercontent.com/a.jpg"));
+        assert!(!avatar_url_sah("file:///C:/Windows/win.ini"));
+        assert!(!avatar_url_sah("https://user:pass@contoh.id/a.jpg"));
+        assert!(!avatar_url_sah("bukan url"));
+    }
+
+    #[test]
+    fn avatar_hanya_tipe_gambar() {
+        assert!(avatar_tipe_sah(Some("image/png")));
+        assert!(avatar_tipe_sah(Some("IMAGE/JPEG; charset=binary")));
+        assert!(!avatar_tipe_sah(Some("text/html")));
+        assert!(!avatar_tipe_sah(None));
+    }
+
+    /// Server loopback yang membalas satu kali dengan tipe + isi tertentu.
+    async fn layani_avatar(tipe: &'static str, isi: Vec<u8>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let alamat = listener.local_addr().expect("alamat");
+        tokio::spawn(async move {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            // Request harus dibaca dulu: menutup socket dengan data masuk yang
+            // belum dibaca membuat Windows mengirim RST.
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                match stream.read(&mut chunk).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        buf.extend_from_slice(&chunk[..n]);
+                        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let kepala = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {tipe}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                isi.len()
+            );
+            let _ = stream.write_all(kepala.as_bytes()).await;
+            let _ = stream.write_all(&isi).await;
+            let _ = stream.shutdown().await;
+        });
+        format!("http://{alamat}")
+    }
+
+    fn klien_uji() -> reqwest::Client {
+        kaset_core::http_client::new_client_with_timeout(Duration::from_secs(5)).expect("klien")
+    }
+
+    #[tokio::test]
+    async fn avatar_gambar_kecil_diterima() {
+        let isi = vec![0x89, 0x50, 0x4E, 0x47];
+        let url = layani_avatar("image/png", isi.clone()).await;
+        assert_eq!(
+            ambil_avatar_dari(&klien_uji(), &url).await.expect("avatar"),
+            isi
+        );
+    }
+
+    #[tokio::test]
+    async fn avatar_bukan_gambar_ditolak() {
+        let url = layani_avatar("text/html", b"<html></html>".to_vec()).await;
+        let err = ambil_avatar_dari(&klien_uji(), &url)
+            .await
+            .expect_err("html harus ditolak");
+        assert!(err.contains("bukan gambar"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn avatar_kebesaran_ditolak() {
+        let url = layani_avatar("image/png", vec![0u8; MAKS_AVATAR + 1]).await;
+        let err = ambil_avatar_dari(&klien_uji(), &url)
+            .await
+            .expect_err("2 MB + 1 harus ditolak");
+        assert!(err.contains("terlalu besar"), "{err}");
     }
 }

@@ -4,6 +4,7 @@ import { T } from "./strings";
 import {
   cloudLebihBaru,
   cocokkanPlaylist,
+  fieldPreferensi,
   kelompokPlaylistSenama,
   kunciRiwayat,
   pilihKeeper,
@@ -282,6 +283,16 @@ interface LocalHistoryItem {
   album?: string;
   durationMs?: number;
   playedAt?: number;
+}
+
+/** Baris favorit lokal + `updated_at` asli (tidak diekspos `Track`). */
+interface SyncFavoriteRow {
+  videoId: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  durationMs: number;
+  updatedAt: number;
 }
 
 interface ListenSummary {
@@ -667,19 +678,23 @@ export async function performFullSync(): Promise<FullSyncResult> {
   }
 
   // 2. Sinkronisasi FAVORIT (Batch)
-  const localFavorites = await invoke<Track[]>("list_favorites");
+  // `sync_favorites` membawa `updated_at` asli; memakai `nowIso` di sini akan
+  // membuat cloud selalu terlihat lebih baru daripada tombstone perangkat lain.
+  const localFavorites = await invoke<SyncFavoriteRow[]>("sync_favorites");
 
   if (localFavorites.length > 0) {
-    const favPayloads = localFavorites.map((fav) => ({
-      user_id: userId,
-      video_id: fav.videoId,
-      title: fav.title,
-      artist: fav.artist,
-      album: fav.album || null,
-      duration_ms: fav.durationMs || 0,
-      deleted_at: null,
-      updated_at: nowIso,
-    }));
+    const favPayloads = localFavorites
+      .filter((fav) => Number(fav.updatedAt) > 0)
+      .map((fav) => ({
+        user_id: userId,
+        video_id: fav.videoId,
+        title: fav.title,
+        artist: fav.artist,
+        album: fav.album || null,
+        duration_ms: fav.durationMs || 0,
+        deleted_at: null,
+        updated_at: new Date(Number(fav.updatedAt)).toISOString(),
+      }));
 
     for (let i = 0; i < favPayloads.length; i += 200) {
       const chunk = favPayloads.slice(i, i + 200);
@@ -909,7 +924,7 @@ export async function performFullSync(): Promise<FullSyncResult> {
       const { error: prefErr } = await supabase.from("cloud_user_preferences").upsert(
         {
           user_id: userId,
-          ...lokal,
+          ...fieldPreferensi(lokal),
           total_listen_ms: summary?.totalMs ?? 0,
           updated_at: new Date(updatedMs).toISOString(),
         },

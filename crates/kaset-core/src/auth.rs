@@ -172,6 +172,14 @@ pub fn pesan_error(status: u16, body: &str) -> AuthError {
     }
 }
 
+/// Hapus riwayat putar + statistik mendengar pengguna di cloud memakai
+/// konfigurasi proyek Kaset.
+pub async fn hapus_riwayat_cloud(access_token: &str, user_id: &str) -> Result<(), AuthError> {
+    SupabaseAuth::kaset()?
+        .hapus_riwayat(access_token, user_id)
+        .await
+}
+
 /// Klien Supabase Auth. Dibuat sekali per operasi; `reqwest::Client` sudah
 /// memakai connection pool internal.
 pub struct SupabaseAuth {
@@ -199,6 +207,29 @@ impl SupabaseAuth {
             anon_key: anon_key.to_string(),
             client,
         })
+    }
+
+    /// Hapus riwayat putar dan statistik mendengar milik satu pengguna di
+    /// cloud. PostgREST menghapus semua baris yang cocok dalam satu request,
+    /// jadi tidak ada paging; kalau tabel pertama ditolak, tabel kedua tidak
+    /// dikirim supaya error yang tampil tetap satu.
+    pub async fn hapus_riwayat(&self, access_token: &str, user_id: &str) -> Result<(), AuthError> {
+        for tabel in ["cloud_play_history", "cloud_listen_events"] {
+            let resp = self
+                .client
+                .delete(format!("{}/rest/v1/{tabel}?user_id=eq.{user_id}", self.url))
+                .header("apikey", &self.anon_key)
+                .header("Authorization", format!("Bearer {access_token}"))
+                .send()
+                .await
+                .map_err(|e| AuthError::Jaringan(e.to_string()))?;
+            let status = resp.status();
+            if !status.is_success() {
+                let text = resp.text().await.unwrap_or_default();
+                return Err(pesan_error(status.as_u16(), &text));
+            }
+        }
+        Ok(())
     }
 
     /// `POST /auth/v1/otp` — Supabase mengirim kode 6 digit ke email.
@@ -321,10 +352,93 @@ mod tests {
 
     #[test]
     fn session_kedaluwarsa_memakai_batas_satu_menit() {
-        let mut s = Session::default();
-        s.expires_at = sekarang_ms() / 1000 + 120;
+        let mut s = Session {
+            expires_at: sekarang_ms() / 1000 + 120,
+            ..Default::default()
+        };
         assert!(!s.kedaluwarsa());
         s.expires_at = sekarang_ms() / 1000 + 30;
         assert!(s.kedaluwarsa());
+    }
+
+    /// Server HTTP mini: baca header request, catat, balas `status`, tutup.
+    /// Dipakai membuktikan dua DELETE dikirim ke tabel yang benar tanpa
+    /// menyentuh Supabase asli.
+    async fn layani_hapus(
+        status: &'static str,
+        jumlah: usize,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let alamat = listener.local_addr().expect("alamat");
+        let rekaman = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let rek = std::sync::Arc::clone(&rekaman);
+        tokio::spawn(async move {
+            for _ in 0..jumlah {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 1024];
+                loop {
+                    match stream.read(&mut chunk).await {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                if let Ok(mut r) = rek.lock() {
+                    r.push(String::from_utf8_lossy(&buf).into_owned());
+                }
+                let balasan =
+                    format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                let _ = stream.write_all(balasan.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        (format!("http://{alamat}"), rekaman)
+    }
+
+    #[tokio::test]
+    async fn hapus_riwayat_cloud_mengirim_delete_ke_dua_tabel() {
+        let (url, rekaman) = layani_hapus("204 No Content", 2).await;
+        let auth = SupabaseAuth::dengan_konfigurasi(&url, "anon-uji").expect("klien");
+
+        auth.hapus_riwayat("token-uji", "uid-1")
+            .await
+            .expect("hapus harus berhasil");
+
+        let reqs = rekaman.lock().expect("rekaman").clone();
+        assert_eq!(reqs.len(), 2);
+        let teks = reqs.join("\n").to_lowercase();
+        assert!(teks.contains("delete /rest/v1/cloud_play_history?user_id=eq.uid-1"));
+        assert!(teks.contains("delete /rest/v1/cloud_listen_events?user_id=eq.uid-1"));
+        assert!(teks.contains("apikey: anon-uji"));
+        assert!(teks.contains("authorization: bearer token-uji"));
+    }
+
+    #[tokio::test]
+    async fn hapus_riwayat_cloud_berhenti_saat_tabel_pertama_ditolak() {
+        let (url, rekaman) = layani_hapus("401 Unauthorized", 1).await;
+        let auth = SupabaseAuth::dengan_konfigurasi(&url, "anon").expect("klien");
+
+        let err = auth
+            .hapus_riwayat("token", "uid")
+            .await
+            .expect_err("401 harus gagal");
+        assert!(matches!(err, AuthError::Ditolak(_)), "{err:?}");
+        assert_eq!(
+            rekaman.lock().expect("rekaman").len(),
+            1,
+            "tabel kedua tidak boleh dikirim setelah error"
+        );
     }
 }

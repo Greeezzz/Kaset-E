@@ -45,6 +45,27 @@ jobs:
           # commit lain bisa terunggah ke rilis tag itu.
           ref: ${{ inputs.tag || github.ref }}
 
+      - name: Samakan versi dengan tag rilis
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSI="${RILIS_TAG#v}"
+          VERSI="$VERSI" node -e '
+            const fs = require("fs");
+            const v = process.env.VERSI;
+            const conf = "src-tauri/tauri.conf.json";
+            const j = JSON.parse(fs.readFileSync(conf, "utf8"));
+            j.version = v;
+            fs.writeFileSync(conf, JSON.stringify(j, null, 2) + "\n");
+            // CARGO_PKG_VERSION `kaset` dibaca updater; samakan dengan tag.
+            const toml = "src-tauri/Cargo.toml";
+            const t = fs.readFileSync(toml, "utf8").replace(
+              /^version = "[^"]*"/m,
+              `version = "${v}"`,
+            );
+            fs.writeFileSync(toml, t);
+          '
+
       - name: Setup Node.js 22
         # v4
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020

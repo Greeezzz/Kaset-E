@@ -161,7 +161,8 @@ export const ID_STRINGS = {
   riwayat: "RIWAYAT",
   riwayatPutar: "RIWAYAT PUTAR",
   hapusRiwayatSemua: "HAPUS RIWAYAT",
-  konfirmasiHapusRiwayat: "Hapus seluruh riwayat putar?",
+  konfirmasiHapusRiwayat:
+    "Hapus seluruh riwayat putar dan statistik, termasuk yang tersimpan di cloud?",
   belumAdaFavorit: "BELUM ADA FAVORIT",
   belumAdaPlaylist: "BELUM ADA PLAYLIST",
   belumAdaPlaylistSidebar: "Belum ada playlist. Tekan + BARU.",
@@ -518,6 +519,7 @@ export const ID_STRINGS = {
   toastMemutarMix: (n: number) => `Memutar mix (${n} lagu)`,
   toastDitambahkanKePlaylist: "Ditambahkan ke playlist",
   errGagalSimpanPengaturan: "Gagal menyimpan pengaturan.",
+  errGagalHapusRiwayat: "Gagal menghapus riwayat",
   errPenggunaBelumMasuk: "Pengguna belum masuk",
 
   // Rincian galat pemutar audio
@@ -715,7 +717,8 @@ export const EN_STRINGS: typeof ID_STRINGS = {
   riwayat: "HISTORY",
   riwayatPutar: "PLAY HISTORY",
   hapusRiwayatSemua: "CLEAR HISTORY",
-  konfirmasiHapusRiwayat: "Clear all play history?",
+  konfirmasiHapusRiwayat:
+    "Delete all play history and listening stats, including what is stored in the cloud?",
   belumAdaFavorit: "NO FAVORITES YET",
   belumAdaPlaylist: "NO PLAYLISTS YET",
   belumAdaPlaylistSidebar: "No playlists yet. Click + NEW.",
@@ -1070,6 +1073,7 @@ export const EN_STRINGS: typeof ID_STRINGS = {
   toastMemutarMix: (n: number) => `Playing mix (${n} ${n === 1 ? "track" : "tracks"})`,
   toastDitambahkanKePlaylist: "Added to playlist",
   errGagalSimpanPengaturan: "Could not save the setting.",
+  errGagalHapusRiwayat: "Could not clear history",
   errPenggunaBelumMasuk: "Not signed in",
 
   // Audio player error details

@@ -185,7 +185,8 @@ fn decode_symphonia(bytes: &[u8]) -> Result<(Vec<f32>, u32, u16), String> {
 /// Hasil akhir yang bisa diappend ke `Sink` rodio, apa pun jalur dekodenya.
 enum PlaySource {
     /// `rodio::Decoder` biasa (WAV/MP3 dan MP4 yang tidak memicu bug).
-    Native(Decoder<Box<dyn SumberAudio>>),
+    /// Di-box supaya varian ini tidak membuat seluruh enum sebesar decoder.
+    Native(Box<Decoder<Box<dyn SumberAudio>>>),
     /// PCM hasil symphonia langsung, dibungkus `SamplesBuffer`.
     Samples(rodio::buffer::SamplesBuffer<f32>),
 }
@@ -193,7 +194,7 @@ enum PlaySource {
 impl PlaySource {
     fn append_to(self, sink: &Sink) {
         match self {
-            PlaySource::Native(d) => sink.append(d),
+            PlaySource::Native(d) => sink.append(*d),
             PlaySource::Samples(s) => sink.append(s),
         }
     }
@@ -229,7 +230,7 @@ fn buat_sumber(bytes: &[u8]) -> Result<(PlaySource, Option<tempfile::NamedTempFi
     // 2) rodio Decoder in-memory (format lain: WAV/FLAC/OGG/…).
     let cur: Box<dyn SumberAudio> = Box::new(Cursor::new(bytes.to_vec()));
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Decoder::new(cur))) {
-        Ok(Ok(d)) => return Ok((PlaySource::Native(d), None)),
+        Ok(Ok(d)) => return Ok((PlaySource::Native(Box::new(d)), None)),
         Ok(Err(e)) => tracing::warn!(error = %e, "Decoder in-memory gagal; coba file temporer"),
         Err(p) => tracing::warn!(
             panic = %panik_message(&p),
@@ -246,7 +247,7 @@ fn buat_sumber(bytes: &[u8]) -> Result<(PlaySource, Option<tempfile::NamedTempFi
         .map_err(|e| format!("buka ulang file temporer: {e}"))?;
     let reader: Box<dyn SumberAudio> = Box::new(std::io::BufReader::new(file));
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Decoder::new(reader))) {
-        Ok(Ok(d)) => Ok((PlaySource::Native(d), Some(tmp))),
+        Ok(Ok(d)) => Ok((PlaySource::Native(Box::new(d)), Some(tmp))),
         Ok(Err(e)) => Err(format!("decode file temporer: {e}")),
         Err(p) => Err(format!("panic decode file temporer: {}", panik_message(&p))),
     }

@@ -222,9 +222,16 @@ struct Toast {
 
 /// Hasil pekerjaan pembaruan (thread tokio -> loop UI).
 enum UpdateEvent {
-    Cek(Result<kaset_core::pembaruan_rilis::InfoPembaruan, String>),
+    Cek(Box<Result<kaset_core::pembaruan_rilis::InfoPembaruan, String>>),
     Unduh(Result<String, String>),
 }
+
+/// Hasil pencarian dari thread tokio: (generasi, hasil).
+type SlotPencarian = Arc<Mutex<Option<(u64, Result<SearchResults, String>)>>>;
+/// Rekomendasi Home dari thread tokio: (generasi, daftar lagu).
+type SlotRekomendasi = Arc<Mutex<Option<(u64, Vec<Track>)>>>;
+/// Saran katalog dari thread tokio: (generasi, hasil).
+type SlotSaran = Arc<Mutex<Option<(u64, Result<Vec<String>, String>)>>>;
 
 /// Hasil pekerjaan form (dibaca loop UI dari thread tokio).
 struct FormOutcome {
@@ -359,7 +366,7 @@ struct Root {
     search_query: String,
     search_state: SearchState,
     /// Hasil dari thread tokio; diambil (poll) oleh loop UI di `new`.
-    search_result: Arc<Mutex<Option<(u64, Result<SearchResults, String>)>>>,
+    search_result: SlotPencarian,
     search_gen: Arc<AtomicU64>,
     search_note: Option<String>,
     /// Form sidebar (buat playlist / impor tautan YouTube).
@@ -448,6 +455,8 @@ struct Root {
     /// Sesi Google + status sinkronisasi Supabase (Tahap 7B).
     pub auth: auth_sync::AuthState,
     pub auth_rx: Option<std::sync::mpsc::Receiver<auth_sync::AuthEvent>>,
+    /// Hasil hapus riwayat cloud: `None` = tidak ada job, `Some` = menunggu.
+    hapus_riwayat_rx: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     auth_boot: bool,
     /// Cache URL stream lagu berikutnya (D1: prefetch).
     prefetch: Arc<Mutex<kaset_core::prefetch::PrefetchCache>>,
@@ -479,7 +488,7 @@ struct Root {
     home_recs: Vec<TrackRow>,
     home_recs_loading: bool,
     home_recs_gen: Arc<AtomicU64>,
-    home_recs_slot: Arc<Mutex<Option<(u64, Vec<Track>)>>>,
+    home_recs_slot: SlotRekomendasi,
     /// Lagu yang sedang di-resolve (klik putar → audio Playing/gagal).
     resolving_track_id: Option<String>,
     /// Playlist sumber lagu aktif (untuk penanda equalizer di sidebar).
@@ -536,7 +545,7 @@ struct Root {
     /// Saran katalog untuk query yang sedang diketik.
     suggest_items: Vec<String>,
     suggest_gen: Arc<AtomicU64>,
-    suggest_slot: Arc<Mutex<Option<(u64, Result<Vec<String>, String>)>>>,
+    suggest_slot: SlotSaran,
     suggest_due: Option<Instant>,
     suggest_mark: String,
     /// Akumulator delta mendengar yang belum dicatat ke DB.
@@ -1122,6 +1131,7 @@ impl Root {
             profile_menu: false,
             auth: auth_sync::AuthState::load(),
             auth_rx: None,
+            hapus_riwayat_rx: None,
             auth_boot: false,
             prefetch: Arc::new(Mutex::new(kaset_core::prefetch::PrefetchCache::new())),
             prefetch_id: None,
@@ -1335,7 +1345,7 @@ impl Root {
                     self.update_busy = false;
                     selesai = true;
                     berubah = true;
-                    match hasil {
+                    match *hasil {
                         Ok(info) => {
                             if !info.tersedia {
                                 self.update_status = Some(
@@ -1495,7 +1505,6 @@ impl Root {
     }
 
     /// Buka/tutup panel kanan pada tab tertentu.
-
     pub(crate) fn buka_lirik_lebar(&mut self, cx: &mut Context<Self>) {
         self.lyrics_open = true;
         if let Some(track) = self.selected_track.clone() {
@@ -2355,8 +2364,6 @@ impl Root {
         self.set_view(ActiveView::Playlist(pl.id), cx);
     }
 
-    /// Set cursor antrean ke lagu `video_id` (berdasar urutan main saat ini).
-
     /// Mulai memutar `track`. Tidak menyentuh cursor antrean — pemanggil yang
     /// mengatur, supaya navigasi NEXT/PREV dari QueueManager tidak di-jump ulang.
     fn start_playback(&mut self, track: TrackRow, cx: &mut Context<Self>) {
@@ -2932,8 +2939,6 @@ impl Root {
         self.set_view(balik, cx);
     }
 
-    /// LIRIK dari dek: buka panel kanan tab lirik + muat lirik lagu aktif.
-
     fn mix_close(&mut self, cx: &mut Context<Self>) {
         self.mix = None;
         cx.notify();
@@ -3086,8 +3091,6 @@ impl Root {
         self.audio_snap = self.audio.snapshot();
         cx.notify();
     }
-
-    /// Ubah volume dengan langkah (mis. +0.1 / -0.1).
 
     /// Kunci transisi halaman; berubah saat view/search/lirik berganti.
     fn view_key(&self) -> String {
@@ -3375,7 +3378,7 @@ impl Root {
             );
         }
 
-        panel = panel.child(div().px_4().pt_2().pb_1().child(ui::label(&format!(
+        panel = panel.child(div().px_4().pt_2().pb_1().child(ui::label(format!(
             "PLAYLIST // {}",
             self.load.playlists.len()
         ))));
@@ -3428,7 +3431,7 @@ impl Root {
                             lb.cmp(&la).then_with(|| b.id.cmp(&a.id))
                         });
                     } else {
-                        daftar.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                        daftar.sort_by_key(|a| a.name.to_lowercase());
                     }
 
                     for pl in &daftar {
@@ -4775,12 +4778,20 @@ impl Root {
     }
 
     fn clear_history(&mut self, cx: &mut Context<Self>) {
-        match db::library::clear_history(&self.state.db) {
-            Ok(n) => {
+        let sesi = self.auth.session.clone();
+        match db::library::clear_history_dan_stats(&self.state.db) {
+            Ok((n, _)) => {
                 self.show_toast(format!("{n} riwayat dihapus"), ToastKind::Ok);
                 self.home_recent.clear();
                 if self.view.is_history() {
                     self.load_collection(cx);
+                }
+                // Lokal sudah bersih; cloud menyusul supaya sync berikutnya
+                // tidak memulihkan riwayat. Hasilnya dipantau `poll_auth`.
+                if let Some(sesi) = sesi {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    self.hapus_riwayat_rx = Some(rx);
+                    auth_sync::mulai_hapus_riwayat_cloud(sesi, tx);
                 }
             }
             Err(e) => self.show_toast(format!("Gagal: {e}"), ToastKind::Danger),
@@ -5097,7 +5108,7 @@ fn mulai_cek_rilis(
         )
         .await
         .map_err(|e| e.to_string());
-        let _ = tx.send(UpdateEvent::Cek(hasil));
+        let _ = tx.send(UpdateEvent::Cek(Box::new(hasil)));
     });
     rx
 }
@@ -5792,7 +5803,7 @@ fn pasang_icon_jendela(window: &Window) {
     };
     let hwnd = w.hwnd.get() as windows_sys::Win32::Foundation::HWND;
     // MAKEINTRESOURCEW(1): resource ikon pertama di app.rc.
-    let nama = 1usize as *const u16;
+    let nama = std::ptr::without_provenance::<u16>(1);
     unsafe {
         for (tipe, ukuran) in [(ICON_BIG, 0), (ICON_SMALL, 0)] {
             let icon = LoadImageW(

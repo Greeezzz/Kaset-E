@@ -26,19 +26,15 @@ use crate::ui;
 use crate::{anim, covers, Root};
 
 /// Status panel lirik untuk satu lagu.
+#[derive(Default)]
 pub enum LyricsState {
     /// Belum ada lagu, atau panel belum pernah memuat.
+    #[default]
     Idle,
     Loading,
     Ready(ParsedLyrics),
     /// Lirik tidak ada / gagal diambil. String = pesan untuk pengguna.
     Empty(String),
-}
-
-impl Default for LyricsState {
-    fn default() -> Self {
-        LyricsState::Idle
-    }
 }
 
 /// Ambil lirik: cache SQLite dulu, baru LRCLIB (sekalian simpan ke cache).
