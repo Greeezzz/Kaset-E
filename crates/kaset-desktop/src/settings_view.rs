@@ -31,6 +31,7 @@ pub const KEY_TEMA: &str = "tema";
 pub const KEY_AKSEN: &str = "aksen_visual";
 pub const KEY_ANIM: &str = "animasi_ui";
 pub const KEY_GRID: &str = "latar_grid";
+pub const KEY_GARIS: &str = "garis_aksen";
 
 fn mode_key(m: theme::Mode) -> &'static str {
     match m {
@@ -49,7 +50,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .flex()
         .flex_col()
         .gap_4()
-        .pb_4();
+        .p_6()
+        .pb_8();
 
     // Header halaman.
     page = page.child(
@@ -58,162 +60,144 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             .flex_row()
             .items_end()
             .justify_between()
-            .pb_3()
-            .border_b_1()
-            .border_color(theme::line())
+            .gap_3()
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap_2()
+                    .when(root.accent_lines, |el| el.child(ui::hairline()))
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(9.5))
                             .font_family(theme::font_mono())
-                            .text_color(theme::accent_text())
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(theme::dim())
                             .child("03 // PENGATURAN"),
                     )
                     .child(
                         div()
-                            .text_2xl()
+                            .text_size(px(22.0))
+                            .line_height(px(26.0))
                             .font_family(theme::font_display())
+                            .font_weight(gpui::FontWeight::BOLD)
                             .text_color(theme::ink())
                             .child("SETTINGS"),
                     ),
             )
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(9.5))
                     .font_family(theme::font_mono())
-                    .text_color(theme::muted())
+                    .text_color(theme::dim())
                     .child("ENDFIELD // CONTROL ROOM"),
             ),
     );
 
     // ---- TAMPILAN
-    page = page.child(section("TAMPILAN", "Tema, bahasa, & aksen antarmuka"));
+    page = page.child(group_label("TAMPILAN", "Tema, bahasa, & aksen antarmuka"));
     page = page.child(
-        row("TEMA").child(
-            div()
-                .flex()
-                .flex_row()
-                .gap_2()
-                .child(
-                    ui::toggle(
-                        "set-dark",
-                        "TERMINAL MALAM",
-                        root.theme_mode == theme::Mode::Dark,
+        ui::surface_card()
+            .gap_0()
+            .p_0()
+            .child(pref_row(
+                "TEMA",
+                "Terminal Malam untuk gelap, Terminal Kertas untuk terang.",
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        ui::toggle(
+                            "set-dark",
+                            "TERMINAL MALAM",
+                            root.theme_mode == theme::Mode::Dark,
+                        )
+                        .on_click(
+                            cx.listener(|this, _, _window, cx| {
+                                this.set_theme(theme::Mode::Dark, cx)
+                            }),
+                        ),
                     )
-                    .on_click(
-                        cx.listener(|this, _, _window, cx| this.set_theme(theme::Mode::Dark, cx)),
+                    .child(
+                        ui::toggle(
+                            "set-light",
+                            "TERMINAL KERTAS",
+                            root.theme_mode == theme::Mode::Light,
+                        )
+                        .on_click(cx.listener(|this, _, _window, cx| {
+                            this.set_theme(theme::Mode::Light, cx)
+                        })),
                     ),
-                )
-                .child(
-                    ui::toggle(
-                        "set-light",
-                        "TERMINAL KERTAS",
-                        root.theme_mode == theme::Mode::Light,
+            ))
+            .child(ui::card_rule())
+            .child(pref_row(
+                root.t(kaset_core::i18n::Kunci::Bahasa),
+                "Bahasa label antarmuka. Tidak mengubah judul lagu.",
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        ui::toggle(
+                            "set-bahasa-id",
+                            "INDONESIA",
+                            root.bahasa_aktif() == kaset_core::i18n::Bahasa::Id,
+                        )
+                        .on_click(cx.listener(|this, _, _window, cx| {
+                            this.set_bahasa(kaset_core::i18n::Bahasa::Id, cx)
+                        })),
                     )
-                    .on_click(
-                        cx.listener(|this, _, _window, cx| this.set_theme(theme::Mode::Light, cx)),
+                    .child(
+                        ui::toggle(
+                            "set-bahasa-en",
+                            "ENGLISH",
+                            root.bahasa_aktif() == kaset_core::i18n::Bahasa::En,
+                        )
+                        .on_click(cx.listener(|this, _, _window, cx| {
+                            this.set_bahasa(kaset_core::i18n::Bahasa::En, cx)
+                        })),
                     ),
-                ),
-        ),
-    );
-    page = page.child(
-        row(root.t(kaset_core::i18n::Kunci::Bahasa)).child(
-            div()
-                .flex()
-                .flex_row()
-                .gap_2()
-                .child(
-                    ui::toggle(
-                        "set-bahasa-id",
-                        "INDONESIA",
-                        root.bahasa_aktif() == kaset_core::i18n::Bahasa::Id,
-                    )
-                    .on_click(cx.listener(|this, _, _window, cx| {
-                        this.set_bahasa(kaset_core::i18n::Bahasa::Id, cx)
-                    })),
-                )
-                .child(
-                    ui::toggle(
-                        "set-bahasa-en",
-                        "ENGLISH",
-                        root.bahasa_aktif() == kaset_core::i18n::Bahasa::En,
-                    )
-                    .on_click(cx.listener(|this, _, _window, cx| {
-                        this.set_bahasa(kaset_core::i18n::Bahasa::En, cx)
-                    })),
-                ),
-        ),
-    );
-    page = page.child(
-        row(root.t(kaset_core::i18n::Kunci::LatarGrid)).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    ui::toggle("set-grid", "GRID ENDFIELD", root.grid_bg_aktif())
-                        .on_click(cx.listener(|this, _, _window, cx| this.toggle_grid(cx))),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::muted())
-                        .child("Pola garis 32 px di latar aplikasi. Aman di dua tema."),
-                ),
-        ),
-    );
-    page = page.child(
-        row("AKSEN VISUAL").child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    ui::toggle("set-aksen", "GARIS AKSEN", root.accent_visual).on_click(
-                        cx.listener(|this, _, _window, cx| this.toggle_accent_visual(cx)),
-                    ),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::muted())
-                        .child("Corner brackets pada cover & penanda aktif."),
-                ),
-        ),
-    );
-    page = page.child(
-        row("ANIMASI UI").child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    ui::toggle("set-anim", "ANIMASI TAKTIS", root.animations_enabled)
-                        .on_click(cx.listener(|this, _, _window, cx| this.toggle_animations(cx))),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::muted())
-                        .child("Equalizer, scanner, dan transisi halus. Matikan untuk UI statis."),
-                ),
-        ),
+            ))
+            .child(ui::card_rule())
+            .child(pref_row(
+                root.t(kaset_core::i18n::Kunci::LatarGrid),
+                "Pola garis 32 px di latar aplikasi. Aman di dua tema.",
+                ui::switch("set-grid", root.grid_bg_aktif())
+                    .on_click(cx.listener(|this, _, _window, cx| this.toggle_grid(cx))),
+            ))
+            .child(ui::card_rule())
+            .child(pref_row(
+                "GARIS AKSEN",
+                "Hairline aksen di atas judul halaman & penanda aktif.",
+                ui::switch("set-garis", root.accent_lines)
+                    .on_click(cx.listener(|this, _, _window, cx| this.toggle_accent_lines(cx))),
+            ))
+            .child(ui::card_rule())
+            .child(pref_row(
+                "ANIMASI TAKTIS",
+                "Equalizer, scanner, dan transisi halus. Matikan untuk UI statis.",
+                ui::switch("set-anim", root.animations_enabled)
+                    .on_click(cx.listener(|this, _, _window, cx| this.toggle_animations(cx))),
+            ))
+            .child(ui::card_rule())
+            .child(pref_row(
+                "GARIS SUDUT COVER",
+                "Corner brackets pada cover & panel mode kaset.",
+                ui::switch("set-aksen", root.accent_visual)
+                    .on_click(cx.listener(|this, _, _window, cx| this.toggle_accent_visual(cx))),
+            )),
     );
 
     // ---- DATA & BACKUP
-    page = page.child(section(
+    page = page.child(group_label(
         "DATA & BACKUP",
         "Cadangan favorit dan seluruh playlist",
     ));
     page = page.child(
-        row("BACKUP JSON").child(
+        ui::surface_card().gap_0().p_0().child(pref_row(
+            "BACKUP JSON",
+            "Ekspor seluruh library, impor kembali dari berkas .json.",
             div()
                 .flex()
                 .flex_row()
@@ -226,16 +210,18 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     ui::ghost("set-import", "IMPOR BACKUP (.JSON)")
                         .on_click(cx.listener(|this, _, _window, cx| this.impor_backup(cx))),
                 ),
-        ),
+        )),
     );
 
     // ---- PEMBARUAN
-    page = page.child(section(
+    page = page.child(group_label(
         root.t(kaset_core::i18n::Kunci::Pembaruan),
         "Rilis GitHub resmi + verifikasi SHA-256",
     ));
     page = page.child(
-        row(&format!("VERSI {}", env!("CARGO_PKG_VERSION"))).child(
+        ui::surface_card().gap_0().p_0().child(pref_row(
+            &format!("VERSI {}", env!("CARGO_PKG_VERSION")),
+            "Pemeriksaan pembaruan hanya dari repo resmi.",
             div()
                 .flex()
                 .flex_row()
@@ -251,33 +237,38 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     ui::ghost("set-buka-rilis", root.t(kaset_core::i18n::Kunci::BukaRilis))
                         .on_click(cx.listener(|this, _, _window, cx| this.buka_halaman_rilis(cx))),
                 ),
-        ),
+        )),
     );
     if root.update_busy || root.update_status.is_some() || root.update_info.is_some() {
         page = page.child(update_card(root, cx));
     }
 
     // ---- DIAGNOSTIK
-    page = page.child(section("DIAGNOSTIK", "Angka aktual dari database lokal"));
+    page = page.child(group_label(
+        "DIAGNOSTIK",
+        "Angka aktual dari database lokal",
+    ));
     page = page.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_3()
-            .bg(theme::panel())
-            .border_1()
-            .border_color(theme::line())
+        ui::surface_card()
+            .gap_0()
+            .p_0()
             .child(diag_line("PLAYLIST", format!("{}", diag.playlists)))
+            .child(ui::card_rule())
             .child(diag_line(
                 "TOTAL LAGU TERSIMPAN",
                 format!("{}", diag.tracks),
             ))
+            .child(ui::card_rule())
             .child(diag_line("FAVORIT", format!("{}", diag.favorites)))
+            .child(ui::card_rule())
             .child(diag_line("RIWAYAT PUTAR", format!("{}", diag.history)))
+            .child(ui::card_rule())
             .child(diag_line("DATABASE", diag.db_path))
+            .child(ui::card_rule())
             .child(diag_line("FOLDER DATA", diag.data_dir))
+            .child(ui::card_rule())
             .child(diag_line("COVER CACHE", diag.covers_dir))
+            .child(ui::card_rule())
             .child(diag_line(
                 "RESOLVER",
                 "yt-dlp eksternal + circuit breaker".into(),
@@ -373,46 +364,65 @@ fn update_card(root: &Root, cx: &mut Context<Root>) -> Div {
     c
 }
 
-fn section(title: &str, hint: &str) -> Div {
+fn group_label(title: &str, hint: &str) -> Div {
     div()
         .flex()
         .flex_row()
         .items_center()
         .gap_3()
+        .pt_1()
         .child(
             div()
-                .text_xs()
+                .text_size(px(9.5))
                 .font_family(theme::font_mono())
+                .font_weight(gpui::FontWeight::BOLD)
                 .text_color(theme::accent_text())
                 .child(SharedString::from(title.to_string())),
         )
+        .child(div().flex_1().h(px(1.0)).bg(theme::line()))
         .child(
             div()
-                .text_xs()
+                .text_size(px(9.5))
                 .font_family(theme::font_mono())
-                .text_color(theme::muted())
+                .text_color(theme::dim())
                 .child(SharedString::from(hint.to_string())),
         )
 }
 
-fn row(label: &str) -> Div {
+/// Satu baris preferensi di dalam `.surface-card`: judul + deskripsi, kontrol kanan.
+fn pref_row(judul: &str, desc: &str, kontrol: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_row()
         .items_center()
         .justify_between()
-        .gap_3()
-        .p_3()
-        .bg(theme::panel())
-        .border_1()
-        .border_color(theme::line())
+        .gap_4()
+        .px_4()
+        .py_3()
         .child(
             div()
-                .text_sm()
-                .font_family(theme::font_body())
-                .text_color(theme::ink())
-                .child(SharedString::from(label.to_string())),
+                .flex()
+                .flex_col()
+                .gap_1()
+                .min_w(px(0.0))
+                .flex_1()
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .font_family(theme::font_body())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme::ink())
+                        .child(SharedString::from(judul.to_string())),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .font_family(theme::font_body())
+                        .text_color(theme::muted())
+                        .child(SharedString::from(desc.to_string())),
+                ),
         )
+        .child(div().flex_none().child(kontrol))
 }
 
 fn diag_line(key: &str, value: String) -> Div {
@@ -422,16 +432,18 @@ fn diag_line(key: &str, value: String) -> Div {
         .items_center()
         .justify_between()
         .gap_3()
+        .px_4()
+        .py_2p5()
         .child(
             div()
-                .text_xs()
+                .text_size(px(10.0))
                 .font_family(theme::font_mono())
                 .text_color(theme::muted())
                 .child(SharedString::from(key.to_string())),
         )
         .child(
             div()
-                .text_xs()
+                .text_size(px(10.0))
                 .font_family(theme::font_mono())
                 .text_color(theme::ink())
                 .child(SharedString::from(value)),
@@ -484,6 +496,14 @@ impl Root {
         crate::covers::set_ticks(self.accent_visual);
         let v = if self.accent_visual { "1" } else { "0" };
         self.simpan_pref(KEY_AKSEN, v);
+        cx.notify();
+    }
+
+    /// `GARIS AKSEN`: hairline kuning + penanda aktif di judul halaman.
+    pub(crate) fn toggle_accent_lines(&mut self, cx: &mut Context<Self>) {
+        self.accent_lines = !self.accent_lines;
+        let v = if self.accent_lines { "1" } else { "0" };
+        self.simpan_pref(KEY_GARIS, v);
         cx.notify();
     }
 

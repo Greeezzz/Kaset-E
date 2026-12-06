@@ -94,72 +94,7 @@ pub enum PanelTab {
 }
 
 pub fn render_panel(root: &Root, _window: &Window, cx: &mut Context<Root>) -> Div {
-    let count = root.queue_items.len();
-
-    div()
-        .w(px(336.0))
-        .h_full()
-        .flex()
-        .flex_col()
-        .bg(theme::panel())
-        .border_l_1()
-        .border_color(theme::line())
-        .child(
-            div()
-                .px_3()
-                .pt_3()
-                .pb_2()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::accent_text())
-                        .child("02 // QUEUE"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_family(theme::font_mono())
-                                .text_color(theme::muted())
-                                .child(SharedString::from(format!("{count} ITEMS"))),
-                        )
-                        .child(
-                            ui::ghost("queue-clear-h", "BERSIHKAN")
-                                .on_click(cx.listener(|this, _, _w, cx| this.queue_clear(cx))),
-                        )
-                        .child(
-                            div()
-                                .id("panel-close")
-                                .cursor_pointer()
-                                .px_2()
-                                .py_1()
-                                .text_sm()
-                                .font_family(theme::font_mono())
-                                .text_color(theme::muted())
-                                .hover(|s| s.text_color(theme::ink()))
-                                .on_click(cx.listener(|this, _, _w, cx| {
-                                    this.panel_tab = PanelTab::Queue;
-                                    this.right_now_playing = true;
-                                    this.panel_open = false;
-                                    cx.notify();
-                                }))
-                                .child("×"),
-                        ),
-                ),
-        )
-        .child(ui::divider())
-        .child(render_queue(root, cx))
+    render_queue(root, cx)
 }
 
 fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
@@ -172,60 +107,69 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
         .w_full()
         .flex()
         .flex_col()
-        .p_3()
+        .px_3()
+        .py_3()
         .gap_2();
 
-    // NOW PLAYING ringkas.
+    // SEDANG DIPUTAR: kartu beraksen kiri.
     if let Some(trk) = &root.selected_track {
         body = body.child(
             div()
-                .px_3()
-                .py_2()
+                .relative()
+                .w_full()
+                .p_2p5()
+                .rounded(px(12.0))
                 .flex()
-                .flex_col()
-                .gap_1()
-                .bg(theme::panel_2())
-                .border_l(px(3.0))
-                .border_color(theme::accent())
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .overflow_hidden()
+                .bg(theme::accent_soft())
+                .border_1()
+                .border_color(theme::line_strong())
                 .child(
                     div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::accent_text())
-                        .child("SEDANG DIPUTAR"),
+                        .absolute()
+                        .left(px(0.0))
+                        .top(px(0.0))
+                        .bottom(px(0.0))
+                        .w(px(3.0))
+                        .bg(theme::accent()),
                 )
+                .child(covers::art(44.0, &trk.video_id, &trk.title, &root.covers))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w(px(0.0))
                         .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(covers::art(40.0, &trk.video_id, &trk.title, &root.covers))
+                        .flex_col()
+                        .gap_1()
                         .child(
                             div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_family(theme::font_body())
-                                        .text_color(theme::ink())
-                                        .whitespace_nowrap()
-                                        .overflow_hidden()
-                                        .child(SharedString::from(trk.title.clone())),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_family(theme::font_body())
-                                        .text_color(theme::muted())
-                                        .whitespace_nowrap()
-                                        .overflow_hidden()
-                                        .child(SharedString::from(trk.artist.clone())),
-                                ),
+                                .text_size(px(9.0))
+                                .font_family(theme::font_mono())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme::accent_text())
+                                .child("SEDANG DIPUTAR"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_family(theme::font_body())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme::ink())
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .child(SharedString::from(trk.title.clone())),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .font_family(theme::font_body())
+                                .text_color(theme::muted())
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .child(SharedString::from(trk.artist.clone())),
                         ),
                 ),
         );
@@ -243,9 +187,10 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
     body = body.child(
         div()
             .pt_1()
-            .text_xs()
+            .text_size(px(9.5))
             .font_family(theme::font_mono())
-            .text_color(theme::muted())
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(theme::dim())
             .child("SELANJUTNYA"),
     );
     if sisa == 0 {
@@ -260,6 +205,9 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
     }
 
     let saran = root.saran_ids.clone();
+    let handle = root.queue_scroll.clone();
+    let atas = root.queue_window.0.saturating_sub(start);
+    root.queue_scroll_model.atur_total(sisa, atas);
     let list = uniform_list(
         "queue-list",
         sisa,
@@ -285,20 +233,22 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                     div()
                         .id(SharedString::from(format!("q-{pos}")))
                         .w_full()
-                        .h(px(56.0))
+                        .h(px(50.0))
+                        .mx_1()
+                        .rounded(px(8.0))
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap_2()
                         .pl_1()
-                        .pr_1()
+                        .pr_2()
                         .border_l(px(3.0))
                         .border_color(if is_active {
                             theme::accent()
                         } else {
                             theme::panel()
                         })
-                        .when(is_active, |el| el.bg(theme::panel_2()))
+                        .when(is_active, |el| el.bg(theme::accent_soft()))
                         .when(!is_active, |el| el.hover(|s| s.bg(theme::panel_2())))
                         .on_drag(drag, move |v: &QueueDrag, _p, _w, cx| {
                             let title = v.title.clone();
@@ -319,9 +269,9 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                         .child(
                             div()
                                 .flex_none()
-                                .text_xs()
+                                .text_size(px(11.0))
                                 .font_family(theme::font_mono())
-                                .text_color(theme::muted())
+                                .text_color(theme::dim())
                                 .child("⋮⋮"),
                         )
                         .child(covers::art(36.0, &trk.video_id, &trk.title, &this.covers))
@@ -342,12 +292,13 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                 )
                                 .child(
                                     div()
-                                        .text_sm()
+                                        .text_size(px(12.0))
                                         .font_family(theme::font_body())
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .whitespace_nowrap()
                                         .overflow_hidden()
                                         .text_color(if is_active {
-                                            theme::accent()
+                                            theme::accent_text()
                                         } else {
                                             theme::ink()
                                         })
@@ -361,7 +312,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                         .gap_1()
                                         .child(
                                             div()
-                                                .text_xs()
+                                                .text_size(px(10.5))
                                                 .font_family(theme::font_body())
                                                 .text_color(theme::muted())
                                                 .whitespace_nowrap()
@@ -371,8 +322,9 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                         .when(is_saran, |el| {
                                             el.child(
                                                 div()
-                                                    .text_xs()
+                                                    .text_size(px(9.0))
                                                     .font_family(theme::font_mono())
+                                                    .font_weight(gpui::FontWeight::BOLD)
                                                     .text_color(theme::accent_text())
                                                     .child("[SARAN]"),
                                             )
@@ -382,19 +334,24 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                         .child(
                             div()
                                 .flex_none()
-                                .text_xs()
+                                .text_size(px(10.0))
                                 .font_family(theme::font_mono())
-                                .text_color(theme::muted())
+                                .text_color(theme::dim())
                                 .child(SharedString::from(crate::format_duration(trk.duration_ms))),
                         )
                         .child(
                             div()
                                 .id(SharedString::from(format!("q-del-{pos}")))
                                 .cursor_pointer()
-                                .px_1()
-                                .text_sm()
-                                .text_color(theme::muted().opacity(0.55))
-                                .hover(|s| s.text_color(theme::danger()).opacity(1.0))
+                                .w(px(22.0))
+                                .h(px(22.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(6.0))
+                                .text_size(px(14.0))
+                                .text_color(theme::dim())
+                                .hover(|s| s.bg(theme::panel_3()).text_color(theme::danger()))
                                 .on_click(cx.listener(move |this, _, _window, cx| {
                                     let _ = &trk_del;
                                     this.queue_remove(pos, cx)
@@ -406,11 +363,26 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
             rows
         }),
     )
+    .track_scroll(handle)
     .flex_1()
     .min_h(px(0.0))
     .w_full();
 
-    body.child(list)
+    let stage = div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
+        .child(list)
+        .child(crate::scrollbar::render(
+            &root.queue_scroll_model,
+            &root.queue_scroll,
+            cx,
+        ));
+
+    body.child(stage)
 }
 
 impl Root {

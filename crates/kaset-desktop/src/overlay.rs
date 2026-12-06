@@ -14,6 +14,7 @@ use gpui::{
 
 use kaset_core::db;
 
+use crate::text_input;
 use crate::theme;
 use crate::ui;
 use crate::{anim, Root, ToastKind, TrackRow};
@@ -40,6 +41,7 @@ pub enum Overlay {
     Picker {
         track: TrackRow,
         new_name: String,
+        new_caret: text_input::Caret,
         focus: FocusHandle,
         creating: bool,
     },
@@ -49,6 +51,8 @@ pub enum Overlay {
         desc: String,
         mode: String,
         field: EditField,
+        name_caret: text_input::Caret,
+        desc_caret: text_input::Caret,
         name_focus: FocusHandle,
         desc_focus: FocusHandle,
     },
@@ -90,9 +94,11 @@ pub fn card() -> Stateful<Div> {
         .flex_col()
         .gap_3()
         .p_5()
+        .rounded(px(16.0))
         .bg(theme::panel())
         .border_1()
         .border_color(theme::line_strong())
+        .shadow_lg()
         .on_mouse_down(MouseButton::Left, |_, _, cx| {
             // Klik di dalam kartu tidak boleh menutup overlay.
             cx.stop_propagation();
@@ -214,15 +220,18 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
         Overlay::Picker {
             track,
             new_name,
+            new_caret,
             focus,
             creating,
-        } => render_picker(root, track, new_name, focus, *creating, cx),
+        } => render_picker(root, track, new_name, new_caret, focus, *creating, cx),
         Overlay::EditPlaylist {
             id,
             name,
             desc,
             mode,
             field,
+            name_caret,
+            desc_caret,
             name_focus,
             desc_focus,
         } => render_edit(
@@ -232,6 +241,8 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
                 desc,
                 mode,
                 field: *field,
+                name_caret,
+                desc_caret,
                 name_focus,
                 desc_focus,
             },
@@ -339,6 +350,7 @@ fn render_picker(
     root: &Root,
     track: &TrackRow,
     new_name: &str,
+    new_caret: &text_input::Caret,
     focus: &FocusHandle,
     creating: bool,
     cx: &mut Context<Root>,
@@ -408,11 +420,12 @@ fn render_picker(
                 .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                     this.picker_key(ev, window, cx)
                 }))
-                .child(SharedString::from(if new_name.is_empty() {
-                    "Nama playlist baru|".to_string()
-                } else {
-                    format!("{new_name}|")
-                })),
+                .children(text_input::tampilan(
+                    new_name,
+                    new_caret,
+                    true,
+                    "Nama playlist baru…",
+                )),
         );
         c = c.child(
             div()
@@ -451,42 +464,42 @@ fn render_picker(
 fn input_box(
     id: &str,
     value: &str,
+    caret: &text_input::Caret,
     placeholder: &str,
     focused: bool,
+    handle: FocusHandle,
     cx: &mut Context<Root>,
     on_click: impl Fn(&mut Root, &mut gpui::Window, &mut Context<Root>) + 'static,
     on_key: impl Fn(&mut Root, &KeyDownEvent, &mut gpui::Window, &mut Context<Root>) + 'static,
 ) -> Stateful<Div> {
-    let shown = if value.is_empty() {
-        placeholder.to_string()
-    } else {
-        format!("{value}{}", if focused { "|" } else { "" })
-    };
     div()
         .id(SharedString::from(id.to_string()))
+        .track_focus(&handle)
         .cursor_text()
+        .min_h(px(36.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1()
         .px_3()
         .py_2()
-        .text_sm()
+        .text_size(px(13.0))
         .font_family(theme::font_body())
-        .bg(theme::bg())
+        .rounded(px(11.0))
+        .bg(theme::panel_2())
         .border_1()
         .border_color(if focused {
             theme::accent()
         } else {
             theme::line()
         })
-        .text_color(if value.is_empty() {
-            theme::muted()
-        } else {
-            theme::ink()
-        })
+        .overflow_hidden()
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, window, cx| on_click(this, window, cx)),
         )
         .on_key_down(cx.listener(move |this, ev, window, cx| on_key(this, ev, window, cx)))
-        .child(SharedString::from(shown))
+        .children(text_input::tampilan(value, caret, focused, placeholder))
 }
 
 /// Tombol pilihan mode cover dengan status aktif. Memakai tombol kecil yang
@@ -560,6 +573,8 @@ struct EditForm<'a> {
     desc: &'a str,
     mode: &'a str,
     field: EditField,
+    name_caret: &'a text_input::Caret,
+    desc_caret: &'a text_input::Caret,
     name_focus: &'a FocusHandle,
     desc_focus: &'a FocusHandle,
 }
@@ -571,6 +586,8 @@ fn render_edit(form: EditForm<'_>, cx: &mut Context<Root>) -> Stateful<Div> {
         desc,
         mode,
         field,
+        name_caret,
+        desc_caret,
         name_focus,
         desc_focus,
     } = form;
@@ -579,40 +596,44 @@ fn render_edit(form: EditForm<'_>, cx: &mut Context<Root>) -> Stateful<Div> {
     let df = desc_focus.clone();
 
     card()
-        .child(header("EDIT PLAYLIST", "Nama wajib, deskripsi opsional"))
+        .child(header("EDIT PLAYLIST", "Nama wajib, bio opsional"))
         .child(ui::divider())
         .child(
-            ui::label("NAMA").child(
+            ui::label("NAMA PLAYLIST").child(
                 div()
                     .text_xs()
                     .font_family(theme::font_mono())
-                    .text_color(theme::muted())
-                    .child(SharedString::from(format!("{}/80", name.chars().count()))),
+                    .text_color(theme::dim())
+                    .child(SharedString::from(format!("{}/60", name.chars().count()))),
             ),
         )
         .child(input_box(
             "edit-name",
             name,
-            "Nama playlist",
+            name_caret,
+            "Nama playlist…",
             name_focused,
+            name_focus.clone(),
             cx,
             move |this, window, cx| this.edit_focus(EditField::Name, &nf, window, cx),
             |this, ev, window, cx| this.edit_key(EditField::Name, ev, window, cx),
         ))
         .child(
-            ui::label("DESKRIPSI").child(
+            ui::label("BIO / DESKRIPSI").child(
                 div()
                     .text_xs()
                     .font_family(theme::font_mono())
-                    .text_color(theme::muted())
-                    .child(SharedString::from(format!("{}/200", desc.chars().count()))),
+                    .text_color(theme::dim())
+                    .child(SharedString::from(format!("{}/180", desc.chars().count()))),
             ),
         )
         .child(input_box(
             "edit-desc",
             desc,
-            "Deskripsi singkat (opsional)",
+            desc_caret,
+            "Tambahkan bio atau deskripsi…",
             !name_focused,
+            desc_focus.clone(),
             cx,
             move |this, window, cx| this.edit_focus(EditField::Desc, &df, window, cx),
             |this, ev, window, cx| this.edit_key(EditField::Desc, ev, window, cx),
@@ -675,7 +696,7 @@ fn render_edit(form: EditForm<'_>, cx: &mut Context<Root>) -> Stateful<Div> {
                 .flex_row()
                 .gap_2()
                 .pt_2()
-                .child(ui::primary("edit-save", "SIMPAN").on_click(
+                .child(ui::cta("edit-save", "SIMPAN").on_click(
                     cx.listener(move |this, _, _window, cx| this.save_edit_playlist(id, cx)),
                 ))
                 .child(

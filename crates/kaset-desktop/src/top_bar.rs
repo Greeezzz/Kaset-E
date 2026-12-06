@@ -8,74 +8,97 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     let gelap = theme::mode() == theme::Mode::Dark;
     let _ = gelap;
 
-    let kiri = div().flex().flex_row().items_center().gap_1().child(
-        div()
-            .id("profile-btn")
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .px_1()
-            .py_1()
-            .rounded_md()
-            .cursor_pointer()
-            .hover(|s| s.bg(theme::panel_2()))
-            .on_click(cx.listener(|this, _, _w, cx| {
-                this.profile_menu = !this.profile_menu;
-                if this.profile_menu {
-                    this.create_menu = false;
-                    this.sort_menu_open = false;
-                }
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .w(px(30.0))
-                    .h(px(30.0))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .overflow_hidden()
-                    .bg(theme::panel_2())
-                    .when_some(root.auth.avatar(), |el, path| {
-                        el.child(
-                            gpui::img(path)
-                                .w_full()
-                                .h_full()
-                                .object_fit(gpui::ObjectFit::Cover),
-                        )
-                    })
-                    .when(root.auth.avatar().is_none(), |el| {
-                        el.child(assets::icon("user", 16.0, theme::accent_text()))
-                    }),
-            )
-            .child(assets::icon(
-                "sort",
-                12.0,
-                if root.profile_menu {
-                    theme::accent_text()
-                } else {
-                    theme::muted()
-                },
-            ))
-            .when(root.auth.syncing, |el| {
-                let frame = match ((root.anim_phase * 8.0) as usize) % 4 {
-                    0 => "◐",
-                    1 => "◓",
-                    2 => "◑",
-                    _ => "◒",
-                };
-                el.child(
+    let kiri = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .pr_2()
+                .child(
                     div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::accent_text())
-                        .child(SharedString::from(frame)),
+                        .text_size(px(13.0))
+                        .font_family(theme::font_display())
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(theme::ink())
+                        .child("KASET"),
                 )
-            }),
-    );
+                .child(ui::badge("brand-badge", "DESKTOP")),
+        )
+        .child(
+            div()
+                .id("profile-btn")
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_1()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::panel_2()))
+                .on_click(cx.listener(|this, _, _w, cx| {
+                    this.profile_menu = !this.profile_menu;
+                    if this.profile_menu {
+                        this.create_menu = false;
+                        this.sort_menu_open = false;
+                    }
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .w(px(30.0))
+                        .h(px(30.0))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(theme::panel_2())
+                        .when_some(root.auth.avatar(), |el, path| {
+                            el.child(
+                                gpui::img(path)
+                                    .w_full()
+                                    .h_full()
+                                    .object_fit(gpui::ObjectFit::Cover),
+                            )
+                        })
+                        .when(root.auth.avatar().is_none(), |el| {
+                            el.child(assets::icon("user", 16.0, theme::accent_text()))
+                        }),
+                )
+                .child(assets::icon(
+                    "sort",
+                    12.0,
+                    if root.profile_menu {
+                        theme::accent_text()
+                    } else {
+                        theme::muted()
+                    },
+                ))
+                .when(root.auth.syncing, |el| {
+                    let frame = match ((root.anim_phase * 8.0) as usize) % 4 {
+                        0 => "◐",
+                        1 => "◓",
+                        2 => "◑",
+                        _ => "◒",
+                    };
+                    el.child(
+                        div()
+                            .text_xs()
+                            .font_family(theme::font_mono())
+                            .text_color(theme::accent_text())
+                            .child(SharedString::from(frame)),
+                    )
+                }),
+        );
 
     let tengah = div()
         .flex_1()
@@ -116,13 +139,13 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
 
     div()
         .w_full()
-        .h(px(56.0))
+        .h(px(54.0))
         .flex()
         .flex_row()
         .items_center()
-        .gap_3()
+        .gap_4()
         .px_3()
-        .bg(theme::bg())
+        .bg(theme::panel())
         .border_b_1()
         .border_color(theme::line())
         .child(kiri)

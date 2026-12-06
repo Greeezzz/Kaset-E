@@ -24,9 +24,11 @@ mod overlay;
 mod player_bar;
 mod queue_panel;
 mod right_panel;
+mod scrollbar;
 mod search_dropdown;
 mod settings_view;
 mod stats_view;
+mod text_input;
 mod theme;
 mod top_bar;
 mod ui;
@@ -364,6 +366,8 @@ struct Root {
     /// Fokus keyboard untuk bar pencarian (GPUI 0.2.2 belum punya widget teks).
     search_focus: gpui::FocusHandle,
     search_query: String,
+    /// Caret + anchor seleksi untuk input teks universal.
+    search_caret: text_input::Caret,
     search_state: SearchState,
     /// Hasil dari thread tokio; diambil (poll) oleh loop UI di `new`.
     search_result: SlotPencarian,
@@ -373,6 +377,7 @@ struct Root {
     form_mode: SidebarForm,
     form_focus: gpui::FocusHandle,
     form_input: String,
+    form_caret: text_input::Caret,
     form_status: Option<String>,
     form_ok: bool,
     form_loading: bool,
@@ -411,6 +416,9 @@ struct Root {
     /// Jendela baris yang terlihat; prefetch cover dibatasi ke sini.
     cover_window: (usize, usize),
     queue_window: (usize, usize),
+    /// Scroll handler + draggable scrollbar antrean.
+    queue_scroll: gpui::UniformListScrollHandle,
+    queue_scroll_model: Rc<scrollbar::Model>,
     /// Cache urutan filter+sort; tick animasi 30 fps tidak boleh menghitung ulang 479 lagu.
     track_index_cache: RefCell<Option<TrackIndexCache>>,
     tracks_rev: u64,
@@ -433,12 +441,21 @@ struct Root {
     lyrics_search_result: lyrics::SearchSlot,
     lyrics_fullscreen: bool,
     lyrics_fullscreen_scroll: ScrollHandle,
+    /// Animasi gulir halus menuju baris aktif (cubic-out).
+    lyrics_anim: Option<lyrics::LyricScrollAnim>,
+    lyrics_anim_seq: u64,
+    /// Scrollbar draggable untuk daftar lirik inline & layar penuh.
+    lirik_scroll_model: Rc<scrollbar::FreeModel>,
+    lirik_fs_scroll_model: Rc<scrollbar::FreeModel>,
     fs_seek_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     // Tahap 5D-1: settings, review impor, smart shuffle, sleep timer.
     accent_visual: bool,
+    /// `GARIS AKSEN`: hairline kuning di atas judul halaman.
+    accent_lines: bool,
     settings_diag: Option<settings_view::Diag>,
     /// Ringkasan statistik terakhir (dimuat saat halaman dibuka).
     stats: Option<kaset_core::db::stats::Statistik>,
+    stats_range: kaset_core::db::stats::Rentang,
     stats_err: Option<String>,
     stats_reset_open: bool,
     /// Modal mix playlist aktif.
@@ -507,9 +524,11 @@ struct Root {
     saved_dirty: bool,
     /// Filter nama playlist (sidebar).
     pl_filter: String,
+    pl_filter_caret: text_input::Caret,
     pl_filter_open: bool,
     /// Filter judul/artis di dalam halaman playlist.
     track_filter: String,
+    track_filter_caret: text_input::Caret,
     track_filter_open: bool,
     /// Urutan tampilan lagu di playlist/favorit.
     track_sort: TrackSort,
@@ -535,6 +554,13 @@ struct Root {
     saved_track_ids: std::collections::HashSet<String>,
     /// Bounds Search Bar (untuk klik-luar menutup dropdown).
     search_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// Bounds dropdown saran agar klik di dalamnya tidak dianggap "klik luar".
+    search_drop_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// Scrollbar taktis daftar lagu + model drag-nya.
+    pl_scroll: gpui::UniformListScrollHandle,
+    pl_scroll_model: std::rc::Rc<scrollbar::Model>,
+    /// Caret untuk input nama pada dialog Mix.
+    mix_caret: text_input::Caret,
     seek_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     vol_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     seek_drag: bool,
@@ -837,7 +863,13 @@ impl Root {
                         root.lyrics_active = idx;
                         if !root.lyrics_user_scrolled {
                             if let Some(i) = idx {
-                                root.lyrics_scroll.scroll_to_item(i);
+                                if root.lyrics_fullscreen {
+                                    root.gulir_ke_baris(true, i, false, cx);
+                                } else if root.lyrics_open {
+                                    root.gulir_ke_baris(false, i, false, cx);
+                                } else {
+                                    root.lyrics_scroll.scroll_to_item(i);
+                                }
                             }
                         }
                         cx.notify();
@@ -1004,6 +1036,7 @@ impl Root {
         // Preferensi tersimpan (tema, aksen visual) dipulihkan sebelum render.
         let mut tema_awal = theme::mode();
         let mut aksen = true;
+        let mut aksen_garis = true;
         let mut anim_awal = true;
         if let Ok(Some(t)) = db::get_setting(&state.db, settings_view::KEY_TEMA) {
             match t.trim().to_ascii_lowercase().as_str() {
@@ -1014,6 +1047,9 @@ impl Root {
         }
         if let Ok(Some(v)) = db::get_setting(&state.db, settings_view::KEY_AKSEN) {
             aksen = !matches!(v.trim(), "0" | "false" | "off");
+        }
+        if let Ok(Some(v)) = db::get_setting(&state.db, settings_view::KEY_GARIS) {
+            aksen_garis = !matches!(v.trim(), "0" | "false" | "off");
         }
         if let Ok(Some(v)) = db::get_setting(&state.db, settings_view::KEY_ANIM) {
             anim_awal = !matches!(v.trim(), "0" | "false" | "off");
@@ -1051,6 +1087,7 @@ impl Root {
             repeat_mode,
             search_focus: cx.focus_handle(),
             search_query: String::new(),
+            search_caret: text_input::Caret::default(),
             search_state: SearchState::Idle,
             search_result: Arc::new(Mutex::new(None)),
             search_gen: Arc::new(AtomicU64::new(0)),
@@ -1058,6 +1095,7 @@ impl Root {
             form_mode: SidebarForm::None,
             form_focus: cx.focus_handle(),
             form_input: String::new(),
+            form_caret: text_input::Caret::default(),
             form_status: None,
             form_ok: true,
             form_loading: false,
@@ -1086,6 +1124,8 @@ impl Root {
             covers: covers::CoverCache::new(),
             cover_window: (0, 30),
             queue_window: (0, 20),
+            queue_scroll: gpui::UniformListScrollHandle::new(),
+            queue_scroll_model: scrollbar::Model::baru(),
             track_index_cache: RefCell::new(None),
             tracks_rev: 0,
             pick_queue: files::queue(),
@@ -1107,10 +1147,16 @@ impl Root {
             lyrics_search_result: Arc::new(Mutex::new(None)),
             lyrics_fullscreen: false,
             lyrics_fullscreen_scroll: ScrollHandle::new(),
+            lyrics_anim: None,
+            lyrics_anim_seq: 0,
+            lirik_scroll_model: scrollbar::FreeModel::baru(),
+            lirik_fs_scroll_model: scrollbar::FreeModel::baru(),
             fs_seek_bounds: player_bar::bounds_slot(),
             accent_visual: aksen,
+            accent_lines: aksen_garis,
             settings_diag: None,
             stats: None,
+            stats_range: kaset_core::db::stats::Rentang::Semua,
             stats_err: None,
             stats_reset_open: false,
             mix: None,
@@ -1153,8 +1199,10 @@ impl Root {
             anim_loop_alive: false,
             right_now_playing: true,
             pl_filter: String::new(),
+            pl_filter_caret: text_input::Caret::default(),
             pl_filter_open: false,
             track_filter: String::new(),
+            track_filter_caret: text_input::Caret::default(),
             track_filter_open: false,
             track_sort: TrackSort::Original,
             track_sort_desc: false,
@@ -1171,6 +1219,10 @@ impl Root {
             saved_track_ids: std::collections::HashSet::new(),
             saved_dirty: true,
             search_bounds: player_bar::bounds_slot(),
+            search_drop_bounds: player_bar::bounds_slot(),
+            pl_scroll: gpui::UniformListScrollHandle::new(),
+            pl_scroll_model: scrollbar::Model::baru(),
+            mix_caret: text_input::Caret::default(),
             seek_bounds: player_bar::bounds_slot(),
             vol_bounds: player_bar::bounds_slot(),
             seek_drag: false,
@@ -1507,6 +1559,10 @@ impl Root {
     /// Buka/tutup panel kanan pada tab tertentu.
     pub(crate) fn buka_lirik_lebar(&mut self, cx: &mut Context<Self>) {
         self.lyrics_open = true;
+        self.lyrics_user_scrolled = false;
+        if let Some(i) = self.lyrics_active {
+            self.lyrics_scroll.scroll_to_item(i);
+        }
         if let Some(track) = self.selected_track.clone() {
             if matches!(self.lyrics_state, lyrics::LyricsState::Idle) {
                 self.muat_lirik(&track, cx);
@@ -1631,16 +1687,131 @@ impl Root {
 
     fn render_search(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let focused = self.search_focus.is_focused(window);
-        let shown = if self.search_query.is_empty() && !focused {
-            "[CTRL+K] Cari lagu di YouTube Music…".to_string()
-        } else {
-            format!("{}{}", self.search_query, if focused { "|" } else { "" })
-        };
-        let text_color = if self.search_query.is_empty() {
-            theme::muted()
-        } else {
-            theme::ink()
-        };
+        let placeholder = "[CTRL+K] Cari lagu di YouTube Music…";
+
+        let mut isi = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_1()
+            .min_w(px(0.0))
+            .gap_1()
+            .overflow_hidden();
+        for span in
+            text_input::tampilan(&self.search_query, &self.search_caret, focused, placeholder)
+        {
+            isi = isi.child(span);
+        }
+
+        let input = div()
+            .id("search-input")
+            .track_focus(&self.search_focus)
+            .flex_1()
+            .min_w(px(0.0))
+            .h(px(36.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .text_size(px(12.5))
+            .font_family(theme::font_body())
+            .cursor_text()
+            .rounded(px(11.0))
+            .bg(theme::panel_2())
+            .border_1()
+            .border_color(if focused {
+                theme::accent()
+            } else {
+                theme::line()
+            })
+            .overflow_hidden()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.search_force_closed = false;
+                    this.search_focus.focus(window);
+                    this.search_caret.koreksi(&this.search_query);
+                    cx.notify();
+                }),
+            )
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                use text_input::Aksi;
+                match text_input::kunci(
+                    &mut this.search_query,
+                    &mut this.search_caret,
+                    &ev.keystroke,
+                    160,
+                ) {
+                    Aksi::Berubah => {
+                        this.suggest_items.clear();
+                        this.mulai_saran_cari();
+                        cx.notify();
+                    }
+                    Aksi::Kirim => {
+                        this.run_search(cx);
+                        // Lepas fokus supaya Space/panah global langsung aktif.
+                        this.root_focus.focus(window);
+                        cx.notify();
+                    }
+                    Aksi::Batal => {
+                        this.search_state = SearchState::Idle;
+                        this.search_note = None;
+                        this.search_force_closed = true;
+                        this.root_focus.focus(window);
+                        cx.notify();
+                    }
+                    Aksi::Salin(t) => {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                    }
+                    Aksi::Potong(t) => {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                        cx.notify();
+                    }
+                    Aksi::Tempel => {
+                        if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                            text_input::sisip(
+                                &mut this.search_query,
+                                &mut this.search_caret,
+                                t.trim(),
+                                160,
+                            );
+                            this.suggest_items.clear();
+                            this.mulai_saran_cari();
+                        }
+                        cx.notify();
+                    }
+                    Aksi::Diam => {}
+                }
+            }))
+            .child(assets::icon("search", 14.0, theme::dim()))
+            .child(isi)
+            .when(!self.search_query.is_empty(), |row| {
+                row.child(
+                    div()
+                        .id("search-clear")
+                        .flex_none()
+                        .w(px(18.0))
+                        .h(px(18.0))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(theme::panel_3())
+                        .cursor_pointer()
+                        .text_size(px(11.0))
+                        .text_color(theme::muted())
+                        .hover(|s| s.text_color(theme::ink()))
+                        .on_click(cx.listener(|this, _, _window, cx| {
+                            this.search_query.clear();
+                            this.search_caret = text_input::Caret::default();
+                            this.search_state = SearchState::Idle;
+                            this.search_note = None;
+                            cx.notify();
+                        }))
+                        .child("×"),
+                )
+            });
 
         let bar = div()
             .w_full()
@@ -1648,119 +1819,16 @@ impl Root {
             .flex_row()
             .items_center()
             .gap_2()
-            .child(
-                div()
-                    .id("search-input")
-                    .track_focus(&self.search_focus)
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .h(px(40.0))
-                    .flex()
-                    .items_center()
-                    .px_3()
-                    .text_sm()
-                    .font_family(theme::font_body())
-                    .cursor_text()
-                    .bg(theme::panel())
-                    .border_1()
-                    .border_color(if focused {
-                        theme::accent()
-                    } else {
-                        theme::line()
-                    })
-                    .text_color(text_color)
-                    .overflow_hidden()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            this.search_focus.focus(window);
-                            cx.notify();
-                        }),
-                    )
-                    .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                        let ks = &ev.keystroke;
-                        if ks.modifiers.control && ks.key == "v" {
-                            if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                                let text = text.trim();
-                                if !text.is_empty() {
-                                    this.search_query.push_str(text);
-                                    this.run_search(cx);
-                                }
-                            }
-                            cx.notify();
-                            return;
-                        }
-                        match ks.key.as_str() {
-                            "enter" => {
-                                this.run_search(cx);
-                                // Lepas fokus input supaya shortcut global
-                                // (Space, panah, M) langsung aktif lagi.
-                                this.root_focus.focus(window);
-                                cx.notify();
-                            }
-                            "backspace" => {
-                                this.search_query.pop();
-                                cx.notify();
-                            }
-                            "escape" => {
-                                this.search_query.clear();
-                                this.search_state = SearchState::Idle;
-                                this.search_note = None;
-                                this.root_focus.focus(window);
-                                cx.notify();
-                            }
-                            _ => {
-                                if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform
-                                {
-                                    return;
-                                }
-                                let ch = match ks.key_char.as_deref() {
-                                    Some(c) if !c.is_empty() => Some(c.to_string()),
-                                    _ if ks.key == "space" => Some(" ".to_string()),
-                                    _ if ks.key.len() == 1
-                                        && ks.key.chars().all(|c| c.is_ascii_graphic()) =>
-                                    {
-                                        Some(ks.key.clone())
-                                    }
-                                    _ => None,
-                                };
-                                if let Some(ch) = ch {
-                                    if !ch.chars().any(char::is_control) {
-                                        this.search_query.push_str(&ch);
-                                        cx.notify();
-                                    }
-                                }
-                            }
-                        }
-                    }))
-                    .child(SharedString::from(shown)),
-            )
-            .when(!self.search_query.is_empty(), |row| {
-                row.child(
-                    div()
-                        .id("search-clear")
-                        .cursor_pointer()
-                        .px_2()
-                        .py_2()
-                        .text_sm()
-                        .text_color(theme::muted())
-                        .hover(|s| s.text_color(theme::ink()))
-                        .on_click(cx.listener(|this, _, _window, cx| {
-                            this.search_query.clear();
-                            this.search_state = SearchState::Idle;
-                            this.search_note = None;
-                            cx.notify();
-                        }))
-                        .child("×"),
-                )
-            })
-            .child(
-                ui::primary("search-submit", "CARI")
-                    .on_click(cx.listener(|this, _, _window, cx| this.run_search(cx))),
-            );
+            .child(input)
+            .child(ui::cta("search-submit", "CARI").on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.run_search(cx);
+                    this.root_focus.focus(window);
+                },
+            )));
 
         let slot = self.search_bounds.clone();
-        let wrap = div()
+        div()
             .w_full()
             .relative()
             .on_children_prepainted(move |b, _w, _cx| {
@@ -1768,8 +1836,7 @@ impl Root {
                     slot.set(*first);
                 }
             })
-            .child(bar);
-        wrap
+            .child(bar)
     }
 
     fn render_search_skeleton(&self) -> Div {
@@ -1874,10 +1941,10 @@ impl Root {
                             .flex_row()
                             .items_center()
                             .gap_2()
+                            .mx_1()
                             .px_2()
                             .py_1()
-                            .border_b_1()
-                            .border_color(theme::line())
+                            .rounded(px(10.0))
                             .hover(|s| s.bg(theme::panel_2()))
                             .child(covers::art(36.0, &trk.video_id, &trk.title, &self.covers))
                             .child(
@@ -2131,19 +2198,10 @@ impl Root {
             SidebarForm::ImportYt => "Tempel tautan YouTube (Ctrl+V)",
             _ => "Nama playlist baru",
         };
-        let shown = if self.form_input.is_empty() && !self.form_focus.is_focused(window) {
-            placeholder.to_string()
-        } else {
-            format!("{}{}", self.form_input, "|")
-        };
+        let focused = self.form_focus.is_focused(window);
         let submit_label = match self.form_mode {
             SidebarForm::ImportYt => "IMPOR",
             _ => "BUAT",
-        };
-        let color = if self.form_input.is_empty() {
-            theme::muted()
-        } else {
-            theme::ink()
         };
 
         div()
@@ -2156,80 +2214,79 @@ impl Root {
                     .id("sidebar-form-input")
                     .track_focus(&self.form_focus)
                     .w_full()
-                    .h(px(32.0))
+                    .h(px(34.0))
                     .flex()
+                    .flex_row()
                     .items_center()
                     .px_2()
+                    .gap_1()
                     .text_xs()
                     .cursor_text()
-                    .bg(theme::bg())
+                    .rounded(px(9.0))
+                    .bg(theme::panel_2())
                     .border_1()
-                    .border_color(if self.form_focus.is_focused(window) {
+                    .border_color(if focused {
                         theme::accent()
                     } else {
                         theme::line()
                     })
-                    .text_color(color)
                     .overflow_hidden()
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| {
-                            tracing::debug!("form sidebar diklik; fokus dipindah");
                             this.form_focus.focus(window);
+                            this.form_caret.koreksi(&this.form_input);
                             cx.notify();
                         }),
                     )
-                    .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
-                        let ks = &ev.keystroke;
-                        tracing::debug!(key = %ks.key, key_char = ?ks.key_char, "keystroke form sidebar");
-                        if ks.modifiers.control && ks.key == "v" {
-                            // GPUI 0.2.2 belum punya widget teks: paste manual.
-                            if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                                let text = text.trim();
-                                if !text.is_empty() {
-                                    this.form_input.push_str(text);
-                                    this.form_ok = true;
-                                }
-                            }
-                            cx.notify();
-                            return;
-                        }
-                        match ks.key.as_str() {
-                            "enter" => this.submit_form(cx),
-                            "escape" => {
+                    .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                        use text_input::Aksi;
+                        let aksi = text_input::kunci(
+                            &mut this.form_input,
+                            &mut this.form_caret,
+                            &ev.keystroke,
+                            400,
+                        );
+                        match aksi {
+                            Aksi::Kirim => this.submit_form(cx),
+                            Aksi::Batal => {
                                 this.form_mode = SidebarForm::None;
                                 this.form_input.clear();
+                                this.form_caret = text_input::Caret::default();
                                 cx.notify();
                             }
-                            "backspace" => {
-                                this.form_input.pop();
+                            Aksi::Salin(t) | Aksi::Potong(t) => {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                                this.form_ok = true;
                                 cx.notify();
                             }
-                            _ => {
-                                if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform
-                                {
-                                    return;
+                            Aksi::Tempel => {
+                                if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                                    text_input::sisip(
+                                        &mut this.form_input,
+                                        &mut this.form_caret,
+                                        t.trim(),
+                                        400,
+                                    );
+                                    this.form_ok = true;
                                 }
-                                let ch = match ks.key_char.as_deref() {
-                                    Some(c) if !c.is_empty() => Some(c.to_string()),
-                                    _ if ks.key == "space" => Some(" ".to_string()),
-                                    _ if ks.key.len() == 1
-                                        && ks.key.chars().all(|c| c.is_ascii_graphic()) =>
-                                    {
-                                        Some(ks.key.clone())
-                                    }
-                                    _ => None,
-                                };
-                                if let Some(ch) = ch {
-                                    if !ch.chars().any(char::is_control) {
-                                        this.form_input.push_str(&ch);
-                                        cx.notify();
-                                    }
-                                }
+                                cx.notify();
+                            }
+                            Aksi::Berubah => {
+                                this.form_ok = true;
+                                cx.notify();
+                            }
+                            Aksi::Diam => {
+                                let _ = window;
                             }
                         }
                     }))
-                    .child(SharedString::from(shown)),
+                    .children(text_input::tampilan(
+                        &self.form_input,
+                        &self.form_caret,
+                        focused,
+                        placeholder,
+                    )),
             )
             .child(
                 div()
@@ -3147,7 +3204,7 @@ impl Root {
             return div().w(px(0.0)).h_full();
         }
         let mut panel = div()
-            .w(px(268.0))
+            .w(px(244.0))
             .h_full()
             .flex()
             .flex_col()
@@ -3447,17 +3504,26 @@ impl Root {
                             div()
                                 .id(SharedString::from(format!("pl-{}", pl.id)))
                                 .mx_2()
+                                .mb_1()
+                                .relative()
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .border_l(px(3.0))
-                                .border_color(if is_selected {
-                                    theme::accent()
-                                } else {
-                                    theme::panel()
-                                })
+                                .rounded(px(10.0))
                                 .when(is_selected, |el| el.bg(theme::panel_2()))
                                 .when(!is_selected, |el| el.hover(|s| s.bg(theme::panel_2())))
+                                .when(is_selected || source_playing, |el| {
+                                    el.child(
+                                        div()
+                                            .absolute()
+                                            .left(px(0.0))
+                                            .top(px(8.0))
+                                            .bottom(px(8.0))
+                                            .w(px(2.5))
+                                            .rounded(px(3.0))
+                                            .bg(theme::accent()),
+                                    )
+                                })
                                 .on_mouse_down(
                                     MouseButton::Right,
                                     cx.listener(
@@ -3719,13 +3785,7 @@ impl Root {
                     .flex_row()
                     .items_center()
                     .gap_3()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_family(theme::font_mono())
-                            .text_color(theme::muted())
-                            .child(SharedString::from(format!("{} TRACKS", self.tracks.len()))),
-                    )
+                    .child(ui::badge("pl-count", format!("{} LAGU", self.tracks.len())))
                     .when(self.view.is_history(), |el| {
                         el.child(ui::ghost("hist-clear", "BERSIHKAN").on_click(cx.listener(
                             |this, _, _window, cx| {
@@ -3779,7 +3839,14 @@ impl Root {
                 .flex_row()
                 .items_center()
                 .gap_4()
-                .child(cover)
+                .pb_2()
+                .child(
+                    div()
+                        .flex_none()
+                        .rounded(px(14.0))
+                        .overflow_hidden()
+                        .child(cover),
+                )
                 .child(div().flex_1().min_w(px(0.0)).child(head)),
         );
 
@@ -3799,14 +3866,19 @@ impl Root {
                     div()
                         .id("pl-play-all")
                         .cursor_pointer()
-                        .w(px(50.0))
-                        .h(px(50.0))
-                        .rounded_full()
+                        .h(px(38.0))
+                        .px_4()
                         .flex()
+                        .flex_row()
                         .items_center()
-                        .justify_center()
+                        .gap_2()
+                        .rounded(px(3.0))
                         .bg(theme::accent())
-                        .hover(|s| s.opacity(0.85))
+                        .text_color(theme::accent_ink())
+                        .text_size(px(11.0))
+                        .font_family(theme::font_mono())
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .hover(|s| s.opacity(0.86))
                         .on_click(cx.listener(|this, _, _w, cx| {
                             if this.klik_diblokir() {
                                 return;
@@ -3816,7 +3888,8 @@ impl Root {
                                 this.start_playback(first, cx);
                             }
                         }))
-                        .child(assets::icon("play", 20.0, theme::accent_ink())),
+                        .child(assets::icon("play", 14.0, theme::accent_ink()))
+                        .child("PUTAR"),
                 )
                 .child(
                     div()
@@ -3875,52 +3948,39 @@ impl Root {
                             }
                         })
                         .child(
-                            div()
-                                .id("sort-menu-btn")
-                                .cursor_pointer()
-                                .px_3()
-                                .py_2()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .border_1()
-                                .border_color(if self.sort_menu_open {
-                                    theme::accent()
-                                } else {
-                                    theme::line()
-                                })
-                                .hover(|s| s.bg(theme::panel_2()))
-                                .on_click(cx.listener(|this, _, _w, cx| {
+                            ui::pill(
+                                "sort-menu-btn",
+                                format!(
+                                    "URUTKAN: {} {} ▾",
+                                    self.track_sort.label(),
+                                    if self.track_sort_desc { "↓" } else { "↑" }
+                                ),
+                                self.sort_menu_open,
+                            )
+                            .h(px(34.0))
+                            .px_3()
+                            .on_click(cx.listener(
+                                |this, _, _w, cx| {
                                     this.profile_menu = false;
                                     this.create_menu = false;
                                     this.sort_menu_open = !this.sort_menu_open;
                                     cx.notify();
-                                }))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_family(theme::font_mono())
-                                        .text_color(theme::muted())
-                                        .child(SharedString::from(format!(
-                                            "URUTKAN: {} {} ▾",
-                                            self.track_sort.label(),
-                                            if self.track_sort_desc { "↓" } else { "↑" }
-                                        ))),
-                                ),
+                                },
+                            )),
                         )
                 })
                 .child(
                     div()
                         .id("track-filter")
                         .w(px(240.0))
+                        .h(px(34.0))
                         .cursor_pointer()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap_2()
                         .px_3()
-                        .py_2()
+                        .rounded(px(11.0))
                         .bg(theme::panel_2())
                         .border_1()
                         .border_color(if self.track_filter_open {
@@ -3930,6 +3990,7 @@ impl Root {
                         })
                         .on_click(cx.listener(|this, _, _w, cx| {
                             this.track_filter_open = true;
+                            this.track_filter_caret.koreksi(&this.track_filter);
                             cx.notify();
                         }))
                         .child(assets::icon("search", 14.0, theme::accent_text()))
@@ -3937,20 +3998,18 @@ impl Root {
                             div()
                                 .flex_1()
                                 .min_w(px(0.0))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .overflow_hidden()
                                 .text_sm()
                                 .font_family(theme::font_body())
-                                .text_color(if self.track_filter.is_empty() {
-                                    theme::muted()
-                                } else {
-                                    theme::ink()
-                                })
-                                .whitespace_nowrap()
-                                .overflow_hidden()
-                                .child(SharedString::from(if self.track_filter.is_empty() {
-                                    "Cari di playlist ini...".to_string()
-                                } else {
-                                    format!("{}|", self.track_filter)
-                                })),
+                                .children(text_input::tampilan(
+                                    &self.track_filter,
+                                    &self.track_filter_caret,
+                                    self.track_filter_open,
+                                    "Cari di playlist ini…",
+                                )),
                         )
                         .when(!self.track_filter.is_empty(), |el| {
                             el.child(
@@ -4074,17 +4133,30 @@ impl Root {
                                 }
                             }))
                             .w_full()
-                            .h(px(52.0))
+                            .h(px(48.0))
+                            .relative()
                             .flex()
                             .flex_row()
                             .items_center()
                             .gap_3()
+                            .pl_3()
                             .pr_3()
-                            .border_b_1()
-                            .border_color(theme::line().opacity(0.45))
-                            .when(is_active || is_resolving, |el| el.bg(theme::panel_2()))
+                            .rounded(px(10.0))
+                            .when(is_active || is_resolving, |el| el.bg(theme::accent_soft()))
                             .when(!is_active && !is_resolving, |el| {
                                 el.hover(|s| s.bg(theme::panel_2()))
+                            })
+                            .when(is_active, |el| {
+                                el.child(
+                                    div()
+                                        .absolute()
+                                        .left(px(0.0))
+                                        .top(px(8.0))
+                                        .bottom(px(8.0))
+                                        .w(px(2.5))
+                                        .rounded(px(3.0))
+                                        .bg(theme::accent()),
+                                )
                             })
                             .child(
                                 div()
@@ -4251,9 +4323,28 @@ impl Root {
         )
         .flex_1()
         .min_h(px(0.0))
-        .w_full();
+        .w_full()
+        .track_scroll(self.pl_scroll.clone());
 
-        container.child(list)
+        self.pl_scroll_model
+            .atur_total(item_count, self.cover_window.0);
+
+        container.child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
+                .child(list)
+                .child(scrollbar::render(
+                    &self.pl_scroll_model,
+                    &self.pl_scroll,
+                    cx,
+                )),
+        )
     }
 
     /// Tombol `CSV` di sidebar: langsung buka file picker native.
@@ -4376,7 +4467,11 @@ impl Root {
 
     fn toggle_fullscreen_lyrics(&mut self, cx: &mut Context<Self>) {
         self.lyrics_fullscreen = !self.lyrics_fullscreen;
+        self.lyrics_user_scrolled = false;
         if self.lyrics_fullscreen {
+            if let Some(i) = self.lyrics_active {
+                self.lyrics_fullscreen_scroll.scroll_to_item(i);
+            }
             if let Some(t) = self.selected_track.clone() {
                 if matches!(self.lyrics_state, lyrics::LyricsState::Idle) {
                     self.muat_lirik(&t, cx);
@@ -4425,6 +4520,7 @@ impl Root {
         self.overlay = Some(Overlay::Picker {
             track: trk,
             new_name: String::new(),
+            new_caret: text_input::Caret::default(),
             focus,
             creating: false,
         });
@@ -4433,54 +4529,59 @@ impl Root {
 
     fn picker_start_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(Overlay::Picker {
-            creating, focus, ..
+            creating,
+            focus,
+            new_caret,
+            new_name,
+            ..
         }) = &mut self.overlay
         {
             *creating = true;
+            *new_caret = text_input::Caret::di_akhir(new_name);
             focus.focus(window);
         }
         cx.notify();
     }
 
-    fn picker_push(&mut self, ch: char) {
-        if let Some(Overlay::Picker {
-            new_name, creating, ..
-        }) = &mut self.overlay
-        {
-            if *creating && new_name.chars().count() < 80 {
-                new_name.push(ch);
+    fn picker_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        use text_input::Aksi;
+        let aksi = {
+            let Some(Overlay::Picker {
+                new_name,
+                new_caret,
+                creating,
+                ..
+            }) = &mut self.overlay
+            else {
+                return;
+            };
+            if !*creating {
+                return;
             }
-        }
-    }
-
-    fn picker_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let ks = &ev.keystroke;
-        if ks.modifiers.control && ks.key == "v" {
-            if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                for ch in text.chars().filter(|c| !c.is_control()) {
-                    self.picker_push(ch);
-                }
+            text_input::kunci(new_name, new_caret, &ev.keystroke, 80)
+        };
+        match aksi {
+            Aksi::Kirim => self.picker_create(cx),
+            Aksi::Batal => self.close_overlay(cx),
+            Aksi::Salin(t) | Aksi::Potong(t) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                cx.notify();
             }
-            cx.notify();
-            return;
-        }
-        match ks.key.as_str() {
-            "enter" => self.picker_create(cx),
-            "escape" => self.close_overlay(cx),
-            "backspace" => {
-                if let Some(Overlay::Picker { new_name, .. }) = &mut self.overlay {
-                    new_name.pop();
+            Aksi::Tempel => {
+                if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                    if let Some(Overlay::Picker {
+                        new_name,
+                        new_caret,
+                        ..
+                    }) = &mut self.overlay
+                    {
+                        text_input::sisip(new_name, new_caret, t.trim(), 80);
+                    }
                 }
                 cx.notify();
             }
-            _ => {
-                if let Some(ch) = teks_dari_keystroke(ks) {
-                    self.picker_push(ch);
-                    cx.notify();
-                }
-            }
+            _ => cx.notify(),
         }
-        let _ = window;
     }
 
     fn pick_playlist(&mut self, pid: i64, trk: &TrackRow, cx: &mut Context<Self>) {
@@ -4548,6 +4649,8 @@ impl Root {
         name_focus.focus(window);
         self.overlay = Some(Overlay::EditPlaylist {
             id,
+            name_caret: text_input::Caret::di_akhir(&name),
+            desc_caret: text_input::Caret::di_akhir(&desc),
             name,
             desc,
             mode: pl.cover_mode.clone(),
@@ -4572,23 +4675,6 @@ impl Root {
         cx.notify();
     }
 
-    fn edit_push(&mut self, field: EditField, ch: char) {
-        if let Some(Overlay::EditPlaylist { name, desc, .. }) = &mut self.overlay {
-            match field {
-                EditField::Name => {
-                    if name.chars().count() < 80 {
-                        name.push(ch);
-                    }
-                }
-                EditField::Desc => {
-                    if desc.chars().count() < 200 {
-                        desc.push(ch);
-                    }
-                }
-            }
-        }
-    }
-
     fn edit_key(
         &mut self,
         field: EditField,
@@ -4596,43 +4682,58 @@ impl Root {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ks = &ev.keystroke;
-        if ks.modifiers.control && ks.key == "v" {
-            if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                for ch in text.chars().filter(|c| !c.is_control()) {
-                    self.edit_push(field, ch);
-                }
+        use text_input::Aksi;
+        let aksi = {
+            let Some(Overlay::EditPlaylist {
+                name,
+                desc,
+                name_caret,
+                desc_caret,
+                ..
+            }) = &mut self.overlay
+            else {
+                return;
+            };
+            match field {
+                EditField::Name => text_input::kunci(name, name_caret, &ev.keystroke, 60),
+                EditField::Desc => text_input::kunci(desc, desc_caret, &ev.keystroke, 180),
             }
-            cx.notify();
-            return;
-        }
-        match ks.key.as_str() {
-            "enter" => {
+        };
+        match aksi {
+            Aksi::Kirim => {
                 if let Some(Overlay::EditPlaylist { id, .. }) = &self.overlay {
                     let id = *id;
                     self.save_edit_playlist(id, cx);
                 }
             }
-            "escape" => self.close_overlay(cx),
-            "backspace" => {
-                if let Some(Overlay::EditPlaylist { name, desc, .. }) = &mut self.overlay {
-                    match field {
-                        EditField::Name => {
-                            name.pop();
-                        }
-                        EditField::Desc => {
-                            desc.pop();
+            Aksi::Batal => self.close_overlay(cx),
+            Aksi::Salin(t) | Aksi::Potong(t) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                cx.notify();
+            }
+            Aksi::Tempel => {
+                if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                    if let Some(Overlay::EditPlaylist {
+                        name,
+                        desc,
+                        name_caret,
+                        desc_caret,
+                        ..
+                    }) = &mut self.overlay
+                    {
+                        match field {
+                            EditField::Name => {
+                                text_input::sisip(name, name_caret, t.trim(), 60);
+                            }
+                            EditField::Desc => {
+                                text_input::sisip(desc, desc_caret, t.trim(), 180);
+                            }
                         }
                     }
                 }
                 cx.notify();
             }
-            _ => {
-                if let Some(ch) = teks_dari_keystroke(ks) {
-                    self.edit_push(field, ch);
-                    cx.notify();
-                }
-            }
+            _ => cx.notify(),
         }
     }
 
@@ -5032,66 +5133,65 @@ fn sort_chip_menu(
         .child(label)
 }
 
-/// Ambil karakter cetak dari keystroke (fallback Windows saat `key_char` kosong).
-fn teks_dari_keystroke(ks: &gpui::Keystroke) -> Option<char> {
-    if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform {
-        return None;
-    }
-    if let Some(s) = ks.key_char.as_deref() {
-        if let Some(c) = s.chars().next() {
-            if !c.is_control() {
-                return Some(c);
-            }
-        }
-    }
-    if ks.key == "space" {
-        return Some(' ');
-    }
-    let mut it = ks.key.chars();
-    match (it.next(), it.next()) {
-        (Some(c), None) if c.is_ascii_graphic() => Some(c),
-        _ => None,
-    }
-}
-
-/// Latar grid halus khas Endfield. Garis 1 px, opacity rendah agar tetap
-/// nyaman di Terminal Malam & Terminal Kertas. Mati total saat toggle off.
+/// Latar grid taktis dengan *soft top-fade*: garis hanya di 260 px atas dan
+/// memudar lewat gradien warna `bg`, bukan garis yang menabrak teks.
 fn latar_grid(aktif: bool) -> Div {
     let mut g = div()
         .absolute()
         .top(px(0.0))
         .left(px(0.0))
         .w_full()
-        .h_full();
+        .h(px(260.0))
+        .overflow_hidden();
     if !aktif {
         return g;
     }
-    g = g.opacity(0.30);
-    for i in 0..80 {
-        let y = i as f32 * 32.0;
+    const LANGKAH: f32 = 28.0;
+    let warna = theme::grid_line();
+
+    let mut i = 0;
+    while i as f32 * LANGKAH <= 260.0 {
         g = g.child(
             div()
                 .absolute()
-                .top(px(y))
+                .top(px(i as f32 * LANGKAH))
                 .left(px(0.0))
                 .w_full()
                 .h(px(1.0))
-                .bg(theme::line()),
+                .bg(warna),
         );
+        i += 1;
     }
-    for i in 0..120 {
-        let x = i as f32 * 32.0;
+    let mut j = 0;
+    while j as f32 * LANGKAH <= 2400.0 {
         g = g.child(
             div()
                 .absolute()
-                .left(px(x))
+                .left(px(j as f32 * LANGKAH))
                 .top(px(0.0))
                 .w(px(1.0))
                 .h_full()
-                .bg(theme::line()),
+                .bg(warna),
         );
+        j += 1;
     }
-    g
+
+    // Fade ke warna latar: transparan di atas, solid di bawah 260 px.
+    let mut pudar = theme::bg();
+    pudar.a = 0.0;
+    g.child(
+        div()
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .w_full()
+            .h_full()
+            .bg(gpui::linear_gradient(
+                180.0,
+                gpui::linear_color_stop(pudar, 0.0),
+                gpui::linear_color_stop(theme::bg(), 1.0),
+            )),
+    )
 }
 
 /// Jalankan cek rilis di runtime tanpa memblokir render.
@@ -5147,85 +5247,99 @@ impl Render for Root {
                 }
 
                 if this.track_filter_open {
-                    match ks.key.as_str() {
-                        "escape" => {
+                    use text_input::Aksi;
+                    match text_input::kunci(
+                        &mut this.track_filter,
+                        &mut this.track_filter_caret,
+                        ks,
+                        120,
+                    ) {
+                        Aksi::Batal => {
                             this.track_filter_open = false;
                             this.track_filter.clear();
+                            this.track_filter_caret = text_input::Caret::default();
                         }
-                        "backspace" => {
-                            this.track_filter.pop();
+                        Aksi::Salin(t) | Aksi::Potong(t) => {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
                         }
-                        _ => {
-                            if let Some(ch) = ks.key_char.as_deref().and_then(|t| t.chars().next())
-                            {
-                                if !ks.modifiers.control && !ks.modifiers.alt {
-                                    this.track_filter.push(ch);
-                                }
+                        Aksi::Tempel => {
+                            if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                                text_input::sisip(
+                                    &mut this.track_filter,
+                                    &mut this.track_filter_caret,
+                                    t.trim(),
+                                    120,
+                                );
                             }
                         }
+                        _ => {}
                     }
                     cx.notify();
                     return;
                 }
 
                 if this.pl_filter_open {
-                    match ks.key.as_str() {
-                        "escape" => {
+                    use text_input::Aksi;
+                    match text_input::kunci(&mut this.pl_filter, &mut this.pl_filter_caret, ks, 120)
+                    {
+                        Aksi::Batal => {
                             this.pl_filter_open = false;
                             this.pl_filter.clear();
+                            this.pl_filter_caret = text_input::Caret::default();
                         }
-                        "backspace" => {
-                            this.pl_filter.pop();
+                        Aksi::Salin(t) | Aksi::Potong(t) => {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
                         }
-                        _ => {
-                            if let Some(ch) = ks.key_char.as_deref().and_then(|t| t.chars().next())
-                            {
-                                if !ks.modifiers.control && !ks.modifiers.alt {
-                                    this.pl_filter.push(ch);
-                                }
+                        Aksi::Tempel => {
+                            if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                                text_input::sisip(
+                                    &mut this.pl_filter,
+                                    &mut this.pl_filter_caret,
+                                    t.trim(),
+                                    120,
+                                );
                             }
                         }
+                        _ => {}
                     }
                     cx.notify();
                     return;
                 }
 
                 if this.mix.is_some() {
-                    match ks.key.as_str() {
-                        "escape" => this.mix_close(cx),
-                        "enter" => mix_dialog::buat(this, cx),
-                        "backspace" => {
+                    use text_input::Aksi;
+                    let mut nama = this
+                        .mix
+                        .as_ref()
+                        .map(|m| m.nama.clone())
+                        .unwrap_or_default();
+                    let aksi = text_input::kunci(&mut nama, &mut this.mix_caret, ks, 80);
+                    match aksi {
+                        Aksi::Batal => {
+                            this.mix_close(cx);
+                            return;
+                        }
+                        Aksi::Kirim => {
                             if let Some(m) = this.mix.as_mut() {
-                                m.nama.pop();
+                                m.nama = nama;
                             }
-                            cx.notify();
+                            mix_dialog::buat(this, cx);
+                            return;
                         }
-                        "space" => {}
-                        _ => {
-                            if ks.modifiers.control && ks.key == "v" {
-                                if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text())
-                                {
-                                    if let Some(m) = this.mix.as_mut() {
-                                        m.nama.push_str(text.trim());
-                                    }
-                                }
-                            } else if let Some(ch) =
-                                ks.key_char.as_deref().and_then(|t| t.chars().next())
-                            {
-                                if !ks.modifiers.control && !ks.modifiers.alt {
-                                    if let Some(m) = this.mix.as_mut() {
-                                        if m.nama == "Mix Kaset" {
-                                            m.nama.clear();
-                                        }
-                                        if m.nama.len() < 80 {
-                                            m.nama.push(ch);
-                                        }
-                                    }
-                                }
+                        Aksi::Salin(t) | Aksi::Potong(t) => {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                        }
+                        Aksi::Tempel => {
+                            if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                                text_input::sisip(&mut nama, &mut this.mix_caret, t.trim(), 80);
                             }
-                            cx.notify();
                         }
+                        _ => {}
                     }
+                    if let Some(m) = this.mix.as_mut() {
+                        m.nama = nama;
+                    }
+                    cx.notify();
                     return;
                 }
 
@@ -5342,7 +5456,42 @@ impl Render for Root {
                     _ => {}
                 }
             }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
+                    // Lepas fokus Search Bar saat klik di luar bar/dropdown.
+                    if this.search_focus.is_focused(window) {
+                        let bar = this.search_bounds.get();
+                        let drop = this.search_drop_bounds.get();
+                        if !bar.contains(&ev.position) && !drop.contains(&ev.position) {
+                            this.search_force_closed = true;
+                            this.root_focus.focus(window);
+                            cx.notify();
+                        }
+                    }
+                    // Seret scrollbar taktis daftar lagu.
+                    if this.pl_scroll_model.aktif() {
+                        this.pl_scroll_model
+                            .seret(&this.pl_scroll, f32::from(ev.position.y));
+                        cx.notify();
+                    }
+                    // Seret scrollbar lirik (inline / layar penuh).
+                    if this.seret_scrollbar_lirik(f32::from(ev.position.y)) {
+                        cx.notify();
+                    }
+                }),
+            )
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _w, cx| {
+                if this.pl_scroll_model.aktif() {
+                    this.pl_scroll_model
+                        .seret(&this.pl_scroll, f32::from(ev.position.y));
+                    cx.notify();
+                    return;
+                }
+                if this.seret_scrollbar_lirik(f32::from(ev.position.y)) {
+                    cx.notify();
+                    return;
+                }
                 if this.vol_drag {
                     let f = player_bar::frac_di(this.vol_bounds.get(), ev.position) as f32;
                     this.audio.set_volume(f);
@@ -5354,6 +5503,9 @@ impl Render for Root {
                 MouseButton::Left,
                 cx.listener(|this, _, _w, cx| {
                     this.vol_drag = false;
+                    this.pl_scroll_model.lepas();
+                    this.lirik_scroll_model.lepas();
+                    this.lirik_fs_scroll_model.lepas();
                     player_bar::selesaikan_seek(this, cx);
                     cx.notify();
                 }),
@@ -5444,19 +5596,20 @@ impl Render for Root {
             )
             .child(player_bar::render(self, cx));
 
-        // Layer popover teratas: backdrop + dropdown, di atas body & player bar.
-        if self.profile_menu
-            || self.create_menu
-            || self.sort_menu_open
-            || search_dropdown::render(self, window, cx).is_some()
-        {
+        // Layer popover teratas: backdrop hanya untuk menu. Dropdown cari tidak
+        // memakai backdrop supaya klik di mana pun tetap sampai ke targetnya
+        // (fokus search dilepas oleh handler root `on_mouse_down`).
+        let menu_open = self.profile_menu || self.create_menu || self.sort_menu_open;
+        let drop = search_dropdown::render(self, window, cx);
+        if menu_open || drop.is_some() {
             let mut layer = div()
                 .absolute()
                 .top(px(0.0))
                 .left(px(0.0))
                 .w_full()
-                .h_full()
-                .child(
+                .h_full();
+            if menu_open {
+                layer = layer.child(
                     div()
                         .id("popover-backdrop")
                         .absolute()
@@ -5476,6 +5629,7 @@ impl Render for Root {
                             cx.notify();
                         })),
                 );
+            }
             if self.profile_menu {
                 layer = layer.child(
                     div()
@@ -5504,10 +5658,16 @@ impl Render for Root {
                         .child(top_bar::menu_buat(self, cx)),
                 );
             }
-            if let Some(drop) = search_dropdown::render(self, window, cx) {
+            if let Some(drop) = drop {
                 let b = self.search_bounds.get();
+                let slot = self.search_drop_bounds.clone();
                 layer = layer.child(
                     div()
+                        .on_children_prepainted(move |bb, _w, _cx| {
+                            if let Some(first) = bb.first() {
+                                slot.set(*first);
+                            }
+                        })
                         .id("search-popover")
                         .absolute()
                         .top(b.origin.y + b.size.height + px(6.0))
@@ -5519,6 +5679,8 @@ impl Render for Root {
                         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                         .child(drop),
                 );
+            } else {
+                self.search_drop_bounds.set(gpui::Bounds::default());
             }
             if self.sort_menu_open {
                 let b = self.sort_bounds.get();

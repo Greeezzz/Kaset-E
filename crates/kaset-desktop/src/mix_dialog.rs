@@ -50,6 +50,11 @@ pub fn buka(root: &mut Root) {
         acak: false,
         err: None,
     });
+    // Nama bawaan langsung terseleksi supaya mengetik menimpanya.
+    root.mix_caret = crate::text_input::Caret {
+        head: "Mix Kaset".len(),
+        anchor: 0,
+    };
 }
 
 /// Urutan hasil mix: round-robin antar sumber terpilih, dedupe `video_id`.
@@ -300,13 +305,22 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                     div()
                                         .px_3()
                                         .py_2()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_1()
+                                        .overflow_hidden()
                                         .bg(theme::bg())
                                         .border_1()
-                                        .border_color(theme::line())
+                                        .border_color(theme::accent())
                                         .text_sm()
                                         .font_family(theme::font_body())
-                                        .text_color(theme::ink())
-                                        .child(SharedString::from(st.nama.clone())),
+                                        .children(crate::text_input::tampilan(
+                                            &st.nama,
+                                            &root.mix_caret,
+                                            true,
+                                            "Nama playlist…",
+                                        )),
                                 )
                                 .child(
                                     div()

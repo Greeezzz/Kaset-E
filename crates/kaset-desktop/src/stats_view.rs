@@ -16,7 +16,7 @@ fn ofset_lokal() -> i32 {
 pub fn muat(root: &mut Root) {
     match kaset_core::db::stats::hitung(
         &root.state.db,
-        Rentang::Semua,
+        root.stats_range,
         ofset_lokal(),
         kaset_core::db::now_ms(),
         8,
@@ -88,36 +88,85 @@ fn fmt_durasi(ms: i64) -> String {
 }
 
 fn kartu(kode: &str, nilai: String, satuan: &str) -> Div {
-    div()
-        .flex_1()
-        .flex()
-        .flex_col()
+    ui::surface_card()
+        .flex_none()
+        .min_w(px(150.0))
         .gap_1()
         .p_3()
-        .bg(theme::panel())
-        .border_1()
-        .border_color(theme::line())
         .child(
             div()
-                .text_xs()
+                .text_size(px(9.0))
                 .font_family(theme::font_mono())
-                .text_color(theme::accent_text())
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(theme::dim())
                 .child(SharedString::from(kode.to_string())),
         )
         .child(
             div()
-                .text_2xl()
+                .text_size(px(24.0))
+                .line_height(px(28.0))
                 .font_family(theme::font_display())
+                .font_weight(gpui::FontWeight::BOLD)
                 .text_color(theme::ink())
                 .child(SharedString::from(nilai)),
         )
         .child(
             div()
-                .text_xs()
+                .text_size(px(10.0))
                 .font_family(theme::font_mono())
                 .text_color(theme::muted())
                 .child(SharedString::from(satuan.to_string())),
         )
+}
+
+/// Chip filter rentang waktu (`HARI … SEMUA`).
+fn rentang_chip(
+    id: &'static str,
+    label: &'static str,
+    aktif: bool,
+    nilai: Rentang,
+    cx: &mut Context<Root>,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .h(px(26.0))
+        .px_2p5()
+        .flex()
+        .items_center()
+        .rounded_full()
+        .text_size(px(10.0))
+        .font_family(theme::font_mono())
+        .font_weight(gpui::FontWeight::BOLD)
+        .bg(if aktif {
+            theme::accent()
+        } else {
+            theme::panel()
+        })
+        .border_1()
+        .border_color(if aktif {
+            theme::accent()
+        } else {
+            theme::line()
+        })
+        .text_color(if aktif {
+            theme::accent_ink()
+        } else {
+            theme::muted()
+        })
+        .hover(|s| {
+            if aktif {
+                s.opacity(0.88)
+            } else {
+                s.bg(theme::panel_2()).text_color(theme::ink())
+            }
+        })
+        .on_click(cx.listener(move |this, _, _w, cx| {
+            this.stats_range = nilai;
+            muat(this);
+            cx.notify();
+        }))
+        .child(label)
 }
 
 pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
@@ -149,64 +198,128 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             );
     };
 
-    let head =
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .pb_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_family(theme::font_mono())
-                            .text_color(theme::accent_text())
-                            .child("01 // STATISTIK"),
-                    )
-                    .child(
-                        div()
-                            .text_2xl()
-                            .font_family(theme::font_display())
-                            .text_color(theme::ink())
-                            .child("JEJAK // MENDENGAR"),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap_2()
-                    .child(
-                        ui::ghost("stat-expor", "EKSPOR EVENT").on_click(cx.listener(
+    let head = div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .pb_1()
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_end()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .when(root.accent_lines, |el| el.child(ui::hairline()))
+                        .child(
+                            div()
+                                .text_size(px(9.5))
+                                .font_family(theme::font_mono())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme::dim())
+                                .child("01 // STATISTIK"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(22.0))
+                                .line_height(px(26.0))
+                                .font_family(theme::font_display())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme::ink())
+                                .child("JEJAK // MENDENGAR"),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(
+                            ui::ghost("stat-expor", "EKSPOR EVENT").on_click(cx.listener(
+                                |this, _, _w, cx| {
+                                    ekspor(this);
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                        .child(ui::ghost("stat-impor", "IMPOR EVENT").on_click(cx.listener(
                             |this, _, _w, cx| {
-                                ekspor(this);
+                                crate::files::open_stats(this.pick_queue.clone());
                                 cx.notify();
                             },
+                        )))
+                        .child(ui::danger_ghost("stat-reset", "RESET STATISTIK").on_click(
+                            cx.listener(|this, _, _w, cx| {
+                                this.stats_reset_open = true;
+                                cx.notify();
+                            }),
                         )),
-                    )
-                    .child(ui::ghost("stat-impor", "IMPOR EVENT").on_click(cx.listener(
-                        |this, _, _w, cx| {
-                            crate::files::open_stats(this.pick_queue.clone());
-                            cx.notify();
-                        },
-                    )))
-                    .child(ui::danger_ghost("stat-reset", "RESET STATISTIK").on_click(
-                        cx.listener(|this, _, _w, cx| {
-                            this.stats_reset_open = true;
-                            cx.notify();
-                        }),
-                    )),
-            );
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1p5()
+                .flex_wrap()
+                .child(
+                    div()
+                        .text_size(px(9.0))
+                        .font_family(theme::font_mono())
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(theme::dim())
+                        .pr_1()
+                        .child("RENTANG"),
+                )
+                .child(rentang_chip(
+                    "stat-rentang-hari",
+                    "HARI",
+                    matches!(root.stats_range, Rentang::Hari),
+                    Rentang::Hari,
+                    cx,
+                ))
+                .child(rentang_chip(
+                    "stat-rentang-minggu",
+                    "MINGGU",
+                    matches!(root.stats_range, Rentang::Minggu),
+                    Rentang::Minggu,
+                    cx,
+                ))
+                .child(rentang_chip(
+                    "stat-rentang-bulan",
+                    "BULAN",
+                    matches!(root.stats_range, Rentang::Bulan),
+                    Rentang::Bulan,
+                    cx,
+                ))
+                .child(rentang_chip(
+                    "stat-rentang-tahun",
+                    "TAHUN",
+                    matches!(root.stats_range, Rentang::Tahun),
+                    Rentang::Tahun,
+                    cx,
+                ))
+                .child(rentang_chip(
+                    "stat-rentang-semua",
+                    "SEMUA",
+                    matches!(root.stats_range, Rentang::Semua),
+                    Rentang::Semua,
+                    cx,
+                )),
+        );
 
     let kpi = div()
         .flex()
         .flex_row()
-        .gap_3()
+        .gap_2()
+        .flex_wrap()
         .child(kartu(
             "TOTAL WAKTU",
             fmt_durasi(st.total_ms),
@@ -218,15 +331,21 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             "sesi lagu",
         ))
         .child(kartu(
-            "LAGU // ARTIS",
-            format!("{} // {}", st.total_lagu_unik, st.total_artis_unik),
-            "unik",
+            "LAGU UNIK",
+            format!("{}", st.total_lagu_unik),
+            "lagu",
+        ))
+        .child(kartu(
+            "ARTIS UNIK",
+            format!("{}", st.total_artis_unik),
+            "artis",
         ))
         .child(kartu(
             "STREAK",
             format!("{}", st.streak_hari),
             "hari berturut",
-        ));
+        ))
+        .child(kartu("EVENT", format!("{}", st.event_rows), "baris mentah"));
 
     // ---- Heatmap 12 minggu × 7 hari ----
     let peta: std::collections::HashMap<&str, i64> = st
@@ -302,14 +421,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             )
     };
     let rata = fmt_durasi(total_ms / 84);
-    let heat_card = div()
-        .flex()
-        .flex_col()
+    let heat_card = ui::surface_card()
         .gap_3()
-        .p_3()
-        .bg(theme::panel())
-        .border_1()
-        .border_color(theme::line())
         .child(
             div()
                 .flex()
@@ -318,9 +431,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .items_center()
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(9.5))
                         .font_family(theme::font_mono())
-                        .text_color(theme::accent_text())
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(theme::dim())
                         .child("AKTIVITAS // 12 MINGGU"),
                 )
                 .child(
@@ -334,6 +448,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .child(legenda(theme::accent(), "PADAT")),
                 ),
         )
+        .child(ui::card_rule())
         .child(
             div()
                 .flex()
@@ -355,15 +470,17 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(9.0))
                                         .font_family(theme::font_mono())
-                                        .text_color(theme::muted())
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(theme::dim())
                                         .child("HARI TERAKTIF"),
                                 )
                                 .child(
                                     div()
-                                        .text_sm()
+                                        .text_size(px(13.5))
                                         .font_family(theme::font_display())
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme::ink())
                                         .child(SharedString::from(format!("{} hari", hari_aktif))),
                                 ),
@@ -375,15 +492,17 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(9.0))
                                         .font_family(theme::font_mono())
-                                        .text_color(theme::muted())
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(theme::dim())
                                         .child("RATA-RATA HARIAN"),
                                 )
                                 .child(
                                     div()
-                                        .text_sm()
+                                        .text_size(px(13.5))
                                         .font_family(theme::font_display())
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme::ink())
                                         .child(SharedString::from(rata)),
                                 ),
@@ -395,15 +514,17 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(9.0))
                                         .font_family(theme::font_mono())
-                                        .text_color(theme::muted())
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(theme::dim())
                                         .child("HARI TERBAIK"),
                                 )
                                 .child(
                                     div()
-                                        .text_sm()
+                                        .text_size(px(13.5))
                                         .font_family(theme::font_display())
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme::accent_text())
                                         .child(SharedString::from(if terbaik_tgl.is_empty() {
                                             "—".to_string()
@@ -571,41 +692,69 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .gap_3()
         .items_start()
         .child(
-            div()
+            ui::surface_card()
                 .flex_1()
-                .flex()
-                .flex_col()
+                .min_w(px(0.0))
                 .gap_2()
-                .p_3()
-                .bg(theme::panel())
-                .border_1()
-                .border_color(theme::line())
                 .child(
                     div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::accent_text())
-                        .child("TOP // LAGU"),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(9.5))
+                                .font_family(theme::font_mono())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme::dim())
+                                .child("TOP // LAGU"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(9.0))
+                                .font_family(theme::font_mono())
+                                .text_color(theme::dim())
+                                .child(SharedString::from(format!(
+                                    "{} ENTRI",
+                                    st.lagu_teratas.len()
+                                ))),
+                        ),
                 )
+                .child(ui::card_rule())
                 .child(top_lagu),
         )
         .child(
-            div()
+            ui::surface_card()
                 .flex_1()
-                .flex()
-                .flex_col()
+                .min_w(px(0.0))
                 .gap_2()
-                .p_3()
-                .bg(theme::panel())
-                .border_1()
-                .border_color(theme::line())
                 .child(
                     div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::accent_text())
-                        .child("TOP // ARTIS"),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(9.5))
+                                .font_family(theme::font_mono())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme::dim())
+                                .child("TOP // ARTIS"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(9.0))
+                                .font_family(theme::font_mono())
+                                .text_color(theme::dim())
+                                .child(SharedString::from(format!(
+                                    "{} ENTRI",
+                                    st.artis_teratas.len()
+                                ))),
+                        ),
                 )
+                .child(ui::card_rule())
                 .child(top_artis),
         );
 
@@ -613,6 +762,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .id("stats")
         .flex_1()
         .min_h_0()
+        .overflow_y_scroll()
         .p_6()
         .flex()
         .flex_col()

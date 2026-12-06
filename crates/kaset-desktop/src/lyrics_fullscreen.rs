@@ -1,16 +1,13 @@
-//! Mode lirik layar penuh Endfield.
+//! Mode lirik layar penuh.
 //!
 //! Overlay penuh di atas seluruh shell. State lirik tetap milik `Root`; modul
 //! ini hanya mengatur tata letak sinematik, ukuran teks, dan kontrol transport.
+//! Semua warna memakai token tema supaya tetap terbaca di `Terminal Kertas`.
 
 use gpui::{div, prelude::*, px, Context, Div, MouseButton, SharedString};
 
 use crate::audio::PlaybackStatus;
-use crate::{assets, covers, lyrics, player_bar, theme, Root};
-
-fn c(hex: u32) -> gpui::Hsla {
-    gpui::rgb(hex).into()
-}
+use crate::{assets, covers, lyrics, player_bar, scrollbar, theme, ui, Root};
 
 fn fmt(ms: u64) -> String {
     let s = ms / 1000;
@@ -23,6 +20,41 @@ fn size_px(idx: usize) -> (f32, f32, f32, f32) {
         2 => (36.0, 49.0, 19.0, 28.0),
         _ => (28.0, 38.0, 16.0, 20.0),
     }
+}
+
+/// Chip kecil untuk grup kontrol header.
+fn chip(id: &'static str, label: &str, on: bool, accent: bool) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .h(px(24.0))
+        .px_2()
+        .flex()
+        .items_center()
+        .rounded(px(7.0))
+        .font_family(theme::font_mono())
+        .text_size(px(10.0))
+        .font_weight(gpui::FontWeight::BOLD)
+        .bg(if on {
+            theme::accent()
+        } else {
+            theme::panel_2()
+        })
+        .text_color(if on {
+            theme::accent_ink()
+        } else if accent {
+            theme::accent_text()
+        } else {
+            theme::muted()
+        })
+        .hover(|s| {
+            if on {
+                s.opacity(0.88)
+            } else {
+                s.bg(theme::panel_3()).text_color(theme::ink())
+            }
+        })
+        .child(SharedString::from(label.to_string()))
 }
 
 pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
@@ -61,8 +93,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
         .flex()
         .flex_col()
         .occlude()
-        .bg(if dim { c(0x080809) } else { c(0x0B0F14) })
-        .text_color(c(0xE9E5DC));
+        .bg(theme::bg())
+        .text_color(theme::ink());
 
     // Ambient cover + grid halus 24px di belakang konten.
     if !video_id.is_empty() {
@@ -74,8 +106,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     .left(px(0.0))
                     .right(px(0.0))
                     .bottom(px(0.0))
-                    .bg(covers::ambient_bg(c(0x0B0F14), Some(warna)))
-                    .opacity(if dim { 0.10 } else { 0.14 }),
+                    .bg(covers::ambient_bg(theme::bg(), Some(warna)))
+                    .opacity(if dim { 0.10 } else { 0.16 }),
             );
         }
         if let Some(path) = root.covers.blur_path(&video_id) {
@@ -86,7 +118,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     .left(px(0.0))
                     .right(px(0.0))
                     .bottom(px(0.0))
-                    .opacity(if dim { 0.06 } else { 0.13 })
+                    .opacity(if dim { 0.04 } else { 0.08 })
                     .child(
                         gpui::img(path)
                             .w_full()
@@ -97,7 +129,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
         }
     }
     {
-        let grid = c(0x26303B).opacity(if dim { 0.15 } else { 0.35 });
+        let grid = theme::grid_line().opacity(if dim { 0.5 } else { 1.0 });
         let mut lapis = div()
             .absolute()
             .top(px(0.0))
@@ -109,18 +141,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
         for _ in 0..40 {
             lapis = lapis.child(div().w_full().h(px(24.0)).border_b_1().border_color(grid));
         }
-        let mut vertikal = div()
-            .absolute()
-            .top(px(0.0))
-            .left(px(0.0))
-            .right(px(0.0))
-            .bottom(px(0.0))
-            .flex()
-            .flex_row();
-        for _ in 0..80 {
-            vertikal = vertikal.child(div().h_full().w(px(24.0)).border_r_1().border_color(grid));
-        }
-        body = body.child(lapis).child(vertikal);
+        body = body.child(lapis);
     }
 
     // Header.
@@ -128,18 +149,19 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
         div()
             .w_full()
             .flex_shrink_0()
-            .px_8()
-            .py_4()
+            .px_6()
+            .h(px(64.0))
             .flex()
             .flex_row()
             .items_center()
             .gap_3()
+            .bg(theme::panel().opacity(0.72))
             .border_b_1()
-            .border_color(c(0x26303B))
+            .border_color(theme::line())
             .child(if video_id.is_empty() {
-                covers::placeholder(44.0, &title)
+                covers::placeholder(40.0, &title)
             } else {
-                covers::art(44.0, &video_id, &title, &root.covers)
+                covers::art(40.0, &video_id, &title, &root.covers)
             })
             .child(
                 div()
@@ -150,20 +172,20 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(21.0))
-                            .line_height(px(25.0))
-                            .font_family(theme::font_display())
+                            .text_size(px(14.0))
+                            .line_height(px(18.0))
+                            .font_family(theme::font_body())
                             .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(c(0xE9E5DC))
+                            .text_color(theme::ink())
                             .whitespace_nowrap()
                             .overflow_hidden()
-                            .child(SharedString::from(title.to_uppercase())),
+                            .child(SharedString::from(title)),
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.0))
                             .font_family(theme::font_body())
-                            .text_color(c(0x8494A6))
+                            .text_color(theme::muted())
                             .child(SharedString::from(artist)),
                     ),
             )
@@ -172,185 +194,235 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap_1()
+                    .gap_2()
+                    .flex_wrap()
+                    .justify_end()
+                    // TRANSLATE OFF / ID / EN
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .p_1()
+                            .rounded_full()
+                            .bg(theme::panel())
+                            .border_1()
+                            .border_color(theme::line())
+                            .child(
+                                div()
+                                    .px_1p5()
+                                    .text_size(px(9.5))
+                                    .font_family(theme::font_mono())
+                                    .text_color(theme::dim())
+                                    .child("TRANSLATE"),
+                            )
+                            .child(
+                                chip("fs-trans-off", "OFF", !root.lyrics_trans, false).on_click(
+                                    cx.listener(|this, _, _w, cx| {
+                                        if this.lyrics_trans {
+                                            this.toggle_terjemahan(cx);
+                                        } else {
+                                            cx.notify();
+                                        }
+                                    }),
+                                ),
+                            )
+                            .child(
+                                chip(
+                                    "fs-trans-id",
+                                    "ID",
+                                    root.lyrics_trans && root.lyrics_lang == "id",
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _w, cx| {
+                                        this.set_lyrics_lang("id", cx);
+                                        if !this.lyrics_trans {
+                                            this.toggle_terjemahan(cx);
+                                        }
+                                    },
+                                )),
+                            )
+                            .child(
+                                chip(
+                                    "fs-trans-en",
+                                    "EN",
+                                    root.lyrics_trans && root.lyrics_lang == "en",
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _w, cx| {
+                                        this.set_lyrics_lang("en", cx);
+                                        if !this.lyrics_trans {
+                                            this.toggle_terjemahan(cx);
+                                        }
+                                    },
+                                )),
+                            ),
+                    )
+                    // S / M / L
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .p_1()
+                            .rounded_full()
+                            .bg(theme::panel())
+                            .border_1()
+                            .border_color(theme::line())
+                            .children([("S", 0usize), ("M", 1), ("L", 2)].map(|(l, i)| {
+                                chip(
+                                    match i {
+                                        0 => "fs-size-s",
+                                        1 => "fs-size-m",
+                                        _ => "fs-size-l",
+                                    },
+                                    l,
+                                    root.lyrics_fs_size == i,
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _w, cx| {
+                                        this.set_lyrics_fs_size(i, cx);
+                                    },
+                                ))
+                            })),
+                    )
                     .when(mixed, |el| {
                         el.child(
                             div()
                                 .flex()
                                 .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .p_1()
+                                .rounded_full()
+                                .bg(theme::panel())
                                 .border_1()
-                                .border_color(c(0x34414F))
+                                .border_color(theme::line())
                                 .child(
-                                    div()
-                                        .id("fs-aksara")
-                                        .cursor_pointer()
-                                        .px_2()
-                                        .py_1()
-                                        .text_xs()
-                                        .font_family(theme::font_mono())
-                                        .when(root.lyrics_aksara, |el| {
-                                            el.bg(theme::accent()).text_color(theme::accent_ink())
-                                        })
+                                    chip("fs-aksara", "AKSARA", root.lyrics_aksara, false)
                                         .on_click(
                                             cx.listener(|this, _, _w, cx| this.toggle_aksara(cx)),
-                                        )
-                                        .child("AKSARA"),
+                                        ),
                                 )
                                 .child(
-                                    div()
-                                        .id("fs-latin")
-                                        .cursor_pointer()
-                                        .px_2()
-                                        .py_1()
-                                        .text_xs()
-                                        .font_family(theme::font_mono())
-                                        .when(!root.lyrics_aksara, |el| {
-                                            el.bg(theme::accent()).text_color(theme::accent_ink())
-                                        })
-                                        .on_click(
-                                            cx.listener(|this, _, _w, cx| this.toggle_aksara(cx)),
-                                        )
-                                        .child("LATIN"),
+                                    chip("fs-latin", "LATIN", !root.lyrics_aksara, false).on_click(
+                                        cx.listener(|this, _, _w, cx| this.toggle_aksara(cx)),
+                                    ),
                                 ),
                         )
                     })
                     .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .border_1()
-                            .border_color(c(0x34414F))
-                            .child(
-                                div()
-                                    .id("fs-translate")
-                                    .cursor_pointer()
-                                    .px_2()
-                                    .py_1()
-                                    .text_xs()
-                                    .font_family(theme::font_mono())
-                                    .border_r_1()
-                                    .border_color(c(0x34414F))
-                                    .when(root.lyrics_trans, |el| {
-                                        el.bg(theme::accent()).text_color(theme::accent_ink())
-                                    })
-                                    .when(!root.lyrics_trans, |el| {
-                                        el.text_color(c(0xA7B4C2)).hover(|s| s.bg(theme::panel_2()))
-                                    })
-                                    .on_click(
-                                        cx.listener(|this, _, _w, cx| this.toggle_terjemahan(cx)),
-                                    )
-                                    .child(if root.lyrics_trans_loading {
-                                        "MENERJEMAHKAN…"
-                                    } else {
-                                        "TRANSLATE"
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .id("fs-lang-id")
-                                    .cursor_pointer()
-                                    .px_2()
-                                    .py_1()
-                                    .text_xs()
-                                    .font_family(theme::font_mono())
-                                    .when(root.lyrics_lang == "id", |el| {
-                                        el.bg(theme::accent()).text_color(theme::accent_ink())
-                                    })
-                                    .on_click(
-                                        cx.listener(|this, _, _w, cx| {
-                                            this.set_lyrics_lang("id", cx)
-                                        }),
-                                    )
-                                    .child("ID"),
-                            )
-                            .child(
-                                div()
-                                    .id("fs-lang-en")
-                                    .cursor_pointer()
-                                    .px_2()
-                                    .py_1()
-                                    .text_xs()
-                                    .font_family(theme::font_mono())
-                                    .when(root.lyrics_lang == "en", |el| {
-                                        el.bg(theme::accent()).text_color(theme::accent_ink())
-                                    })
-                                    .on_click(
-                                        cx.listener(|this, _, _w, cx| {
-                                            this.set_lyrics_lang("en", cx)
-                                        }),
-                                    )
-                                    .child("EN"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .border_1()
-                            .border_color(c(0x34414F))
-                            .children([("S", 0usize), ("M", 1), ("L", 2)].map(|(l, i)| {
-                                div()
-                                    .id(SharedString::from(format!("fs-size-{i}")))
-                                    .cursor_pointer()
-                                    .px_2()
-                                    .py_1()
-                                    .text_xs()
-                                    .font_family(theme::font_mono())
-                                    .when(root.lyrics_fs_size == i, |el| {
-                                        el.bg(theme::accent()).text_color(theme::accent_ink())
-                                    })
-                                    .on_click(cx.listener(move |this, _, _w, cx| {
-                                        this.set_lyrics_fs_size(i, cx);
-                                    }))
-                                    .child(l)
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("fs-dim")
-                            .cursor_pointer()
-                            .px_2()
-                            .py_1()
-                            .text_xs()
-                            .font_family(theme::font_mono())
-                            .border_1()
-                            .border_color(c(0x34414F))
-                            .when(root.lyrics_dim, |el| {
-                                el.bg(theme::accent()).text_color(theme::accent_ink())
-                            })
-                            .when(!root.lyrics_dim, |el| el.text_color(c(0xA7B4C2)))
-                            .on_click(cx.listener(|this, _, _w, cx| {
-                                this.lyrics_dim = !this.lyrics_dim;
+                        chip("fs-calib", "KALIBRASI", root.lyrics_tools, true).on_click(
+                            cx.listener(|this, _, _w, cx| {
+                                this.lyrics_tools = !this.lyrics_tools;
                                 cx.notify();
-                            }))
-                            .child("DIM MODE"),
+                            }),
+                        ),
                     )
+                    .child(chip("fs-dim", "DIM MODE", root.lyrics_dim, false).on_click(
+                        cx.listener(|this, _, _w, cx| {
+                            this.lyrics_dim = !this.lyrics_dim;
+                            cx.notify();
+                        }),
+                    ))
                     .child(
                         div()
                             .id("fs-close")
                             .cursor_pointer()
+                            .h(px(28.0))
                             .px_3()
-                            .py_2()
-                            .text_xs()
-                            .font_family(theme::font_mono())
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .rounded_full()
+                            .bg(theme::panel_2())
                             .border_1()
-                            .border_color(c(0x34414F))
-                            .hover(|s| s.bg(c(0x1B2430)))
+                            .border_color(theme::line_strong())
+                            .hover(|s| s.bg(theme::panel_3()))
                             .on_click(
                                 cx.listener(|this, _, _w, cx| this.toggle_fullscreen_lyrics(cx)),
                             )
                             .child(
                                 div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(assets::icon("fullscreen-exit", 12.0, c(0xA7B4C2)))
-                                    .child("ESC"),
+                                    .text_size(px(10.0))
+                                    .font_family(theme::font_mono())
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(theme::ink())
+                                    .child("ESC ✕"),
                             ),
                     ),
             ),
     );
+
+    // Laci kalibrasi.
+    if root.lyrics_tools {
+        body = body.child(
+            div()
+                .w_full()
+                .flex_shrink_0()
+                .px_6()
+                .py_2()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .flex_wrap()
+                .bg(theme::panel())
+                .border_b_1()
+                .border_color(theme::line())
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .font_family(theme::font_mono())
+                        .text_color(theme::muted())
+                        .child(SharedString::from(format!(
+                            "OFFSET: {}",
+                            lyrics::label_offset(root.lyrics_offset)
+                        ))),
+                )
+                .child(
+                    ui::ghost("fs-off-m1", "-1 dtk")
+                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(-1000, cx))),
+                )
+                .child(
+                    ui::ghost("fs-off-m01", "-100ms")
+                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(-100, cx))),
+                )
+                .child(
+                    ui::ghost("fs-off-0", "RESET")
+                        .on_click(cx.listener(|this, _, _w, cx| this.reset_lyrics_offset(cx))),
+                )
+                .child(
+                    ui::ghost("fs-off-p01", "+100ms")
+                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(100, cx))),
+                )
+                .child(
+                    ui::ghost("fs-off-p1", "+1 dtk")
+                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(1000, cx))),
+                )
+                .child(div().flex_1())
+                .child(ui::ghost("fs-cari", "CARI LRCLIB").on_click(cx.listener(
+                    |this, _, _w, cx| {
+                        this.lyrics_search_open = true;
+                        if this.lyrics_search_input.is_empty() {
+                            if let Some(t) = &this.selected_track {
+                                this.lyrics_search_input = format!("{} {}", t.title, t.artist);
+                            }
+                        }
+                        cx.notify();
+                    },
+                )))
+                .child(
+                    ui::ghost("fs-impor", "IMPOR .LRC")
+                        .on_click(cx.listener(|this, _, _w, cx| this.pick_lyrics_file(cx))),
+                ),
+        );
+    }
 
     // Toast sementara (translation/error), bukan pill permanen.
     if let Some((pesan, at)) = &root.lyrics_fs_toast {
@@ -367,12 +439,13 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         div()
                             .px_4()
                             .py_2()
-                            .bg(c(0x121A22))
+                            .rounded(px(10.0))
+                            .bg(theme::panel_2())
                             .border_1()
                             .border_color(theme::accent())
-                            .text_xs()
+                            .text_size(px(11.0))
                             .font_family(theme::font_mono())
-                            .text_color(c(0xE9E5DC))
+                            .text_color(theme::ink())
                             .child(SharedString::from(pesan.clone())),
                     ),
             );
@@ -391,8 +464,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_lg()
-                    .text_color(c(0x8494A6))
+                    .text_size(px(16.0))
+                    .text_color(theme::muted())
                     .child("Putar lagu untuk melihat lirik."),
             );
         }
@@ -406,8 +479,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_lg()
-                    .text_color(theme::accent())
+                    .text_size(px(16.0))
+                    .text_color(theme::accent_text())
                     .child("Memuat lirik…"),
             );
         }
@@ -423,13 +496,15 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                 .flex()
                 .flex_col()
                 .gap(px(fs_gap))
-                .px_10()
-                .pt(px(84.0))
-                .pb(px(84.0))
+                .px(px(28.0))
+                .pr(px(36.0))
+                .pt(px(96.0))
+                .pb(px(96.0))
                 .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _w, cx| {
                     let d = f32::from(ev.delta.pixel_delta(px(1.0)).y);
                     if d.abs() > 0.5 {
                         this.lyrics_user_scrolled = true;
+                        this.lyrics_anim = None;
                         cx.notify();
                     }
                 }));
@@ -457,17 +532,22 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                 let mut item = div()
                     .id(SharedString::from(format!("fs-lyr-{idx}")))
                     .w_full()
-                    .max_w(px(820.0))
+                    .max_w(px(780.0))
                     .mx_auto()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .px_4()
+                    .pl(px(18.0))
+                    .pr(px(8.0))
                     .py_2()
-                    .border_l(px(4.0))
-                    .border_color(if aktif { theme::accent() } else { c(0x0B0F14) })
-                    .when(!aktif && dim, |el| el.opacity(0.32))
-                    .when(!aktif && !dim, |el| el.opacity(0.62))
+                    .rounded(px(6.0))
+                    .border_l(px(3.0))
+                    .border_color(if aktif {
+                        theme::accent()
+                    } else {
+                        theme::line()
+                    })
+                    .when(!aktif, |el| el.opacity(if dim { 0.34 } else { 0.58 }))
                     .child(
                         div()
                             .text_size(px(fs))
@@ -478,11 +558,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                             } else {
                                 gpui::FontWeight::MEDIUM
                             })
-                            .text_color(if aktif && dim {
-                                theme::accent()
-                            } else {
-                                c(0xEEEEE8)
-                            })
+                            .text_color(if aktif { theme::ink() } else { theme::muted() })
                             .child(SharedString::from(teks_utama)),
                     );
 
@@ -493,7 +569,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .text_size(px(fs_roman))
                                 .font_family(theme::font_mono())
                                 .line_height(px(fs_roman * 1.3))
-                                .text_color(c(0x9A9C9E))
+                                .text_color(theme::dim())
                                 .opacity(if aktif { 0.9 } else { 0.6 })
                                 .child(SharedString::from(r)),
                         );
@@ -505,8 +581,12 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                             .text_size(px(fs * 0.65))
                             .line_height(px(fs * 0.9))
                             .font_family(theme::font_body())
-                            .text_color(if aktif { c(0xEEEEE8) } else { c(0x9A9C9E) })
-                            .opacity(if aktif { 0.9 } else { 0.6 })
+                            .text_color(if aktif {
+                                theme::accent_text()
+                            } else {
+                                theme::dim()
+                            })
+                            .opacity(if aktif { 0.92 } else { 0.66 })
                             .child(SharedString::from(t)),
                     );
                 }
@@ -530,17 +610,22 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                 .w_full()
                 .overflow_hidden()
                 .child(list)
+                .child(scrollbar::render_free(
+                    &root.lirik_fs_scroll_model,
+                    &root.lyrics_fullscreen_scroll,
+                    cx,
+                ))
                 .child(
                     div()
                         .absolute()
                         .top(px(0.0))
                         .left(px(0.0))
                         .right(px(0.0))
-                        .h(px(72.0))
+                        .h(px(64.0))
                         .bg(gpui::linear_gradient(
                             180.0,
-                            gpui::linear_color_stop(c(0x0B0F14), 0.0),
-                            gpui::linear_color_stop(c(0x0B0F14).opacity(0.0), 1.0),
+                            gpui::linear_color_stop(theme::bg(), 0.0),
+                            gpui::linear_color_stop(theme::bg().opacity(0.0), 1.0),
                         )),
                 )
                 .child(
@@ -549,18 +634,18 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .bottom(px(0.0))
                         .left(px(0.0))
                         .right(px(0.0))
-                        .h(px(72.0))
+                        .h(px(64.0))
                         .bg(gpui::linear_gradient(
                             0.0,
-                            gpui::linear_color_stop(c(0x0B0F14), 0.0),
-                            gpui::linear_color_stop(c(0x0B0F14).opacity(0.0), 1.0),
+                            gpui::linear_color_stop(theme::bg(), 0.0),
+                            gpui::linear_color_stop(theme::bg().opacity(0.0), 1.0),
                         )),
                 )
                 .when(root.lyrics_user_scrolled, |el| {
                     el.child(
                         div()
                             .absolute()
-                            .bottom(px(16.0))
+                            .bottom(px(18.0))
                             .left(px(0.0))
                             .right(px(0.0))
                             .flex()
@@ -569,16 +654,22 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                                 div()
                                     .id("fs-kembali")
                                     .cursor_pointer()
-                                    .px_3()
-                                    .py_2()
+                                    .h(px(34.0))
+                                    .px_5()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .rounded(px(3.0))
                                     .bg(theme::accent())
-                                    .text_xs()
+                                    .shadow_lg()
+                                    .text_size(px(11.0))
                                     .font_family(theme::font_mono())
+                                    .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(theme::accent_ink())
                                     .on_click(cx.listener(|this, _, _w, cx| {
                                         this.kembali_ke_baris_aktif(cx)
                                     }))
-                                    .child("KEMBALI KE BARIS AKTIF"),
+                                    .child("↑ KEMBALI KE BARIS AKTIF"),
                             ),
                     )
                 });
@@ -615,21 +706,27 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
             }),
         )
         .child(
-            div().w_full().h(px(4.0)).bg(c(0x26303B)).child(
-                div()
-                    .h_full()
-                    .w(gpui::relative(frac as f32))
-                    .bg(theme::accent()),
-            ),
+            div()
+                .w_full()
+                .h(px(4.0))
+                .rounded_full()
+                .bg(theme::panel_3())
+                .child(
+                    div()
+                        .h_full()
+                        .rounded_full()
+                        .w(gpui::relative(frac as f32))
+                        .bg(theme::accent()),
+                ),
         );
 
     body.child(
         div()
             .flex_shrink_0()
             .w_full()
-            .bg(c(0x0B0F14).opacity(0.94))
+            .bg(theme::panel().opacity(0.92))
             .border_t_1()
-            .border_color(c(0x26303B))
+            .border_color(theme::line())
             .child(
                 div()
                     .w_full()
@@ -648,17 +745,17 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                             .gap_3()
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(px(10.5))
                                     .font_family(theme::font_mono())
-                                    .text_color(c(0xA7B4C2))
+                                    .text_color(theme::dim())
                                     .child(fmt(pos)),
                             )
                             .child(div().flex_1().child(seek))
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(px(10.5))
                                     .font_family(theme::font_mono())
-                                    .text_color(c(0xA7B4C2))
+                                    .text_color(theme::dim())
                                     .child(fmt(total)),
                             ),
                     )
@@ -668,33 +765,36 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                             .flex_row()
                             .items_center()
                             .justify_center()
-                            .gap_3()
+                            .gap_4()
                             .child(
                                 div()
                                     .id("fs-prev")
                                     .cursor_pointer()
-                                    .w(px(42.0))
-                                    .h(px(34.0))
+                                    .w(px(38.0))
+                                    .h(px(38.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .rounded(px(11.0))
+                                    .bg(theme::panel_2())
                                     .border_1()
-                                    .border_color(c(0x34414F))
-                                    .hover(|s| s.bg(c(0x1B2430)))
+                                    .border_color(theme::line())
+                                    .hover(|s| s.bg(theme::panel_3()))
                                     .on_click(cx.listener(|this, _, _w, cx| this.play_prev(cx)))
-                                    .child(assets::icon("prev", 16.0, c(0xE9E5DC))),
+                                    .child(assets::icon("prev", 16.0, theme::ink())),
                             )
                             .child(
                                 div()
                                     .id("fs-play")
                                     .cursor_pointer()
-                                    .w(px(52.0))
-                                    .h(px(36.0))
+                                    .w(px(48.0))
+                                    .h(px(48.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .rounded(px(3.0))
                                     .bg(theme::accent())
-                                    .hover(|s| s.opacity(0.85))
+                                    .hover(|s| s.opacity(0.86))
                                     .on_click(cx.listener(|this, _, _w, cx| this.toggle_pause(cx)))
                                     .child(assets::icon(
                                         if playing { "pause" } else { "play" },
@@ -706,16 +806,18 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                                 div()
                                     .id("fs-next")
                                     .cursor_pointer()
-                                    .w(px(42.0))
-                                    .h(px(34.0))
+                                    .w(px(38.0))
+                                    .h(px(38.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .rounded(px(11.0))
+                                    .bg(theme::panel_2())
                                     .border_1()
-                                    .border_color(c(0x34414F))
-                                    .hover(|s| s.bg(c(0x1B2430)))
+                                    .border_color(theme::line())
+                                    .hover(|s| s.bg(theme::panel_3()))
                                     .on_click(cx.listener(|this, _, _w, cx| this.play_next(cx)))
-                                    .child(assets::icon("next", 16.0, c(0xE9E5DC))),
+                                    .child(assets::icon("next", 16.0, theme::ink())),
                             ),
                     ),
             ),
@@ -726,7 +828,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
         } else {
             1.0
         };
-        div().w_full().h(px(2.0)).bg(c(0x26303B)).child(
+        div().w_full().h(px(2.0)).bg(theme::panel_3()).child(
             div()
                 .h_full()
                 .w(gpui::relative(frac as f32))

@@ -85,6 +85,145 @@ pub fn toggle(
         .child(text.into())
 }
 
+/// CTA primer bergaya mockup: blok aksen dengan sudut nyaris siku (chamfer
+/// didekati radius 3 px karena GPUI tidak punya clip-path), label mono tebal.
+pub fn cta(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .cursor_pointer()
+        .flex_none()
+        .h(px(36.0))
+        .px_4()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.0))
+        .bg(theme::accent())
+        .text_color(theme::accent_ink())
+        .text_size(px(11.0))
+        .font_family(theme::font_mono())
+        .font_weight(gpui::FontWeight::BOLD)
+        .hover(|s| s.opacity(0.86))
+        .child(text.into())
+}
+
+/// Chip kecil bergaya mockup (`mc-pill`): latar panel-2, teks redup, aktif
+/// memakai aksen penuh.
+pub fn pill(id: impl Into<SharedString>, text: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .cursor_pointer()
+        .flex_none()
+        .h(px(24.0))
+        .px_2p5()
+        .flex()
+        .items_center()
+        .rounded(px(7.0))
+        .bg(if on {
+            theme::accent()
+        } else {
+            theme::panel_2()
+        })
+        .text_color(if on {
+            theme::accent_ink()
+        } else {
+            theme::muted()
+        })
+        .text_size(px(10.5))
+        .font_family(theme::font_mono())
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .hover(|s| {
+            if on {
+                s.opacity(0.88)
+            } else {
+                s.bg(theme::panel_3()).text_color(theme::ink())
+            }
+        })
+        .child(text.into())
+}
+
+/// Badge angka kecil berlatar aksen transparan (`6 FIXES`, `#042 / 479`).
+pub fn badge(_id: impl Into<SharedString>, text: impl Into<SharedString>) -> Div {
+    div()
+        .flex_none()
+        .px_2()
+        .h(px(20.0))
+        .flex()
+        .items_center()
+        .rounded(px(6.0))
+        .bg(theme::accent_soft())
+        .text_color(theme::accent())
+        .text_size(px(10.0))
+        .font_family(theme::font_mono())
+        .font_weight(gpui::FontWeight::BOLD)
+        .child(text.into())
+}
+
+/// Kartu permukaan mockup (`.surface-card`): panel, garis tipis, sudut 14 px.
+pub fn surface_card() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_4()
+        .rounded(px(14.0))
+        .bg(theme::panel())
+        .border_1()
+        .border_color(theme::line())
+}
+
+/// Garis aksen pendek di atas judul halaman (`AccentHairline`).
+pub fn hairline() -> Div {
+    div()
+        .w(px(28.0))
+        .h(px(2.0))
+        .rounded_full()
+        .bg(theme::accent())
+}
+
+/// Pemisah tipis di dalam kartu.
+pub fn card_rule() -> Div {
+    div().h(px(1.0)).w_full().bg(theme::line())
+}
+
+/// Switch pill taktis (mockup `.pill-switch`). Aksi dipasang pemanggil.
+pub fn switch(id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .flex_none()
+        .relative()
+        .w(px(40.0))
+        .h(px(22.0))
+        .rounded_full()
+        .cursor_pointer()
+        .bg(if on {
+            theme::accent()
+        } else {
+            theme::panel_3()
+        })
+        .border_1()
+        .border_color(if on {
+            theme::accent()
+        } else {
+            theme::line_strong()
+        })
+        .child(
+            div()
+                .absolute()
+                .top(px(2.0))
+                .left(if on { px(20.0) } else { px(2.0) })
+                .w(px(16.0))
+                .h(px(16.0))
+                .rounded_full()
+                .bg(if on {
+                    theme::accent_ink()
+                } else {
+                    theme::dim()
+                }),
+        )
+}
+
 /// Empty state gaya terminal: judul mono + instruksi.
 pub fn empty_state(title: &str, hint: &str) -> Div {
     div()
