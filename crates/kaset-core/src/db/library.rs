@@ -232,6 +232,16 @@ pub fn clear_history(db: &crate::db::Db) -> AppResult<usize> {
     db.with(|c| Ok(c.execute("DELETE FROM history", [])?))
 }
 
+/// Hapus seluruh riwayat putar dan statistik mendengar lokal.
+///
+/// Tombol "hapus riwayat" adalah janji privasi, jadi dua tabel yang menyimpan
+/// jejak dengar dihapus satu paket. Mengembalikan `(riwayat, statistik)`.
+pub fn clear_history_dan_stats(db: &crate::db::Db) -> AppResult<(usize, usize)> {
+    let riwayat = clear_history(db)?;
+    let statistik = crate::db::listen::hapus_semua(db)?;
+    Ok((riwayat, statistik))
+}
+
 /// Jumlah baris riwayat (setiap pemutaran, bukan lagu unik).
 pub fn history_count(db: &crate::db::Db) -> AppResult<i64> {
     db.with(|c| Ok(c.query_row("SELECT COUNT(*) FROM history", [], |r| r.get(0))?))
@@ -378,6 +388,28 @@ mod tests {
         assert_eq!(clear_history(&db).unwrap(), 1);
         assert_eq!(history_count(&db).unwrap(), 0);
         assert!(list_history(&db, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn clear_history_dan_stats_menghapus_riwayat_dan_statistik() {
+        let db = Db::open_in_memory().unwrap();
+        record_play(&db, &track("z", "Z")).unwrap();
+        crate::db::listen::simpan(
+            &db,
+            &crate::db::listen::Potongan {
+                video_id: "z".into(),
+                started_at: 1_700_000_000_000,
+                delta_ms: 30_000,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(clear_history_dan_stats(&db).unwrap(), (1, 1));
+        assert_eq!(history_count(&db).unwrap(), 0);
+        let statistik: i64 = db
+            .with(|c| Ok(c.query_row("SELECT COUNT(*) FROM listen_events", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(statistik, 0);
     }
 
     #[test]

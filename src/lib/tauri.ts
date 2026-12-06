@@ -287,6 +287,8 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
     case "clear_history":
       mockLib.history = [];
       return 0 as T;
+    case "hapus_riwayat_cloud":
+      return undefined as T;
     case "history_count":
       return mockLib.history.length as T;
     case "list_playlists":

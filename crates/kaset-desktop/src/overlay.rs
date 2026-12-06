@@ -729,7 +729,7 @@ fn render_confirm_history(cx: &mut Context<Root>) -> Stateful<Div> {
     card()
         .child(header(
             "BERSIHKAN RIWAYAT",
-            "Semua riwayat putar akan dihapus",
+            "Semua riwayat putar dan statistik akan dihapus dari perangkat dan cloud",
         ))
         .child(ui::divider())
         .child(

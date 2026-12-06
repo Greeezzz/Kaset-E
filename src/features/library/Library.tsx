@@ -6,6 +6,7 @@ import { PlaylistArt } from "../../components/PlaylistArt";
 import { IkonHati, IkonMenu, IkonRiwayat } from "../../components/icons";
 import { AksiMenu } from "../../components/AksiMenu";
 import { triggerHaptic } from "../../lib/mobileSensors";
+import { triggerToast } from "../../hooks/useSetting";
 import { PlaylistPage } from "./PlaylistPage";
 import { PlaylistTable } from "./PlaylistTable";
 import type { Playlist, useLibrary } from "../../hooks/useLibrary";
@@ -202,8 +203,13 @@ export function Library({
           </span>
           <button
             type="button"
-            onClick={() => {
-              if (confirm(T.konfirmasiHapusRiwayat)) void lib.clearHistory();
+            onClick={async () => {
+              if (!confirm(T.konfirmasiHapusRiwayat)) return;
+              try {
+                await lib.clearHistory();
+              } catch {
+                triggerToast(T.errGagalHapusRiwayat);
+              }
             }}
             disabled={lib.history.length === 0}
             style={{

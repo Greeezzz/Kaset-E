@@ -367,6 +367,7 @@ pub fn run() {
             commands::history_entries,
             commands::import_history,
             commands::clear_history,
+            commands::hapus_riwayat_cloud,
             commands::history_count,
             commands::sync_tombstones,
             commands::sync_apply_tombstones,

@@ -455,6 +455,8 @@ struct Root {
     /// Sesi Google + status sinkronisasi Supabase (Tahap 7B).
     pub auth: auth_sync::AuthState,
     pub auth_rx: Option<std::sync::mpsc::Receiver<auth_sync::AuthEvent>>,
+    /// Hasil hapus riwayat cloud: `None` = tidak ada job, `Some` = menunggu.
+    hapus_riwayat_rx: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     auth_boot: bool,
     /// Cache URL stream lagu berikutnya (D1: prefetch).
     prefetch: Arc<Mutex<kaset_core::prefetch::PrefetchCache>>,
@@ -1129,6 +1131,7 @@ impl Root {
             profile_menu: false,
             auth: auth_sync::AuthState::load(),
             auth_rx: None,
+            hapus_riwayat_rx: None,
             auth_boot: false,
             prefetch: Arc::new(Mutex::new(kaset_core::prefetch::PrefetchCache::new())),
             prefetch_id: None,
@@ -4775,12 +4778,20 @@ impl Root {
     }
 
     fn clear_history(&mut self, cx: &mut Context<Self>) {
-        match db::library::clear_history(&self.state.db) {
-            Ok(n) => {
+        let sesi = self.auth.session.clone();
+        match db::library::clear_history_dan_stats(&self.state.db) {
+            Ok((n, _)) => {
                 self.show_toast(format!("{n} riwayat dihapus"), ToastKind::Ok);
                 self.home_recent.clear();
                 if self.view.is_history() {
                     self.load_collection(cx);
+                }
+                // Lokal sudah bersih; cloud menyusul supaya sync berikutnya
+                // tidak memulihkan riwayat. Hasilnya dipantau `poll_auth`.
+                if let Some(sesi) = sesi {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    self.hapus_riwayat_rx = Some(rx);
+                    auth_sync::mulai_hapus_riwayat_cloud(sesi, tx);
                 }
             }
             Err(e) => self.show_toast(format!("Gagal: {e}"), ToastKind::Danger),

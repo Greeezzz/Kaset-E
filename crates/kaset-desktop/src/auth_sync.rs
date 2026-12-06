@@ -392,6 +392,27 @@ pub fn mulai_sync(db: Arc<Db>, session: Session, tx: Sender<AuthEvent>) {
     });
 }
 
+/// Hapus riwayat cloud di thread sendiri; UI memantau lewat channel.
+///
+/// Tidak memakai `auth_rx` supaya hasil sync yang sedang berjalan tidak
+/// tercampur atau hilang saat tombol hapus ditekan.
+pub fn mulai_hapus_riwayat_cloud(session: Session, tx: Sender<Result<(), String>>) {
+    std::thread::spawn(move || {
+        let hasil = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())
+            .and_then(|rt| {
+                rt.block_on(core_auth::hapus_riwayat_cloud(
+                    &session.access_token,
+                    &session.user_id,
+                ))
+                .map_err(|e| e.to_string())
+            });
+        let _ = tx.send(hasil);
+    });
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct CloudPlaylist {
     client_uuid: String,
@@ -1287,6 +1308,7 @@ impl Root {
 
     /// Dipanggil timer 250 ms; tidak menambah timer baru.
     pub fn poll_auth(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        let ada_berubah = self.poll_hapus_riwayat_cloud(cx);
         if !self.auth_boot {
             self.auth_boot = true;
             if self.auth.session.is_some() {
@@ -1295,7 +1317,7 @@ impl Root {
             }
         }
         let Some(rx) = self.auth_rx.take() else {
-            return false;
+            return ada_berubah;
         };
         let mut berubah = false;
         let mut lagi = true;
@@ -1360,7 +1382,30 @@ impl Root {
         if lagi {
             self.auth_rx = Some(rx);
         }
-        berubah
+        ada_berubah || berubah
+    }
+
+    /// Cek hasil hapus riwayat cloud tanpa menahan timer.
+    fn poll_hapus_riwayat_cloud(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        let Some(rx) = self.hapus_riwayat_rx.take() else {
+            return false;
+        };
+        match rx.try_recv() {
+            Ok(Ok(())) => false,
+            Ok(Err(e)) => {
+                self.show_toast(
+                    format!("Riwayat cloud gagal dihapus: {e}"),
+                    crate::ToastKind::Danger,
+                );
+                cx.notify();
+                true
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.hapus_riwayat_rx = Some(rx);
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+        }
     }
 }
 

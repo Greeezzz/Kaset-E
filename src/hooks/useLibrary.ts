@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "../lib/tauri";
+import { supabase } from "../lib/supabase";
 import type { Track } from "../types";
 import { useSyncStore } from "../stores/syncStore";
 
@@ -152,6 +153,15 @@ export function useLibrary() {
   const clearHistory = useCallback(async () => {
     await invoke("clear_history");
     await refreshHistory();
+    // Riwayat lokal sudah bersih; cloud menyusul supaya sync berikutnya tidak
+    // memulihkan baris yang baru dihapus. Tanpa sesi tidak ada cloud.
+    const { data } = await supabase.auth.getSession();
+    const session = data.session;
+    if (!session) return;
+    await invoke("hapus_riwayat_cloud", {
+      accessToken: session.access_token,
+      userId: session.user.id,
+    });
   }, [refreshHistory]);
 
   return {
