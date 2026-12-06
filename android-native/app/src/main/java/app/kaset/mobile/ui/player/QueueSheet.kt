@@ -229,16 +229,6 @@ fun QueueSheet(
     SheetPanel(
         judul = I18n.t("Antrean", "Antrean"),
         onTutup = onClose,
-        aksi = {
-            Box(
-                Modifier
-                    .background(KasetPanel, ChamferShape(6.dp))
-                    .border(1.dp, KasetLine, ChamferShape(6.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            ) {
-                Text("${state.queue.size} ITEM", style = Mono10, color = KasetInkMuted, maxLines = 1)
-            }
-        },
     ) {
         Column(Modifier.fillMaxSize().navigationBarsPadding()) {
             Row(

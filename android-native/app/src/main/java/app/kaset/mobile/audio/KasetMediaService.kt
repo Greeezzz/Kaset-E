@@ -296,10 +296,10 @@ class KasetMediaService : MediaSessionService() {
     private fun setQueue(tracks: List<QueueTrack>, startIndex: Int) {
         queueTouched = true
         val sebelumnya = PlaybackStateHolder.state.value.videoId
-        queue = tracks
-        queueAsli = tracks
+        queueAsli = tracks.toList()
         priorityCount = 0
         if (tracks.isEmpty()) {
+            queue = emptyList()
             flushListen(minMs = 1_000L, resetTrack = true)
             resolveJob?.cancel()
             player.stop()
@@ -307,11 +307,24 @@ class KasetMediaService : MediaSessionService() {
             PlaybackStateHolder.reset()
             return
         }
-        currentIndex = startIndex.coerceIn(0, tracks.lastIndex)
+        val mulai = startIndex.coerceIn(0, tracks.lastIndex)
+        // Shuffle ON/SMART: lagu yang diklik tetap diputar duluan, sisa antrean
+        // langsung diacak. `queueAsli` menyimpan urutan asli supaya mematikan
+        // shuffle nanti memulihkan urutan playlist.
+        val acak = shuffleMode != "off" && tracks.size > 1
+        queue = if (acak) {
+            buildList {
+                add(tracks[mulai])
+                addAll(tracks.filterIndexed { i, _ -> i != mulai }.shuffled())
+            }
+        } else {
+            tracks
+        }
+        currentIndex = if (acak) 0 else mulai
         syncQueueState()
         simpanAntrean()
         // Menambah lagu ke antrean tidak boleh memotong lagu yang sedang main.
-        if (tracks[currentIndex].videoId == sebelumnya && player.mediaItemCount > 0) return
+        if (queue[currentIndex].videoId == sebelumnya && player.mediaItemCount > 0) return
         playCurrent(0L)
     }
 

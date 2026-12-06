@@ -163,7 +163,7 @@ fun WalkmanSheet(
             Spacer(Modifier.height(12.dp))
             Text("MEMAINKAN DARI", style = Mono10, color = KasetInkMuted, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             Text(
-                if (state.total > 0) "ANTREAN · ${state.index + 1}/${state.total}" else "ANTREAN KOSONG",
+                if (state.total > 0) "ANTREAN" else "ANTREAN KOSONG",
                 style = Mono11.copy(fontWeight = FontWeight.Bold),
                 color = KasetAccent,
                 modifier = Modifier.fillMaxWidth(),
@@ -442,7 +442,7 @@ fun WalkmanSheet(
                     .clickable { ketuk(); onQueue() },
                 contentAlignment = Alignment.Center,
             ) {
-                Text("${I18n.t("Antrean", "ANTREAN")} (${state.total})", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+                Text(I18n.t("Antrean", "ANTREAN"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
             }
         }
     }
