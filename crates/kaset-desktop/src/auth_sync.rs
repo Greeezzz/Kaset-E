@@ -725,6 +725,250 @@ fn susun_push_favorit(db: &Db, uid: &str, batas: i64) -> Vec<serde_json::Value> 
     push
 }
 
+/// Empat preferensi yang ikut `cloud_user_preferences`, kuncinya sama dengan
+/// Tauri (`src/lib/supabase.ts`) supaya satu baris cloud dipakai dua klien.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+struct PreferensiLokal {
+    theme: Option<String>,
+    accent: Option<String>,
+    lang: Option<String>,
+    quality: Option<String>,
+}
+
+/// Serialisasi snapshot dengan urutan kunci yang sama seperti
+/// `snapshotPreferensi` di `src/lib/syncPure.ts`.
+fn snapshot_preferensi(p: &PreferensiLokal) -> String {
+    serde_json::json!({
+        "theme": p.theme,
+        "accent": p.accent,
+        "lang": p.lang,
+        "quality": p.quality,
+    })
+    .to_string()
+}
+
+/// Preferensi lokal dianggap berubah hanya kalau berbeda dari snapshot terakhir
+/// yang sudah disinkronkan. Tanpa snapshot, belum ada pembanding.
+fn prefs_berubah(p: &PreferensiLokal, snapshot: Option<&str>) -> bool {
+    let Some(s) = snapshot else {
+        return false;
+    };
+    match serde_json::from_str::<PreferensiLokal>(s) {
+        Ok(lama) => lama != *p,
+        Err(_) => true,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum KeputusanPreferensi {
+    Terapkan(PreferensiLokal),
+    Push(i64),
+    Diam,
+}
+
+/// Aturan last-write-wins preferensi: cloud hanya menang kalau `updated_at`-nya
+/// lebih besar dari waktu perubahan lokal; push hanya kalau lokal berubah.
+fn putuskan_preferensi(
+    lokal: &PreferensiLokal,
+    snapshot: Option<&str>,
+    stamp_ms: i64,
+    cloud: Option<(&PreferensiLokal, i64)>,
+    sekarang_ms: i64,
+) -> KeputusanPreferensi {
+    let berubah = prefs_berubah(lokal, snapshot);
+    let lokal_ms = if berubah { sekarang_ms } else { stamp_ms };
+    if let Some((cloud_pref, cloud_ms)) = cloud {
+        if cloud_ms > lokal_ms {
+            return KeputusanPreferensi::Terapkan(cloud_pref.clone());
+        }
+    }
+    if berubah || snapshot.is_none() {
+        let waktu = if lokal_ms > 0 { lokal_ms } else { sekarang_ms };
+        return KeputusanPreferensi::Push(waktu);
+    }
+    KeputusanPreferensi::Diam
+}
+
+/// Profil hanya di-push kalau berubah. Avatar yang hilang tidak bisa
+/// dikosongkan lewat push field-null, jadi perubahan itu diabaikan.
+fn profil_perlu_push(
+    nama_terkirim: Option<&str>,
+    nama: &str,
+    avatar_terkirim: Option<&str>,
+    avatar: Option<&str>,
+) -> bool {
+    nama_terkirim != Some(nama) || (avatar.is_some() && avatar_terkirim != avatar)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CloudPreferensi {
+    theme: Option<String>,
+    accent: Option<String>,
+    lang: Option<String>,
+    quality: Option<String>,
+    updated_at: String,
+}
+
+impl CloudPreferensi {
+    fn lokal(&self) -> PreferensiLokal {
+        PreferensiLokal {
+            theme: self.theme.clone(),
+            accent: self.accent.clone(),
+            lang: self.lang.clone(),
+            quality: self.quality.clone(),
+        }
+    }
+}
+
+fn simpan_preferensi_lokal(db: &Db, nilai: &PreferensiLokal) -> Result<(), String> {
+    for (key, value) in [
+        ("theme", nilai.theme.as_deref()),
+        ("accent", nilai.accent.as_deref()),
+        ("lang", nilai.lang.as_deref()),
+        ("quality", nilai.quality.as_deref()),
+    ] {
+        if let Some(v) = value {
+            db::set_setting(db, key, v).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+async fn sinkron_profil_dan_preferensi(
+    db: &Db,
+    client: &reqwest::Client,
+    uid: &str,
+    token: &str,
+    sesi: &Session,
+    lap: &mut Laporan,
+) {
+    let lokal = PreferensiLokal {
+        theme: db::get_setting(db, "theme").ok().flatten(),
+        accent: db::get_setting(db, "accent").ok().flatten(),
+        lang: db::get_setting(db, "lang").ok().flatten(),
+        quality: db::get_setting(db, "quality").ok().flatten(),
+    };
+    let stamp = db::get_setting(db, "prefs_updated_at")
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0);
+    let snapshot = db::get_setting(db, "prefs_snapshot").ok().flatten();
+
+    let cloud = panggil(
+        client,
+        reqwest::Method::GET,
+        &format!(
+            "cloud_user_preferences?user_id=eq.{uid}&select=theme,accent,lang,quality,updated_at"
+        ),
+        token,
+        None,
+        None,
+    )
+    .await
+    .ok()
+    .and_then(|v| serde_json::from_value::<Vec<CloudPreferensi>>(v).ok())
+    .and_then(|mut rows| rows.pop());
+
+    let cloud_lokal = cloud.as_ref().map(CloudPreferensi::lokal);
+    let cloud_ms = cloud
+        .as_ref()
+        .map(|c| iso_ke_ms(&c.updated_at))
+        .unwrap_or(0);
+
+    match putuskan_preferensi(
+        &lokal,
+        snapshot.as_deref(),
+        stamp,
+        cloud_lokal.as_ref().map(|p| (p, cloud_ms)),
+        sekarang_ms(),
+    ) {
+        KeputusanPreferensi::Terapkan(nilai) => {
+            if let Err(e) = simpan_preferensi_lokal(db, &nilai) {
+                lap.peringatan.push(format!("preferensi: {e}"));
+            } else {
+                let _ = db::set_setting(db, "prefs_updated_at", &cloud_ms.to_string());
+                let _ = db::set_setting(db, "prefs_snapshot", &snapshot_preferensi(&nilai));
+            }
+        }
+        KeputusanPreferensi::Push(waktu) => {
+            // Hanya field yang ada; field null bisa mengosongkan setting cloud.
+            let mut body = serde_json::json!({
+                "user_id": uid,
+                "updated_at": ms_ke_iso(waktu),
+            });
+            for (key, value) in [
+                ("theme", lokal.theme.as_deref()),
+                ("accent", lokal.accent.as_deref()),
+                ("lang", lokal.lang.as_deref()),
+                ("quality", lokal.quality.as_deref()),
+            ] {
+                if let Some(v) = value {
+                    body[key] = serde_json::json!(v);
+                }
+            }
+            match panggil(
+                client,
+                reqwest::Method::POST,
+                "cloud_user_preferences?on_conflict=user_id",
+                token,
+                Some(body),
+                Some("resolution=merge-duplicates,return=minimal"),
+            )
+            .await
+            {
+                Ok(_) => {
+                    let _ = db::set_setting(db, "prefs_updated_at", &waktu.to_string());
+                    let _ = db::set_setting(db, "prefs_snapshot", &snapshot_preferensi(&lokal));
+                }
+                Err(e) => lap.peringatan.push(format!("preferensi: {e}")),
+            }
+        }
+        KeputusanPreferensi::Diam => {}
+    }
+
+    let nama_terkirim = db::get_setting(db, "profil_nama_terkirim").ok().flatten();
+    let avatar_terkirim = db::get_setting(db, "profil_avatar_terkirim").ok().flatten();
+    if !profil_perlu_push(
+        nama_terkirim.as_deref(),
+        &sesi.name,
+        avatar_terkirim.as_deref(),
+        sesi.avatar_url.as_deref(),
+    ) {
+        return;
+    }
+
+    // Timestamp = saat perubahan terdeteksi, bukan `now()` tiap sync.
+    let mut body = serde_json::json!({
+        "user_id": uid,
+        "updated_at": ms_ke_iso(sekarang_ms()),
+    });
+    if nama_terkirim.as_deref() != Some(sesi.name.as_str()) {
+        body["display_name"] = serde_json::json!(sesi.name);
+    }
+    if sesi.avatar_url.is_some() && avatar_terkirim.as_deref() != sesi.avatar_url.as_deref() {
+        body["avatar_url"] = serde_json::json!(sesi.avatar_url);
+    }
+    match panggil(
+        client,
+        reqwest::Method::POST,
+        "cloud_user_preferences?on_conflict=user_id",
+        token,
+        Some(body),
+        Some("resolution=merge-duplicates,return=minimal"),
+    )
+    .await
+    {
+        Ok(_) => {
+            let _ = db::set_setting(db, "profil_nama_terkirim", &sesi.name);
+            if let Some(a) = &sesi.avatar_url {
+                let _ = db::set_setting(db, "profil_avatar_terkirim", a);
+            }
+        }
+        Err(e) => lap.peringatan.push(format!("profil: {e}")),
+    }
+}
+
 async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan), String> {
     segarkan(&mut session).await?;
     let client = reqwest::Client::new();
@@ -923,21 +1167,8 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
         }
     }
 
-    // 6. Preferensi profil + statistik mendengar (cloud dua arah).
-    let _ = panggil(
-        &client,
-        reqwest::Method::POST,
-        "cloud_user_preferences?on_conflict=user_id",
-        &token,
-        Some(serde_json::json!({
-            "user_id": uid,
-            "display_name": session.name,
-            "avatar_url": session.avatar_url,
-            "updated_at": ms_ke_iso(sekarang_ms()),
-        })),
-        Some("resolution=merge-duplicates,return=minimal"),
-    )
-    .await;
+    // 6. Preferensi profil (last-write-wins) + statistik mendengar.
+    sinkron_profil_dan_preferensi(db, &client, &uid, &token, &session, &mut lap).await;
 
     if let Ok(events) = db::listen::ekspor_event(db, 2000) {
         let rows: Vec<_> = events
@@ -1271,5 +1502,83 @@ mod tests {
         assert_eq!(baris["name"], "Cloud Baru");
         assert_eq!(baris["updated_at"], ms_ke_iso(2_000));
         assert!(baris["deleted_at"].is_null());
+    }
+
+    fn prefs(theme: &str, accent: &str) -> PreferensiLokal {
+        PreferensiLokal {
+            theme: Some(theme.into()),
+            accent: Some(accent.into()),
+            lang: Some("id".into()),
+            quality: Some("auto".into()),
+        }
+    }
+
+    #[test]
+    fn preferensi_tidak_berubah_tidak_di_push() {
+        let lokal = prefs("dark", "1");
+        let snapshot = snapshot_preferensi(&lokal);
+        assert_eq!(
+            putuskan_preferensi(&lokal, Some(&snapshot), 1_000, None, 2_000),
+            KeputusanPreferensi::Diam
+        );
+        // Cloud lama juga tidak boleh menimpa.
+        assert_eq!(
+            putuskan_preferensi(&lokal, Some(&snapshot), 1_000, Some((&lokal, 900)), 2_000),
+            KeputusanPreferensi::Diam
+        );
+    }
+
+    #[test]
+    fn preferensi_cloud_lebih_baru_menang() {
+        let lokal = prefs("dark", "1");
+        let cloud = prefs("light", "0");
+        let snapshot = snapshot_preferensi(&lokal);
+        assert_eq!(
+            putuskan_preferensi(&lokal, Some(&snapshot), 1_000, Some((&cloud, 5_000)), 2_000),
+            KeputusanPreferensi::Terapkan(cloud)
+        );
+    }
+
+    #[test]
+    fn preferensi_dua_sisi_berubah_updated_at_terbesar_menang() {
+        let lokal = prefs("light", "1");
+        let cloud = prefs("dark", "0");
+        let snapshot = snapshot_preferensi(&prefs("dark", "1"));
+        assert!(prefs_berubah(&lokal, Some(&snapshot)));
+
+        // Lokal berubah pada detik 5_000, cloud 4_000: lokal menang dan
+        // timestamp push memakai waktu perubahan, bukan waktu cloud.
+        assert_eq!(
+            putuskan_preferensi(&lokal, Some(&snapshot), 1_000, Some((&cloud, 4_000)), 5_000),
+            KeputusanPreferensi::Push(5_000)
+        );
+        // Cloud lebih baru dari perubahan lokal: cloud menang.
+        assert_eq!(
+            putuskan_preferensi(&lokal, Some(&snapshot), 1_000, Some((&cloud, 6_000)), 5_000),
+            KeputusanPreferensi::Terapkan(cloud)
+        );
+    }
+
+    #[test]
+    fn profil_hanya_di_push_saat_berubah() {
+        assert!(!profil_perlu_push(
+            Some("Chelo"),
+            "Chelo",
+            Some("https://a/x.jpg"),
+            Some("https://a/x.jpg")
+        ));
+        assert!(!profil_perlu_push(
+            Some("Chelo"),
+            "Chelo",
+            Some("https://a/x.jpg"),
+            None
+        ));
+        assert!(profil_perlu_push(Some("Chelo"), "Chelo Baru", None, None));
+        assert!(profil_perlu_push(
+            Some("Chelo"),
+            "Chelo",
+            Some("https://a/x.jpg"),
+            Some("https://a/y.jpg")
+        ));
     }
 }
