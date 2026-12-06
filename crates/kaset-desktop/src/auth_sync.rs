@@ -129,13 +129,39 @@ impl Laporan {
     }
 }
 
+/// Tulis berkas sesi dengan izin hanya-pemilik (0600) di Unix.
+///
+/// `fs::write` mengikuti umask, jadi di sistem dengan umask longgar token
+/// Supabase bisa terbaca pengguna lain. Windows tidak punya mode POSIX; folder
+/// data pengguna sudah dibatasi ACL.
+fn tulis_privat(p: &std::path::Path, isi: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(p)?;
+        f.write_all(isi)?;
+        // Berkas lama bisa saja dibuat dengan mode lebih longgar.
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600))?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(p, isi)
+    }
+}
+
 pub(crate) fn simpan_session(s: &Session) -> Result<(), String> {
     let p = session_path().ok_or("folder data tidak tersedia")?;
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
-    std::fs::write(p, json).map_err(|e| e.to_string())
+    tulis_privat(&p, json.as_bytes()).map_err(|e| e.to_string())
 }
 
 pub fn keluar() {
@@ -1427,6 +1453,29 @@ mod tests {
         let ms = 1_764_000_000_123i64;
         assert_eq!(iso_ke_ms(&ms_ke_iso(ms)), ms);
         assert_eq!(iso_ke_ms("bukan-tanggal"), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auth_json_hanya_bisa_dibaca_pemilik() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let p = dir.path().join("auth.json");
+        tulis_privat(&p, b"{\"access_token\":\"a\"}").expect("tulis");
+        let mode = |path: &std::path::Path| {
+            std::fs::metadata(path)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!(mode(&p), 0o600);
+
+        // Menulis ulang berkas lama yang longgar harus mengetatkan mode.
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        tulis_privat(&p, b"{\"access_token\":\"b\"}").expect("tulis ulang");
+        assert_eq!(mode(&p), 0o600);
     }
 
     #[test]
