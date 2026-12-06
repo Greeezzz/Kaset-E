@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,7 +41,6 @@ import app.kaset.mobile.data.bacaBytes
 import app.kaset.mobile.data.bacaTeks
 import app.kaset.mobile.data.ekstensiBerkas
 import app.kaset.mobile.data.bukaOAuth
-import app.kaset.mobile.data.namaBerkas
 import app.kaset.mobile.ui.Divider
 import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.CoverArt
@@ -56,6 +56,7 @@ import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.Body13
 import app.kaset.mobile.ui.ChamferShape
+import app.kaset.mobile.ui.ScreenFrame
 import app.kaset.mobile.ui.SegTab
 import app.kaset.mobile.ui.SysHead
 import app.kaset.mobile.ui.Display26
@@ -119,15 +120,6 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
             .onFailure { model.laporGalat(it.message ?: "berkas JSON tidak bisa dibaca") }
     }
 
-    // CSV: isi berkas dibaca di sini lalu dikirim sebagai teks ke Rust.
-    val pemilihCsv = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val nama = namaBerkas(context, uri).substringBeforeLast('.').ifBlank { "Impor CSV" }
-        bacaTeks(context, uri)
-            .onSuccess { model.imporCsv(nama, it) }
-            .onFailure { model.laporGalat(it.message ?: "berkas CSV tidak bisa dibaca") }
-    }
-
     // LRC: butuh lagu aktif; kalau tidak ada, beri pesan jelas.
     val pemilihLrc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -147,23 +139,31 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
             .onFailure { model.laporGalat(it.message ?: "berkas LRC tidak bisa dibaca") }
     }
 
-    Column(Modifier.fillMaxSize().background(KasetBg)) {
-        // Bar atas tetap: status bar tidak pernah tertimpa konten scroll.
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(KasetBg)
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp),
-        ) {
+    val (coreVersi, coreDetail) = remember(model.statusCore) { formatStatusCore(model.statusCore) }
+
+    ScreenFrame(
+        header = {
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("04 / SETELAN", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, modifier = Modifier.weight(1f))
-                Text(model.statusCore, style = Mono10, color = KasetAccent, maxLines = 1)
+                Text(
+                    "04 / SETELAN",
+                    style = Mono11.copy(fontWeight = FontWeight.Bold),
+                    color = KasetInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "v${model.versiApp}",
+                    style = Mono10,
+                    color = KasetAccent,
+                    maxLines = 1,
+                )
             }
             Spacer(Modifier.height(12.dp))
-        }
-
+        },
+    ) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -196,8 +196,12 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                     KasetChip("NATIVE ${model.versiApp}")
                 }
                 Spacer(Modifier.height(8.dp))
-                Text(model.statusCore, style = Mono10, color = KasetAccent)
-                Spacer(Modifier.height(4.dp))
+                Text(coreVersi, style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+                if (coreDetail != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(coreDetail, style = Mono10, color = KasetAccent.copy(alpha = 0.85f))
+                }
+                Spacer(Modifier.height(6.dp))
                 Text(
                     if (model.auth?.loggedIn == true) {
                         "Mesin audio Media3 + kaset-core (Rust). Playlist disalin ke cloud setelah sync."
@@ -370,38 +374,18 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
 
         Spacer(Modifier.height(22.dp))
-        SysHead("Impor Playlist", nomor = "04", meta = "TAUTAN · BERKAS 4 TAHAP")
+        SysHead("Impor", nomor = "04", meta = "YOUTUBE · CSV · LRC")
         Text(
-            "Impor playlist YouTube lewat tautan, atau berkas CSV/JSON dengan pencocokan bertahap, " +
-                "review, dan ekspor baris gagal.",
-            style = Body12,
-            color = KasetInkMuted,
-        )
-        Spacer(Modifier.height(8.dp))
-        KasetButton(
-            "BUKA IMPOR PLAYLIST",
-            { imporBuka = true },
-            kecil = true,
-            aksen = true,
-        )
-
-        Spacer(Modifier.height(22.dp))
-        SysHead("Impor Berkas", nomor = "05", meta = "CSV · LRC")
-        Text(
-            "Berkas dibaca lewat ContentResolver, isinya dikirim sebagai teks ke kaset-core. " +
-                "CSV playlist (Exportify/Spotify) dicocokkan ke YouTube, LRC disimpan untuk lagu aktif.",
+            "Impor playlist dari tautan YouTube atau berkas CSV/JSON (4 tahap: parse, cocokkan, review, ekspor gagal), " +
+                "atau muat berkas lirik .lrc untuk lagu yang sedang diputar.",
             style = Body12,
             color = KasetInkMuted,
         )
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             KasetButton(
-                "IMPOR PLAYLIST CSV",
-                {
-                    pemilihCsv.launch(
-                        arrayOf("text/*", "application/csv", "application/octet-stream"),
-                    )
-                },
+                "IMPOR PLAYLIST",
+                { imporBuka = true },
                 kecil = true,
                 aksen = true,
             )
@@ -417,7 +401,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
 
         Spacer(Modifier.height(22.dp))
-        SysHead("Cadangan Pustaka", nomor = "06", meta = "JSON")
+        SysHead("Cadangan Pustaka", nomor = "05", meta = "JSON")
         Text(
             "Ekspor seluruh favorit + playlist ke satu berkas JSON, atau pulihkan tanpa menghapus data yang ada.",
             style = Body12,
@@ -443,7 +427,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
 
         Spacer(Modifier.height(22.dp))
-        SysHead(I18n.t("Pembaruan", "PEMBARUAN"), nomor = "07", meta = "GITHUB · SHA-256")
+        SysHead(I18n.t("Pembaruan", "PEMBARUAN"), nomor = "06", meta = "GITHUB · SHA-256")
         Text(
             if (model.pembaruan?.available == true) {
                 "Versi ${model.pembaruan?.latestVersion} tersedia (sekarang ${model.versiApp}). " +
@@ -472,7 +456,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
 
         Spacer(Modifier.height(22.dp))
-        SysHead(I18n.t("Diagnostik", "DIAGNOSTIK"), nomor = "08", meta = "CORE")
+        SysHead(I18n.t("Diagnostik", "DIAGNOSTIK"), nomor = "07", meta = "CORE")
         val d = model.diagnostik
         if (d == null) {
             Text("Membaca metrik…", style = Mono10, color = KasetInkMuted)
@@ -581,6 +565,18 @@ private fun ToggleBaris(judul: String, aktif: Boolean, onClick: () -> Unit) {
         Spacer(Modifier.width(4.dp))
         SegTab("OFF", !aktif, onClick)
     }
+}
+
+/**
+ * Pecah status ping `kaset-core 0.1.0 | tracks=242 | playlists=5 | katalog=live`
+ * menjadi dua baris rapi tanpa tanda `|` menggantung di ujung.
+ */
+private fun formatStatusCore(raw: String): Pair<String, String?> {
+    val bagian = raw.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+    if (bagian.isEmpty()) return raw.trim() to null
+    val utama = bagian.first()
+    val sisa = bagian.drop(1).takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    return utama to sisa
 }
 
 private fun bukaUrl(context: android.content.Context, url: String) {

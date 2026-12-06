@@ -214,7 +214,8 @@ private fun QueueRow(
             (index + 1).toString().padStart(2, '0'),
             style = Mono10,
             color = if (aktif) KasetAccent else KasetInkMuted,
-            modifier = Modifier.width(24.dp),
+            maxLines = 1,
+            modifier = Modifier.width(34.dp),
         )
         CoverArt(track.coverUrl, track.title, 36.dp)
         Spacer(Modifier.width(8.dp))

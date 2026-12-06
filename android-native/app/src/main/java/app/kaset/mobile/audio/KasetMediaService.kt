@@ -73,6 +73,7 @@ class KasetMediaService : MediaSessionService() {
     private var artworkJob: Job? = null
     private var tickerJob: Job? = null
     private var sleepJob: Job? = null
+    private var saveQueueJob: Job? = null
     private var sleepEndOfTrack = false
     private var retried = false
 
@@ -139,6 +140,7 @@ class KasetMediaService : MediaSessionService() {
         resolveJob?.cancel()
         artworkJob?.cancel()
         prefetchJob?.cancel()
+        saveQueueJob?.cancel()
         scope.cancel()
         session?.release()
         session = null
@@ -786,7 +788,8 @@ class KasetMediaService : MediaSessionService() {
         val index = currentIndex
         val repeat = repeatMode
         val shuffled = shuffle
-        scope.launch(Dispatchers.IO) {
+        saveQueueJob?.cancel()
+        saveQueueJob = scope.launch(Dispatchers.IO) {
             val handle = coreHandle() ?: return@launch
             runCatching {
                 handle.saveQueue(snapshot.map { it.toAndroidTrack() }, index.toLong(), shuffled, repeat)

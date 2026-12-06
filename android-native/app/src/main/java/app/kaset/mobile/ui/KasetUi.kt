@@ -434,7 +434,8 @@ fun TrackRow(
             (index + 1).toString().padStart(2, '0'),
             style = Mono10,
             color = if (aktif) KasetAccent else KasetInkMuted,
-            modifier = Modifier.width(26.dp),
+            maxLines = 1,
+            modifier = Modifier.width(34.dp),
         )
         CoverArt(track.coverUrl, track.title, 42.dp)
         Spacer(Modifier.width(10.dp))
