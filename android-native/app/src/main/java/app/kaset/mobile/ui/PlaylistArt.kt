@@ -22,6 +22,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -79,7 +80,7 @@ fun PlaylistArt(pl: AndroidPlaylist, size: Dp, modifier: Modifier = Modifier) {
             }
 
             else -> AsyncImage(
-                model = urls.first(),
+                model = coilModel(LocalContext.current, urls.first()),
                 contentDescription = pl.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -91,7 +92,7 @@ fun PlaylistArt(pl: AndroidPlaylist, size: Dp, modifier: Modifier = Modifier) {
 @Composable
 private fun Sel(judul: String, url: String, modifier: Modifier) {
     AsyncImage(
-        model = url,
+        model = coilModel(LocalContext.current, url),
         contentDescription = judul,
         contentScale = ContentScale.Crop,
         modifier = modifier.background(KasetPanel2),

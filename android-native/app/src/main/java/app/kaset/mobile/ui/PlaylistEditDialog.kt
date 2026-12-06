@@ -10,8 +10,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -74,11 +77,13 @@ fun PlaylistEditDialog(model: KasetAppModel, playlist: AndroidPlaylist, onDismis
         Column(
             Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .background(KasetPanel)
                 .border(1.dp, KasetLine)
                 .padding(16.dp),
         ) {
-            Text("EDIT PLAYLIST", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+            Text(I18n.t("EditPlaylist", "EDIT PLAYLIST"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
             Spacer(Modifier.height(12.dp))
             KasetTextField(
                 nilai = nama,
@@ -94,7 +99,7 @@ fun PlaylistEditDialog(model: KasetAppModel, playlist: AndroidPlaylist, onDismis
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(14.dp))
-            Text("MODE COVER", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+            Text(I18n.t("ModeCover", "MODE COVER"), style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SegTab("AUTO", mode == "auto", {
@@ -136,10 +141,10 @@ fun PlaylistEditDialog(model: KasetAppModel, playlist: AndroidPlaylist, onDismis
 
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                KasetButton("BATAL", onDismiss, kecil = true, enabled = !sibuk)
+                KasetButton(I18n.t("Batal", "BATAL"), onDismiss, kecil = true, enabled = !sibuk)
                 Spacer(Modifier.width(8.dp))
                 KasetButton(
-                    if (sibuk) "MENYIMPAN…" else "SIMPAN",
+                    if (sibuk) I18n.p("MENYIMPAN…", "SAVING…") else I18n.t("Simpan", "SIMPAN"),
                     {
                         if (sibuk) return@KasetButton
                         val bersih = nama.trim()

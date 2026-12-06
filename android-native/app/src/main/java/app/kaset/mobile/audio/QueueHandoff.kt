@@ -30,6 +30,8 @@ object QueueHandoff {
     @Synchronized
     fun ambil(token: Long): Pair<List<QueueTrack>, Int>? {
         if (token != nomor.get() || tracks.isEmpty()) return null
-        return tracks to mulai
+        val hasil = tracks to mulai
+        tracks = emptyList()
+        return hasil
     }
 }

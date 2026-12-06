@@ -65,7 +65,7 @@ fun RelatedSheet(
                 )
 
                 else -> LazyColumn(Modifier.fillMaxSize()) {
-                    itemsIndexed(model.laguTerkait) { i, t ->
+                    itemsIndexed(model.laguTerkait, key = { i, t -> "rel_${i}_${t.videoId}" }) { i, t ->
                         TrackRow(
                             index = i,
                             track = t,

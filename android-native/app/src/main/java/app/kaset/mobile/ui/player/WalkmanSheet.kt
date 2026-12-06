@@ -30,6 +30,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +44,7 @@ import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.ChamferShape
 import app.kaset.mobile.ui.CoverArt
 import app.kaset.mobile.ui.Display26
+import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetIcons
@@ -139,7 +142,7 @@ fun WalkmanSheet(
                     onTabChange("COVER")
                 })
                 Spacer(Modifier.width(6.dp))
-                SegTab("DEK KASET", tampilan == "KASET", {
+                SegTab(I18n.t("DekKaset", "DEK KASET"), tampilan == "KASET", {
                     tampilan = "KASET"
                     onTabChange("KASET")
                 })
@@ -161,8 +164,20 @@ fun WalkmanSheet(
                 CassetteDeck(state, tiltEnabled = tiltEnabled)
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    val perluCrop43 = state.coverUrl?.contains("i.ytimg.com") == true
                     CornerBracket(Modifier.size(248.dp)) {
-                        CoverArt(thumbBersih(state.coverUrl), state.title, 232.dp)
+                        CoverArt(
+                            thumbTajam(state.coverUrl),
+                            state.title,
+                            232.dp,
+                            modifier = Modifier
+                                .clipToBounds()
+                                .graphicsLayer {
+                                    val s = if (perluCrop43) 1.36f else 1.0f
+                                    scaleX = s
+                                    scaleY = s
+                                },
+                        )
                     }
                 }
             }
@@ -322,8 +337,8 @@ fun WalkmanSheet(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            KasetButton("LIRIK", { ketuk(); onLyrics() }, modifier = Modifier.weight(1f))
-            KasetButton("ANTREAN (${state.total})", { ketuk(); onQueue() }, modifier = Modifier.weight(1f), aksen = true)
+            KasetButton(I18n.t("Lirik", "LIRIK"), { ketuk(); onLyrics() }, modifier = Modifier.weight(1f))
+            KasetButton("${I18n.t("Antrean", "ANTREAN")} (${state.total})", { ketuk(); onQueue() }, modifier = Modifier.weight(1f), aksen = true)
         }
     }
 
@@ -349,14 +364,12 @@ fun WalkmanSheet(
 }
 
 /**
- * Thumbnail `hqdefault`/`sddefault` YouTube berformat 4:3 dan sering membawa
- * bar hitam bawaan untuk video 16:9. `mqdefault` 16:9 bersih, lalu
- * `ContentScale.Crop` memotong sisi tanpa menyisakan letterbox.
+ * Pakai `hqdefault.jpg` (480×360) agar tajam di cover besar Walkman, lalu
+ * dipotong `scale(1.36f)` di dalam `clipToBounds()` untuk membuang bar hitam
+ * letterbox 4:3 bawaan YouTube.
  */
-private fun thumbBersih(url: String?): String? = url
-    ?.replace("hqdefault.jpg", "mqdefault.jpg")
-    ?.replace("sddefault.jpg", "mqdefault.jpg")
-    ?.replace("maxresdefault.jpg", "mqdefault.jpg")
+private fun thumbTajam(url: String?): String? = url
+    ?.replace("mqdefault.jpg", "hqdefault.jpg")
 
 /** Input jam berhenti `hh:mm`; dipakai sekali untuk menghitung detik target. */
 @Composable

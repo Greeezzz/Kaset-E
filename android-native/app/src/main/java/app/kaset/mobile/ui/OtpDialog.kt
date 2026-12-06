@@ -8,8 +8,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,11 +61,13 @@ fun OtpDialog(model: KasetAppModel, onDismiss: () -> Unit) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .background(KasetPanel)
                 .border(1.dp, KasetLine)
                 .padding(16.dp),
         ) {
-            Text("MASUK DENGAN EMAIL", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+            Text(I18n.t("MasukEmail", "MASUK DENGAN EMAIL"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
             Text(
                 "Kode 6 digit dikirim lewat Supabase. Sesi yang dihasilkan sama dengan login Google.",
                 style = Body12,
@@ -129,11 +134,11 @@ fun OtpDialog(model: KasetAppModel, onDismiss: () -> Unit) {
 
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                KasetButton("BATAL", onDismiss, kecil = true, enabled = !sibuk)
+                KasetButton(I18n.t("Batal", "BATAL"), onDismiss, kecil = true, enabled = !sibuk)
                 Spacer(Modifier.width(8.dp))
                 if (tahap == "EMAIL") {
                     KasetButton(
-                        if (sibuk) "MENGIRIM…" else "KIRIM KODE",
+                        if (sibuk) I18n.p("MENGIRIM…", "SENDING…") else I18n.t("KirimKode", "KIRIM KODE"),
                         {
                             if (sibuk) return@KasetButton
                             if (!email.contains('@')) {

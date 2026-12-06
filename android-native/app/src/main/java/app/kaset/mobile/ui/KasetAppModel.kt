@@ -107,6 +107,7 @@ class KasetAppModel(
     private var cariJob: Job? = null
     private var saranJob: Job? = null
     private var autoSyncJob: Job? = null
+    private var pesanTimerJob: Job? = null
     private var pendingSync = false
 
     fun muatAwal() {
@@ -665,9 +666,23 @@ class KasetAppModel(
 
     fun laporPesan(pesan: String) {
         pesanAksi = pesan
+        pesanTimerJob?.cancel()
+        pesanTimerJob = scope.launch {
+            kotlinx.coroutines.delay(4500)
+            if (pesanAksi == pesan) pesanAksi = null
+        }
     }
 
     fun laporGalat(pesan: String) {
         galatAksi = pesan
+    }
+
+    fun bersihkanPesanAksi() {
+        pesanTimerJob?.cancel()
+        pesanAksi = null
+    }
+
+    fun bersihkanGalatAksi() {
+        galatAksi = null
     }
 }

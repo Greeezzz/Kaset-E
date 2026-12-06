@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +69,7 @@ import app.kaset.mobile.ui.theme.KasetLineStrong
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 
 // ---------------------------------------------------------------- tipografi
 
@@ -230,6 +232,26 @@ fun SysHead(judul: String, modifier: Modifier = Modifier, meta: String? = null, 
     }
 }
 
+/**
+ * Bangun model Coil dengan cache-busting untuk berkas lokal (`file://` atau path
+ * absolut) memakai `lastModified` + `length`, sehingga mengganti avatar atau
+ * cover custom langsung tampil tanpa restart.
+ */
+fun coilModel(context: android.content.Context, url: String): Any {
+    val pathLokal = when {
+        url.startsWith("file://") -> url.removePrefix("file://")
+        url.startsWith("/") -> url
+        else -> null
+    } ?: return url
+    val berkas = java.io.File(pathLokal)
+    val sig = "${berkas.lastModified()}_${berkas.length()}"
+    return ImageRequest.Builder(context)
+        .data(berkas)
+        .memoryCacheKey("${url}#$sig")
+        .diskCacheKey("${url}#$sig")
+        .build()
+}
+
 @Composable
 fun CoverArt(
     url: String?,
@@ -238,6 +260,7 @@ fun CoverArt(
     modifier: Modifier = Modifier,
     radius: Dp = 0.dp,
 ) {
+    val context = LocalContext.current
     val shape = RoundedCornerShape(radius)
     Box(
         modifier = modifier
@@ -249,7 +272,7 @@ fun CoverArt(
     ) {
         if (!url.isNullOrBlank()) {
             AsyncImage(
-                model = url,
+                model = coilModel(context, url),
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -434,7 +457,8 @@ fun TrackRow(
             (index + 1).toString().padStart(2, '0'),
             style = Mono10,
             color = if (aktif) KasetAccent else KasetInkMuted,
-            modifier = Modifier.width(26.dp),
+            maxLines = 1,
+            modifier = Modifier.width(34.dp),
         )
         CoverArt(track.coverUrl, track.title, 42.dp)
         Spacer(Modifier.width(10.dp))
@@ -466,18 +490,21 @@ fun TrackRow(
 }
 
 @Composable
-fun ErrorBanner(pesan: String, modifier: Modifier = Modifier) {
+fun ErrorBanner(pesan: String, modifier: Modifier = Modifier, onDismiss: (() -> Unit)? = null) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .background(KasetDanger.copy(alpha = 0.1f))
             .border(1.dp, KasetDanger.copy(alpha = 0.5f))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = if (onDismiss != null) 4.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("!", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetDanger)
         Spacer(Modifier.width(8.dp))
-        Text(pesan, style = Body12, color = KasetInk, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(pesan, style = Body12, color = KasetInk, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (onDismiss != null) {
+            IconBtn(KasetIcons.Close, "Tutup", onDismiss, tint = KasetInkMuted, size = 40.dp, iconSize = 14.dp)
+        }
     }
 }
 
@@ -552,6 +579,9 @@ fun ScreenFrame(
             }
         }
         Column(Modifier.fillMaxSize()) {
+            if (Tampilan.aksen) {
+                Box(Modifier.fillMaxWidth().height(2.dp).background(KasetAccent))
+            }
             Column(
                 Modifier
                     .fillMaxWidth()

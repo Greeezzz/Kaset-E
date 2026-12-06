@@ -18,33 +18,22 @@ use super::ytplaylist::{entri_tidak_tersedia, HasilAmbil};
 
 const ENDPOINT: &str = "https://youtubei.googleapis.com/youtubei/v1/browse?prettyPrint=false";
 const MAKS: usize = 5_000;
+const MAKS_HALAMAN: usize = 50;
 
-/// Ambil playlist dari id (`PL…`, `OLAK5uy_…`, `RD…`).
-pub async fn ambil(id: &str) -> AppResult<HasilAmbil> {
-    let id = id.trim();
-    if !(10..=100).contains(&id.len())
-        || !id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        return Err(AppError::invalid("id playlist YouTube tidak valid"));
-    }
+fn konteks_klien() -> serde_json::Value {
+    serde_json::json!({
+        "client": {
+            "clientName": "ANDROID",
+            "clientVersion": "20.10.38",
+            "androidSdkVersion": 30,
+            "osName": "Android",
+            "osVersion": "11",
+            "hl": "en"
+        }
+    })
+}
 
-    let client = crate::http_client::new_client_with_timeout(Duration::from_secs(30))
-        .map_err(|e| AppError::Network(format!("gagal membuat HTTP client: {e}")))?;
-    let body = serde_json::json!({
-        "context": {
-            "client": {
-                "clientName": "ANDROID",
-                "clientVersion": "20.10.38",
-                "androidSdkVersion": 30,
-                "osName": "Android",
-                "osVersion": "11",
-                "hl": "en"
-            }
-        },
-        "browseId": format!("VL{id}")
-    });
+async fn post_browse(client: &reqwest::Client, body: &serde_json::Value) -> AppResult<String> {
     let resp = client
         .post(ENDPOINT)
         .header("Content-Type", "application/json")
@@ -65,10 +54,79 @@ pub async fn ambil(id: &str) -> AppResult<HasilAmbil> {
             "YouTube menolak permintaan playlist ({status})"
         )));
     }
-    urai(&teks)
+    Ok(teks)
+}
+
+/// Ambil playlist dari id (`PL…`, `OLAK5uy_…`, `RD…`), mengikuti seluruh
+/// token `continuation` agar playlist >100 lagu terambil penuh.
+pub async fn ambil(id: &str) -> AppResult<HasilAmbil> {
+    let id = id.trim();
+    if !(10..=100).contains(&id.len())
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(AppError::invalid("id playlist YouTube tidak valid"));
+    }
+
+    let client = crate::http_client::new_client_with_timeout(Duration::from_secs(30))
+        .map_err(|e| AppError::Network(format!("gagal membuat HTTP client: {e}")))?;
+    let body = serde_json::json!({
+        "context": konteks_klien(),
+        "browseId": format!("VL{id}")
+    });
+    let teks = post_browse(&client, &body).await?;
+    let v: serde_json::Value = serde_json::from_str(&teks)
+        .map_err(|e| AppError::catalog(format!("respons playlist tidak valid: {e}")))?;
+
+    let judul = cari_judul(&v).unwrap_or_else(|| "Playlist YouTube".to_string());
+    let mut lagu = Vec::new();
+    let mut sudah = HashSet::new();
+    let mut dilewati = 0usize;
+    let mut dobel = 0usize;
+    kumpulkan(&v, &mut lagu, &mut sudah, &mut dilewati, &mut dobel);
+
+    let mut token_dilihat = HashSet::new();
+    let mut lanjut = cari_continuation(&v);
+    let mut halaman = 1usize;
+    while let Some(tok) = lanjut {
+        if lagu.len() >= MAKS || halaman >= MAKS_HALAMAN || !token_dilihat.insert(tok.clone()) {
+            break;
+        }
+        halaman += 1;
+        let next_body = serde_json::json!({
+            "context": konteks_klien(),
+            "continuation": tok
+        });
+        let Ok(next_teks) = post_browse(&client, &next_body).await else {
+            break;
+        };
+        let Ok(next_v) = serde_json::from_str::<serde_json::Value>(&next_teks) else {
+            break;
+        };
+        let sebelum = lagu.len();
+        kumpulkan(&next_v, &mut lagu, &mut sudah, &mut dilewati, &mut dobel);
+        if lagu.len() == sebelum {
+            break;
+        }
+        lanjut = cari_continuation(&next_v);
+    }
+
+    if lagu.is_empty() {
+        return Err(AppError::invalid(
+            "playlist itu tidak berisi lagu yang bisa dibaca (mungkin privat)",
+        ));
+    }
+    Ok(HasilAmbil {
+        judul,
+        lagu,
+        dilewati,
+        dobel,
+    })
 }
 
 /// Pisahkan parsing dari jaringan supaya bisa diuji dengan JSON contoh.
+#[cfg(test)]
 pub(crate) fn urai(teks: &str) -> AppResult<HasilAmbil> {
     let v: serde_json::Value = serde_json::from_str(teks)
         .map_err(|e| AppError::catalog(format!("respons playlist tidak valid: {e}")))?;
@@ -152,6 +210,42 @@ fn kumpulkan(
             }
         }
         _ => {}
+    }
+}
+
+fn cari_continuation(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::Object(o) => {
+            if let Some(c) = o.get("continuationItemRenderer") {
+                if let Some(tok) = c
+                    .get("continuationEndpoint")
+                    .and_then(|e| e.get("continuationCommand"))
+                    .and_then(|cmd| cmd.get("token"))
+                    .and_then(|t| t.as_str())
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                {
+                    return Some(tok.to_string());
+                }
+            }
+            if let Some(tok) = o
+                .get("nextContinuationData")
+                .and_then(|d| d.get("continuation"))
+                .and_then(|t| t.as_str())
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
+                return Some(tok.to_string());
+            }
+            for val in o.values() {
+                if let Some(t) = cari_continuation(val) {
+                    return Some(t);
+                }
+            }
+            None
+        }
+        serde_json::Value::Array(a) => a.iter().find_map(cari_continuation),
+        _ => None,
     }
 }
 
@@ -266,5 +360,36 @@ mod tests {
         assert_eq!(parse_durasi("1:02:03"), Some(3_723_000));
         assert_eq!(parse_durasi("0:00"), None);
         assert_eq!(parse_durasi("abc"), None);
+    }
+
+    #[test]
+    fn cari_continuation_menemukan_token_halaman_berikutnya() {
+        let halaman1 = serde_json::json!({
+            "contents": {
+                "playlistVideoListRenderer": {
+                    "contents": [
+                        {"continuationItemRenderer": {
+                            "continuationEndpoint": {
+                                "continuationCommand": { "token": "4qmFsgJCEg" }
+                            }
+                        }}
+                    ]
+                }
+            }
+        });
+        assert_eq!(cari_continuation(&halaman1).as_deref(), Some("4qmFsgJCEg"));
+
+        let halaman2 = serde_json::json!({
+            "continuations": [
+                {"nextContinuationData": { "continuation": "tok-legacy-2" }}
+            ]
+        });
+        assert_eq!(
+            cari_continuation(&halaman2).as_deref(),
+            Some("tok-legacy-2")
+        );
+
+        let habis = serde_json::json!({"contents": []});
+        assert_eq!(cari_continuation(&habis), None);
     }
 }

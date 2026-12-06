@@ -1046,7 +1046,9 @@ fn simpan_pkce(verifier: &str) -> Result<(), FfiError> {
 
 fn ambil_pkce() -> Option<String> {
     let path = folder_data().ok()?.join(BERKAS_PKCE);
-    let teks = std::fs::read_to_string(path).ok()?;
+    let teks = std::fs::read_to_string(&path).ok()?;
+    // Single-use: hapus segera saat dibaca agar tidak bisa dipakai ulang.
+    let _ = std::fs::remove_file(&path);
     let data = serde_json::from_str::<PkceTersimpan>(&teks).ok()?;
     // Verifier lebih tua dari 15 menit hampir pasti sisa login yang batal.
     if sekarang_ms() - data.created_ms > 15 * 60 * 1000 {
@@ -1077,31 +1079,37 @@ fn klien_http() -> Result<reqwest::Client, FfiError> {
         .map_err(|e| FfiError::baru(format!("gagal membuat HTTP client: {e}")))
 }
 
-/// Baca `?code=`/`#access_token=` dari deep link callback.
+/// Baca `?code=` dari deep link callback OAuth PKCE.
+///
+/// Menolak ketat scheme/host/path selain `kaset://auth/callback`, dan menolak
+/// total `access_token` / `refresh_token` (implicit flow) baik di query maupun
+/// fragment untuk mencegah session injection.
 fn baca_callback(url: &str) -> Result<Callback, String> {
     let parsed =
         url::Url::parse(url.trim()).map_err(|e| format!("callback bukan URL valid: {e}"))?;
+    if parsed.scheme() != "kaset"
+        || parsed.host_str() != Some("auth")
+        || parsed.path() != "/callback"
+    {
+        return Err("callback OAuth bukan kaset://auth/callback".to_string());
+    }
+
+    if let Some(frag) = parsed.fragment() {
+        for (k, _) in url::form_urlencoded::parse(frag.as_bytes()) {
+            if k == "access_token" || k == "refresh_token" {
+                return Err("implicit token di fragment ditolak".to_string());
+            }
+        }
+    }
+
     let mut out = Callback::default();
-
-    let frag: Vec<(String, String)> = parsed
-        .fragment()
-        .map(|f| {
-            url::form_urlencoded::parse(f.as_bytes())
-                .into_owned()
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let mut pairs: Vec<(String, String)> = parsed.query_pairs().into_owned().collect();
-    pairs.extend(frag);
-
-    for (k, v) in pairs {
-        match k.as_str() {
-            "code" => out.kode = Some(v.to_string()),
-            "access_token" => out.access_token = Some(v.to_string()),
-            "refresh_token" => out.refresh_token = Some(v.to_string()),
-            "expires_in" => out.expires_in = v.parse().ok(),
-            "error_description" | "error" => out.galat = Some(v.to_string()),
+    for (k, v) in parsed.query_pairs() {
+        match k.as_ref() {
+            "access_token" | "refresh_token" => {
+                return Err("implicit token di query ditolak".to_string());
+            }
+            "code" => out.kode = Some(v.into_owned()),
+            "error_description" | "error" => out.galat = Some(v.into_owned()),
             _ => {}
         }
     }
@@ -1250,6 +1258,63 @@ async fn segarkan(
     Ok(())
 }
 
+/// Jumlah baris per halaman GET / batch POST saat sync ke Supabase PostgREST.
+/// PostgREST membatasi 1000 baris per request secara default; tanpa paginasi
+/// playlist besar (terutama bila ada tombstone lama) terpotong diam-diam.
+const SYNC_PAGE_SIZE: usize = 500;
+const SYNC_MAX_PAGES: usize = 50;
+
+async fn panggil_semua<T: serde::de::DeserializeOwned>(
+    client: &reqwest::Client,
+    base: &str,
+    key: &str,
+    path: &str,
+    token: &str,
+) -> Result<Vec<T>, String> {
+    let mut semua = Vec::new();
+    let sep = if path.contains('?') { '&' } else { '?' };
+    for page in 0..SYNC_MAX_PAGES {
+        let offset = page * SYNC_PAGE_SIZE;
+        let paged = format!("{path}{sep}limit={SYNC_PAGE_SIZE}&offset={offset}");
+        let v = panggil(client, Method::GET, base, key, &paged, token, None, None).await?;
+        let batch: Vec<T> = serde_json::from_value(v)
+            .map_err(|e| format!("respons halaman sync tidak valid: {e}"))?;
+        let count = batch.len();
+        semua.extend(batch);
+        if count < SYNC_PAGE_SIZE {
+            break;
+        }
+    }
+    Ok(semua)
+}
+
+async fn kirim_bertahap(
+    client: &reqwest::Client,
+    base: &str,
+    key: &str,
+    path: &str,
+    token: &str,
+    rows: Vec<serde_json::Value>,
+    prefer: &str,
+) -> Result<u32, String> {
+    let mut terkirim = 0u32;
+    for chunk in rows.chunks(SYNC_PAGE_SIZE) {
+        panggil(
+            client,
+            Method::POST,
+            base,
+            key,
+            path,
+            token,
+            Some(serde_json::Value::Array(chunk.to_vec())),
+            Some(prefer),
+        )
+        .await?;
+        terkirim = terkirim.saturating_add(chunk.len() as u32);
+    }
+    Ok(terkirim)
+}
+
 async fn panggil(
     client: &reqwest::Client,
     method: Method,
@@ -1368,49 +1433,43 @@ async fn sinkron(
     let batas = sekarang_ms() - UMUR_TOMBSTONE_MS;
     let select_pl = "client_uuid,name,description,cover_mode,updated_at,deleted_at";
 
-    // 1. Tombstone playlist dari cloud.
-    if let Ok(v) = panggil(
+    // 1. Tombstone playlist dari cloud (berhalaman agar tidak terpotong batas 1000 PostgREST).
+    if let Ok(rows) = panggil_semua::<CloudPlaylist>(
         client,
-        Method::GET,
         base,
         key,
-        &format!("cloud_playlists?user_id=eq.{uid}&deleted_at=not.is.null&select={select_pl}"),
+        &format!(
+            "cloud_playlists?user_id=eq.{uid}&deleted_at=not.is.null&select={select_pl}&order=client_uuid.asc"
+        ),
         &token,
-        None,
-        None,
     )
     .await
     {
-        if let Ok(rows) = serde_json::from_value::<Vec<CloudPlaylist>>(v) {
-            for row in rows {
-                let Some(del) = row.deleted_at else { continue };
-                let del_ms = iso_ke_ms(&del);
-                if let Ok(Some(id)) = playlist::id_by_uuid(db, &row.client_uuid) {
-                    let lokal_lama = playlist::get(db, id)
-                        .map(|l| l.updated_at <= del_ms)
-                        .unwrap_or(true);
-                    if lokal_lama {
-                        let _ = playlist::hard_delete_by_uuid(db, &row.client_uuid);
-                    }
+        for row in rows {
+            let Some(del) = row.deleted_at else { continue };
+            let del_ms = iso_ke_ms(&del);
+            if let Ok(Some(id)) = playlist::id_by_uuid(db, &row.client_uuid) {
+                let lokal_lama = playlist::get(db, id)
+                    .map(|l| l.updated_at <= del_ms)
+                    .unwrap_or(true);
+                if lokal_lama {
+                    let _ = playlist::hard_delete_by_uuid(db, &row.client_uuid);
                 }
             }
         }
     }
 
     // 2. Playlist hidup: tarik (LWW), lalu kirim yang lokal lebih baru.
-    let cloud_pl = panggil(
+    let cloud_pl = panggil_semua::<CloudPlaylist>(
         client,
-        Method::GET,
         base,
         key,
-        &format!("cloud_playlists?user_id=eq.{uid}&deleted_at=is.null&select={select_pl}"),
+        &format!(
+            "cloud_playlists?user_id=eq.{uid}&deleted_at=is.null&select={select_pl}&order=client_uuid.asc"
+        ),
         &token,
-        None,
-        None,
     )
     .await
-    .ok()
-    .and_then(|v| serde_json::from_value::<Vec<CloudPlaylist>>(v).ok())
     .unwrap_or_default();
 
     for c in &cloud_pl {
@@ -1455,40 +1514,33 @@ async fn sinkron(
         }
     }
     if !push_pl.is_empty() {
-        let n = push_pl.len() as u32;
-        match panggil(
+        match kirim_bertahap(
             client,
-            Method::POST,
             base,
             key,
             "cloud_playlists?on_conflict=user_id,client_uuid",
             &token,
-            Some(serde_json::Value::Array(push_pl)),
-            Some("resolution=merge-duplicates,return=minimal"),
+            push_pl,
+            "resolution=merge-duplicates,return=minimal",
         )
         .await
         {
-            Ok(_) => r.playlists_pushed = n,
+            Ok(n) => r.playlists_pushed = n,
             Err(e) => r.warnings.push(format!("playlist: {e}")),
         }
     }
 
-    // 3. Lagu playlist.
-    let cloud_tr = panggil(
+    // 3. Lagu playlist (berhalaman + urut deterministik agar tidak terpotong di 1000 baris).
+    let cloud_tr = panggil_semua::<CloudTrack>(
         client,
-        Method::GET,
         base,
         key,
         &format!(
-            "cloud_playlist_tracks?user_id=eq.{uid}&select=playlist_client_uuid,video_id,title,artist,album,duration_ms,position,updated_at,deleted_at"
+            "cloud_playlist_tracks?user_id=eq.{uid}&select=playlist_client_uuid,video_id,title,artist,album,duration_ms,position,updated_at,deleted_at&order=playlist_client_uuid.asc,video_id.asc"
         ),
         &token,
-        None,
-        None,
     )
     .await
-    .ok()
-    .and_then(|v| serde_json::from_value::<Vec<CloudTrack>>(v).ok())
     .unwrap_or_default();
 
     for ct in &cloud_tr {
@@ -1551,40 +1603,33 @@ async fn sinkron(
         }
     }
     if !push_tr.is_empty() {
-        let n = push_tr.len() as u32;
-        match panggil(
+        match kirim_bertahap(
             client,
-            Method::POST,
             base,
             key,
             "cloud_playlist_tracks?on_conflict=user_id,playlist_client_uuid,video_id",
             &token,
-            Some(serde_json::Value::Array(push_tr)),
-            Some("resolution=merge-duplicates,return=minimal"),
+            push_tr,
+            "resolution=merge-duplicates,return=minimal",
         )
         .await
         {
-            Ok(_) => r.tracks_pushed = n,
+            Ok(n) => r.tracks_pushed = n,
             Err(e) => r.warnings.push(format!("lagu playlist: {e}")),
         }
     }
 
-    // 4. Favorit.
-    let cloud_fav = panggil(
+    // 4. Favorit (berhalaman).
+    let cloud_fav = panggil_semua::<CloudFavorite>(
         client,
-        Method::GET,
         base,
         key,
         &format!(
-            "cloud_favorites?user_id=eq.{uid}&select=video_id,title,artist,album,duration_ms,updated_at,deleted_at"
+            "cloud_favorites?user_id=eq.{uid}&select=video_id,title,artist,album,duration_ms,updated_at,deleted_at&order=video_id.asc"
         ),
         &token,
-        None,
-        None,
     )
     .await
-    .ok()
-    .and_then(|v| serde_json::from_value::<Vec<CloudFavorite>>(v).ok())
     .unwrap_or_default();
 
     for cf in &cloud_fav {
@@ -1635,20 +1680,18 @@ async fn sinkron(
         }
     }
     if !push_fav.is_empty() {
-        let n = push_fav.len() as u32;
-        match panggil(
+        match kirim_bertahap(
             client,
-            Method::POST,
             base,
             key,
             "cloud_favorites?on_conflict=user_id,video_id",
             &token,
-            Some(serde_json::Value::Array(push_fav)),
-            Some("resolution=merge-duplicates,return=minimal"),
+            push_fav,
+            "resolution=merge-duplicates,return=minimal",
         )
         .await
         {
-            Ok(_) => r.favorites_pushed = n,
+            Ok(n) => r.favorites_pushed = n,
             Err(e) => r.warnings.push(format!("favorit: {e}")),
         }
     }
@@ -1669,21 +1712,19 @@ async fn sinkron(
                 })
             })
             .collect();
-        let n = rows.len() as u32;
         if !rows.is_empty() {
-            match panggil(
+            match kirim_bertahap(
                 client,
-                Method::POST,
                 base,
                 key,
                 "cloud_play_history?on_conflict=user_id,video_id,played_at",
                 &token,
-                Some(serde_json::Value::Array(rows)),
-                Some("resolution=ignore-duplicates,return=minimal"),
+                rows,
+                "resolution=ignore-duplicates,return=minimal",
             )
             .await
             {
-                Ok(_) => r.history_pushed = n,
+                Ok(n) => r.history_pushed = n,
                 Err(e) => r.warnings.push(format!("riwayat: {e}")),
             }
         }
@@ -1796,30 +1837,17 @@ impl KasetCoreHandle {
         }
         let client = klien_http()?;
 
-        let sesi = if let Some(kode) = cb.kode {
-            let verifier = ambil_pkce().ok_or_else(|| {
-                FfiError::baru("code verifier PKCE hilang atau kedaluwarsa; ulangi login")
-            })?;
-            self.runtime
-                .block_on(tukar_code(&client, &base, &key, &kode, &verifier))
-                .map_err(FfiError::baru)?
-        } else if let Some(token) = cb.access_token {
-            let (uid, email, name, avatar) = self
-                .runtime
-                .block_on(profil(&client, &base, &key, &token))
-                .map_err(FfiError::baru)?;
-            Sesi {
-                access_token: token,
-                refresh_token: cb.refresh_token.unwrap_or_default(),
-                expires_at: sekarang_ms() / 1000 + cb.expires_in.unwrap_or(3600),
-                user_id: uid,
-                email,
-                name,
-                avatar_url: avatar,
-            }
-        } else {
-            return Err(FfiError::baru("callback tidak membawa kode maupun token"));
-        };
+        let kode = cb
+            .kode
+            .filter(|k| !k.trim().is_empty())
+            .ok_or_else(|| FfiError::baru("callback tidak membawa authorization code PKCE"))?;
+        let verifier = ambil_pkce().ok_or_else(|| {
+            FfiError::baru("code verifier PKCE hilang atau kedaluwarsa; ulangi login")
+        })?;
+        let sesi = self
+            .runtime
+            .block_on(tukar_code(&client, &base, &key, &kode, &verifier))
+            .map_err(FfiError::baru)?;
 
         simpan_sesi(&sesi)?;
         let _ = std::fs::remove_file(folder_data()?.join(BERKAS_PKCE));
@@ -2259,24 +2287,41 @@ mod tests {
     }
 
     #[test]
-    fn callback_oauth_membaca_kode_dan_fragment() {
+    fn callback_oauth_membaca_kode_dan_menolak_implicit_atau_url_salah() {
+        // 1. Implicit fragment ditolak.
+        assert!(
+            baca_callback("kaset://auth/callback#access_token=evil&refresh_token=evil").is_err()
+        );
+
+        // 2. Implicit query ditolak.
+        assert!(baca_callback("kaset://auth/callback?access_token=evil").is_err());
+
+        // 3. Path/host/scheme salah ditolak.
+        assert!(baca_callback("kaset://auth/other?code=abc").is_err());
+        assert!(baca_callback("kaset://evil/callback?code=abc").is_err());
+        assert!(baca_callback("https://auth/callback?code=abc").is_err());
+        assert!(baca_callback("bukan url").is_err());
+
+        // 4. Valid PKCE callback lolos ke tahap tukar token.
         let kode = baca_callback("kaset://auth/callback?code=abc-123&state=xyz").expect("parse");
         assert_eq!(kode.kode.as_deref(), Some("abc-123"));
         assert!(kode.access_token.is_none());
 
-        let implisit = baca_callback(
-            "kaset://auth/callback#access_token=tk&refresh_token=rt&expires_in=3600&token_type=bearer",
-        )
-        .expect("parse");
-        assert!(implisit.kode.is_none());
-        assert_eq!(implisit.access_token.as_deref(), Some("tk"));
-        assert_eq!(implisit.refresh_token.as_deref(), Some("rt"));
-        assert_eq!(implisit.expires_in, Some(3600));
-
         let tolak = baca_callback("kaset://auth/callback?error=access_denied").expect("parse");
         assert_eq!(tolak.galat.as_deref(), Some("access_denied"));
+    }
 
-        assert!(baca_callback("bukan url").is_err());
+    #[test]
+    fn callback_oauth_tanpa_pending_pkce_ditolak() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        kaset_core::paths::set_data_dir(dir.path().to_path_buf());
+        // Pastikan tidak ada auth_pkce.json aktif.
+        assert!(ambil_pkce().is_none());
+
+        // Jika ada, ambil_pkce() bersifat single-use (langsung terhapus).
+        simpan_pkce("verifier-rahasia").expect("simpan pkce");
+        assert_eq!(ambil_pkce().as_deref(), Some("verifier-rahasia"));
+        assert!(ambil_pkce().is_none());
     }
 
     #[test]
