@@ -147,9 +147,10 @@ describe("preferensi", () => {
   });
 
   it("field null tidak ikut dikirim ke cloud", () => {
-    expect(
-      fieldPreferensi({ theme: "gelap", accent: null, lang: "id", quality: null }),
-    ).toEqual({ theme: "gelap", lang: "id" });
+    expect(fieldPreferensi({ theme: "gelap", accent: null, lang: "id", quality: null })).toEqual({
+      theme: "gelap",
+      lang: "id",
+    });
   });
 });
 

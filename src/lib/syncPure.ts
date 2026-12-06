@@ -147,8 +147,7 @@ export function pilihKeeper<T extends PlaylistCloud>(group: T[], lokalUuids: Set
     .sort((a, b) => urutUuid(a.client_uuid, b.client_uuid))[0];
   if (lokal) return lokal;
   return [...group].sort(
-    (a, b) =>
-      waktu(b.updated_at) - waktu(a.updated_at) || urutUuid(a.client_uuid, b.client_uuid),
+    (a, b) => waktu(b.updated_at) - waktu(a.updated_at) || urutUuid(a.client_uuid, b.client_uuid),
   )[0];
 }
 
