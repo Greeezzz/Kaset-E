@@ -82,6 +82,12 @@ class KasetMediaService : MediaSessionService() {
     private var prefetchJob: Job? = null
     private var lastPrefetchId: String? = null
 
+    // Akumulator waktu mendengar (aturan identik dengan `kaset_core::db::listen`).
+    private var listenTrack: QueueTrack? = null
+    private var listenLastPosMs: Long? = null
+    private var listenAccumMs: Long = 0L
+    private var listenStartedAtMs: Long = 0L
+
     private val imageLoader by lazy { ImageLoader(this) }
 
     override fun onCreate() {
@@ -135,6 +141,7 @@ class KasetMediaService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        flushListen(minMs = 1_000L, resetTrack = true)
         sleepJob?.cancel()
         tickerJob?.cancel()
         resolveJob?.cancel()
@@ -278,6 +285,7 @@ class KasetMediaService : MediaSessionService() {
         queue = tracks
         queueAsli = tracks
         if (tracks.isEmpty()) {
+            flushListen(minMs = 1_000L, resetTrack = true)
             resolveJob?.cancel()
             player.stop()
             player.clearMediaItems()
@@ -307,6 +315,7 @@ class KasetMediaService : MediaSessionService() {
     }
 
     private fun playCurrent(startPositionMs: Long = 0L, isRetry: Boolean = false) {
+        if (!isRetry) flushListen(minMs = 1_000L, resetTrack = true)
         val track = queue.getOrNull(currentIndex) ?: return
         resolveJob?.cancel()
         artworkJob?.cancel()
@@ -636,6 +645,7 @@ class KasetMediaService : MediaSessionService() {
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             PlaybackStateHolder.edit { it.copy(isPlaying = isPlaying) }
+            if (!isPlaying) flushListen(minMs = 1_000L)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -683,6 +693,7 @@ class KasetMediaService : MediaSessionService() {
     }
 
     private fun onTrackEnded() {
+        flushListen(minMs = 1_000L, resetTrack = true)
         if (sleepEndOfTrack) {
             sleepEndOfTrack = false
             sleepJob?.cancel()
@@ -763,15 +774,61 @@ class KasetMediaService : MediaSessionService() {
         tickerJob = scope.launch {
             while (isActive) {
                 if (player.isPlaying) {
+                    val pos = player.currentPosition.coerceAtLeast(0L)
                     PlaybackStateHolder.edit {
                         it.copy(
-                            positionMs = player.currentPosition,
+                            positionMs = pos,
                             durationMs = player.duration.takeIf { d -> d > 0L } ?: it.durationMs,
                         )
                     }
+                    queue.getOrNull(currentIndex)?.let { trackListenTick(it, pos) }
                     maybePrefetch()
                 }
                 delay(500L)
+            }
+        }
+    }
+
+    private fun trackListenTick(track: QueueTrack, posMs: Long) {
+        if (listenTrack?.videoId != track.videoId) {
+            flushListen(minMs = 1_000L)
+            listenTrack = track
+            listenLastPosMs = posMs
+            listenAccumMs = 0L
+            listenStartedAtMs = System.currentTimeMillis()
+            return
+        }
+        val prev = listenLastPosMs
+        listenLastPosMs = posMs
+        if (prev == null) return
+        val delta = posMs - prev
+        if (delta !in 1L..2_000L) return
+        if (listenAccumMs == 0L) {
+            listenStartedAtMs = (System.currentTimeMillis() - delta).coerceAtLeast(0L)
+        }
+        listenAccumMs += delta
+        if (listenAccumMs >= 5_000L) {
+            flushListen(minMs = 5_000L)
+        }
+    }
+
+    private fun flushListen(minMs: Long = 1_000L, resetTrack: Boolean = false) {
+        val track = listenTrack
+        val delta = listenAccumMs
+        val started = listenStartedAtMs
+        listenAccumMs = 0L
+        if (resetTrack) {
+            listenTrack = null
+            listenLastPosMs = null
+        }
+        if (track == null || delta < minMs) return
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            val handle = core ?: runCatching { CoreProvider.get(filesDir.absolutePath) }
+                .getOrNull()
+                ?.also { core = it }
+                ?: return@launch
+            runCatching {
+                handle.recordListenDelta(track.toAndroidTrack(), delta, started)
             }
         }
     }

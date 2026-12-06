@@ -82,7 +82,7 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
     var konfirmReset by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        if (model.stats == null) model.muatStatistik()
+        model.muatStatistik()
     }
 
     val ekspor = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
