@@ -357,14 +357,17 @@ impl InnerTubeResolver {
     ) -> Result<ResolvedStream, String> {
         let hasil = self.coba_client_sekali(profil, video_id, quality).await;
         if let Err(e) = &hasil {
-            if e.contains("LOGIN_REQUIRED") && profil.pakai_visitor_data {
-                if self.segarkan_visitor_data(profil).await.is_some() {
-                    tracing::info!(
-                        client = profil.label,
-                        "LOGIN_REQUIRED: visitorData disegarkan, retry sekali"
-                    );
-                    return self.coba_client_sekali(profil, video_id, quality).await;
-                }
+            // Side effect segarkan hanya boleh jalan kalau dua kondisi awal
+            // benar; jangan gabungkan panggilan async ke dalam kondisi.
+            if e.contains("LOGIN_REQUIRED")
+                && profil.pakai_visitor_data
+                && self.segarkan_visitor_data(profil).await.is_some()
+            {
+                tracing::info!(
+                    client = profil.label,
+                    "LOGIN_REQUIRED: visitorData disegarkan, retry sekali"
+                );
+                return self.coba_client_sekali(profil, video_id, quality).await;
             }
         }
         hasil

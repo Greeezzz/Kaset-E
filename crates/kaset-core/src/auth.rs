@@ -321,8 +321,10 @@ mod tests {
 
     #[test]
     fn session_kedaluwarsa_memakai_batas_satu_menit() {
-        let mut s = Session::default();
-        s.expires_at = sekarang_ms() / 1000 + 120;
+        let mut s = Session {
+            expires_at: sekarang_ms() / 1000 + 120,
+            ..Default::default()
+        };
         assert!(!s.kedaluwarsa());
         s.expires_at = sekarang_ms() / 1000 + 30;
         assert!(s.kedaluwarsa());

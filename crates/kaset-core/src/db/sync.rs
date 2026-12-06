@@ -155,19 +155,26 @@ pub fn apply_playlist(
     }
 }
 
+/// Satu baris `playlist_tracks` dari cloud, siap diterapkan ke lokal.
+///
+/// Dipakai `apply_track` alih-alih delapan parameter terpisah; struct ini juga
+/// dipakai jembatan UniFFI Android, jadi urutan field adalah kontrak.
+/// `position` negatif berarti "di akhir"; `duration_ms` negatif berarti tidak
+/// diketahui (keduanya berasal dari kolom cloud yang boleh `NULL`).
+pub struct BarisTrackSync<'a> {
+    pub playlist_uuid: &'a str,
+    pub video_id: &'a str,
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub album: Option<&'a str>,
+    pub duration_ms: i64,
+    pub position: i64,
+    pub updated_at: i64,
+}
+
 /// Terapkan satu lagu playlist dari cloud (hidupkan baris lama bila ada).
-pub fn apply_track(
-    db: &Db,
-    playlist_uuid: &str,
-    video_id: &str,
-    title: &str,
-    artist: &str,
-    album: Option<&str>,
-    duration_ms: Option<i64>,
-    position: Option<i64>,
-    updated_at: i64,
-) -> AppResult<bool> {
-    let Some(pl_id) = playlist::id_by_uuid(db, playlist_uuid.trim())? else {
+pub fn apply_track(db: &Db, baris: &BarisTrackSync<'_>) -> AppResult<bool> {
+    let Some(pl_id) = playlist::id_by_uuid(db, baris.playlist_uuid.trim())? else {
         return Ok(false);
     };
 
@@ -176,25 +183,25 @@ pub fn apply_track(
             "SELECT deleted_at, updated_at FROM playlist_tracks
              WHERE playlist_id = ?1 AND video_id = ?2",
         )?;
-        let mut rows = stmt.query(params![pl_id, video_id])?;
+        let mut rows = stmt.query(params![pl_id, baris.video_id])?;
         Ok(rows
             .next()?
             .map(|r| (r.get(0).unwrap_or(None), r.get(1).unwrap_or(0))))
     })?;
 
     if let Some((None, up)) = lokal {
-        if up >= updated_at {
+        if up >= baris.updated_at {
             return Ok(false);
         }
     }
 
     let track = Track {
-        video_id: video_id.to_string(),
-        title: title.to_string(),
-        artist: artist.to_string(),
-        album: album.map(str::to_string),
-        duration_ms: duration_ms.filter(|d| *d >= 0).map(|d| d as u64),
-        cover_key: Track::cover_key_for(video_id),
+        video_id: baris.video_id.to_string(),
+        title: baris.title.to_string(),
+        artist: baris.artist.to_string(),
+        album: baris.album.map(str::to_string),
+        duration_ms: (baris.duration_ms >= 0).then_some(baris.duration_ms as u64),
+        cover_key: Track::cover_key_for(baris.video_id),
     };
     crate::db::ensure_track(db, &track)?;
 
@@ -203,7 +210,7 @@ pub fn apply_track(
             c.execute(
                 "UPDATE playlist_tracks SET deleted_at = NULL, updated_at = ?1
                  WHERE playlist_id = ?2 AND video_id = ?3",
-                params![updated_at, pl_id, video_id],
+                params![baris.updated_at, pl_id, baris.video_id],
             )?;
             Ok(())
         })?;
@@ -216,7 +223,12 @@ pub fn apply_track(
             [pl_id],
             |r| r.get(0),
         )?;
-        let target = position.unwrap_or(max).max(0);
+        // `position` negatif berarti "tidak ditentukan": taruh di akhir.
+        let target = if baris.position < 0 {
+            max
+        } else {
+            baris.position
+        };
         let taken: i64 = c.query_row(
             "SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id = ?1 AND position = ?2",
             params![pl_id, target],
@@ -230,7 +242,7 @@ pub fn apply_track(
             "INSERT OR IGNORE INTO playlist_tracks
                 (playlist_id, video_id, position, added_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?4)",
-            params![pl_id, video_id, pos, updated_at],
+            params![pl_id, baris.video_id, pos, baris.updated_at],
         )?;
         Ok(())
     })?;
@@ -335,14 +347,16 @@ mod tests {
         apply_playlist(&db, "u-2", "Mix", None, "auto", 1_000).unwrap();
         assert!(apply_track(
             &db,
-            "u-2",
-            "vid-1",
-            "Judul",
-            "Artis",
-            None,
-            Some(120_000),
-            Some(0),
-            1_100
+            &BarisTrackSync {
+                playlist_uuid: "u-2",
+                video_id: "vid-1",
+                title: "Judul",
+                artist: "Artis",
+                album: None,
+                duration_ms: 120_000,
+                position: 0,
+                updated_at: 1_100,
+            },
         )
         .unwrap());
         let id = playlist::id_by_uuid(&db, "u-2").unwrap().unwrap();
@@ -354,14 +368,16 @@ mod tests {
         // Baris hidup lagi, bukan duplikat.
         assert!(apply_track(
             &db,
-            "u-2",
-            "vid-1",
-            "Judul",
-            "Artis",
-            None,
-            Some(120_000),
-            None,
-            2_000
+            &BarisTrackSync {
+                playlist_uuid: "u-2",
+                video_id: "vid-1",
+                title: "Judul",
+                artist: "Artis",
+                album: None,
+                duration_ms: 120_000,
+                position: -1,
+                updated_at: 2_000,
+            },
         )
         .unwrap());
         assert_eq!(playlist::tracks(&db, id).unwrap().len(), 1);

@@ -1504,14 +1504,16 @@ async fn sinkron(
         }
         let diterapkan = kaset_core::db::sync::apply_track(
             db,
-            &ct.playlist_client_uuid,
-            &ct.video_id,
-            &ct.title,
-            &ct.artist,
-            ct.album.as_deref(),
-            ct.duration_ms,
-            ct.position,
-            iso_ke_ms(&ct.updated_at),
+            &kaset_core::db::sync::BarisTrackSync {
+                playlist_uuid: &ct.playlist_client_uuid,
+                video_id: &ct.video_id,
+                title: &ct.title,
+                artist: &ct.artist,
+                album: ct.album.as_deref(),
+                duration_ms: ct.duration_ms.unwrap_or(-1),
+                position: ct.position.unwrap_or(-1),
+                updated_at: iso_ke_ms(&ct.updated_at),
+            },
         )
         .unwrap_or(false);
         if diterapkan {
