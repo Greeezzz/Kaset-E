@@ -53,9 +53,7 @@ import app.kaset.mobile.ui.SysHead
 import app.kaset.mobile.ui.TrackMenuSheet
 import app.kaset.mobile.ui.TrackRow
 import app.kaset.mobile.ui.theme.KasetAccent
-import app.kaset.mobile.ui.theme.KasetPanel
-import app.kaset.mobile.ui.theme.KasetAccent
-import app.kaset.mobile.ui.theme.KasetPanelInk
+import app.kaset.mobile.ui.theme.KasetAccentInk
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetPanel
