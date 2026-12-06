@@ -8,6 +8,12 @@ on:
       - "crates/kaset-android-ffi/**"
       - "crates/kaset-core/**"
       - ".github/workflows/build-android-native.yml"
+  pull_request:
+    paths:
+      - "android-native/**"
+      - "crates/kaset-android-ffi/**"
+      - "crates/kaset-core/**"
+      - ".github/workflows/build-android-native.yml"
 
 permissions:
   contents: read
@@ -51,7 +57,7 @@ jobs:
           key: android-native-arm64
 
       - name: Install cargo-ndk
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2
         with:
           tool: cargo-ndk
 
@@ -79,15 +85,46 @@ jobs:
           test -f android-native/app/src/main/java/app/kaset/mobile/kasetcore/kaset_android_ffi.kt
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
         with:
           gradle-version: "8.9"
 
-      - name: Build release APK
+      - name: Verify PR Kotlin & Debug Build
+        if: github.event_name == 'pull_request'
         working-directory: android-native
+        run: gradle compileReleaseKotlin assembleDebug --no-daemon --stacktrace
+
+      - name: Prepare Release Keystore (fail-fast)
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error ::GitHub Secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, dan ANDROID_KEY_ALIAS wajib diisi untuk build release!"
+            exit 1
+          fi
+          KEYSTORE_FILE="${{ runner.temp }}/kaset-release.jks"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+          test -s "$KEYSTORE_FILE"
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        if: github.event_name != 'pull_request'
+        working-directory: android-native
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon --stacktrace
 
+      - name: Cleanup Release Keystore
+        if: always() && github.event_name != 'pull_request'
+        run: rm -f "${{ runner.temp }}/kaset-release.jks"
+
       - name: Report APK size
+        if: github.event_name != 'pull_request'
         run: |
           APK=android-native/app/build/outputs/apk/release/app-release.apk
           test -f "$APK"
@@ -95,6 +132,7 @@ jobs:
           echo "APK_BYTES=$(stat -c%s "$APK")"
 
       - name: Upload APK
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: kaset-android-native-arm64

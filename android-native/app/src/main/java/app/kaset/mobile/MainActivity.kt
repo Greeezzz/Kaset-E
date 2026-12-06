@@ -40,10 +40,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun tanganiDeepLink(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (data.scheme == "kaset" && data.host == "auth") {
-            AuthCallbackBus.kirim(data.toString())
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val data = intent.data ?: return
+        // Konsumsi data sekali pakai agar tidak diputar ulang saat recreate.
+        intent.data = null
+        if (data.scheme != "kaset" || data.host != "auth" || data.path != "/callback") return
+        val rawQuery = data.encodedQuery.orEmpty()
+        val rawFragment = data.encodedFragment.orEmpty()
+        if (rawQuery.contains("access_token") ||
+            rawQuery.contains("refresh_token") ||
+            rawFragment.contains("access_token") ||
+            rawFragment.contains("refresh_token")
+        ) {
+            return
         }
+        AuthCallbackBus.kirim(data.toString())
     }
 
     private fun mintaIzinNotifikasi() {

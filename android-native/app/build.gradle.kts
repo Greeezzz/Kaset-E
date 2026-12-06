@@ -23,6 +23,27 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+                ?: project.findProperty("ANDROID_KEYSTORE_PATH")?.toString()
+            val ksPass = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                ?: project.findProperty("ANDROID_KEYSTORE_PASSWORD")?.toString()
+            val ksAlias = System.getenv("ANDROID_KEY_ALIAS")
+                ?: project.findProperty("ANDROID_KEY_ALIAS")?.toString()
+            val keyPass = System.getenv("ANDROID_KEY_PASSWORD")
+                ?: project.findProperty("ANDROID_KEY_PASSWORD")?.toString()
+                ?: ksPass
+
+            if (!ksPath.isNullOrBlank()) {
+                storeFile = file(ksPath)
+            }
+            storePassword = ksPass
+            keyAlias = ksAlias
+            keyPassword = keyPass
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -31,9 +52,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // A1 belum punya keystore rilis. Pakai debug signing supaya APK CI
-            // bisa dipasang; ganti ke keystore secrets sebelum rilis publik.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 

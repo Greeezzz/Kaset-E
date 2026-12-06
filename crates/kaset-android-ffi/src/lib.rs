@@ -1046,7 +1046,9 @@ fn simpan_pkce(verifier: &str) -> Result<(), FfiError> {
 
 fn ambil_pkce() -> Option<String> {
     let path = folder_data().ok()?.join(BERKAS_PKCE);
-    let teks = std::fs::read_to_string(path).ok()?;
+    let teks = std::fs::read_to_string(&path).ok()?;
+    // Single-use: hapus segera saat dibaca agar tidak bisa dipakai ulang.
+    let _ = std::fs::remove_file(&path);
     let data = serde_json::from_str::<PkceTersimpan>(&teks).ok()?;
     // Verifier lebih tua dari 15 menit hampir pasti sisa login yang batal.
     if sekarang_ms() - data.created_ms > 15 * 60 * 1000 {
@@ -1077,31 +1079,37 @@ fn klien_http() -> Result<reqwest::Client, FfiError> {
         .map_err(|e| FfiError::baru(format!("gagal membuat HTTP client: {e}")))
 }
 
-/// Baca `?code=`/`#access_token=` dari deep link callback.
+/// Baca `?code=` dari deep link callback OAuth PKCE.
+///
+/// Menolak ketat scheme/host/path selain `kaset://auth/callback`, dan menolak
+/// total `access_token` / `refresh_token` (implicit flow) baik di query maupun
+/// fragment untuk mencegah session injection.
 fn baca_callback(url: &str) -> Result<Callback, String> {
     let parsed =
         url::Url::parse(url.trim()).map_err(|e| format!("callback bukan URL valid: {e}"))?;
+    if parsed.scheme() != "kaset"
+        || parsed.host_str() != Some("auth")
+        || parsed.path() != "/callback"
+    {
+        return Err("callback OAuth bukan kaset://auth/callback".to_string());
+    }
+
+    if let Some(frag) = parsed.fragment() {
+        for (k, _) in url::form_urlencoded::parse(frag.as_bytes()) {
+            if k == "access_token" || k == "refresh_token" {
+                return Err("implicit token di fragment ditolak".to_string());
+            }
+        }
+    }
+
     let mut out = Callback::default();
-
-    let frag: Vec<(String, String)> = parsed
-        .fragment()
-        .map(|f| {
-            url::form_urlencoded::parse(f.as_bytes())
-                .into_owned()
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let mut pairs: Vec<(String, String)> = parsed.query_pairs().into_owned().collect();
-    pairs.extend(frag);
-
-    for (k, v) in pairs {
-        match k.as_str() {
-            "code" => out.kode = Some(v.to_string()),
-            "access_token" => out.access_token = Some(v.to_string()),
-            "refresh_token" => out.refresh_token = Some(v.to_string()),
-            "expires_in" => out.expires_in = v.parse().ok(),
-            "error_description" | "error" => out.galat = Some(v.to_string()),
+    for (k, v) in parsed.query_pairs() {
+        match k.as_ref() {
+            "access_token" | "refresh_token" => {
+                return Err("implicit token di query ditolak".to_string());
+            }
+            "code" => out.kode = Some(v.into_owned()),
+            "error_description" | "error" => out.galat = Some(v.into_owned()),
             _ => {}
         }
     }
@@ -1829,30 +1837,17 @@ impl KasetCoreHandle {
         }
         let client = klien_http()?;
 
-        let sesi = if let Some(kode) = cb.kode {
-            let verifier = ambil_pkce().ok_or_else(|| {
-                FfiError::baru("code verifier PKCE hilang atau kedaluwarsa; ulangi login")
-            })?;
-            self.runtime
-                .block_on(tukar_code(&client, &base, &key, &kode, &verifier))
-                .map_err(FfiError::baru)?
-        } else if let Some(token) = cb.access_token {
-            let (uid, email, name, avatar) = self
-                .runtime
-                .block_on(profil(&client, &base, &key, &token))
-                .map_err(FfiError::baru)?;
-            Sesi {
-                access_token: token,
-                refresh_token: cb.refresh_token.unwrap_or_default(),
-                expires_at: sekarang_ms() / 1000 + cb.expires_in.unwrap_or(3600),
-                user_id: uid,
-                email,
-                name,
-                avatar_url: avatar,
-            }
-        } else {
-            return Err(FfiError::baru("callback tidak membawa kode maupun token"));
-        };
+        let kode = cb
+            .kode
+            .filter(|k| !k.trim().is_empty())
+            .ok_or_else(|| FfiError::baru("callback tidak membawa authorization code PKCE"))?;
+        let verifier = ambil_pkce().ok_or_else(|| {
+            FfiError::baru("code verifier PKCE hilang atau kedaluwarsa; ulangi login")
+        })?;
+        let sesi = self
+            .runtime
+            .block_on(tukar_code(&client, &base, &key, &kode, &verifier))
+            .map_err(FfiError::baru)?;
 
         simpan_sesi(&sesi)?;
         let _ = std::fs::remove_file(folder_data()?.join(BERKAS_PKCE));
@@ -2292,24 +2287,41 @@ mod tests {
     }
 
     #[test]
-    fn callback_oauth_membaca_kode_dan_fragment() {
+    fn callback_oauth_membaca_kode_dan_menolak_implicit_atau_url_salah() {
+        // 1. Implicit fragment ditolak.
+        assert!(
+            baca_callback("kaset://auth/callback#access_token=evil&refresh_token=evil").is_err()
+        );
+
+        // 2. Implicit query ditolak.
+        assert!(baca_callback("kaset://auth/callback?access_token=evil").is_err());
+
+        // 3. Path/host/scheme salah ditolak.
+        assert!(baca_callback("kaset://auth/other?code=abc").is_err());
+        assert!(baca_callback("kaset://evil/callback?code=abc").is_err());
+        assert!(baca_callback("https://auth/callback?code=abc").is_err());
+        assert!(baca_callback("bukan url").is_err());
+
+        // 4. Valid PKCE callback lolos ke tahap tukar token.
         let kode = baca_callback("kaset://auth/callback?code=abc-123&state=xyz").expect("parse");
         assert_eq!(kode.kode.as_deref(), Some("abc-123"));
         assert!(kode.access_token.is_none());
 
-        let implisit = baca_callback(
-            "kaset://auth/callback#access_token=tk&refresh_token=rt&expires_in=3600&token_type=bearer",
-        )
-        .expect("parse");
-        assert!(implisit.kode.is_none());
-        assert_eq!(implisit.access_token.as_deref(), Some("tk"));
-        assert_eq!(implisit.refresh_token.as_deref(), Some("rt"));
-        assert_eq!(implisit.expires_in, Some(3600));
-
         let tolak = baca_callback("kaset://auth/callback?error=access_denied").expect("parse");
         assert_eq!(tolak.galat.as_deref(), Some("access_denied"));
+    }
 
-        assert!(baca_callback("bukan url").is_err());
+    #[test]
+    fn callback_oauth_tanpa_pending_pkce_ditolak() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        kaset_core::paths::set_data_dir(dir.path().to_path_buf());
+        // Pastikan tidak ada auth_pkce.json aktif.
+        assert!(ambil_pkce().is_none());
+
+        // Jika ada, ambil_pkce() bersifat single-use (langsung terhapus).
+        simpan_pkce("verifier-rahasia").expect("simpan pkce");
+        assert_eq!(ambil_pkce().as_deref(), Some("verifier-rahasia"));
+        assert!(ambil_pkce().is_none());
     }
 
     #[test]
