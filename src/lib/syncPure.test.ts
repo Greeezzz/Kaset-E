@@ -54,6 +54,21 @@ describe("pilihKeeper", () => {
     ];
     expect(pilihKeeper(group, new Set()).client_uuid).toBe("b");
   });
+
+  it("updated_at seri memilih UUID terkecil, bukan urutan masukan", () => {
+    const sama = "2026-02-01T00:00:00.000Z";
+    const maju = [cloud("b", "Malam", sama), cloud("a", "Malam", sama)];
+    const mundur = [...maju].reverse();
+    expect(pilihKeeper(maju, new Set()).client_uuid).toBe("a");
+    expect(pilihKeeper(mundur, new Set()).client_uuid).toBe("a");
+  });
+
+  it("beberapa UUID lokal juga dipilih secara deterministik", () => {
+    const group = [cloud("lokal-b", "Malam"), cloud("lokal-a", "Malam")];
+    const lokal = new Set(["lokal-a", "lokal-b"]);
+    expect(pilihKeeper(group, lokal).client_uuid).toBe("lokal-a");
+    expect(pilihKeeper([...group].reverse(), lokal).client_uuid).toBe("lokal-a");
+  });
 });
 
 describe("kelompokPlaylistSenama", () => {
