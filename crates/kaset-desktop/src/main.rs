@@ -1581,8 +1581,8 @@ impl Root {
     fn play_playlist(&mut self, pl: PlaylistRow, cx: &mut Context<Self>) {
         self.playing_source = Some(pl.id);
         self.select_playlist(pl, cx);
-        if let Some(first) = self.tracks.first().cloned() {
-            self.start_playback(first, cx);
+        if let Some(&first) = self.full_sorted_indices().first() {
+            self.play_view_track(first, cx);
         }
     }
 
@@ -3905,9 +3905,8 @@ impl Root {
                             if this.klik_diblokir() {
                                 return;
                             }
-                            if let Some(first) = this.tracks.first().cloned() {
-                                this.playing_source = this.selected_playlist.as_ref().map(|p| p.id);
-                                this.start_playback(first, cx);
+                            if let Some(&first) = this.full_sorted_indices().first() {
+                                this.play_view_track(first, cx);
                             }
                         }))
                         .child(assets::icon("play", 14.0, theme::accent_ink()))
@@ -3938,15 +3937,14 @@ impl Root {
                             if !this.shuffle_on {
                                 this.toggle_shuffle(cx);
                             }
-                            let n = this.tracks.len();
-                            if n > 0 {
+                            let order = this.full_sorted_indices();
+                            if !order.is_empty() {
                                 let jitter = std::time::SystemTime::now()
                                     .duration_since(std::time::UNIX_EPOCH)
                                     .map(|d| d.subsec_nanos() as usize)
                                     .unwrap_or(0);
-                                if let Some(t) = this.tracks.get(jitter % n).cloned() {
-                                    this.start_playback(t, cx);
-                                }
+                                let start = order[jitter % order.len()];
+                                this.play_order(order, start, cx);
                             }
                         }))
                         .child(assets::icon(
@@ -4177,7 +4175,6 @@ impl Root {
                         this.resolving_track_id.as_deref() == Some(trk.video_id.as_str());
                     let is_hover = this.hover_track.as_deref() == Some(trk.video_id.as_str());
                     let hover_vid = trk.video_id.clone();
-                    let play_vid = trk.video_id.clone();
                     let is_fav = this.fav_ids.contains(&trk.video_id);
                     let trk_fav = trk.clone();
                     let trk_menu = trk.clone();
@@ -4236,7 +4233,7 @@ impl Root {
                                     .items_center()
                                     .gap_3()
                                     .on_click(cx.listener(move |this, _, _window, cx| {
-                                        this.play_view_track(&play_vid, cx);
+                                        this.play_view_track(idx, cx);
                                     }))
                                     .child(
                                         div()
@@ -5039,6 +5036,22 @@ impl Root {
             })
             .map(|(i, _)| i)
             .collect();
+        self.urutkan_indeks(&mut out);
+
+        let ids = Rc::new(out);
+        *self.track_index_cache.borrow_mut() = Some(TrackIndexCache {
+            filter: self.track_filter.clone(),
+            sort: self.track_sort,
+            desc: self.track_sort_desc,
+            rev: self.tracks_rev,
+            len: self.tracks.len(),
+            ids: Rc::clone(&ids),
+        });
+        ids
+    }
+
+    /// Urutkan indeks sesuai `track_sort` aktif (tanpa filter teks).
+    fn urutkan_indeks(&self, out: &mut [usize]) {
         match self.track_sort {
             TrackSort::Original => {}
             TrackSort::Title => out.sort_by(|&a, &b| {
@@ -5062,17 +5075,16 @@ impl Root {
         if self.track_sort_desc && self.track_sort != TrackSort::Original {
             out.reverse();
         }
+    }
 
-        let ids = Rc::new(out);
-        *self.track_index_cache.borrow_mut() = Some(TrackIndexCache {
-            filter: self.track_filter.clone(),
-            sort: self.track_sort,
-            desc: self.track_sort_desc,
-            rev: self.tracks_rev,
-            len: self.tracks.len(),
-            ids: Rc::clone(&ids),
-        });
-        ids
+    /// Urutan penuh playlist (sort saja, TANPA filter teks) — sumber antrean.
+    ///
+    /// Memutar dari hasil filter tidak boleh memangkas antrean jadi beberapa
+    /// lagu saja: seluruh isi playlist tetap ikut, mulai dari baris yang diklik.
+    fn full_sorted_indices(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = (0..self.tracks.len()).collect();
+        self.urutkan_indeks(&mut out);
+        out
     }
 
     fn set_track_sort(&mut self, sort: TrackSort, cx: &mut Context<Self>) {
@@ -5164,22 +5176,23 @@ impl Root {
         )
     }
 
-    /// Putar lagu berdasarkan `video_id` dari daftar yang sedang tampil,
-    /// sehingga filter/sort tetap menjadi urutan antrean yang benar.
-    fn play_view_track(&mut self, video_id: &str, cx: &mut Context<Self>) {
+    /// Putar satu baris daftar playlist/favorit berdasarkan indeks aslinya.
+    /// Antrean SELALU dibangun dari urutan penuh playlist — filter teks hanya
+    /// memengaruhi tampilan, bukan isi antrean.
+    fn play_view_track(&mut self, idx: usize, cx: &mut Context<Self>) {
         if self.klik_diblokir() {
             return;
         }
-        let order = self.track_indices();
-        let Some(pos) = order
-            .iter()
-            .position(|&i| self.tracks[i].video_id == video_id)
-        else {
+        let order = self.full_sorted_indices();
+        self.play_order(order, idx, cx);
+    }
+
+    /// Pasang antrean dari `order` (indeks asli `tracks`) lalu mulai dari `idx`.
+    fn play_order(&mut self, order: Vec<usize>, idx: usize, cx: &mut Context<Self>) {
+        let Some(trk) = self.tracks.get(idx).cloned() else {
             return;
         };
-        let Some(trk) = self.tracks.get(order[pos]).cloned() else {
-            return;
-        };
+        let pos = order.iter().position(|&i| i == idx).unwrap_or(0);
         self.playing_source = match self.view {
             ActiveView::Playlist(id) => Some(id),
             _ => None,
