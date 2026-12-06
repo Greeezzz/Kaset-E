@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   cocokkanPlaylist,
   cloudLebihBaru,
+  fieldPreferensi,
   kelompokPlaylistSenama,
   pilihKeeper,
   pisahkanTombstone,
@@ -143,6 +144,12 @@ describe("preferensi", () => {
   it("snapshot kosong atau rusak dianggap belum tersinkron", () => {
     expect(prefsBerubah(lokal, null)).toBe(false);
     expect(prefsBerubah(lokal, "{rusak")).toBe(true);
+  });
+
+  it("field null tidak ikut dikirim ke cloud", () => {
+    expect(
+      fieldPreferensi({ theme: "gelap", accent: null, lang: "id", quality: null }),
+    ).toEqual({ theme: "gelap", lang: "id" });
   });
 });
 

@@ -4,6 +4,7 @@ import { T } from "./strings";
 import {
   cloudLebihBaru,
   cocokkanPlaylist,
+  fieldPreferensi,
   kelompokPlaylistSenama,
   kunciRiwayat,
   pilihKeeper,
@@ -909,7 +910,7 @@ export async function performFullSync(): Promise<FullSyncResult> {
       const { error: prefErr } = await supabase.from("cloud_user_preferences").upsert(
         {
           user_id: userId,
-          ...lokal,
+          ...fieldPreferensi(lokal),
           total_listen_ms: summary?.totalMs ?? 0,
           updated_at: new Date(updatedMs).toISOString(),
         },
