@@ -80,6 +80,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Option<St
                     .hover(|s| s.bg(theme::panel_2()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.search_query = teks.clone();
+                        this.search_caret = crate::text_input::Caret::di_akhir(&this.search_query);
                         this.run_search(cx);
                         this.root_focus.focus(window);
                         cx.notify();
@@ -148,6 +149,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Option<St
                 .hover(|s| s.bg(theme::panel_2()))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.search_query = teks.clone();
+                    this.search_caret = crate::text_input::Caret::di_akhir(&this.search_query);
                     this.run_search(cx);
                     this.root_focus.focus(window);
                     cx.notify();

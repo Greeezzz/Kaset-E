@@ -85,11 +85,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
     };
 
     let mut body = div()
-        .absolute()
-        .top(px(0.0))
-        .left(px(0.0))
-        .right(px(0.0))
-        .bottom(px(0.0))
+        .w_full()
+        .h_full()
         .flex()
         .flex_col()
         .occlude()
@@ -653,6 +650,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                             .child(
                                 div()
                                     .id("fs-kembali")
+                                    .occlude()
                                     .cursor_pointer()
                                     .h(px(34.0))
                                     .px_5()
@@ -666,7 +664,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                                     .font_family(theme::font_mono())
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(theme::accent_ink())
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .on_mouse_up(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
                                     .on_click(cx.listener(|this, _, _w, cx| {
+                                        cx.stop_propagation();
                                         this.kembali_ke_baris_aktif(cx)
                                     }))
                                     .child("↑ KEMBALI KE BARIS AKTIF"),

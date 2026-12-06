@@ -246,6 +246,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
                 name_focus,
                 desc_focus,
             },
+            window,
             cx,
         ),
         Overlay::ConfirmDelete { id, name } => render_confirm_delete(*id, name, cx),
@@ -480,7 +481,6 @@ fn input_box(
         .flex()
         .flex_row()
         .items_center()
-        .gap_1()
         .px_3()
         .py_2()
         .text_size(px(13.0))
@@ -496,9 +496,15 @@ fn input_box(
         .overflow_hidden()
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, _, window, cx| on_click(this, window, cx)),
+            cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                on_click(this, window, cx);
+            }),
         )
-        .on_key_down(cx.listener(move |this, ev, window, cx| on_key(this, ev, window, cx)))
+        .on_key_down(cx.listener(move |this, ev, window, cx| {
+            cx.stop_propagation();
+            on_key(this, ev, window, cx);
+        }))
         .children(text_input::tampilan(value, caret, focused, placeholder))
 }
 
@@ -579,7 +585,7 @@ struct EditForm<'a> {
     desc_focus: &'a FocusHandle,
 }
 
-fn render_edit(form: EditForm<'_>, cx: &mut Context<Root>) -> Stateful<Div> {
+fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> Stateful<Div> {
     let EditForm {
         id,
         name,
@@ -591,7 +597,10 @@ fn render_edit(form: EditForm<'_>, cx: &mut Context<Root>) -> Stateful<Div> {
         name_focus,
         desc_focus,
     } = form;
-    let name_focused = field == EditField::Name;
+    let name_focused = name_focus.is_focused(window)
+        || (!desc_focus.is_focused(window) && field == EditField::Name);
+    let desc_focused = desc_focus.is_focused(window)
+        || (!name_focus.is_focused(window) && field == EditField::Desc);
     let nf = name_focus.clone();
     let df = desc_focus.clone();
 
@@ -632,7 +641,7 @@ fn render_edit(form: EditForm<'_>, cx: &mut Context<Root>) -> Stateful<Div> {
             desc,
             desc_caret,
             "Tambahkan bio atau deskripsi…",
-            !name_focused,
+            desc_focused,
             desc_focus.clone(),
             cx,
             move |this, window, cx| this.edit_focus(EditField::Desc, &df, window, cx),

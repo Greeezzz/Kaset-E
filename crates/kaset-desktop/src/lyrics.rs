@@ -325,6 +325,9 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                             .child(
                                 div()
                                     .id("lyr-kembali")
+                                    // `.occlude()` di pill, bukan wrapper lebar: klik di
+                                    // sekitar pill tetap bisa menggulir daftar.
+                                    .occlude()
                                     .cursor_pointer()
                                     .h(px(32.0))
                                     .px_4()
@@ -338,7 +341,14 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(theme::accent_ink())
                                     .shadow_lg()
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .on_mouse_up(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
                                     .on_click(cx.listener(|this, _, _w, cx| {
+                                        cx.stop_propagation();
                                         this.kembali_ke_baris_aktif(cx)
                                     }))
                                     .child("↑ KEMBALI KE BARIS AKTIF"),
@@ -567,11 +577,13 @@ fn render_search(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
                             this.lyrics_search_focus.focus(window);
                             cx.notify();
                         }),
                     )
                     .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _w, cx| {
+                        cx.stop_propagation();
                         let ks = &ev.keystroke;
                         if ks.modifiers.control && ks.key == "v" {
                             if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
@@ -736,12 +748,21 @@ impl Root {
         let item = handle.bounds_for_item(idx)?;
         let view = handle.bounds();
         let h = f32::from(view.size.height);
-        if h <= 1.0 {
+        if !h.is_finite() || h <= 1.0 {
             return None;
         }
         let item_center = f32::from(item.origin.y) + f32::from(item.size.height) / 2.0;
         let target = f32::from(view.origin.y) + h * 0.38 - item_center;
         let max = f32::from(handle.max_offset().height);
+        // `clamp(min, max)` panic bila max NaN/negatif (viewport belum terukur).
+        let max = if max.is_finite() && max > 0.0 {
+            max
+        } else {
+            0.0
+        };
+        if !target.is_finite() {
+            return None;
+        }
         Some(target.clamp(-max, 0.0))
     }
 
