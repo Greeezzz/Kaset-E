@@ -591,7 +591,7 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
                     if let Ok(Some(id)) = db::playlist::id_by_uuid(db, &r.client_uuid) {
                         let lokal = db::playlist::get(db, id).ok();
                         if lokal.map(|l| l.updated_at <= del_ms).unwrap_or(true) {
-                            let _ = db::playlist::hard_delete_by_uuid(db, &r.client_uuid);
+                            let _ = db::sync::hapus_permanen_playlist(db, &r.client_uuid);
                         }
                     }
                 }
@@ -726,7 +726,7 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
                 .map(|r| (r.get(0).unwrap_or(None), r.get(1).unwrap_or(0))))
         })?;
         if ct.deleted_at.is_some() {
-            let _ = db::playlist::hard_delete_track(db, pl_id, &ct.video_id);
+            let _ = db::sync::hapus_permanen_track(db, &ct.playlist_client_uuid, &ct.video_id);
             continue;
         }
         if lokal_row.map(|(_, up)| up < cloud_ms).unwrap_or(true) {
@@ -840,7 +840,7 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
     for cf in &cloud_fav {
         let cloud_ms = iso_ke_ms(&cf.updated_at);
         if cf.deleted_at.is_some() {
-            let _ = db::library::hard_delete_favorite(db, &cf.video_id);
+            let _ = db::sync::hapus_permanen_favorit(db, &cf.video_id);
             continue;
         }
         let lokal_up: Option<i64> = raw(db, |c| {

@@ -289,6 +289,34 @@ pub fn apply_favorite(
     Ok(true)
 }
 
+/// Hapus permanen playlist lokal yang mungkin masih hidup.
+///
+/// Tombstone cloud hanya menghapus baris yang **sudah** ber-`deleted_at`.
+/// Baris hidup di perangkat ini harus di-soft-delete dulu, baru di-hard-delete,
+/// supaya penghapusan dari perangkat lain tidak berbalik jadi push `deleted_at
+/// = null` yang menghidupkan item di semua device. Idempoten.
+pub fn hapus_permanen_playlist(db: &Db, uuid: &str) -> AppResult<usize> {
+    playlist::soft_delete_by_uuid(db, uuid)?;
+    playlist::hard_delete_by_uuid(db, uuid)
+}
+
+/// Hapus permanen satu track playlist lokal (soft-delete dulu). Idempoten.
+pub fn hapus_permanen_track(db: &Db, playlist_uuid: &str, video_id: &str) -> AppResult<usize> {
+    let Some(id) = playlist::id_by_uuid(db, playlist_uuid.trim())? else {
+        return Ok(0);
+    };
+    playlist::remove_track(db, id, video_id)?;
+    Ok(usize::from(playlist::hard_delete_track(db, id, video_id)?))
+}
+
+/// Hapus permanen satu favorit lokal (soft-delete dulu). Idempoten.
+pub fn hapus_permanen_favorit(db: &Db, video_id: &str) -> AppResult<usize> {
+    crate::db::library::remove_favorite(db, video_id)?;
+    Ok(usize::from(crate::db::library::hard_delete_favorite(
+        db, video_id,
+    )?))
+}
+
 /// Timestamp sinkron terakhir yang disimpan di `settings` (0 = belum pernah).
 const SETTING_SYNC_TERAKHIR: &str = "sync_terakhir_ms";
 
@@ -401,6 +429,58 @@ mod tests {
         assert!(apply_favorite(&db, "v1", "A", "B", None, Some(1000), 900).unwrap());
         assert!(crate::db::library::is_favorite(&db, "v1").unwrap());
         assert_eq!(favorites(&db).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn hapus_permanen_playlist_menghapus_baris_hidup() {
+        let db = db();
+        apply_playlist(&db, "u-hp", "Hapus", None, "auto", 1_000).unwrap();
+        assert_eq!(hapus_permanen_playlist(&db, "u-hp").unwrap(), 1);
+        assert!(playlist::id_by_uuid(&db, "u-hp").unwrap().is_none());
+        // Idempoten: baris yang sudah hilang tidak dihitung lagi.
+        assert_eq!(hapus_permanen_playlist(&db, "u-hp").unwrap(), 0);
+    }
+
+    #[test]
+    fn hapus_permanen_track_menghapus_baris_hidup() {
+        let db = db();
+        apply_playlist(&db, "u-ht", "Mix", None, "auto", 1_000).unwrap();
+        apply_track(
+            &db,
+            &BarisTrackSync {
+                playlist_uuid: "u-ht",
+                video_id: "vid-ht",
+                title: "Judul",
+                artist: "Artis",
+                album: None,
+                duration_ms: 1_000,
+                position: 0,
+                updated_at: 1_100,
+            },
+        )
+        .unwrap();
+        assert_eq!(hapus_permanen_track(&db, "u-ht", "vid-ht").unwrap(), 1);
+        let id = playlist::id_by_uuid(&db, "u-ht").unwrap().unwrap();
+        assert!(playlist::tracks(&db, id).unwrap().is_empty());
+        assert_eq!(hapus_permanen_track(&db, "u-ht", "vid-ht").unwrap(), 0);
+    }
+
+    #[test]
+    fn hapus_permanen_favorit_menghapus_baris_hidup() {
+        let db = db();
+        apply_favorite(&db, "v-hp", "A", "B", None, Some(1_000), 500).unwrap();
+        assert_eq!(hapus_permanen_favorit(&db, "v-hp").unwrap(), 1);
+        let sisa: i64 = db
+            .with(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM favorites WHERE video_id = ?1",
+                    ["v-hp"],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(sisa, 0);
+        assert_eq!(hapus_permanen_favorit(&db, "v-hp").unwrap(), 0);
     }
 
     #[test]
