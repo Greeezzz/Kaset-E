@@ -248,10 +248,28 @@ fn simpan_jpeg(img: &image::DynamicImage, target: &Path) -> bool {
     std::fs::rename(&tmp, target).is_ok()
 }
 
+/// Potong bar hitam letterbox: ambil area tengah 16:9. Thumbnail YouTube
+/// `hqdefault`/`sddefault` berformat 4:3 dan menyimpan konten 16:9 di tengah,
+/// jadi memotong tinggi ke `lebar * 9 / 16` membuang bar atas/bawah tanpa
+/// mengubah komposisi. Cover yang sudah 16:9 tidak berubah.
+fn potong_letterbox(img: image::DynamicImage) -> image::DynamicImage {
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 {
+        return img;
+    }
+    let target_h = ((w as u64 * 9) / 16) as u32;
+    if h <= target_h + 2 {
+        return img;
+    }
+    let y = (h - target_h) / 2;
+    img.crop_imm(0, y, w, target_h)
+}
+
 /// Cover besar maksimal 480 px + thumbnail 96 px. Cover asli YouTube bisa
 /// 1280×720; menyimpannya mentah membuat decode GPUI memakan ratusan MB.
 fn tulis_varian(dir: &Path, video_id: &str, bytes: &[u8]) -> Option<PathBuf> {
     let img = image::load_from_memory(bytes).ok()?;
+    let img = potong_letterbox(img);
     let besar = if img.width() > 480 || img.height() > 480 {
         img.resize(480, 480, image::imageops::FilterType::Triangle)
     } else {
@@ -266,7 +284,8 @@ fn tulis_varian(dir: &Path, video_id: &str, bytes: &[u8]) -> Option<PathBuf> {
     Some(target)
 }
 
-/// Migrasi cache lama di background: perkecil base > 480 px dan buat thumb.
+/// Migrasi cache lama di background: buang letterbox, perkecil base > 480 px,
+/// dan buat thumb 96 px.
 fn kecilkan(base: &Path, thumb: &Path) {
     let Ok(bytes) = std::fs::read(base) else {
         return;
@@ -274,13 +293,14 @@ fn kecilkan(base: &Path, thumb: &Path) {
     let Ok(img) = image::load_from_memory(&bytes) else {
         return;
     };
-    if img.width() > 480 || img.height() > 480 {
-        let kecil = img.resize(480, 480, image::imageops::FilterType::Triangle);
-        let _ = simpan_jpeg(&kecil, base);
-        let _ = simpan_jpeg(&kecil.thumbnail(96, 96), thumb);
+    let img = potong_letterbox(img);
+    let img = if img.width() > 480 || img.height() > 480 {
+        img.resize(480, 480, image::imageops::FilterType::Triangle)
     } else {
-        let _ = simpan_jpeg(&img.thumbnail(96, 96), thumb);
-    }
+        img
+    };
+    let _ = simpan_jpeg(&img, base);
+    let _ = simpan_jpeg(&img.thumbnail(96, 96), thumb);
 }
 
 /// Ambil warna rata-rata dari thumbnail kecil (sampling 24×24, murah).

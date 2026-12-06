@@ -43,11 +43,14 @@ pub struct Theme {
     pub bg: Hsla,
     pub panel: Hsla,
     pub panel_2: Hsla,
+    pub panel_3: Hsla,
     pub ink: Hsla,
     pub ink_muted: Hsla,
+    pub ink_dim: Hsla,
     pub line: Hsla,
     pub line_strong: Hsla,
     pub accent: Hsla,
+    pub accent_soft: Hsla,
     pub accent_ink: Hsla,
     /// Warna teks/ikon aksen di atas permukaan netral (`bg`/`panel`/`panel_2`).
     /// Dark: kuning. Light: hitam pekat — kuning `accent` tidak terbaca di kertas.
@@ -71,41 +74,47 @@ fn warna_a(hex: u32) -> Hsla {
 
 fn tema_gelap() -> Theme {
     Theme {
-        bg: warna(0x0F1011),
-        panel: warna(0x171819),
-        panel_2: warna(0x212325),
-        ink: warna(0xEEEEE8),
-        ink_muted: warna(0x9A9A94),
-        line: warna_a(0xEEEEE829),
-        line_strong: warna(0xEEEEE8),
-        accent: warna(0xFFE600),
-        accent_ink: warna(0x111111),
-        accent_text: warna(0xFFE600),
-        heart: warna(0xFFE600),
-        danger: warna(0xFF5C52),
-        ok: warna(0x4CC27A),
-        seg_fill: warna(0xFFE600),
-        seg_empty: warna_a(0xEEEEE829),
+        bg: warna(0x0C0D10),
+        panel: warna(0x14161B),
+        panel_2: warna(0x1B1E25),
+        panel_3: warna(0x232730),
+        ink: warna(0xF2F3F6),
+        ink_muted: warna(0x949BA6),
+        ink_dim: warna(0x5C626E),
+        line: warna_a(0xFFFFFF12),
+        line_strong: warna_a(0xFFFFFF24),
+        accent: warna(0xF2DA24),
+        accent_soft: warna_a(0xF2DA241F),
+        accent_ink: warna(0x0C0D10),
+        accent_text: warna(0xF2DA24),
+        heart: warna(0xF2DA24),
+        danger: warna(0xF05252),
+        ok: warna(0x4ADE80),
+        seg_fill: warna(0xF2DA24),
+        seg_empty: warna_a(0xFFFFFF1A),
     }
 }
 
 fn tema_terang() -> Theme {
     Theme {
-        bg: warna(0xE8E8E2),
-        panel: warna(0xF4F4EF),
-        panel_2: warna(0xDADAD3),
-        ink: warna(0x111111),
-        ink_muted: warna(0x55554F),
-        line: warna_a(0x11111124),
-        line_strong: warna(0x111111),
-        accent: warna(0xFFE600),
-        accent_ink: warna(0x111111),
-        accent_text: warna(0x111111),
-        heart: warna(0xD93829),
-        danger: warna(0xE5372E),
+        bg: warna(0xF3F2EC),
+        panel: warna(0xFFFFFF),
+        panel_2: warna(0xE8E6DD),
+        panel_3: warna(0xDFDDD2),
+        ink: warna(0x12141A),
+        ink_muted: warna(0x535865),
+        ink_dim: warna(0x858B97),
+        line: warna_a(0x0C0D1014),
+        line_strong: warna_a(0x0C0D1029),
+        accent: warna(0xE2C200),
+        accent_soft: warna_a(0xE2C20029),
+        accent_ink: warna(0x111318),
+        accent_text: warna(0x12141A),
+        heart: warna(0xD93838),
+        danger: warna(0xD93838),
         ok: warna(0x2F8F4E),
-        seg_fill: warna(0x111111),
-        seg_empty: warna_a(0x11111124),
+        seg_fill: warna(0x12141A),
+        seg_empty: warna_a(0x0C0D1014),
     }
 }
 
@@ -156,6 +165,10 @@ pub fn panel() -> Hsla {
 pub fn panel_2() -> Hsla {
     current().panel_2
 }
+/// Permukaan tingkat ketiga (chip, input pasif, badge).
+pub fn panel_3() -> Hsla {
+    current().panel_3
+}
 pub fn line() -> Hsla {
     current().line
 }
@@ -165,11 +178,19 @@ pub fn line_strong() -> Hsla {
 pub fn accent() -> Hsla {
     current().accent
 }
+/// Aksen transparan untuk highlight seleksi, chip aktif, dan baris aktif.
+pub fn accent_soft() -> Hsla {
+    current().accent_soft
+}
 pub fn ink() -> Hsla {
     current().ink
 }
 pub fn muted() -> Hsla {
     current().ink_muted
+}
+/// Teks paling redup (nomor urut, metadata, placeholder sekunder).
+pub fn dim() -> Hsla {
+    current().ink_dim
 }
 pub fn accent_ink() -> Hsla {
     current().accent_ink
@@ -205,6 +226,14 @@ pub fn lcd_ink() -> Hsla {
 
 pub fn seg_empty() -> Hsla {
     current().seg_empty
+}
+
+/// Garis grid latar (soft top-fade tactical grid).
+pub fn grid_line() -> Hsla {
+    match mode() {
+        Mode::Dark => gpui::rgba(0xFFFFFF0E).into(),
+        Mode::Light => gpui::rgba(0x0C0D1011).into(),
+    }
 }
 
 // ---------- Font ----------

@@ -5,17 +5,18 @@ use gpui::{div, prelude::*, px, Context, Div, SharedString};
 use crate::{assets, covers, theme, ui, ActiveView, Root};
 
 fn judul_seksi(kode: &str, judul: &str) -> Div {
-    let mut row = div().flex().flex_row().items_center().gap_2().child(
+    let mut row = div().flex().flex_row().items_baseline().gap_2().child(
         div()
-            .text_xs()
+            .text_size(px(11.0))
             .font_family(theme::font_mono())
+            .font_weight(gpui::FontWeight::BOLD)
             .text_color(theme::accent_text())
             .child(SharedString::from(kode.to_string())),
     );
     if !judul.is_empty() {
         row = row.child(
             div()
-                .text_lg()
+                .text_size(px(15.0))
                 .font_family(theme::font_display())
                 .text_color(theme::ink())
                 .child(SharedString::from(judul.to_string())),
@@ -367,7 +368,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .text_xs()
                         .font_family(theme::font_mono())
                         .text_color(theme::accent_text())
-                        .child("00 // HOME"),
+                        .child("00//HOME"),
                 )
                 .child(
                     div()
@@ -382,7 +383,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(judul_seksi("01 // LANJUTKAN", ""))
+                .child(judul_seksi("01//LANJUTKAN", ""))
                 .child(if root.load.playlists.is_empty() {
                     ui::empty_state(
                         "BELUM ADA PLAYLIST",
@@ -403,7 +404,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .child(judul_seksi("02 // TERAKHIR DIPUTAR", ""))
+                        .child(judul_seksi("02//TERAKHIR DIPUTAR", ""))
                         .child(
                             div()
                                 .id("home-lihat-semua")
@@ -438,7 +439,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .child(judul_seksi("03 // SARAN UNTUKMU", ""))
+                        .child(judul_seksi("03//SARAN UNTUKMU", ""))
                         .child(
                             div()
                                 .id("home-reload")

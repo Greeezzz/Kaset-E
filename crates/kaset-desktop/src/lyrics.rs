@@ -8,8 +8,9 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::*, px, Context, Div, MouseButton, SharedString, Window};
+use gpui::{div, prelude::*, px, Context, Div, MouseButton, ScrollHandle, SharedString, Window};
 
 use kaset_core::db::lyrics as db_lyrics;
 use kaset_core::lyrics::lrc::{parse_lrc, ParsedLyrics};
@@ -23,7 +24,7 @@ use kaset_core::state::AppState;
 
 use crate::theme;
 use crate::ui;
-use crate::{anim, covers, Root};
+use crate::{anim, covers, scrollbar, Root};
 
 /// Status panel lirik untuk satu lagu.
 #[derive(Default)]
@@ -35,6 +36,19 @@ pub enum LyricsState {
     Ready(ParsedLyrics),
     /// Lirik tidak ada / gagal diambil. String = pesan untuk pengguna.
     Empty(String),
+}
+
+/// Gulir halus ke baris aktif: interpolasi offset piksel dengan cubic-out.
+#[derive(Clone)]
+pub(crate) struct LyricScrollAnim {
+    pub id: u64,
+    pub mulai: Instant,
+    pub dari: f32,
+    pub ke: f32,
+    pub durasi_ms: u64,
+    pub fullscreen: bool,
+    /// Setelah selesai, auto-follow dinyalakan kembali.
+    pub reengage: bool,
 }
 
 /// Ambil lirik: cache SQLite dulu, baru LRCLIB (sekalian simpan ke cache).
@@ -200,19 +214,43 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
         }
         LyricsState::Ready(parsed) if !parsed.is_synced => {
             // Lirik polos: tanpa timestamp, jadi tidak ada seek per baris.
+            let scroll = root.lyrics_scroll.clone();
             let mut list = div()
                 .id("lyrics-plain")
                 .flex_1()
                 .min_h(px(0.0))
+                .w_full()
                 .overflow_y_scroll()
+                .track_scroll(&scroll)
                 .flex()
                 .flex_col()
                 .gap_1()
-                .p_3();
+                .p_3()
+                .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _w, cx| {
+                    let d = f32::from(ev.delta.pixel_delta(px(1.0)).y);
+                    if d.abs() > 0.5 {
+                        this.lyrics_user_scrolled = true;
+                        this.lyrics_anim = None;
+                        cx.notify();
+                    }
+                }));
             for (idx, line) in parsed.lines.iter().enumerate() {
                 list = list.child(render_line(root, cx, idx, line.text.clone(), false, None));
             }
-            body.child(list)
+            let stage = div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .child(list)
+                .child(scrollbar::render_free(
+                    &root.lirik_scroll_model,
+                    &root.lyrics_scroll,
+                    cx,
+                ));
+            body.child(stage)
         }
         LyricsState::Ready(parsed) => {
             // Baris lirik wrap 2-3 baris, jadi tinggi tiap baris TIDAK seragam.
@@ -230,11 +268,13 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                 .flex_col()
                 .gap_1()
                 .px_2()
+                .pr_4()
                 .py_2()
                 .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _w, cx| {
                     let d = f32::from(ev.delta.pixel_delta(px(1.0)).y);
                     if d.abs() > 0.5 {
                         this.lyrics_user_scrolled = true;
+                        this.lyrics_anim = None;
                         cx.notify();
                     }
                 }));
@@ -262,10 +302,17 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
 
             let stage = div()
                 .relative()
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_h(px(0.0))
                 .w_full()
                 .child(list)
+                .child(scrollbar::render_free(
+                    &root.lirik_scroll_model,
+                    &root.lyrics_scroll,
+                    cx,
+                ))
                 .when(root.lyrics_user_scrolled, |el| {
                     el.child(
                         div()
@@ -279,16 +326,22 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                                 div()
                                     .id("lyr-kembali")
                                     .cursor_pointer()
-                                    .px_3()
-                                    .py_2()
+                                    .h(px(32.0))
+                                    .px_4()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .rounded(px(3.0))
                                     .bg(theme::accent())
-                                    .text_xs()
+                                    .text_size(px(10.5))
                                     .font_family(theme::font_mono())
+                                    .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(theme::accent_ink())
+                                    .shadow_lg()
                                     .on_click(cx.listener(|this, _, _w, cx| {
                                         this.kembali_ke_baris_aktif(cx)
                                     }))
-                                    .child("KEMBALI KE BARIS AKTIF"),
+                                    .child("↑ KEMBALI KE BARIS AKTIF"),
                             ),
                     )
                 });
@@ -317,6 +370,11 @@ fn render_line(
 
     let lewat = root.lyrics_active.map(|a| idx < a).unwrap_or(false);
     let aksara = root.lyrics_aksara;
+    let fs = match root.lyrics_fs_size {
+        0 => 14.5,
+        2 => 20.0,
+        _ => 17.0,
+    };
     let teks_utama = if !aksara {
         roman.clone().unwrap_or_else(|| text.clone())
     } else {
@@ -328,10 +386,10 @@ fn render_line(
         .flex()
         .flex_col()
         .gap_1()
-        .text_size(px(17.0))
+        .text_size(px(fs))
         .font_family(theme::font_body())
         .font_weight(gpui::FontWeight::MEDIUM)
-        .line_height(px(25.0))
+        .line_height(px(fs * 1.5))
         .when(is_active, |el| {
             el.text_color(theme::ink())
                 .font_weight(gpui::FontWeight::BOLD)
@@ -340,7 +398,7 @@ fn render_line(
             el.text_color(theme::muted().opacity(0.5))
         })
         .when(!is_active && !lewat, |el| {
-            el.text_color(theme::ink().opacity(0.78))
+            el.text_color(theme::muted())
                 .hover(|s| s.text_color(theme::ink()))
         })
         .child(SharedString::from(teks_utama));
@@ -388,16 +446,19 @@ fn render_line(
         .flex_row()
         .items_start()
         .gap_2()
+        .mx_1()
         .pl_3()
         .pr_2()
         .py_2()
+        .rounded(px(10.0))
         .border_l(px(3.0))
         .border_color(if is_active {
             theme::accent()
         } else {
             theme::panel()
         })
-        .when(is_active, |el| el.bg(theme::accent().opacity(0.06)));
+        .when(is_active, |el| el.bg(theme::accent_soft()))
+        .when(!is_active, |el| el.hover(|s| s.bg(theme::panel_2())));
 
     if let Some(ts) = ts {
         let target = (ts - root.lyrics_offset).max(0);
@@ -640,7 +701,7 @@ impl Root {
             } else {
                 Vec::new()
             };
-            self.recompute_active();
+            self.recompute_active(cx);
         }
         if self.lyrics_trans {
             self.muat_terjemahan(cx);
@@ -649,33 +710,167 @@ impl Root {
     }
 
     /// Hitung ulang baris aktif pakai offset pengguna saat ini.
-    pub(crate) fn recompute_active(&mut self) {
+    pub(crate) fn recompute_active(&mut self, cx: &mut Context<Self>) {
         if let LyricsState::Ready(p) = &self.lyrics_state {
             let idx = baris_aktif(p, self.audio_snap.position_ms, self.lyrics_offset);
             if idx != self.lyrics_active {
                 self.lyrics_active = idx;
                 if !self.lyrics_user_scrolled {
                     if let Some(i) = idx {
-                        self.lyrics_scroll.scroll_to_item(i);
-                        self.lyrics_fullscreen_scroll.scroll_to_item(i);
+                        if self.lyrics_fullscreen {
+                            self.gulir_ke_baris(true, i, false, cx);
+                        } else if self.lyrics_open {
+                            self.gulir_ke_baris(false, i, false, cx);
+                        } else {
+                            self.lyrics_scroll.scroll_to_item(i);
+                            self.lyrics_fullscreen_scroll.scroll_to_item(i);
+                        }
                     }
                 }
             }
         }
     }
 
+    /// Target offset (px) agar baris `idx` mendarat di ~38% tinggi viewport.
+    fn target_lirik(handle: &ScrollHandle, idx: usize) -> Option<f32> {
+        let item = handle.bounds_for_item(idx)?;
+        let view = handle.bounds();
+        let h = f32::from(view.size.height);
+        if h <= 1.0 {
+            return None;
+        }
+        let item_center = f32::from(item.origin.y) + f32::from(item.size.height) / 2.0;
+        let target = f32::from(view.origin.y) + h * 0.38 - item_center;
+        let max = f32::from(handle.max_offset().height);
+        Some(target.clamp(-max, 0.0))
+    }
+
+    /// Smooth eased scroll ke baris `idx`. `reengage` menyalakan auto-follow
+    /// lagi setelah animasi selesai. Animasi dimatikan = lompat instan.
+    pub(crate) fn gulir_ke_baris(
+        &mut self,
+        fullscreen: bool,
+        idx: usize,
+        reengage: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let handle = if fullscreen {
+            self.lyrics_fullscreen_scroll.clone()
+        } else {
+            self.lyrics_scroll.clone()
+        };
+        let Some(target) = Self::target_lirik(&handle, idx) else {
+            handle.scroll_to_item(idx);
+            if reengage {
+                self.lyrics_user_scrolled = false;
+            }
+            cx.notify();
+            return;
+        };
+        let from = f32::from(handle.offset().y);
+        let durasi = if self.animations_enabled {
+            anim::LYRIC_SCROLL_MS
+        } else {
+            0
+        };
+        if durasi == 0 || (target - from).abs() < 0.75 {
+            let x = handle.offset().x;
+            handle.set_offset(gpui::point(x, px(target)));
+            self.lyrics_anim = None;
+            if reengage {
+                self.lyrics_user_scrolled = false;
+            }
+            cx.notify();
+            return;
+        }
+
+        self.lyrics_anim_seq = self.lyrics_anim_seq.wrapping_add(1);
+        let id = self.lyrics_anim_seq;
+        self.lyrics_anim = Some(LyricScrollAnim {
+            id,
+            mulai: Instant::now(),
+            dari: from,
+            ke: target,
+            durasi_ms: durasi,
+            fullscreen,
+            reengage,
+        });
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(16))
+                .await;
+            let lanjut = this
+                .update(cx, |root, cx| {
+                    let Some(animasi) = root.lyrics_anim.clone() else {
+                        return false;
+                    };
+                    if animasi.id != id {
+                        return false;
+                    }
+                    let p = (animasi.mulai.elapsed().as_secs_f32() * 1000.0
+                        / animasi.durasi_ms as f32)
+                        .clamp(0.0, 1.0);
+                    let eased = anim::ease_out_cubic(p);
+                    let y = animasi.dari + (animasi.ke - animasi.dari) * eased;
+                    let handle = if animasi.fullscreen {
+                        &root.lyrics_fullscreen_scroll
+                    } else {
+                        &root.lyrics_scroll
+                    };
+                    let x = handle.offset().x;
+                    handle.set_offset(gpui::point(x, px(y)));
+                    if p >= 1.0 {
+                        root.lyrics_anim = None;
+                        if animasi.reengage {
+                            root.lyrics_user_scrolled = false;
+                        }
+                        cx.notify();
+                        return false;
+                    }
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if !lanjut {
+                break;
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn set_lyrics_offset(&mut self, delta: i64, cx: &mut Context<Self>) {
         self.lyrics_offset = (self.lyrics_offset + delta).clamp(-30_000, 30_000);
         self.simpan_offset();
-        self.recompute_active();
+        self.recompute_active(cx);
         cx.notify();
     }
 
     pub(crate) fn reset_lyrics_offset(&mut self, cx: &mut Context<Self>) {
         self.lyrics_offset = 0;
         self.simpan_offset();
-        self.recompute_active();
+        self.recompute_active(cx);
         cx.notify();
+    }
+
+    /// Seret scrollbar lirik (inline atau layar penuh) memakai posisi Y kursor.
+    pub(crate) fn seret_scrollbar_lirik(&mut self, y: f32) -> bool {
+        let (model, handle) = if self.lirik_fs_scroll_model.aktif() {
+            (
+                self.lirik_fs_scroll_model.clone(),
+                self.lyrics_fullscreen_scroll.clone(),
+            )
+        } else if self.lirik_scroll_model.aktif() {
+            (self.lirik_scroll_model.clone(), self.lyrics_scroll.clone())
+        } else {
+            return false;
+        };
+        if model.seret(&handle, y) {
+            self.lyrics_user_scrolled = true;
+            self.lyrics_anim = None;
+            true
+        } else {
+            false
+        }
     }
 
     fn simpan_offset(&self) {
@@ -709,14 +904,15 @@ impl Root {
         cx.notify();
     }
 
-    /// Kembali ke baris aktif: nyalakan auto-scroll lagi.
+    /// Kembali ke baris aktif dengan gulir halus, lalu nyalakan auto-follow.
     pub(crate) fn kembali_ke_baris_aktif(&mut self, cx: &mut Context<Self>) {
-        self.lyrics_user_scrolled = false;
-        if let Some(i) = self.lyrics_active {
-            self.lyrics_scroll.scroll_to_item(i);
-            self.lyrics_fullscreen_scroll.scroll_to_item(i);
-        }
-        cx.notify();
+        let Some(i) = self.lyrics_active else {
+            self.lyrics_user_scrolled = false;
+            cx.notify();
+            return;
+        };
+        let fs = self.lyrics_fullscreen;
+        self.gulir_ke_baris(fs, i, true, cx);
     }
 
     pub(crate) fn set_lyrics_fs_size(&mut self, idx: usize, cx: &mut Context<Self>) {

@@ -15,6 +15,8 @@ pub const TRANSITION_MS: u64 = 180;
 pub const MODAL_MS: u64 = 150;
 /// Satu frame animasi kontinu (~30 fps).
 pub const FRAME_MS: u64 = 33;
+/// Durasi gulir halus ke baris lirik aktif (cubic-out).
+pub const LYRIC_SCROLL_MS: u64 = 320;
 
 pub fn ease_out_cubic(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);

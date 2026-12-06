@@ -325,7 +325,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             div()
                 .text_xs()
                 .font_family(theme::font_mono())
-                .text_color(gpui::rgb(0xFF7A7A))
+                .text_color(theme::danger())
                 .child(SharedString::from(err.clone())),
         );
     } else if let Some(n) = st.notice.as_ref().filter(|_| st.busy) {
