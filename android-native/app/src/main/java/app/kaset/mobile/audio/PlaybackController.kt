@@ -74,27 +74,42 @@ class PlaybackController(context: Context) {
 
     fun clearQueue() = kirim(CMD_CLEAR_QUEUE)
 
+    /** Kosongkan hanya Antrean Spesial; lagu aktif & antrean biasa tetap. */
+    fun clearPriorityQueue() = kirim(CMD_CLEAR_PRIORITY)
+
     fun setRepeat(mode: String) = kirim(CMD_SET_REPEAT, bundleOf(ARG_REPEAT to mode))
 
+    /**
+     * Tambah ke Antrean Spesial (FIFO, tepat setelah lagu aktif). Lagu tidak
+     * dilebur ke antrean biasa, jadi Shuffle tidak bisa mengacaknya.
+     */
     fun addToQueue(track: AndroidTrack, playNow: Boolean = false) {
-        val state = PlaybackStateHolder.state.value
-        val daftar = state.queue.toMutableList()
-        daftar += QueueTrack.from(track)
-        val start = if (playNow) daftar.lastIndex else state.index.coerceIn(0, daftar.lastIndex)
-        playQueue(daftar.map { it.toAndroidTrack() }, start)
-    }
-
-    /** Sisipkan tepat setelah lagu aktif, tanpa memotong antrean. */
-    fun playNext(track: AndroidTrack) {
-        val state = PlaybackStateHolder.state.value
-        if (state.queue.isEmpty()) {
+        if (playNow) {
             playQueue(listOf(track), 0)
             return
         }
-        val daftar = state.queue.toMutableList()
-        val posisi = (state.index + 1).coerceIn(0, daftar.size)
-        daftar.add(posisi, QueueTrack.from(track))
-        playQueue(daftar.map { it.toAndroidTrack() }, state.index.coerceIn(0, daftar.lastIndex))
+        kirim(
+            CMD_ENQUEUE_PRIORITY,
+            bundleOf(
+                ARG_TRACK_JSON to encodeQueueTrack(QueueTrack.from(track)),
+                ARG_PLAY_NEXT to false,
+            ),
+        )
+    }
+
+    /** Putar Berikutnya: sisip di depan Antrean Spesial (bukan antrean biasa). */
+    fun playNext(track: AndroidTrack) {
+        if (PlaybackStateHolder.state.value.queue.isEmpty()) {
+            playQueue(listOf(track), 0)
+            return
+        }
+        kirim(
+            CMD_ENQUEUE_PRIORITY,
+            bundleOf(
+                ARG_TRACK_JSON to encodeQueueTrack(QueueTrack.from(track)),
+                ARG_PLAY_NEXT to true,
+            ),
+        )
     }
 
     /**

@@ -234,6 +234,7 @@ fun KasetApp() {
                 onShuffleMode = { playback.setShuffleMode(it) },
                 onRepeat = { playback.setRepeat(it) },
                 onClear = { model.bersihkanAntrean() },
+                onClearPriority = { model.bersihkanAntreanSpesial() },
             )
         }
 

@@ -62,6 +62,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.kaset.mobile.audio.coverPerluCrop43
+import app.kaset.mobile.audio.coverUrlAman
+import app.kaset.mobile.audio.coverUrlHd
 import app.kaset.mobile.kasetcore.AndroidTrack
 import app.kaset.mobile.ui.theme.BarlowCondensed
 import app.kaset.mobile.ui.theme.IbmPlexMono
@@ -296,19 +299,27 @@ fun SysHead(judul: String, modifier: Modifier = Modifier, meta: String? = null, 
  * Bangun model Coil dengan cache-busting untuk berkas lokal (`file://` atau path
  * absolut) memakai `lastModified` + `length`, sehingga mengganti avatar atau
  * cover custom langsung tampil tanpa restart.
+ *
+ * URL jaringan di-upgrade dulu ([coverUrlAman]): thumbnail kecil
+ * `=w60-h60` / `default.jpg` itulah penyebab cover tampak burik.
  */
-fun coilModel(context: android.content.Context, url: String): Any {
+fun coilModel(
+    context: android.content.Context,
+    url: String,
+    upgrade: Boolean = true,
+): Any {
+    val sumber = if (upgrade) coverUrlAman(url) ?: url else url
     val pathLokal = when {
-        url.startsWith("file://") -> url.removePrefix("file://")
-        url.startsWith("/") -> url
+        sumber.startsWith("file://") -> sumber.removePrefix("file://")
+        sumber.startsWith("/") -> sumber
         else -> null
-    } ?: return url
+    } ?: return sumber
     val berkas = java.io.File(pathLokal)
     val sig = "${berkas.lastModified()}_${berkas.length()}"
     return ImageRequest.Builder(context)
         .data(berkas)
-        .memoryCacheKey("${url}#$sig")
-        .diskCacheKey("${url}#$sig")
+        .memoryCacheKey("$sumber#$sig")
+        .diskCacheKey("$sumber#$sig")
         .build()
 }
 
@@ -322,6 +333,14 @@ fun CoverArt(
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(radius)
+    // Coba maxres dulu; Coil melaporkan error bila 404 → turun ke sddefault.
+    var hd by remember(url) { mutableStateOf(true) }
+    val sumber = when {
+        url.isNullOrBlank() -> null
+        hd -> coverUrlHd(url)
+        else -> coverUrlAman(url)
+    }
+    val perluCrop43 = coverPerluCrop43(sumber)
     Box(
         modifier = modifier
             .size(size)
@@ -330,16 +349,17 @@ fun CoverArt(
             .border(1.dp, KasetLine, shape),
         contentAlignment = Alignment.Center,
     ) {
-        if (!url.isNullOrBlank()) {
-            val perluCrop43 = url.contains("i.ytimg.com")
+        if (sumber != null) {
             AsyncImage(
-                model = coilModel(context, url),
+                model = coilModel(context, sumber, upgrade = false),
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
+                onError = { if (hd) hd = false },
                 modifier = Modifier
                     .fillMaxSize()
                     .clipToBounds()
                     .graphicsLayer {
+                        // Over-crop 1.36× hanya untuk 4:3 ber-letterbox.
                         val s = if (perluCrop43) 1.36f else 1.0f
                         scaleX = s
                         scaleY = s

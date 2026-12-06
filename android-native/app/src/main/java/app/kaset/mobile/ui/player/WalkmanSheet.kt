@@ -239,7 +239,6 @@ fun WalkmanSheet(
                     CassetteDeck(state, tiltEnabled = tiltEnabled)
                 } else {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                        val perluCrop43 = state.coverUrl?.contains("i.ytimg.com") == true
                         val boxMod = Modifier.size(256.dp)
                         val coverContent: @Composable () -> Unit = {
                             Crossfade(
@@ -247,18 +246,14 @@ fun WalkmanSheet(
                                 animationSpec = KasetMotion.tweenSpec(KasetMotion.MED_MS),
                                 label = "walkmanCover",
                             ) { url ->
+                                // Crop letterbox 4:3 & upgrade resolusi ditangani
+                                // CoverArt, jadi tidak ada over-zoom ganda di sini.
                                 CoverArt(
-                                    thumbTajam(url),
+                                    url,
                                     state.title,
                                     244.dp,
                                     radius = 16.dp,
-                                    modifier = Modifier
-                                        .clipToBounds()
-                                        .graphicsLayer {
-                                            val s = if (perluCrop43) 1.36f else 1.0f
-                                            scaleX = s
-                                            scaleY = s
-                                        },
+                                    modifier = Modifier.clipToBounds(),
                                 )
                             }
                         }
@@ -507,14 +502,6 @@ fun WalkmanSheet(
         )
     }
 }
-
-/**
- * Pakai `hqdefault.jpg` (480×360) agar tajam di cover besar Walkman, lalu
- * dipotong `scale(1.36f)` di dalam `clipToBounds()` untuk membuang bar hitam
- * letterbox 4:3 bawaan YouTube.
- */
-private fun thumbTajam(url: String?): String? = url
-    ?.replace("mqdefault.jpg", "hqdefault.jpg")
 
 /** Input jam berhenti `hh:mm`; dipakai sekali untuk menghitung detik target. */
 @Composable

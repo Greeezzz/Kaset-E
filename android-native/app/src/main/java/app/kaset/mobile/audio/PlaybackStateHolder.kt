@@ -29,6 +29,12 @@ data class PlaybackUiState(
     val repeatMode: String = "off",
     /** Pesan error asli dari resolve/ExoPlayer, bukan sekadar "error". */
     val errorDetail: String? = null,
+    /**
+     * Jumlah lagu Antrean Spesial tepat setelah [index]. `queue` tetap satu
+     * daftar utuh: sebelum [index] = riwayat, sesudahnya sampai
+     * `index + priorityCount` = Antrean Spesial (FIFO), sisanya antrean biasa.
+     */
+    val priorityCount: Int = 0,
 ) {
     val isResolving: Boolean get() = status == "resolving"
 }
