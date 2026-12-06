@@ -438,16 +438,27 @@ fun PlaylistDetailScreen(
         memuat = false
     }
 
-    val tampil = remember(tracks, sortir, filter) {
-        val q = filter.trim().lowercase()
-        val dasar = tracks.filter {
-            q.isEmpty() || it.title.lowercase().contains(q) || it.artist.lowercase().contains(q)
-        }
+    // Daftar penuh (seluruh lagu playlist, sudah disortir) — sumber antrean.
+    val penuh = remember(tracks, sortir) {
         when (sortir) {
-            "JUDUL" -> dasar.sortedBy { it.title.lowercase() }
-            "ARTIS" -> dasar.sortedBy { it.artist.lowercase() }
-            "DURASI" -> dasar.sortedBy { it.durationMs ?: Long.MAX_VALUE }
-            else -> dasar
+            "JUDUL" -> tracks.sortedBy { it.title.lowercase() }
+            "ARTIS" -> tracks.sortedBy { it.artist.lowercase() }
+            "DURASI" -> tracks.sortedBy { it.durationMs ?: Long.MAX_VALUE }
+            else -> tracks
+        }
+    }
+
+    // Tampilan hasil filter tetap membawa indeks asli terhadap `penuh`, supaya
+    // memutar lagu dari hasil filter mengisi antrean dengan SEMUA lagu playlist.
+    val tampil = remember(penuh, filter) {
+        val q = filter.trim().lowercase()
+        val berindeks = penuh.withIndex()
+        if (q.isEmpty()) {
+            berindeks.toList()
+        } else {
+            berindeks.filter {
+                it.value.title.lowercase().contains(q) || it.value.artist.lowercase().contains(q)
+            }
         }
     }
 
@@ -538,19 +549,19 @@ fun PlaylistDetailScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             KasetButton(
                                 I18n.p("PUTAR SEMUA", "PLAY ALL"),
-                                { if (tampil.isNotEmpty()) model.putar(tampil, 0) },
+                                { if (penuh.isNotEmpty()) model.putar(penuh, 0) },
                                 aksen = true,
-                                enabled = tampil.isNotEmpty(),
+                                enabled = penuh.isNotEmpty(),
                                 modifier = Modifier.weight(1f),
                             )
                             KasetButton(
                                 I18n.p("ACAK", "SHUFFLE"),
                                 {
-                                    if (tampil.isNotEmpty()) {
-                                        model.putar(tampil.shuffled(), 0)
+                                    if (penuh.isNotEmpty()) {
+                                        model.putar(penuh.shuffled(), 0)
                                     }
                                 },
-                                enabled = tampil.isNotEmpty(),
+                                enabled = penuh.isNotEmpty(),
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -596,13 +607,14 @@ fun PlaylistDetailScreen(
                         EmptyState("TIDAK ADA HASIL", "Tidak ada lagu yang cocok dengan filter.")
                     }
 
-                    else -> itemsIndexed(tampil, key = { i, t -> "pl_${i}_${t.videoId}" }) { i, t ->
+                    else -> itemsIndexed(tampil, key = { _, item -> "pl_${item.index}_${item.value.videoId}" }) { _, item ->
+                        val t = item.value
                         TrackRow(
-                            index = i,
+                            index = item.index,
                             track = t,
                             aktif = state.videoId == t.videoId,
                             isPlaying = state.isPlaying,
-                            onClick = { model.putar(tampil, i) },
+                            onClick = { model.putar(penuh, item.index) },
                             aksi = {
                                 IconBtn(
                                     KasetIcons.More,
