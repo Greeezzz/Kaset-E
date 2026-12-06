@@ -3,7 +3,7 @@ use parking_lot::RwLock;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::catalog::StreamResolver;
 use crate::error::{AppError, AppResult};
@@ -18,11 +18,14 @@ pub struct InnerTubeResolver {
     error_sink: Option<Arc<RwLock<Option<String>>>>,
     /// Cache `visitorData` per client ID (`X-YouTube-Client-Name`).
     visitor_data: RwLock<HashMap<&'static str, String>>,
+    /// Cooldown singkat setelah bot-check agar prefetch tidak menembak terus.
+    bot_cooldown_until: RwLock<Option<Instant>>,
 }
 
 const ENDPOINT: &str = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false";
 const VISITOR_ENDPOINT: &str =
     "https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false";
+const GUIDE_ENDPOINT: &str = "https://youtubei.googleapis.com/youtubei/v1/guide?prettyPrint=false";
 
 /// Ukuran probe di ujung file (64 KB terakhir) untuk mendeteksi pagar PO Token
 /// YouTube (~60 detik pertama) di semua bitrate audio (termasuk Opus 160 kbps).
@@ -40,12 +43,15 @@ struct ClientProfil {
     context: serde_json::Value,
 }
 
-/// Urutan percobaan client InnerTube:
+/// Urutan percobaan client InnerTube (paling tahan bot-check lebih dulu):
 ///
-/// 1) ANDROID_VR (1.60.19) - audio-only langsung (`itag=140`) tanpa batas 1 MB
-/// 2) ANDROID_VR_ALT (1.56.21) - cadangan VR
-/// 3) ANDROID (20.10.38) - menyediakan fallback progresif `itag=18` yang bebas batas 1 MB
-/// 4) IOS (20.10.4) - fallback terakhir
+/// 1) ANDROID_VR (1.60.19) — audio-only langsung, tanpa batas 1 MB
+/// 2) TVHTML5_SIMPLY_EMBEDDED_PLAYER — embedded TV, paling jarang kena
+///    LOGIN_REQUIRED untuk pemutaran tanpa login
+/// 3) WEB_EMBEDDED_PLAYER — embedded web, cadangan saat TV ditolak
+/// 4) IOS (20.10.4) — fallback mobile
+/// 5) ANDROID (20.10.38) — menyediakan progresif `itag=18`
+/// 6) ANDROID_VR_ALT (1.56.21) — cadangan VR terakhir
 fn profil_client() -> Vec<ClientProfil> {
     vec![
         ClientProfil {
@@ -67,20 +73,49 @@ fn profil_client() -> Vec<ClientProfil> {
             }),
         },
         ClientProfil {
-            label: "ANDROID_VR_ALT",
-            header_nama: "28",
-            client_version: "1.56.21",
-            user_agent: "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-            pakai_visitor_data: true,
-            context_client_name: "ANDROID_VR",
+            label: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            header_nama: "85",
+            client_version: "2.0",
+            user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            pakai_visitor_data: false,
+            context_client_name: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
             context: serde_json::json!({
-                "clientName": "ANDROID_VR",
-                "clientVersion": "1.56.21",
-                "deviceMake": "Oculus",
-                "deviceModel": "Quest 3",
-                "osName": "Android",
-                "osVersion": "12L",
-                "androidSdkVersion": 32,
+                "clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                "clientVersion": "2.0",
+                "clientScreen": "EMBED",
+                "hl": "en",
+                "thirdParty": { "embedUrl": "https://www.youtube.com" }
+            }),
+        },
+        ClientProfil {
+            label: "WEB_EMBEDDED_PLAYER",
+            header_nama: "56",
+            client_version: "1.20250204.01.00",
+            user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            pakai_visitor_data: true,
+            context_client_name: "WEB_EMBEDDED_PLAYER",
+            context: serde_json::json!({
+                "clientName": "WEB_EMBEDDED_PLAYER",
+                "clientVersion": "1.20250204.01.00",
+                "clientScreen": "EMBED",
+                "hl": "en",
+                "thirdParty": { "embedUrl": "https://www.youtube.com" }
+            }),
+        },
+        ClientProfil {
+            label: "IOS",
+            header_nama: "5",
+            client_version: "20.10.4",
+            user_agent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            pakai_visitor_data: false,
+            context_client_name: "IOS",
+            context: serde_json::json!({
+                "clientName": "IOS",
+                "clientVersion": "20.10.4",
+                "deviceMake": "Apple",
+                "deviceModel": "iPhone16,2",
+                "osName": "iPhone",
+                "osVersion": "18.3.2.22D82",
                 "hl": "en"
             }),
         },
@@ -101,19 +136,20 @@ fn profil_client() -> Vec<ClientProfil> {
             }),
         },
         ClientProfil {
-            label: "IOS",
-            header_nama: "5",
-            client_version: "20.10.4",
-            user_agent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-            pakai_visitor_data: false,
-            context_client_name: "IOS",
+            label: "ANDROID_VR_ALT",
+            header_nama: "28",
+            client_version: "1.56.21",
+            user_agent: "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            pakai_visitor_data: true,
+            context_client_name: "ANDROID_VR",
             context: serde_json::json!({
-                "clientName": "IOS",
-                "clientVersion": "20.10.4",
-                "deviceMake": "Apple",
-                "deviceModel": "iPhone16,2",
-                "osName": "iPhone",
-                "osVersion": "18.3.2.22D82",
+                "clientName": "ANDROID_VR",
+                "clientVersion": "1.56.21",
+                "deviceMake": "Oculus",
+                "deviceModel": "Quest 3",
+                "osName": "Android",
+                "osVersion": "12L",
+                "androidSdkVersion": 32,
                 "hl": "en"
             }),
         },
@@ -187,22 +223,58 @@ impl InnerTubeResolver {
             client,
             error_sink,
             visitor_data: RwLock::new(HashMap::new()),
+            bot_cooldown_until: RwLock::new(None),
         })
     }
 
     /// Ambil dan cache `visitorData` per client ID dari InnerTube.
+    ///
+    /// `visitor_id` adalah jalur utama; kalau endpoint itu menolak (tanpa API
+    /// key), bootstrap lewat `guide` — responsnya membawa `responseContext.
+    /// visitorData` yang sama dan diterima sebagai header `X-Goog-Visitor-Id`.
     async fn ambil_visitor_data(&self, profil: &ClientProfil) -> Option<String> {
         if let Some(cached) = self.visitor_data.read().get(profil.header_nama).cloned() {
             return Some(cached);
         }
+        let mut vd = self
+            .fetch_visitor(profil, VISITOR_ENDPOINT, serde_json::json!({}))
+            .await;
+        if vd.is_none() {
+            vd = self
+                .fetch_visitor(
+                    profil,
+                    GUIDE_ENDPOINT,
+                    serde_json::json!({ "context": { "client": profil.context } }),
+                )
+                .await;
+        }
+        let vd = vd?;
+        self.visitor_data
+            .write()
+            .insert(profil.header_nama, vd.clone());
+        Some(vd)
+    }
 
-        let body = serde_json::json!({
-            "context": { "client": profil.context }
-        });
+    /// Paksa ambil ulang `visitorData` (dipakai saat kena `LOGIN_REQUIRED`).
+    async fn segarkan_visitor_data(&self, profil: &ClientProfil) -> Option<String> {
+        self.visitor_data.write().remove(profil.header_nama);
+        self.ambil_visitor_data(profil).await
+    }
 
+    async fn fetch_visitor(
+        &self,
+        profil: &ClientProfil,
+        endpoint: &str,
+        body: serde_json::Value,
+    ) -> Option<String> {
+        let body = if body.get("context").is_some() {
+            body
+        } else {
+            serde_json::json!({ "context": { "client": profil.context } })
+        };
         let resp = self
             .client
-            .post(VISITOR_ENDPOINT)
+            .post(endpoint)
             .header("Content-Type", "application/json")
             .header("X-YouTube-Client-Name", profil.header_nama)
             .header("X-YouTube-Client-Version", profil.client_version)
@@ -211,21 +283,14 @@ impl InnerTubeResolver {
             .send()
             .await
             .ok()?;
-
         if !resp.status().is_success() {
             return None;
         }
-
         let parsed: VisitorResponse = resp.json().await.ok()?;
-        let vd = parsed
+        parsed
             .response_context
             .and_then(|c| c.visitor_data)
-            .filter(|v| !v.is_empty())?;
-
-        self.visitor_data
-            .write()
-            .insert(profil.header_nama, vd.clone());
-        Some(vd)
+            .filter(|v| !v.is_empty())
     }
 
     /// Kirim satu probe HTTP Range 64 KB ke URL googlevideo.
@@ -282,8 +347,30 @@ impl InnerTubeResolver {
         }
     }
 
-    /// Satu percobaan dengan satu profil client.
+    /// Satu client, dengan satu retry bila kena `LOGIN_REQUIRED`: visitorData
+    /// lama dibuang, visitor baru diambil, lalu request diulang sekali.
     async fn coba_client(
+        &self,
+        profil: &ClientProfil,
+        video_id: &str,
+        quality: Quality,
+    ) -> Result<ResolvedStream, String> {
+        let hasil = self.coba_client_sekali(profil, video_id, quality).await;
+        if let Err(e) = &hasil {
+            if e.contains("LOGIN_REQUIRED") && profil.pakai_visitor_data {
+                if self.segarkan_visitor_data(profil).await.is_some() {
+                    tracing::info!(
+                        client = profil.label,
+                        "LOGIN_REQUIRED: visitorData disegarkan, retry sekali"
+                    );
+                    return self.coba_client_sekali(profil, video_id, quality).await;
+                }
+            }
+        }
+        hasil
+    }
+
+    async fn coba_client_sekali(
         &self,
         profil: &ClientProfil,
         video_id: &str,
@@ -307,6 +394,7 @@ impl InnerTubeResolver {
             "context": { "client": client_ctx },
             "contentCheckOk": true,
             "racyCheckOk": true,
+            "cpn": buat_cpn(video_id),
         });
 
         let mut req = self
@@ -427,6 +515,51 @@ impl InnerTubeResolver {
             profil.label,
             probe_errors.join(", ")
         ))
+    }
+}
+
+/// Client playback nonce 16 karakter. Tidak wajib valid secara kriptografis;
+/// YouTube hanya memakai `cpn` untuk korelasi request playback.
+fn buat_cpn(video_id: &str) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in video_id.bytes().chain(now.to_le_bytes()) {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+    (0..16)
+        .map(|i| {
+            let idx = ((h.rotate_left((i as u32) * 5) >> 58) & 0x3f) as usize;
+            ALPHABET[idx] as char
+        })
+        .collect()
+}
+
+/// Sisa cooldown bila masih aktif.
+fn sisa_cooldown(until: Option<Instant>, now: Instant) -> Option<Duration> {
+    until.and_then(|t| t.checked_duration_since(now))
+}
+
+/// Apakah rantai kegagalan mengandung bot-check.
+fn ada_bot_check(alasan: &[String]) -> bool {
+    alasan.iter().any(|a| {
+        a.contains("LOGIN_REQUIRED") || a.contains("Sign in to confirm") || a.contains("bot")
+    })
+}
+
+/// Pesan akhir yang ringkas + actionable.
+fn pesan_gagal(alasan: &[String]) -> String {
+    let inti = format!("semua client InnerTube gagal: {}", alasan.join(" | "));
+    if ada_bot_check(alasan) {
+        format!(
+            "{inti} — YouTube meminta verifikasi bot. Ganti jaringan/IP (mis. WiFi lain atau hotspot) lalu coba lagi; hindari resolve berulang cepat."
+        )
+    } else {
+        inti
     }
 }
 
@@ -577,11 +710,23 @@ pub(crate) fn ringkas_body(teks: &str) -> String {
 #[async_trait]
 impl StreamResolver for InnerTubeResolver {
     async fn resolve(&self, video_id: &str, quality: Quality) -> AppResult<ResolvedStream> {
+        let now = Instant::now();
+        if let Some(sisa) = sisa_cooldown(*self.bot_cooldown_until.read(), now) {
+            return Err(AppError::stream(
+                format!(
+                    "InnerTube sedang cooldown {} detik setelah bot-check; coba lagi nanti.",
+                    sisa.as_secs().max(1)
+                ),
+                false,
+            ));
+        }
+
         let mut alasan: Vec<String> = Vec::new();
 
         for profil in profil_client() {
             match self.coba_client(&profil, video_id, quality).await {
                 Ok(stream) => {
+                    *self.bot_cooldown_until.write() = None;
                     if !alasan.is_empty() {
                         let catatan = format!("fallback {}: {}", profil.label, alasan.join(" | "));
                         tracing::info!(catatan = %catatan, "InnerTube resolve berhasil via fallback");
@@ -600,7 +745,10 @@ impl StreamResolver for InnerTubeResolver {
             }
         }
 
-        let semua_gagal = format!("semua client InnerTube gagal: {}", alasan.join(" | "));
+        if ada_bot_check(&alasan) {
+            *self.bot_cooldown_until.write() = Some(now + Duration::from_secs(60));
+        }
+        let semua_gagal = pesan_gagal(&alasan);
         if let Some(sink) = &self.error_sink {
             *sink.write() = Some(semua_gagal.clone());
         }
@@ -619,11 +767,87 @@ mod tests {
     #[test]
     fn profil_client_berurutan_sesuai_prioritas() {
         let p = profil_client();
-        assert_eq!(p.len(), 4);
-        assert_eq!(p[0].label, "ANDROID_VR");
-        assert_eq!(p[1].label, "ANDROID_VR_ALT");
-        assert_eq!(p[2].label, "ANDROID");
-        assert_eq!(p[3].label, "IOS");
+        let label: Vec<&str> = p.iter().map(|c| c.label).collect();
+        assert_eq!(
+            label,
+            vec![
+                "ANDROID_VR",
+                "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                "WEB_EMBEDDED_PLAYER",
+                "IOS",
+                "ANDROID",
+                "ANDROID_VR_ALT",
+            ]
+        );
+        // Client embedded wajib membawa thirdParty.embedUrl.
+        for c in p.iter().filter(|c| c.label.contains("EMBEDDED")) {
+            assert_eq!(
+                c.context
+                    .pointer("/thirdParty/embedUrl")
+                    .and_then(|v| v.as_str()),
+                Some("https://www.youtube.com"),
+                "{} tanpa embedUrl",
+                c.label
+            );
+        }
+    }
+
+    #[test]
+    fn cpn_16_karakter_dan_unik() {
+        let a = buat_cpn("dQw4w9WgXcQ");
+        assert_eq!(a.len(), 16);
+        assert!(a
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        assert_ne!(a, buat_cpn("lain"));
+    }
+
+    #[test]
+    fn visitor_data_parsing_dari_response_context() {
+        let json = r#"{"responseContext":{"visitorData":"Cgt2aXNpdG9yMTIz"}}"#;
+        let v: VisitorResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            v.response_context.unwrap().visitor_data.as_deref(),
+            Some("Cgt2aXNpdG9yMTIz")
+        );
+        let kosong: VisitorResponse = serde_json::from_str(r#"{"responseContext":{}}"#).unwrap();
+        assert!(kosong.response_context.unwrap().visitor_data.is_none());
+    }
+
+    #[test]
+    fn cooldown_bot_check_aktif_dan_kedaluwarsa() {
+        let now = Instant::now();
+        let sisa = sisa_cooldown(Some(now + Duration::from_secs(60)), now).unwrap();
+        assert!(sisa.as_secs() >= 59 && sisa.as_secs() <= 60);
+        assert!(sisa_cooldown(Some(now - Duration::from_secs(1)), now).is_none());
+        assert!(sisa_cooldown(None, now).is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "butuh jaringan: verifikasi manual resolver nyata"]
+    async fn resolve_nyata_tanpa_login() {
+        let r = InnerTubeResolver::new().unwrap();
+        match r.resolve("dQw4w9WgXcQ", Quality::Medium).await {
+            Ok(s) => {
+                println!("resolve sukses via client {:?}", s.client);
+                assert!(s.url.starts_with("https://"));
+                assert!(s.client.is_some());
+            }
+            Err(e) => panic!("resolve nyata gagal: {e}"),
+        }
+    }
+
+    #[test]
+    fn pesan_gagal_bot_check_actionable() {
+        let alasan = vec![
+            "ANDROID_VR: status LOGIN_REQUIRED — Sign in to confirm you're not a bot".to_string(),
+            "IOS: status UNPLAYABLE — Video unavailable".to_string(),
+        ];
+        assert!(ada_bot_check(&alasan));
+        let pesan = pesan_gagal(&alasan);
+        assert!(pesan.contains("verifikasi bot"));
+        assert!(pesan.contains("Ganti jaringan"));
+        assert!(!ada_bot_check(&["IOS: HTTP 500".to_string()]));
     }
 
     #[test]
@@ -635,12 +859,15 @@ mod tests {
                 p.header_nama
             );
             assert!(!p.client_version.is_empty());
-            assert!(
-                p.user_agent.contains(p.client_version),
-                "UA {} harus memuat versi {}",
-                p.user_agent,
-                p.client_version
-            );
+            // Client embedded memakai UA browser; versinya tidak muncul di UA.
+            if !p.label.contains("EMBEDDED") {
+                assert!(
+                    p.user_agent.contains(p.client_version),
+                    "UA {} harus memuat versi {}",
+                    p.user_agent,
+                    p.client_version
+                );
+            }
             assert_eq!(
                 p.context.get("clientVersion").and_then(|v| v.as_str()),
                 Some(p.client_version),
