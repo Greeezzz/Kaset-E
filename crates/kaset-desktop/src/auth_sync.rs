@@ -190,9 +190,17 @@ fn buka_browser(url: &str) -> Result<(), String> {
     open::that(url).map_err(|e| e.to_string())
 }
 
+/// Nonce sekali pakai untuk satu sesi login.
+fn nonce_acak() -> Result<String, String> {
+    let mut raw = [0u8; 16];
+    getrandom::getrandom(&mut raw).map_err(|e| e.to_string())?;
+    Ok(b64url(&raw))
+}
+
 /// Mulai login Google lewat Supabase PKCE. Loopback server berjalan maksimal 5 menit.
 pub fn mulai_login(tx: Sender<AuthEvent>) -> Result<(), String> {
     let (verifier, challenge) = pkce()?;
+    let nonce = nonce_acak()?;
     let listener = TcpListener::bind("127.0.0.1:3000")
         .map_err(|e| format!("port 3000 tidak bisa dipakai: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -208,7 +216,7 @@ pub fn mulai_login(tx: Sender<AuthEvent>) -> Result<(), String> {
             return;
         }
 
-        let code = match tunggu_code(listener) {
+        let code = match tunggu_code(listener, &nonce) {
             Ok(c) => c,
             Err(e) => {
                 let _ = tx.send(AuthEvent::Gagal(e));
@@ -243,54 +251,121 @@ pub fn mulai_login(tx: Sender<AuthEvent>) -> Result<(), String> {
     Ok(())
 }
 
-fn tunggu_code(listener: TcpListener) -> Result<String, String> {
+/// Batas baca satu permintaan callback. Request browser normal jauh di bawah
+/// ini; batasnya menjaga buffer tidak tumbuh tanpa henti.
+const MAKS_PERMINTAAN: usize = 8192;
+
+/// Keputusan atas satu permintaan HTTP ke loopback.
+#[derive(Debug, PartialEq, Eq)]
+enum PermintaanCallback {
+    /// `/callback`: sajikan halaman jembatan, jangan sentuh kode di URL-nya.
+    Halaman,
+    /// `/_terima` dengan nonce benar: kode siap ditukar.
+    Terima(String),
+    /// `/_terima` dengan nonce benar tapi login gagal di sisi Supabase.
+    Gagal(String),
+    Tolak,
+}
+
+/// Putuskan apa yang harus dilakukan atas satu permintaan callback.
+///
+/// Kode di `/callback?code=...` sengaja **tidak** dipercaya: siapa pun di mesin
+/// ini bisa membuka URL itu, dan `state` tidak bisa dipakai karena GoTrue
+/// menimpanya dengan ID flow miliknya. Kode baru diterima lewat `/_terima`
+/// yang membawa nonce acak; nonce itu hanya ada di halaman jembatan, yang
+/// tidak bisa dibaca skrip lintas origin dan tidak boleh dibingkai iframe.
+fn periksa_permintaan(target: &str, nonce: &str) -> PermintaanCallback {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    match path {
+        "/callback" => PermintaanCallback::Halaman,
+        "/_terima" => {
+            let mut n = None;
+            let mut code = None;
+            let mut pesan = None;
+            for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
+                match k.as_ref() {
+                    "n" => n = Some(v.into_owned()),
+                    "code" => code = Some(v.into_owned()),
+                    "pesan" => pesan = Some(v.into_owned()),
+                    _ => {}
+                }
+            }
+            if n.as_deref() != Some(nonce) {
+                return PermintaanCallback::Tolak;
+            }
+            match (code, pesan) {
+                (Some(c), _) if !c.is_empty() => PermintaanCallback::Terima(c),
+                (_, Some(p)) if !p.trim().is_empty() => PermintaanCallback::Gagal(p),
+                _ => PermintaanCallback::Tolak,
+            }
+        }
+        _ => PermintaanCallback::Tolak,
+    }
+}
+
+/// Halaman jembatan: membaca `code` dari query di sisi browser lalu
+/// mengirimnya kembali bersama nonce. Tidak ada teks dari URL yang
+/// dipantulkan server, jadi tidak ada jalur XSS di sini.
+fn halaman_jembatan(nonce: &str) -> String {
+    format!(
+        "<!doctype html><meta charset=utf-8><title>Kaset</title><body style=\"font-family:system-ui;background:#0B0F14;color:#E9E5DC;display:grid;place-items:center;height:100vh;margin:0\"><div style=\"text-align:center\"><h2 style=\"color:#FFE600\">KASET</h2><p id=\"status\">Menyambungkan ke Kaset...</p></div><script>const q=new URLSearchParams(location.search);const el=document.getElementById('status');const kode=q.get('code');const kirim=(s)=>fetch('/_terima?n={nonce}&'+s).then(r=>r.ok?null:Promise.reject()).then(()=>{{el.textContent='Login berhasil. Kembali ke Kaset.';setTimeout(()=>window.close(),1500);}}).catch(()=>{{el.textContent='Gagal menghubungkan ke Kaset.';}});if(kode){{kirim('code='+encodeURIComponent(kode));}}else{{el.textContent=q.get('error_description')||'Kode OAuth tidak ditemukan.';kirim('pesan='+encodeURIComponent(el.textContent));}}</script>"
+    )
+}
+
+fn balasan(status: &str, tipe: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {tipe}\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: frame-ancestors 'none'\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+fn kirim_balasan(stream: &mut std::net::TcpStream, isi: &str) {
+    let _ = stream.write_all(isi.as_bytes());
+    let _ = stream.flush();
+}
+
+fn tunggu_code(listener: TcpListener, nonce: &str) -> Result<String, String> {
     let mulai = Instant::now();
     while mulai.elapsed() < Duration::from_secs(300) {
         match listener.accept() {
             Ok((mut stream, _)) => {
-                let mut buf = [0u8; 8192];
+                let mut buf = [0u8; MAKS_PERMINTAAN];
                 let n = stream.read(&mut buf).unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]);
-                let path = req
+                let target = req
                     .lines()
                     .next()
                     .and_then(|l| l.split_whitespace().nth(1))
                     .unwrap_or("/");
-                let full = format!("http://127.0.0.1:3000{path}");
-                let parsed = url::Url::parse(&full).map_err(|e| e.to_string())?;
-                let mut code = None;
-                let mut err = None;
-                for (k, v) in parsed.query_pairs() {
-                    match k.as_ref() {
-                        "code" => code = Some(v.to_string()),
-                        "error_description" | "error" => err = Some(v.to_string()),
-                        _ => {}
+                match periksa_permintaan(target, nonce) {
+                    PermintaanCallback::Halaman => {
+                        let body = halaman_jembatan(nonce);
+                        kirim_balasan(
+                            &mut stream,
+                            &balasan("200 OK", "text/html; charset=utf-8", &body),
+                        );
+                    }
+                    PermintaanCallback::Terima(code) => {
+                        kirim_balasan(
+                            &mut stream,
+                            &balasan("200 OK", "text/plain; charset=utf-8", "ok"),
+                        );
+                        return Ok(code);
+                    }
+                    PermintaanCallback::Gagal(pesan) => {
+                        kirim_balasan(
+                            &mut stream,
+                            &balasan("200 OK", "text/plain; charset=utf-8", "ok"),
+                        );
+                        return Err(pesan);
+                    }
+                    PermintaanCallback::Tolak => {
+                        kirim_balasan(
+                            &mut stream,
+                            &balasan("400 Bad Request", "text/plain; charset=utf-8", "ditolak"),
+                        );
                     }
                 }
-                let (status, pesan) = if code.is_some() {
-                    ("200 OK", "Login berhasil. Kembali ke Kaset.")
-                } else {
-                    (
-                        "400 Bad Request",
-                        err.as_deref().unwrap_or("Kode OAuth tidak ditemukan."),
-                    )
-                };
-                let body = format!(
-                    "<!doctype html><meta charset=utf-8><title>Kaset</title><body style=\"font-family:system-ui;background:#0B0F14;color:#E9E5DC;display:grid;place-items:center;height:100vh;margin:0\"><div style=\"text-align:center\"><h2 style=\"color:#FFE600\">KASET</h2><p>{pesan}</p></div>"
-                );
-                let resp = format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(resp.as_bytes());
-                let _ = stream.flush();
-                if let Some(c) = code {
-                    return Ok(c);
-                }
-                if let Some(e) = err {
-                    return Err(e);
-                }
-                return Err("callback tanpa kode".into());
             }
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(150));
@@ -1453,6 +1528,67 @@ mod tests {
         let ms = 1_764_000_000_123i64;
         assert_eq!(iso_ke_ms(&ms_ke_iso(ms)), ms);
         assert_eq!(iso_ke_ms("bukan-tanggal"), 0);
+    }
+
+    #[test]
+    fn kode_di_callback_tidak_langsung_diterima() {
+        // Siapa pun di mesin ini bisa membuka `/callback?code=...`; kode dari
+        // permintaan itu tidak boleh langsung dipakai.
+        assert_eq!(
+            periksa_permintaan("/callback?code=dipasang-asing", "nn"),
+            PermintaanCallback::Halaman
+        );
+        assert_eq!(
+            periksa_permintaan("/callback?error=access_denied", "nn"),
+            PermintaanCallback::Halaman
+        );
+    }
+
+    #[test]
+    fn kode_diterima_hanya_dengan_nonce_benar() {
+        assert_eq!(
+            periksa_permintaan("/_terima?n=nn&code=abc", "nn"),
+            PermintaanCallback::Terima("abc".into())
+        );
+        assert_eq!(
+            periksa_permintaan("/_terima?n=salah&code=abc", "nn"),
+            PermintaanCallback::Tolak
+        );
+        assert_eq!(
+            periksa_permintaan("/_terima?n=nn", "nn"),
+            PermintaanCallback::Tolak
+        );
+        assert_eq!(
+            periksa_permintaan("/_terima?n=nn&code=", "nn"),
+            PermintaanCallback::Tolak
+        );
+        assert_eq!(
+            periksa_permintaan("/_terima?n=nn&pesan=akses%20ditolak", "nn"),
+            PermintaanCallback::Gagal("akses ditolak".into())
+        );
+        assert_eq!(periksa_permintaan("/lain", "nn"), PermintaanCallback::Tolak);
+    }
+
+    #[test]
+    fn halaman_jembatan_membawa_nonce_dan_tidak_bisa_diiframe() {
+        let html = halaman_jembatan("nonce-uji");
+        assert!(html.contains("/_terima?n=nonce-uji"));
+        // Teks galat dibaca browser lewat `location.search`, bukan oleh server.
+        assert!(html.contains("error_description"));
+
+        let resp = balasan("200 OK", "text/html; charset=utf-8", &html);
+        assert!(resp.starts_with("HTTP/1.1 200 OK"));
+        assert!(resp.contains("X-Frame-Options: DENY"));
+        assert!(resp.contains("frame-ancestors 'none'"));
+        assert!(resp.contains(&format!("Content-Length: {}", html.len())));
+    }
+
+    #[test]
+    fn nonce_acak_berbeda_tiap_sesi() {
+        let a = nonce_acak().unwrap();
+        let b = nonce_acak().unwrap();
+        assert_eq!(a.len(), 22, "16 byte base64url tanpa padding");
+        assert_ne!(a, b);
     }
 
     #[cfg(unix)]
