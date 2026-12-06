@@ -66,19 +66,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
             this.panel_tab = crate::queue_panel::PanelTab::Queue;
             cx.notify();
         }))
-        .child("ANTREAN")
-        .child(
-            div()
-                .px_1()
-                .rounded_full()
-                .text_size(px(9.0))
-                .bg(if np {
-                    theme::panel_3()
-                } else {
-                    theme::accent_ink().opacity(0.18)
-                })
-                .child(SharedString::from(format!("{jumlah}"))),
-        );
+        .child("ANTREAN");
 
     let header = div()
         .w_full()

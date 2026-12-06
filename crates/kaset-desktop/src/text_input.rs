@@ -132,7 +132,7 @@ pub fn kunci(text: &mut String, caret: &mut Caret, ks: &Keystroke, maks: usize) 
     let ctrl = ks.modifiers.control || ks.modifiers.platform;
 
     if ctrl {
-        match ks.key.as_str() {
+        match ks.key.to_ascii_lowercase().as_str() {
             "a" => {
                 caret.pilih_semua(text);
                 return Aksi::Berubah;
@@ -267,14 +267,17 @@ pub fn tampilan(text: &str, caret: &Caret, fokus: bool, kosong: &str) -> Vec<Div
     };
 
     if text.is_empty() {
-        let mut parts = vec![div()
-            .flex_none()
-            .whitespace_nowrap()
-            .text_color(warna)
-            .child(SharedString::from(kosong.to_string()))];
+        let mut parts = Vec::new();
         if fokus {
             parts.push(caret_bar());
         }
+        parts.push(
+            div()
+                .flex_none()
+                .whitespace_nowrap()
+                .text_color(warna)
+                .child(SharedString::from(kosong.to_string())),
+        );
         return parts;
     }
 

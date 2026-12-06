@@ -373,6 +373,8 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                     .max_w(px(820.0))
                     .flex_1()
                     .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
                     .mx_auto()
                     .px_6()
                     .py_3()
