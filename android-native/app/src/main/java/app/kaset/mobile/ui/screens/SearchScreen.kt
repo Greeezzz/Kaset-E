@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +36,7 @@ import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.KasetButton
+import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.KasetIcons
 import app.kaset.mobile.ui.KasetTextField
 import app.kaset.mobile.ui.LoadingDot
@@ -232,36 +234,16 @@ fun SearchScreen(
                 else -> {
                     // Mengetik tapi hasil belum tiba: tampilkan saran katalog.
                     if (model.saranCari.isNotEmpty()) {
-                        SysHead("Saran Katalog", meta = "${model.saranCari.size}")
-                        LazyColumn(Modifier.fillMaxSize()) {
+                        SysHead(I18n.t("Saran", "Saran Katalog"), meta = "${model.saranCari.size}")
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        ) {
                             itemsIndexed(model.saranCari, key = { i, s -> "sug_${i}_${s}" }) { _, s ->
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            teks = s
-                                            model.cariDanSimpan(s)
-                                        }
-                                        .padding(vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    IconBtn(
-                                        KasetIcons.Search,
-                                        "Cari",
-                                        { teks = s; model.cariDanSimpan(s) },
-                                        tint = KasetInkMuted,
-                                        size = 28.dp,
-                                        iconSize = 14.dp,
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        s,
-                                        style = Body13,
-                                        color = KasetInk,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                                KasetChip(s, onClick = {
+                                    teks = s
+                                    model.cariDanSimpan(s)
+                                })
                             }
                         }
                     } else {

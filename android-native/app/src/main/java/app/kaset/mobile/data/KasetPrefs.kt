@@ -53,6 +53,11 @@ class KasetPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_CORNERS, true)
         set(value) = prefs.edit().putBoolean(KEY_CORNERS, value).apply()
 
+    /** Tema aktif: `true` = Terminal Malam, `false` = Terminal Kertas. */
+    var darkTheme: Boolean
+        get() = prefs.getBoolean(KEY_DARK_THEME, true)
+        set(value) = prefs.edit().putBoolean(KEY_DARK_THEME, value).apply()
+
     /** Mode terjemahan lirik: `off`, `id`, atau `en`. */
     var lyricTranslate: String
         get() = prefs.getString(KEY_TRANSLATE, "off") ?: "off"
@@ -76,5 +81,6 @@ class KasetPrefs(context: Context) {
         const val KEY_ACCENT = "aksen_visual"
         const val KEY_ANIM = "animasi_ui"
         const val KEY_CORNERS = "sudut_cover"
+        const val KEY_DARK_THEME = "dark_theme"
     }
 }

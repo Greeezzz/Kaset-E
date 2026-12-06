@@ -54,6 +54,7 @@ fun KasetApp() {
         Tampilan.aksen = prefs.accentEnabled
         Tampilan.animasi = prefs.animationsEnabled
         Tampilan.sudutCover = prefs.coverCorners
+        Tampilan.darkTheme = prefs.darkTheme
         true
     }
     val model = remember { KasetAppModel(KasetRepository(context), playback, scope, versi, prefs) }

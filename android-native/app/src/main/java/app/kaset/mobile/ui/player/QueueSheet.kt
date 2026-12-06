@@ -65,7 +65,20 @@ fun QueueSheet(
     onClear: () -> Unit,
 ) {
     var konfirmasiBersih by remember { mutableStateOf(false) }
-    SheetPanel(judul = I18n.t("Antrean", "Antrean"), onTutup = onClose) {
+    SheetPanel(
+        judul = I18n.t("Antrean", "Antrean"),
+        onTutup = onClose,
+        aksi = {
+            Box(
+                Modifier
+                    .background(KasetPanel, ChamferShape(6.dp))
+                    .border(1.dp, KasetLine, ChamferShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                Text("${state.queue.size} ITEM", style = Mono10, color = KasetInkMuted, maxLines = 1)
+            }
+        },
+    ) {
         Column(Modifier.fillMaxSize().navigationBarsPadding()) {
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -104,12 +117,12 @@ fun QueueSheet(
                         I18n.t("BersihkanAntrean", "BERSIHKAN"),
                         style = Mono10.copy(fontWeight = FontWeight.Bold),
                         color = KasetInkMuted,
+                        maxLines = 1,
                         modifier = Modifier
                             .clickable { konfirmasiBersih = true }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                     )
                 }
-                Text("${state.queue.size} ITEM", style = Mono10, color = KasetInkMuted)
             }
 
             if (state.queue.isEmpty()) {

@@ -256,23 +256,34 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         Spacer(Modifier.height(22.dp))
         SysHead(I18n.t("Tampilan", "TAMPILAN"), nomor = "00", meta = "${I18n.t("Bahasa", "BAHASA")} · ENDFIELD")
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SegTab(I18n.t("TerminalMalam", "TERMINAL MALAM"), Tampilan.darkTheme, {
+                Tampilan.darkTheme = true
+                model.prefs.darkTheme = true
+            })
+            SegTab(I18n.t("TerminalKertas", "TERMINAL KERTAS"), !Tampilan.darkTheme, {
+                Tampilan.darkTheme = false
+                model.prefs.darkTheme = false
+            })
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SegTab("INDONESIA", I18n.code == "id", { model.gantiBahasa("id") })
             SegTab("ENGLISH", I18n.code == "en", { model.gantiBahasa("en") })
         }
         Spacer(Modifier.height(6.dp))
-        ToggleBaris(I18n.t("LatarGrid", "Latar grid"), Tampilan.grid) {
+        ToggleBaris(I18n.t("LatarGrid", "LATAR GRID"), Tampilan.grid) {
             Tampilan.grid = !Tampilan.grid
             model.prefs.gridEnabled = Tampilan.grid
         }
-        ToggleBaris(I18n.t("AksenVisual", "Aksen visual"), Tampilan.aksen) {
+        ToggleBaris(I18n.p("GARIS AKSEN", "ACCENT LINE"), Tampilan.aksen) {
             Tampilan.aksen = !Tampilan.aksen
             model.prefs.accentEnabled = Tampilan.aksen
         }
-        ToggleBaris(I18n.t("Animasi", "Animasi UI / dek"), Tampilan.animasi) {
+        ToggleBaris(I18n.p("ANIMASI TAKTIS", "TACTICAL ANIMATION"), Tampilan.animasi) {
             Tampilan.animasi = !Tampilan.animasi
             model.prefs.animationsEnabled = Tampilan.animasi
         }
-        ToggleBaris(I18n.p("Garis sudut cover", "Cover corner brackets"), Tampilan.sudutCover) {
+        ToggleBaris(I18n.p("GARIS SUDUT COVER", "COVER CORNERS"), Tampilan.sudutCover) {
             Tampilan.sudutCover = !Tampilan.sudutCover
             model.prefs.coverCorners = Tampilan.sudutCover
         }

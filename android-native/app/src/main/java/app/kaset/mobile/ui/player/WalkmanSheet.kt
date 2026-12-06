@@ -31,6 +31,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -87,11 +89,18 @@ fun WalkmanSheet(
     val haptic = LocalHapticFeedback.current
     fun ketuk() = haptic.performHapticFeedback(HapticFeedbackType.LongPress)
     var detailGalat by remember { mutableStateOf<String?>(null) }
+    var sleepBuka by remember { mutableStateOf(false) }
 
     Column(
         Modifier
             .fillMaxSize()
             .background(KasetBg)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to KasetAccent.copy(alpha = if (app.kaset.mobile.ui.Tampilan.aksen) 0.08f else 0.0f),
+                    0.42f to Color.Transparent,
+                ),
+            )
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
@@ -101,17 +110,20 @@ fun WalkmanSheet(
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconBtn(KasetIcons.ChevronDown, "Tutup pemutar", onClose, size = 38.dp)
+            IconBtn(KasetIcons.ChevronDown, "Tutup pemutar", onClose, size = 40.dp)
             Spacer(Modifier.width(6.dp))
             Text("WALKMAN", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, modifier = Modifier.weight(1f))
             Text(
                 when {
                     state.sleepRemainingMs == -1L -> "SLEEP // AKHIR LAGU"
                     state.sleepRemainingMs > 0L -> "SLEEP ${formatTimer(state.sleepRemainingMs)}"
-                    else -> "SLEEP OFF"
+                    else -> "SLEEP"
                 },
                 style = Mono10.copy(fontWeight = FontWeight.Bold),
                 color = if (state.sleepRemainingMs != 0L) KasetAccent else KasetInkMuted,
+                modifier = Modifier
+                    .clickable { sleepBuka = true }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
             )
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
@@ -302,32 +314,6 @@ fun WalkmanSheet(
                 )
             }
 
-            Spacer(Modifier.height(18.dp))
-            Text("SLEEP TIMER", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetInkMuted)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SegTab("OFF", state.sleepChoiceMs == 0L, { ketuk(); onSleep(0L) })
-                SegTab("15m", state.sleepChoiceMs == 900_000L, { ketuk(); onSleep(15 * 60L) })
-                SegTab("30m", state.sleepChoiceMs == 1_800_000L, { ketuk(); onSleep(30 * 60L) })
-                SegTab("45m", state.sleepChoiceMs == 2_700_000L, { ketuk(); onSleep(45 * 60L) })
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SegTab("60m", state.sleepChoiceMs == 3_600_000L, { ketuk(); onSleep(60 * 60L) })
-                SegTab("AKHIR LAGU", state.sleepChoiceMs == -1L, { ketuk(); onSleep(-1L) })
-            }
-            Spacer(Modifier.height(8.dp))
-            SleepClock(
-                onSet = { jam, menit ->
-                    // Selisih detik ke waktu target; kalau sudah lewat,
-                    // anggap besok (pengguna tidur malam ini).
-                    val kini = java.time.LocalDateTime.now()
-                    var target = kini.withHour(jam).withMinute(menit).withSecond(0).withNano(0)
-                    if (!target.isAfter(kini)) target = target.plusDays(1)
-                    ketuk()
-                    onSleep(java.time.Duration.between(kini, target).seconds)
-                },
-            )
             Spacer(Modifier.height(20.dp))
         }
 
@@ -340,6 +326,41 @@ fun WalkmanSheet(
             KasetButton(I18n.t("Lirik", "LIRIK"), { ketuk(); onLyrics() }, modifier = Modifier.weight(1f))
             KasetButton("${I18n.t("Antrean", "ANTREAN")} (${state.total})", { ketuk(); onQueue() }, modifier = Modifier.weight(1f), aksen = true)
         }
+    }
+
+    if (sleepBuka) {
+        AlertDialog(
+            onDismissRequest = { sleepBuka = false },
+            title = { Text("SLEEP TIMER", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SegTab("OFF", state.sleepChoiceMs == 0L, { ketuk(); onSleep(0L); sleepBuka = false })
+                        SegTab("15m", state.sleepChoiceMs == 900_000L, { ketuk(); onSleep(15 * 60L); sleepBuka = false })
+                        SegTab("30m", state.sleepChoiceMs == 1_800_000L, { ketuk(); onSleep(30 * 60L); sleepBuka = false })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SegTab("45m", state.sleepChoiceMs == 2_700_000L, { ketuk(); onSleep(45 * 60L); sleepBuka = false })
+                        SegTab("60m", state.sleepChoiceMs == 3_600_000L, { ketuk(); onSleep(60 * 60L); sleepBuka = false })
+                    }
+                    SegTab(I18n.p("AKHIR LAGU", "END OF TRACK"), state.sleepChoiceMs == -1L, { ketuk(); onSleep(-1L); sleepBuka = false })
+                    Spacer(Modifier.height(4.dp))
+                    SleepClock(
+                        onSet = { jam, menit ->
+                            val kini = java.time.LocalDateTime.now()
+                            var target = kini.withHour(jam).withMinute(menit).withSecond(0).withNano(0)
+                            if (!target.isAfter(kini)) target = target.plusDays(1)
+                            ketuk()
+                            onSleep(java.time.Duration.between(kini, target).seconds)
+                            sleepBuka = false
+                        },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { sleepBuka = false }) { Text(I18n.t("Tutup", "TUTUP")) }
+            },
+        )
     }
 
     val detail = detailGalat

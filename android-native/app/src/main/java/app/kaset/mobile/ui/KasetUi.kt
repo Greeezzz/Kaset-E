@@ -33,6 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -271,11 +273,19 @@ fun CoverArt(
         contentAlignment = Alignment.Center,
     ) {
         if (!url.isNullOrBlank()) {
+            val perluCrop43 = url.contains("i.ytimg.com")
             AsyncImage(
                 model = coilModel(context, url),
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .graphicsLayer {
+                        val s = if (perluCrop43) 1.36f else 1.0f
+                        scaleX = s
+                        scaleY = s
+                    },
             )
         } else {
             Icon(KasetIcons.Note, contentDescription = null, tint = KasetInkMuted.copy(alpha = 0.55f), modifier = Modifier.size(size / 3))
@@ -565,16 +575,37 @@ fun ScreenFrame(
         if (Tampilan.grid) {
             Canvas(Modifier.fillMaxSize()) {
                 val langkah = 32.dp.toPx()
-                val warna = KasetLine.copy(alpha = 0.35f)
+                val fadeH = size.height * 0.40f
+                val baseAlpha = if (Tampilan.darkTheme) 0.055f else 0.065f
+                val gridColor = KasetInk
+                // Garis horizontal memudar halus dari atas ke bawah (soft top-fade).
+                var y = 0f
+                while (y <= fadeH) {
+                    val t = (1f - (y / fadeH)).coerceIn(0f, 1f)
+                    drawLine(
+                        gridColor.copy(alpha = baseAlpha * t),
+                        androidx.compose.ui.geometry.Offset(0f, y),
+                        androidx.compose.ui.geometry.Offset(size.width, y),
+                        1f,
+                    )
+                    y += langkah
+                }
+                // Garis vertikal dengan gradien memudar ke bawah.
+                val vBrush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                    0f to gridColor.copy(alpha = baseAlpha),
+                    1f to Color.Transparent,
+                    startY = 0f,
+                    endY = fadeH,
+                )
                 var x = 0f
                 while (x <= size.width) {
-                    drawLine(warna, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, size.height), 1f)
+                    drawLine(
+                        vBrush,
+                        androidx.compose.ui.geometry.Offset(x, 0f),
+                        androidx.compose.ui.geometry.Offset(x, fadeH),
+                        1f,
+                    )
                     x += langkah
-                }
-                var y = 0f
-                while (y <= size.height) {
-                    drawLine(warna, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), 1f)
-                    y += langkah
                 }
             }
         }

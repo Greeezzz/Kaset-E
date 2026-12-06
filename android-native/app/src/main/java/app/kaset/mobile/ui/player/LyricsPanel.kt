@@ -101,6 +101,7 @@ fun LyricsPanel(
     var galat by remember { mutableStateOf<String?>(null) }
     var ikutOtomatis by remember { mutableStateOf(true) }
     var layarPenuh by remember { mutableStateOf(false) }
+    var kalibrasiBuka by remember { mutableStateOf(false) }
     var bukaLrclib by remember { mutableStateOf(false) }
     var konfirmasiHapus by remember { mutableStateOf(false) }
     var terjemahan by remember(state.videoId) { mutableStateOf<List<String>>(emptyList()) }
@@ -277,25 +278,26 @@ fun LyricsPanel(
                         )
                     }
                     if (baris.isNotEmpty()) {
-                        Text(
-                            if (offset == 0L) "OFFSET 0"
-                            else "OFFSET ${if (offset > 0) "+" else ""}${offset}ms",
-                            style = Mono10.copy(fontWeight = FontWeight.Bold),
-                            color = if (offset == 0L) KasetInkMuted else KasetAccent,
+                        KasetChip(
+                            if (offset == 0L) "KALIBRASI" else "KALIBRASI (${if (offset > 0) "+" else ""}${offset}ms)",
+                            onClick = { kalibrasiBuka = !kalibrasiBuka },
+                            aktif = kalibrasiBuka || offset != 0L,
                         )
                     }
                 }
                 Spacer(Modifier.height(8.dp))
 
-                // Baris 1: offset sinkronisasi.
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item { KasetChip("−1 dtk", { ubahOffset(-1000) }) }
-                    item { KasetChip("−100ms", { ubahOffset(-100) }) }
-                    item { KasetChip("RESET", { ubahOffset(-offset) }) }
-                    item { KasetChip("+100ms", { ubahOffset(100) }) }
-                    item { KasetChip("+1 dtk", { ubahOffset(1000) }) }
+                if (kalibrasiBuka) {
+                    // Baris 1: offset sinkronisasi (tersembunyi rapi di dalam panel lipat).
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item { KasetChip("−1 dtk", { ubahOffset(-1000) }) }
+                        item { KasetChip("−100ms", { ubahOffset(-100) }) }
+                        item { KasetChip("RESET", { ubahOffset(-offset) }) }
+                        item { KasetChip("+100ms", { ubahOffset(100) }) }
+                        item { KasetChip("+1 dtk", { ubahOffset(1000) }) }
+                    }
+                    Spacer(Modifier.height(6.dp))
                 }
-                Spacer(Modifier.height(6.dp))
 
                 // Baris 2: mode tampilan & aksi lirik.
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

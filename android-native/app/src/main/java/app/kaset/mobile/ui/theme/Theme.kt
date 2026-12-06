@@ -1,30 +1,37 @@
 package app.kaset.mobile.ui.theme
 
+import android.app.Activity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import app.kaset.mobile.R
+import app.kaset.mobile.ui.Tampilan
 
-// Token Endfield gelap, disalin dari src/styles/tokens.css (tema "Terminal Malam").
-val KasetBg = Color(0xFF0F1011)
-val KasetPanel = Color(0xFF171819)
-val KasetPanel2 = Color(0xFF212325)
-val KasetInk = Color(0xFFEEEEE8)
-val KasetInkMuted = Color(0xFFB3B3AC)
-val KasetLine = Color(0x29EEEEE8)
-val KasetLineStrong = Color(0xFFEEEEE8)
-val KasetAccent = Color(0xFFFFE600)
-val KasetAccentInk = Color(0xFF111111)
-val KasetAccentSoft = Color(0x1FFFE600)
-val KasetDanger = Color(0xFFFF5C52)
-val KasetOk = Color(0xFF4CC27A)
+// Token "Refined Tactical" — 1:1 dengan kaset_mobile_ui_redesign_mockup.html
+// Terminal Malam (Dark) & Terminal Kertas (Light).
+val KasetBg: Color get() = if (Tampilan.darkTheme) Color(0xFF0C0D10) else Color(0xFFF3F2EC)
+val KasetPanel: Color get() = if (Tampilan.darkTheme) Color(0xFF14161B) else Color(0xFFFFFFFF)
+val KasetPanel2: Color get() = if (Tampilan.darkTheme) Color(0xFF1B1E25) else Color(0xFFE8E6DD)
+val KasetInk: Color get() = if (Tampilan.darkTheme) Color(0xFFF2F3F6) else Color(0xFF14161A)
+val KasetInkMuted: Color get() = if (Tampilan.darkTheme) Color(0xFF949BA6) else Color(0xFF5D626C)
+val KasetLine: Color get() = if (Tampilan.darkTheme) Color(0x11FFFFFF) else Color(0x16121418)
+val KasetLineStrong: Color get() = if (Tampilan.darkTheme) Color(0x21FFFFFF) else Color(0x29121418)
+val KasetAccent: Color get() = if (Tampilan.darkTheme) Color(0xFFF2DA24) else Color(0xFFE6C800)
+val KasetAccentInk: Color get() = if (Tampilan.darkTheme) Color(0xFF0E0F12) else Color(0xFF14161A)
+val KasetAccentSoft: Color get() = if (Tampilan.darkTheme) Color(0x1FF2DA24) else Color(0x29E6C800)
+val KasetDanger: Color get() = if (Tampilan.darkTheme) Color(0xFFEF5350) else Color(0xFFD9383A)
+val KasetOk: Color get() = if (Tampilan.darkTheme) Color(0xFF4ADE80) else Color(0xFF16A34A)
 
 val BarlowCondensed = FontFamily(
     Font(R.font.barlow_condensed_bold, FontWeight.Bold),
@@ -41,20 +48,36 @@ val IbmPlexMono = FontFamily(
     Font(R.font.ibm_plex_mono_semibold, FontWeight.SemiBold),
 )
 
-private val KasetColors = darkColorScheme(
-    primary = KasetAccent,
-    onPrimary = KasetAccentInk,
-    secondary = KasetPanel2,
-    onSecondary = KasetInk,
-    background = KasetBg,
-    onBackground = KasetInk,
-    surface = KasetPanel,
-    onSurface = KasetInk,
-    surfaceVariant = KasetPanel2,
-    onSurfaceVariant = KasetInkMuted,
-    outline = KasetLine,
-    error = KasetDanger,
-    onError = KasetInk,
+private val KasetDarkColors = darkColorScheme(
+    primary = Color(0xFFF2DA24),
+    onPrimary = Color(0xFF0E0F12),
+    secondary = Color(0xFF1B1E25),
+    onSecondary = Color(0xFFF2F3F6),
+    background = Color(0xFF0C0D10),
+    onBackground = Color(0xFFF2F3F6),
+    surface = Color(0xFF14161B),
+    onSurface = Color(0xFFF2F3F6),
+    surfaceVariant = Color(0xFF1B1E25),
+    onSurfaceVariant = Color(0xFF949BA6),
+    outline = Color(0x11FFFFFF),
+    error = Color(0xFFEF5350),
+    onError = Color(0xFFF2F3F6),
+)
+
+private val KasetLightColors = lightColorScheme(
+    primary = Color(0xFFE6C800),
+    onPrimary = Color(0xFF14161A),
+    secondary = Color(0xFFE8E6DD),
+    onSecondary = Color(0xFF14161A),
+    background = Color(0xFFF3F2EC),
+    onBackground = Color(0xFF14161A),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF14161A),
+    surfaceVariant = Color(0xFFE8E6DD),
+    onSurfaceVariant = Color(0xFF5D626C),
+    outline = Color(0x16121418),
+    error = Color(0xFFD9383A),
+    onError = Color(0xFFFFFFFF),
 )
 
 private val KasetTypography = Typography(
@@ -114,8 +137,18 @@ private val KasetTypography = Typography(
 
 @Composable
 fun KasetTheme(content: @Composable () -> Unit) {
+    val dark = Tampilan.darkTheme
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val ctrl = WindowCompat.getInsetsController(window, view)
+            ctrl.isAppearanceLightStatusBars = !dark
+            ctrl.isAppearanceLightNavigationBars = !dark
+        }
+    }
     MaterialTheme(
-        colorScheme = KasetColors,
+        colorScheme = if (dark) KasetDarkColors else KasetLightColors,
         typography = KasetTypography,
         content = content,
     )
