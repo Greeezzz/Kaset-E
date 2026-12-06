@@ -2,9 +2,7 @@ package app.kaset.mobile.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -723,29 +721,26 @@ private fun PlaylistDetailHeader(
     ) {
         IconBtn(KasetIcons.ArrowBack, "Kembali", onBack, size = 40.dp)
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            AnimatedVisibility(
-                visible = tampilJudul,
-                enter = fadeIn(app.kaset.mobile.ui.KasetMotion.tweenSpec(app.kaset.mobile.ui.KasetMotion.FAST_MS)),
-                exit = fadeOut(app.kaset.mobile.ui.KasetMotion.tweenSpec(app.kaset.mobile.ui.KasetMotion.FAST_MS)),
-            ) {
-                Text(
-                    judul,
-                    style = Body13.copy(fontWeight = FontWeight.Bold),
-                    color = KasetInk,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            AnimatedVisibility(
-                visible = !tampilJudul,
-                enter = fadeIn(app.kaset.mobile.ui.KasetMotion.tweenSpec(app.kaset.mobile.ui.KasetMotion.FAST_MS)),
-                exit = fadeOut(app.kaset.mobile.ui.KasetMotion.tweenSpec(app.kaset.mobile.ui.KasetMotion.FAST_MS)),
-            ) {
-                Text(
-                    I18n.p("DETAIL PLAYLIST", "PLAYLIST DETAIL"),
-                    style = Mono10.copy(fontSize = 10.5.sp, letterSpacing = 1.2.sp),
-                    color = KasetInkMuted,
-                )
+            Crossfade(
+                targetState = tampilJudul,
+                animationSpec = app.kaset.mobile.ui.KasetMotion.tweenSpec(app.kaset.mobile.ui.KasetMotion.FAST_MS),
+                label = "detailHeaderTitle",
+            ) { showTitle ->
+                if (showTitle) {
+                    Text(
+                        judul,
+                        style = Body13.copy(fontWeight = FontWeight.Bold),
+                        color = KasetInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Text(
+                        I18n.p("DETAIL PLAYLIST", "PLAYLIST DETAIL"),
+                        style = Mono10.copy(fontSize = 10.5.sp, letterSpacing = 1.2.sp),
+                        color = KasetInkMuted,
+                    )
+                }
             }
         }
         IconBtn(KasetIcons.More, "Menu playlist", onMenu, tint = KasetInkMuted, size = 40.dp, iconSize = 18.dp)

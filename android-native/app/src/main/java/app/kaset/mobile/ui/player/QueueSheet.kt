@@ -260,12 +260,7 @@ fun QueueSheet(
                                 animationSpec = KasetMotion.tweenSpec(KasetMotion.FAST_MS),
                                 label = "queueDragElev",
                             )
-                            val rowModifier = Modifier
-                                .animateItem(
-                                    fadeInSpec = null,
-                                    fadeOutSpec = null,
-                                    placementSpec = if (Tampilan.animasi) KasetMotion.springSpec() else null,
-                                )
+                            val rowModifier = (if (Tampilan.animasi) Modifier.animateItem() else Modifier)
                                 .zIndex(if (isDragging) 1f else 0f)
                                 .graphicsLayer {
                                     translationY = if (isDragging) dragDeltaY else 0f
