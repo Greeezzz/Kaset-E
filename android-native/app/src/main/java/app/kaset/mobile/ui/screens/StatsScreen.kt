@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -31,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -44,9 +46,9 @@ import app.kaset.mobile.data.bacaTeks
 import app.kaset.mobile.kasetcore.AndroidListeningStats
 import app.kaset.mobile.kasetcore.AndroidTopTrack
 import app.kaset.mobile.kasetcore.AndroidTrack
+import app.kaset.mobile.ui.AccentHairline
 import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.Body13
-import app.kaset.mobile.ui.ChamferShape
 import app.kaset.mobile.ui.Display26
 import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.I18n
@@ -55,6 +57,7 @@ import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
+import app.kaset.mobile.ui.PanelBox
 import app.kaset.mobile.ui.ScreenFrame
 import app.kaset.mobile.ui.SegTab
 import app.kaset.mobile.ui.SysHead
@@ -62,10 +65,12 @@ import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetDanger
 import app.kaset.mobile.ui.theme.KasetInk
+import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
+import app.kaset.mobile.ui.theme.KasetPanel3
 import kotlinx.coroutines.launch
 
 @Composable
@@ -105,18 +110,19 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
 
     ScreenFrame(
         header = {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
+            AccentHairline()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    I18n.t("Statistik", "STATISTIK"),
-                    style = Mono11.copy(fontWeight = FontWeight.Bold),
+                    "05 / ${I18n.t("Statistik", "STATISTIK").uppercase()}",
+                    style = app.kaset.mobile.ui.Display20,
                     color = KasetInk,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("05 / LISTENING", style = Mono10, color = KasetAccent, maxLines = 1)
+                Text("TELEMETRY", style = Mono10, color = KasetInkDim, maxLines = 1)
             }
             Spacer(Modifier.height(10.dp))
         },
@@ -274,15 +280,17 @@ private fun KpiGrid(st: AndroidListeningStats) {
 
 @Composable
 private fun Kpi(label: String, nilai: String, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(14.dp)
     Column(
         modifier
+            .clip(shape)
             .background(KasetPanel)
-            .border(1.dp, KasetLine, ChamferShape(8.dp))
-            .padding(10.dp),
+            .border(1.dp, KasetLine, shape)
+            .padding(12.dp),
     ) {
-        Text(label, style = Mono10.copy(fontSize = 9.sp), color = KasetInkMuted)
-        Spacer(Modifier.height(3.dp))
-        Text(nilai, style = Display26.copy(fontSize = 20.sp), color = KasetInk, maxLines = 1)
+        Text(label, style = Mono10.copy(fontSize = 9.sp), color = KasetInkDim, maxLines = 1)
+        Spacer(Modifier.height(4.dp))
+        Text(nilai, style = Display26.copy(fontSize = 20.sp), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -314,24 +322,32 @@ private fun Heatmap(st: AndroidListeningStats) {
 @Composable
 private fun JamBars(st: AndroidListeningStats) {
     val max = st.perJam.maxOrNull()?.coerceAtLeast(1) ?: 1
-    Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.Bottom) {
+    Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.Bottom) {
         st.perJam.forEach { ms ->
+            val isPeak = ms > 0 && ms == max
             Box(
                 Modifier
                     .weight(1f)
                     .padding(horizontal = 1.dp)
-                    .height((4 + (ms.toFloat() / max) * 34).dp)
-                    .background(if (ms > 0) KasetAccent else KasetPanel2),
+                    .height((5 + (ms.toFloat() / max) * 48).dp)
+                    .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                    .background(
+                        when {
+                            isPeak -> KasetAccent
+                            ms > 0 -> KasetAccent.copy(alpha = 0.45f)
+                            else -> KasetPanel3
+                        },
+                    ),
             )
         }
     }
-    Spacer(Modifier.height(4.dp))
+    Spacer(Modifier.height(6.dp))
     Row(Modifier.fillMaxWidth()) {
-        Text("00", style = Mono10.copy(fontSize = 8.sp), color = KasetInkMuted, modifier = Modifier.weight(1f))
-        Text("06", style = Mono10.copy(fontSize = 8.sp), color = KasetInkMuted, modifier = Modifier.weight(1f))
-        Text("12", style = Mono10.copy(fontSize = 8.sp), color = KasetInkMuted, modifier = Modifier.weight(1f))
-        Text("18", style = Mono10.copy(fontSize = 8.sp), color = KasetInkMuted, modifier = Modifier.weight(1f))
-        Text("23", style = Mono10.copy(fontSize = 8.sp), color = KasetInkMuted, modifier = Modifier.weight(1f))
+        Text("00", style = Mono10.copy(fontSize = 8.sp), color = KasetInkDim, modifier = Modifier.weight(1f))
+        Text("06", style = Mono10.copy(fontSize = 8.sp), color = KasetInkDim, modifier = Modifier.weight(1f))
+        Text("12", style = Mono10.copy(fontSize = 8.sp), color = KasetInkDim, modifier = Modifier.weight(1f))
+        Text("18", style = Mono10.copy(fontSize = 8.sp), color = KasetInkDim, modifier = Modifier.weight(1f))
+        Text("23", style = Mono10.copy(fontSize = 8.sp), color = KasetInkDim, modifier = Modifier.weight(1f))
     }
 }
 
@@ -352,13 +368,9 @@ private fun TopTrackRow(no: Int, l: AndroidTopTrack, onClick: () -> Unit) {
 
 @Composable
 private fun Panel(isi: @Composable () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .background(KasetPanel)
-            .border(1.dp, KasetLine, ChamferShape(10.dp))
-            .padding(12.dp),
-    ) { Column { isi() } }
+    PanelBox(Modifier.fillMaxWidth()) {
+        Column { isi() }
+    }
 }
 
 private fun fmtDur(ms: Long): String {

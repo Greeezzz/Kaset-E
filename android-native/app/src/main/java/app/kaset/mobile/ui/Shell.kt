@@ -1,6 +1,7 @@
 package app.kaset.mobile.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,16 +11,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,22 +32,30 @@ import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
 import app.kaset.mobile.ui.theme.KasetBg
+import app.kaset.mobile.ui.theme.KasetDanger
 import app.kaset.mobile.ui.theme.KasetInk
+import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
+import app.kaset.mobile.ui.theme.KasetLineStrong
 import app.kaset.mobile.ui.theme.KasetPanel
 
-/** Tab bawah 56dp + safe area. `mini` menyisakan tempat untuk Mini Player. */
+/** Tab bawah 58dp + safe area (1:1 mockup). */
 @Composable
 fun KasetBottomNav(aktif: String, onPilih: (String) -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .background(KasetBg)
+            .background(KasetBg.copy(alpha = 0.96f))
             .navigationBarsPadding(),
     ) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
-        Row(Modifier.fillMaxWidth().height(56.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(58.dp)
+                .padding(horizontal = 6.dp),
+        ) {
             TabItem("HOME", I18n.t("Beranda", "BERANDA"), KasetIcons.Home, aktif == "HOME", { onPilih("HOME") }, Modifier.weight(1f))
             TabItem("SEARCH", I18n.t("Cari", "CARI"), KasetIcons.Search, aktif == "SEARCH", { onPilih("SEARCH") }, Modifier.weight(1f))
             TabItem("LIBRARY", I18n.t("Pustaka", "PUSTAKA"), KasetIcons.Library, aktif == "LIBRARY", { onPilih("LIBRARY") }, Modifier.weight(1f))
@@ -72,28 +83,30 @@ private fun TabItem(
     ) {
         Box(
             Modifier
-                .fillMaxWidth()
-                .height(2.dp)
-                .background(if (aktif) KasetAccent else androidx.compose.ui.graphics.Color.Transparent),
+                .width(28.dp)
+                .height(2.5.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (aktif) KasetAccent else Color.Transparent),
         )
         Spacer(Modifier.height(6.dp))
         Icon(
             icon,
             contentDescription = label,
-            tint = if (aktif) KasetAccent else KasetInkMuted,
-            modifier = Modifier.size(18.dp),
+            tint = if (aktif) KasetAccent else KasetInkDim,
+            modifier = Modifier.size(20.dp),
         )
+        Spacer(Modifier.height(3.dp))
         Text(
             label,
-            style = Mono10.copy(fontSize = 9.sp, letterSpacing = 0.6.sp),
-            color = if (aktif) KasetInk else KasetInkMuted,
+            style = Mono10.copy(fontSize = 9.5.sp, letterSpacing = 0.5.sp),
+            color = if (aktif) KasetAccent else KasetInkDim,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
-/** Bar mini 58dp: cover, judul, artis, progress tipis, play/pause, next. */
+/** Floating elevated MiniPlayer card tepat di atas BottomNav (1:1 mockup). */
 @Composable
 fun MiniPlayerBar(
     state: PlaybackUiState,
@@ -104,71 +117,90 @@ fun MiniPlayerBar(
     val fraction = if (state.durationMs > 0) {
         (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
+    val cardShape = RoundedCornerShape(16.dp)
 
     Box(
         Modifier
             .fillMaxWidth()
-            .height(58.dp)
-            .background(KasetPanel)
-            .clickable(onClick = onOpen),
+            .background(KasetBg)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
-        Box(
+        Column(
             Modifier
-                .fillMaxWidth(fraction)
-                .height(2.dp)
-                .background(KasetAccent),
-        )
-
-        Row(
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(KasetPanel.copy(alpha = 0.96f))
+                .border(1.dp, KasetLineStrong, cardShape)
+                .clickable(onClick = onOpen),
         ) {
-            CoverArt(state.coverUrl, state.title, 40.dp)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    state.title.ifBlank { "Kaset Terminal" },
-                    style = Body12.copy(fontWeight = FontWeight.SemiBold),
-                    color = KasetInk,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            Box(Modifier.fillMaxWidth().height(2.dp).background(KasetLine)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(fraction)
+                        .height(2.dp)
+                        .background(KasetAccent),
                 )
-                if (state.isResolving || state.isBuffering) {
-                    Text("MENYIAPKAN STREAM…", style = Mono10, color = KasetAccent)
-                } else if (state.status == "error") {
+            }
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CoverArt(state.coverUrl, state.title, 44.dp, radius = 10.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
                     Text(
-                        state.errorDetail ?: "GAGAL MEMUTAR",
-                        style = Mono10,
-                        color = app.kaset.mobile.ui.theme.KasetDanger,
+                        state.title.ifBlank { "Kaset" },
+                        style = Body13.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = KasetInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                } else {
-                    Text(
-                        state.artist.ifBlank { "Siap" },
-                        style = Mono10.copy(fontSize = 10.sp, letterSpacing = 0.3.sp),
-                        color = KasetInkMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Spacer(Modifier.height(2.dp))
+                    if (state.isResolving || state.isBuffering) {
+                        Text(
+                            I18n.p("MENYIAPKAN STREAM…", "PREPARING STREAM…"),
+                            style = Mono10,
+                            color = KasetAccent,
+                            maxLines = 1,
+                        )
+                    } else if (state.status == "error") {
+                        Text(
+                            state.errorDetail ?: I18n.p("GAGAL MEMUTAR", "PLAYBACK ERROR"),
+                            style = Mono10,
+                            color = KasetDanger,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        Text(
+                            state.artist.ifBlank { I18n.p("Siap", "Ready") },
+                            style = Body12.copy(fontSize = 11.5.sp),
+                            color = KasetInkMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                IconBtn(KasetIcons.Next, I18n.p("Lagu berikutnya", "Next"), onNext, tint = KasetInkMuted, size = 40.dp, iconSize = 18.dp)
+                Spacer(Modifier.width(4.dp))
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(ChamferShape(7.dp))
+                        .background(KasetAccent)
+                        .clickable(onClick = onToggle),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (state.isPlaying) KasetIcons.Pause else KasetIcons.Play,
+                        contentDescription = if (state.isPlaying) "Jeda" else "Putar",
+                        tint = KasetAccentInk,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
-            }
-            IconBtn(KasetIcons.Next, "Lagu berikutnya", onNext, tint = KasetInkMuted, size = 40.dp, iconSize = 18.dp)
-            Box(
-                Modifier
-                    .size(40.dp)
-                    .background(KasetAccent)
-                    .clickable(onClick = onToggle),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    if (state.isPlaying) KasetIcons.Pause else KasetIcons.Play,
-                    contentDescription = if (state.isPlaying) "Jeda" else "Putar",
-                    tint = KasetAccentInk,
-                    modifier = Modifier.size(18.dp),
-                )
             }
         }
     }

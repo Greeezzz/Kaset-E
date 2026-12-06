@@ -160,13 +160,15 @@ fun CassetteDeck(
                 )
                 .border(1.dp, KasetLine, RoundedCornerShape(10.dp)),
         ) {
-            // Label kaset: cover lagu (diredupkan + scrim) atau pola garis generatif.
+            // Label kaset: selalu gelap seperti fisik kaset agar kontras di Terminal Malam & Terminal Kertas.
+            val labelText = Color(0xFFF2F3F6)
+            val labelMuted = Color(0xFF949BA6)
             Box(
                 Modifier
                     .fillMaxSize()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(KasetPanel),
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF0F1116)),
             ) {
                 if (pakaiCover && !state.coverUrl.isNullOrBlank()) {
                     AsyncImage(
@@ -219,14 +221,14 @@ fun CassetteDeck(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(sisi, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
                         Spacer(Modifier.width(8.dp))
-                        Box(Modifier.width(18.dp).height(1.dp).background(KasetInkMuted.copy(alpha = 0.5f)))
+                        Box(Modifier.width(18.dp).height(1.dp).background(labelMuted.copy(alpha = 0.5f)))
                         Spacer(Modifier.width(8.dp))
-                        Text(kode, style = Mono10, color = KasetInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(kode, style = Mono10, color = labelMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.weight(1f))
                         Text(
                             if (state.total > 0) "T${(state.index + 1).toString().padStart(2, '0')}/${state.total.toString().padStart(2, '0')}" else "T--/--",
                             style = Mono10,
-                            color = KasetInk,
+                            color = labelText,
                             maxLines = 1,
                         )
                     }
@@ -239,32 +241,32 @@ fun CassetteDeck(
                             fontSize = 18.sp,
                             lineHeight = 20.sp,
                         ),
-                        color = KasetInk,
+                        color = labelText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         state.artist.ifBlank { "—" },
                         style = Mono10.copy(lineHeight = 13.sp),
-                        color = KasetInkMuted,
+                        color = labelMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.weight(1f))
                     // Zona meta bawah: sejajar mengapit jendela pita bawah.
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("NR", style = Mono10, color = KasetInkMuted)
+                        Text("NR", style = Mono10, color = labelMuted)
                         Spacer(Modifier.width(6.dp))
                         Text(
                             kode.filter { it.isDigit() }.padStart(6, '0').take(6),
                             style = Mono10,
-                            color = KasetInkMuted.copy(alpha = 0.85f),
+                            color = labelMuted.copy(alpha = 0.85f),
                         )
                         Spacer(Modifier.weight(1f))
                         Text(
                             if (state.durationMs > 0) formatWaktu(state.durationMs) else "--:--",
                             style = Mono10,
-                            color = KasetInk,
+                            color = labelText,
                         )
                     }
                 }

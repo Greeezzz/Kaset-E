@@ -297,10 +297,9 @@ fun LyricsPanel(
                         item { KasetChip("+1 dtk", { ubahOffset(1000) }) }
                     }
                     Spacer(Modifier.height(6.dp))
-                }
 
-                // Baris 2: mode tampilan & aksi lirik.
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Baris 2: mode tampilan & aksi lirik (dalam panel kalibrasi lipat).
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     item {
                         KasetChip(
                             if (latin) "LATIN" else "AKSARA",
@@ -352,8 +351,9 @@ fun LyricsPanel(
                     item { KasetChip("HAPUS", { konfirmasiHapus = true }) }
                     item { KasetChip(if (layarPenuh) "NORMAL" else "LAYAR PENUH", { layarPenuh = !layarPenuh }) }
                     item { KasetChip("KASETLYRIC", { bukaKasetLyric() }) }
+                    }
+                    Spacer(Modifier.height(8.dp))
                 }
-                Spacer(Modifier.height(8.dp))
             }
 
             val g = galat

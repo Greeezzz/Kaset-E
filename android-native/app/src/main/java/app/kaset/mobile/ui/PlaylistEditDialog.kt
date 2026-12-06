@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -74,14 +76,16 @@ fun PlaylistEditDialog(model: KasetAppModel, playlist: AndroidPlaylist, onDismis
     }
 
     Dialog(onDismissRequest = { if (!sibuk) onDismiss() }) {
+        val dlgShape = RoundedCornerShape(16.dp)
         Column(
             Modifier
                 .fillMaxWidth()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
+                .clip(dlgShape)
                 .background(KasetPanel)
-                .border(1.dp, KasetLine)
-                .padding(16.dp),
+                .border(1.dp, KasetLine, dlgShape)
+                .padding(18.dp),
         ) {
             Text(I18n.t("EditPlaylist", "EDIT PLAYLIST"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
             Spacer(Modifier.height(12.dp))

@@ -14,7 +14,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,9 +37,11 @@ import androidx.compose.ui.unit.sp
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidTrack
+import app.kaset.mobile.ui.AccentHairline
 import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.ChamferShape
 import app.kaset.mobile.ui.CoverArt
+import app.kaset.mobile.ui.Display20
 import app.kaset.mobile.ui.Display26
 import app.kaset.mobile.ui.EmptyState
 import app.kaset.mobile.ui.IconBtn
@@ -54,8 +61,11 @@ import app.kaset.mobile.ui.TrackMenuSheet
 import app.kaset.mobile.ui.TrackRow
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
+import app.kaset.mobile.ui.theme.KasetAccentSoft
 import app.kaset.mobile.ui.theme.KasetInk
+import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
+import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel
 
 @Composable
@@ -76,34 +86,67 @@ fun HomeScreen(
 
     ScreenFrame(
         header = {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val avatar = model.profil?.avatarUrl
                 if (avatar != null) {
-                    CoverArt(avatar, model.profil?.name ?: "K", 34.dp)
+                    CoverArt(avatar, model.profil?.name ?: "K", 36.dp, radius = 9.dp)
                 } else {
-                    Box(Modifier.size(34.dp).background(KasetAccent), contentAlignment = Alignment.Center) {
-                        Text("K", style = Display26, color = KasetAccentInk)
+                    Box(
+                        Modifier
+                            .size(36.dp)
+                            .clip(ChamferShape(7.dp))
+                            .background(KasetAccent),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("K", style = Display20, color = KasetAccentInk)
                     }
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("KASET // TERMINAL", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("KASET", style = Display20.copy(fontSize = 16.sp, letterSpacing = 1.sp), color = KasetInk)
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(KasetAccentSoft)
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(KasetAccent))
+                            Text(
+                                "${state.total} ${I18n.p("ANTREAN", "QUEUED")}",
+                                style = Mono10.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                                color = KasetAccent,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                     Text(
                         when {
-                            state.videoId != null -> I18n.p("SISTEM AKTIF · ${state.total} LAGU DI ANTREAN", "SYSTEM ACTIVE · ${state.total} TRACKS IN QUEUE")
-                            login -> I18n.p("SISTEM SIAP · CLOUD TERSINKRON", "SYSTEM READY · CLOUD SYNCED")
-                            else -> I18n.p("SISTEM SIAP · MODE OFFLINE-FIRST", "SYSTEM READY · OFFLINE-FIRST")
+                            login -> I18n.p("Tersinkron · ${model.playlists.size} playlist lokal", "Synced · ${model.playlists.size} local playlists")
+                            else -> I18n.p("Offline · ${model.playlists.size} playlist lokal", "Offline · ${model.playlists.size} local playlists")
                         },
                         style = Mono10,
-                        color = KasetInkMuted,
+                        color = KasetInkDim,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconBtn(KasetIcons.Queue, "Antrean", onOpenPlayer, tint = KasetInkMuted, size = 40.dp, iconSize = 18.dp)
+                val btnShape = RoundedCornerShape(12.dp)
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(btnShape)
+                        .background(KasetPanel)
+                        .border(1.dp, KasetLine, btnShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    IconBtn(KasetIcons.Queue, "Antrean", onOpenPlayer, tint = KasetInkMuted, size = 40.dp, iconSize = 18.dp)
+                }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
         },
     ) {
         Column(
@@ -150,38 +193,73 @@ fun HomeScreen(
                 }
                 Spacer(Modifier.height(12.dp))
             }
-            Text(I18n.p("SELAMAT\nMENDENGAR.", "HAPPY\nLISTENING."), style = Display26.copy(fontSize = 34.sp), color = KasetInk)
+            val sapaan = model.profil?.name?.takeIf { it.isNotBlank() }?.let { nama ->
+                I18n.p("Selamat Mendengar, $nama", "Good Session, $nama")
+            } ?: I18n.p("Selamat Mendengar.", "Happy Listening.")
+            AccentHairline()
+            Text(sapaan, style = Display26.copy(fontSize = 25.sp), color = KasetInk)
             Spacer(Modifier.height(4.dp))
             Text(
                 if (login) {
-                    I18n.p(
-                        "Playlist, favorit, dan riwayat tersimpan di perangkat lalu disinkronkan ke akun Google-mu.",
-                        "Playlists, favorites, and history are saved on-device and synced to your Google account.",
-                    )
+                    I18n.p("Siap lanjutkan sesi mendengarmu hari ini.", "Ready to pick up your listening session.")
                 } else {
-                    I18n.p(
-                        "Riwayat, favorit, dan playlist tersimpan di perangkat. Tidak ada data yang dikirim.",
-                        "History, favorites, and playlists stay on this device. Nothing is sent.",
-                    )
+                    I18n.p("Pustaka & riwayat tersimpan aman di perangkat.", "Library & history saved locally on-device.")
                 },
-                style = Body12,
+                style = Body12.copy(fontSize = 12.5.sp),
                 color = KasetInkMuted,
             )
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                KasetButton(I18n.t("Pustaka", "PUSTAKA"), onGoLibrary, kecil = true, aksen = true)
-                KasetChip("${model.playlists.size} PLAYLIST")
-                KasetChip("${model.likedTracks.size} ${I18n.p("SUKA", "LIKES")}")
+            Spacer(Modifier.height(14.dp))
+
+            // Quick Resume 2x2 Grid (1:1 mockup)
+            val quickPlaylists = model.playlists.take(3)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    val p0 = quickPlaylists.getOrNull(0)
+                    if (p0 != null) {
+                        QuickResumeTile(
+                            judul = p0.name,
+                            sub = "${p0.trackCount} ${I18n.p("lagu", "tracks")}",
+                            onClick = { onOpenPlaylist(p0) },
+                            modifier = Modifier.weight(1f),
+                        ) { PlaylistArt(p0, 44.dp) }
+                    }
+                    val p1 = quickPlaylists.getOrNull(1)
+                    if (p1 != null) {
+                        QuickResumeTile(
+                            judul = p1.name,
+                            sub = "${p1.trackCount} ${I18n.p("lagu", "tracks")}",
+                            onClick = { onOpenPlaylist(p1) },
+                            modifier = Modifier.weight(1f),
+                        ) { PlaylistArt(p1, 44.dp) }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    val p2 = quickPlaylists.getOrNull(2)
+                    if (p2 != null) {
+                        QuickResumeTile(
+                            judul = p2.name,
+                            sub = "${p2.trackCount} ${I18n.p("lagu", "tracks")}",
+                            onClick = { onOpenPlaylist(p2) },
+                            modifier = Modifier.weight(1f),
+                        ) { PlaylistArt(p2, 44.dp) }
+                    }
+                    QuickResumeTile(
+                        judul = I18n.p("Lagu Disukai", "Liked Songs"),
+                        sub = "${model.likedTracks.size} ${I18n.p("lagu", "tracks")}",
+                        onClick = onGoLibrary,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        CoverArt(model.likedTracks.firstOrNull()?.coverUrl, "Liked", 44.dp, radius = 9.dp)
+                    }
+                }
             }
 
-            Spacer(Modifier.height(24.dp))
-            // Saran dari artis yang sering diputar (sinyal lokal kaset-core,
-            // diambil sekali per sesi; tidak menghalangi render awal).
+            Spacer(Modifier.height(22.dp))
             LaunchedEffect(Unit) { model.muatSaranHome() }
             if (model.saranHome.isNotEmpty()) {
-                SysHead(I18n.t("Rekomendasi", "Saran Untukmu"), nomor = "00", meta = "${model.saranHome.size} TRACK")
-                Column {
-                    model.saranHome.take(5).forEachIndexed { i, t ->
+                SysHead(I18n.t("Rekomendasi", "Saran Untukmu"), nomor = "01", meta = "${model.saranHome.size} TRACK")
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    model.saranHome.take(6).forEachIndexed { i, t ->
                         TrackRow(
                             index = i,
                             track = t,
@@ -193,7 +271,7 @@ fun HomeScreen(
                                     if (model.likedIds.contains(t.videoId)) KasetIcons.HeartFilled else KasetIcons.HeartOutline,
                                     "Suka",
                                     { model.toggleSuka(t) },
-                                    tint = if (model.likedIds.contains(t.videoId)) KasetAccent else KasetInkMuted,
+                                    tint = if (model.likedIds.contains(t.videoId)) KasetAccent else KasetInkDim,
                                     size = 40.dp,
                                     iconSize = 16.dp,
                                 )
@@ -201,7 +279,7 @@ fun HomeScreen(
                                     KasetIcons.More,
                                     "Aksi lagu",
                                     { menuTrack = t },
-                                    tint = KasetInkMuted,
+                                    tint = KasetInkDim,
                                     size = 40.dp,
                                     iconSize = 16.dp,
                                 )
@@ -209,30 +287,41 @@ fun HomeScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(20.dp))
             }
 
-            SysHead(I18n.t("Terbaru", "Terakhir Diputar"), nomor = "01", meta = "${sumber.size} TRACK")
+            SysHead(I18n.t("Terbaru", "Baru Diputar"), nomor = "02", meta = I18n.p("GESER →", "SCROLL →"))
             if (sumber.isEmpty()) {
                 EmptyState(I18n.p("BELUM ADA RIWAYAT", "NO HISTORY YET"), I18n.p("Lagu yang kamu putar akan tercatat di sini.", "Tracks you play will appear here."))
             } else {
-                sumber.take(8).forEachIndexed { i, t ->
-                    TrackRow(
-                        index = i,
-                        track = t,
-                        aktif = state.videoId == t.videoId,
-                        onClick = { model.putar(sumber, i) },
-                        aksi = {
-                            IconBtn(
-                                KasetIcons.More,
-                                "Aksi lagu",
-                                { menuTrack = t },
-                                tint = KasetInkMuted,
-                                size = 40.dp,
-                                iconSize = 16.dp,
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    itemsIndexed(sumber.take(10), key = { i, t -> "home_rec_${i}_${t.videoId}" }) { i, t ->
+                        Column(
+                            Modifier
+                                .width(122.dp)
+                                .clickable { model.putar(sumber, i) },
+                        ) {
+                            CoverArt(t.coverUrl, t.title, 122.dp, radius = 13.dp)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                t.title,
+                                style = Body12.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
+                                color = if (state.videoId == t.videoId) KasetAccent else KasetInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                        },
-                    )
+                            Text(
+                                t.artist.ifBlank { "—" },
+                                style = Body12.copy(fontSize = 11.sp),
+                                color = KasetInkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -301,22 +390,65 @@ fun HomeScreen(
 }
 
 @Composable
+private fun QuickResumeTile(
+    judul: String,
+    sub: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    art: @Composable () -> Unit,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = modifier
+            .clip(shape)
+            .background(KasetPanel)
+            .border(1.dp, KasetLine, shape)
+            .clickable(onClick = onClick)
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(9.dp))) { art() }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                judul,
+                style = Body12.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
+                color = KasetInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                sub,
+                style = Mono10,
+                color = KasetInkDim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
 fun PlaylistCard(pl: AndroidPlaylist, onOpen: () -> Unit, onPlay: (() -> Unit)? = null) {
+    val shape = RoundedCornerShape(14.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
+            .clip(shape)
             .background(KasetPanel)
+            .border(1.dp, KasetLine, shape)
             .clickable(onClick = onOpen)
-            .padding(10.dp),
+            .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlaylistArt(pl, 48.dp)
-        Spacer(Modifier.width(10.dp))
+        PlaylistArt(pl, 50.dp)
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(pl.name, style = Body12.copy(fontWeight = FontWeight.SemiBold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(pl.name, style = Body12.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(2.dp))
             Text(
-                "${pl.trackCount} LAGU · ${pl.coverMode.uppercase()}",
+                "${pl.trackCount} ${I18n.p("LAGU", "TRACKS")} · ${pl.coverMode.uppercase()}",
                 style = Mono10,
                 color = KasetInkMuted,
             )
@@ -324,7 +456,7 @@ fun PlaylistCard(pl: AndroidPlaylist, onOpen: () -> Unit, onPlay: (() -> Unit)? 
         if (onPlay != null) {
             IconBtn(KasetIcons.Play, "Putar ${pl.name}", onPlay, tint = KasetAccent, size = 40.dp, iconSize = 16.dp)
         } else {
-            Text("›", style = Display26, color = KasetInkMuted)
+            Text("›", style = Display26, color = KasetInkDim)
         }
     }
 }

@@ -2,6 +2,7 @@ package app.kaset.mobile.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,9 +12,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
@@ -28,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,9 +45,11 @@ import app.kaset.mobile.data.bacaBytes
 import app.kaset.mobile.data.bacaTeks
 import app.kaset.mobile.data.ekstensiBerkas
 import app.kaset.mobile.data.bukaOAuth
+import app.kaset.mobile.ui.AccentHairline
 import app.kaset.mobile.ui.Divider
 import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.CoverArt
+import app.kaset.mobile.ui.Display20
 import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.ImportSheet
 import app.kaset.mobile.ui.Tampilan
@@ -56,6 +62,7 @@ import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.Body13
 import app.kaset.mobile.ui.ChamferShape
+import app.kaset.mobile.ui.PanelBox
 import app.kaset.mobile.ui.ScreenFrame
 import app.kaset.mobile.ui.SegTab
 import app.kaset.mobile.ui.SysHead
@@ -64,14 +71,18 @@ import app.kaset.mobile.ui.formatTanggal
 import app.kaset.mobile.ui.formatTimer
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
+import app.kaset.mobile.ui.theme.KasetAccentSoft
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetDanger
 import app.kaset.mobile.ui.theme.KasetInk
+import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
+import app.kaset.mobile.ui.theme.KasetLineStrong
 import app.kaset.mobile.ui.theme.KasetOk
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
+import app.kaset.mobile.ui.theme.KasetPanel3
 
 @Composable
 fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
@@ -143,25 +154,33 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
 
     ScreenFrame(
         header = {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
+            AccentHairline()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "04 / ${I18n.t("Setelan", "SETELAN").uppercase()}",
-                    style = Mono11.copy(fontWeight = FontWeight.Bold),
+                    style = Display20,
                     color = KasetInk,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    "v${model.versiApp}",
-                    style = Mono10,
-                    color = KasetAccent,
-                    maxLines = 1,
-                )
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(KasetAccentSoft)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        "v${model.versiApp}",
+                        style = Mono10.copy(fontWeight = FontWeight.Bold),
+                        color = KasetAccent,
+                        maxLines = 1,
+                    )
+                }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
         },
     ) {
         Column(
@@ -182,26 +201,28 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
             Spacer(Modifier.height(10.dp))
         }
 
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .background(KasetPanel)
-                .border(1.dp, KasetLine, ChamferShape(10.dp))
-                .padding(14.dp),
-        ) {
+        PanelBox(Modifier.fillMaxWidth()) {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("KASET", style = Display26, color = KasetInk)
                     Spacer(Modifier.width(8.dp))
                     KasetChip("NATIVE ${model.versiApp}")
                 }
-                Spacer(Modifier.height(8.dp))
-                Text(coreVersi, style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
-                if (coreDetail != null) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(coreDetail, style = Mono10, color = KasetAccent.copy(alpha = 0.85f))
+                Spacer(Modifier.height(10.dp))
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(KasetPanel2)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(coreVersi, style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+                    if (coreDetail != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(coreDetail, style = Mono10, color = KasetInkMuted)
+                    }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     if (model.auth?.loggedIn == true) {
                         "Mesin audio Media3 + kaset-core (Rust). Playlist disalin ke cloud setelah sync."
@@ -214,38 +235,36 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
         val profil = model.profil
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .background(KasetPanel)
-                .border(1.dp, KasetLine, ChamferShape(10.dp))
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CoverArt(profil?.avatarUrl, profil?.name ?: "KASET", 54.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    profil?.name ?: "Operator Kaset",
-                    style = Body13.copy(fontWeight = FontWeight.SemiBold),
-                    color = KasetInk,
-                    maxLines = 1,
-                )
-                Text(
-                    profil?.email ?: "Profil lokal · tidak disinkronkan",
-                    style = Mono10,
-                    color = KasetInkMuted,
-                    maxLines = 1,
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                KasetButton("NAMA", {
-                    namaBaru = profil?.name ?: ""
-                    namaDialog = true
-                }, kecil = true)
-                KasetButton("FOTO", { pilihAvatar.launch(arrayOf("image/*")) }, kecil = true)
+        PanelBox(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CoverArt(profil?.avatarUrl, profil?.name ?: "KASET", 52.dp, radius = 12.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        profil?.name ?: "Operator Kaset",
+                        style = Body13.copy(fontWeight = FontWeight.SemiBold),
+                        color = KasetInk,
+                        maxLines = 1,
+                    )
+                    Text(
+                        profil?.email ?: "Profil lokal · tidak disinkronkan",
+                        style = Mono10,
+                        color = KasetInkMuted,
+                        maxLines = 1,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    KasetButton("NAMA", {
+                        namaBaru = profil?.name ?: ""
+                        namaDialog = true
+                    }, kecil = true)
+                    KasetButton("FOTO", { pilihAvatar.launch(arrayOf("image/*")) }, kecil = true)
+                }
             }
         }
         if (profil?.avatarUrl != null) {
@@ -578,13 +597,30 @@ private fun BannerSukses(pesan: String, onDismiss: (() -> Unit)? = null) {
 @Composable
 private fun ToggleBaris(judul: String, aktif: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(judul, style = Body13, color = KasetInk, modifier = Modifier.weight(1f))
-        SegTab("ON", aktif, onClick)
-        Spacer(Modifier.width(4.dp))
-        SegTab("OFF", !aktif, onClick)
+        Box(
+            Modifier
+                .width(44.dp)
+                .height(24.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (aktif) KasetAccent else KasetPanel3)
+                .border(1.dp, if (aktif) KasetAccent else KasetLineStrong, RoundedCornerShape(999.dp))
+                .padding(2.dp),
+            contentAlignment = if (aktif) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(if (aktif) KasetAccentInk else KasetInkMuted),
+            )
+        }
     }
 }
 

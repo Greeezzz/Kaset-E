@@ -29,7 +29,9 @@ import androidx.compose.ui.unit.dp
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidTrack
+import app.kaset.mobile.ui.AccentHairline
 import app.kaset.mobile.ui.Body13
+import app.kaset.mobile.ui.Display20
 import app.kaset.mobile.ui.EmptyState
 import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.I18n
@@ -88,8 +90,23 @@ fun SearchScreen(
 
     ScreenFrame(
         header = {
-            Spacer(Modifier.height(14.dp))
-            Text("02 / ${I18n.t("Cari", "CARI").uppercase()}", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+            Spacer(Modifier.height(10.dp))
+            AccentHairline()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "02 / ${I18n.t("Cari", "CARI").uppercase()}",
+                    style = Display20,
+                    color = KasetInk,
+                    modifier = Modifier.weight(1f),
+                )
+                if (model.hasilCari.isNotEmpty()) {
+                    Text(
+                        "${model.hasilCari.size} ${I18n.p("HASIL", "RESULTS")}",
+                        style = Mono10,
+                        color = KasetInkMuted,
+                    )
+                }
+            }
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 KasetTextField(
@@ -102,7 +119,7 @@ fun SearchScreen(
                 Spacer(Modifier.width(8.dp))
                 KasetButton(I18n.t("Cari", "CARI"), { model.cariDanSimpan(teks) }, aksen = true)
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
         },
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {

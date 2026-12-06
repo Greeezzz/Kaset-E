@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,6 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -47,8 +50,10 @@ import app.kaset.mobile.ui.SegTab
 import app.kaset.mobile.ui.SheetPanel
 import app.kaset.mobile.ui.formatWaktu
 import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetAccentSoft
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetInk
+import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel
@@ -189,16 +194,27 @@ private fun QueueRow(
     val ambang = with(LocalDensity.current) { 40.dp.toPx() }
     var seret by remember { mutableFloatStateOf(0f) }
 
+    val rowShape = RoundedCornerShape(12.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp)
-            .background(if (aktif) KasetAccent.copy(alpha = 0.1f) else KasetPanel, ChamferShape(8.dp))
-            .border(1.dp, if (aktif) KasetAccent.copy(alpha = 0.6f) else KasetLine, ChamferShape(8.dp))
+            .padding(vertical = 2.dp)
+            .clip(rowShape)
+            .background(if (aktif) KasetAccentSoft else Color.Transparent)
             .clickable(onClick = onJump)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (aktif) {
+            Box(
+                Modifier
+                    .width(2.5.dp)
+                    .height(24.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(KasetAccent),
+            )
+            Spacer(Modifier.width(4.dp))
+        }
         // Gagang seret: geser 40dp ke atas/bawah menukar posisi.
         Box(
             Modifier
@@ -222,17 +238,17 @@ private fun QueueRow(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(KasetIcons.DragHandle, contentDescription = "Geser urutan lagu", tint = KasetInkMuted, modifier = Modifier.size(16.dp))
+            Icon(KasetIcons.DragHandle, contentDescription = "Geser urutan lagu", tint = KasetInkDim, modifier = Modifier.size(16.dp))
         }
         Text(
             (index + 1).toString().padStart(2, '0'),
             style = Mono10,
-            color = if (aktif) KasetAccent else KasetInkMuted,
+            color = if (aktif) KasetAccent else KasetInkDim,
             maxLines = 1,
             modifier = Modifier.width(34.dp),
         )
-        CoverArt(track.coverUrl, track.title, 36.dp)
-        Spacer(Modifier.width(8.dp))
+        CoverArt(track.coverUrl, track.title, 42.dp, radius = 9.dp)
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 track.title,
@@ -249,6 +265,6 @@ private fun QueueRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        IconBtn(KasetIcons.Close, "Hapus dari antrean", onRemove, tint = KasetInkMuted, size = 40.dp, iconSize = 16.dp)
+        IconBtn(KasetIcons.Close, "Hapus dari antrean", onRemove, tint = KasetInkDim, size = 40.dp, iconSize = 16.dp)
     }
 }

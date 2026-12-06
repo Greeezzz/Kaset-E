@@ -2,6 +2,7 @@ package app.kaset.mobile.ui.player
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -30,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -55,14 +58,18 @@ import app.kaset.mobile.ui.KasetTextField
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.SegTab
+import app.kaset.mobile.ui.Tampilan
 import app.kaset.mobile.ui.formatTimer
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
+import app.kaset.mobile.ui.theme.KasetAccentSoft
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetDanger
 import app.kaset.mobile.ui.theme.KasetInk
+import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
+import app.kaset.mobile.ui.theme.KasetLineStrong
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
 
@@ -113,18 +120,26 @@ fun WalkmanSheet(
             IconBtn(KasetIcons.ChevronDown, "Tutup pemutar", onClose, size = 40.dp)
             Spacer(Modifier.width(6.dp))
             Text("WALKMAN", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, modifier = Modifier.weight(1f))
-            Text(
-                when {
-                    state.sleepRemainingMs == -1L -> "SLEEP // AKHIR LAGU"
-                    state.sleepRemainingMs > 0L -> "SLEEP ${formatTimer(state.sleepRemainingMs)}"
-                    else -> "SLEEP"
-                },
-                style = Mono10.copy(fontWeight = FontWeight.Bold),
-                color = if (state.sleepRemainingMs != 0L) KasetAccent else KasetInkMuted,
-                modifier = Modifier
+            val sleepShape = RoundedCornerShape(12.dp)
+            val sleepAktif = state.sleepRemainingMs != 0L
+            Box(
+                Modifier
+                    .clip(sleepShape)
+                    .background(if (sleepAktif) KasetAccentSoft else KasetPanel2)
+                    .border(1.dp, if (sleepAktif) KasetAccent else KasetLine, sleepShape)
                     .clickable { sleepBuka = true }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-            )
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    when {
+                        state.sleepRemainingMs == -1L -> "SLEEP // AKHIR LAGU"
+                        state.sleepRemainingMs > 0L -> "SLEEP ${formatTimer(state.sleepRemainingMs)}"
+                        else -> "SLEEP"
+                    },
+                    style = Mono10.copy(fontWeight = FontWeight.Bold),
+                    color = if (sleepAktif) KasetAccent else KasetInkMuted,
+                )
+            }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
 
@@ -144,20 +159,45 @@ fun WalkmanSheet(
                 textAlign = TextAlign.Center,
             )
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(14.dp))
             var tampilan by remember {
                 mutableStateOf(if (tabAwal == "KASET") "KASET" else "COVER")
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                SegTab("COVER", tampilan == "COVER", {
-                    tampilan = "COVER"
-                    onTabChange("COVER")
-                })
-                Spacer(Modifier.width(6.dp))
-                SegTab(I18n.t("DekKaset", "DEK KASET"), tampilan == "KASET", {
-                    tampilan = "KASET"
-                    onTabChange("KASET")
-                })
+                val pillShape = RoundedCornerShape(12.dp)
+                Row(
+                    Modifier
+                        .clip(pillShape)
+                        .background(KasetPanel2)
+                        .border(1.dp, KasetLine, pillShape)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf(
+                        "COVER" to "COVER",
+                        "KASET" to I18n.t("DekKaset", "DEK KASET"),
+                    ).forEach { (id, label) ->
+                        val aktif = tampilan == id
+                        val tabShape = RoundedCornerShape(8.dp)
+                        Box(
+                            Modifier
+                                .clip(tabShape)
+                                .background(if (aktif) KasetAccent else Color.Transparent)
+                                .clickable {
+                                    tampilan = id
+                                    onTabChange(id)
+                                }
+                                .padding(horizontal = 16.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                label,
+                                style = Mono10.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                color = if (aktif) KasetAccentInk else KasetInkMuted,
+                            )
+                        }
+                    }
+                }
             }
             if (tampilan == "KASET") {
                 Row(
@@ -177,11 +217,13 @@ fun WalkmanSheet(
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     val perluCrop43 = state.coverUrl?.contains("i.ytimg.com") == true
-                    CornerBracket(Modifier.size(248.dp)) {
+                    val boxMod = Modifier.size(256.dp)
+                    val coverContent: @Composable () -> Unit = {
                         CoverArt(
                             thumbTajam(state.coverUrl),
                             state.title,
-                            232.dp,
+                            244.dp,
+                            radius = 16.dp,
                             modifier = Modifier
                                 .clipToBounds()
                                 .graphicsLayer {
@@ -190,6 +232,11 @@ fun WalkmanSheet(
                                     scaleY = s
                                 },
                         )
+                    }
+                    if (Tampilan.sudutCover) {
+                        CornerBracket(boxMod) { coverContent() }
+                    } else {
+                        Box(boxMod, contentAlignment = Alignment.Center) { coverContent() }
                     }
                 }
             }
@@ -320,11 +367,36 @@ fun WalkmanSheet(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .background(KasetBg.copy(alpha = 0.96f))
+                .border(1.dp, KasetLine)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            KasetButton(I18n.t("Lirik", "LIRIK"), { ketuk(); onLyrics() }, modifier = Modifier.weight(1f))
-            KasetButton("${I18n.t("Antrean", "ANTREAN")} (${state.total})", { ketuk(); onQueue() }, modifier = Modifier.weight(1f), aksen = true)
+            val btnShape = RoundedCornerShape(12.dp)
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .clip(btnShape)
+                    .background(KasetPanel)
+                    .border(1.dp, KasetLineStrong, btnShape)
+                    .clickable { ketuk(); onLyrics() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(I18n.t("Lirik", "LIRIK"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .clip(btnShape)
+                    .background(KasetAccentSoft)
+                    .border(1.dp, KasetAccent, btnShape)
+                    .clickable { ketuk(); onQueue() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("${I18n.t("Antrean", "ANTREAN")} (${state.total})", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+            }
         }
     }
 
