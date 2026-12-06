@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -48,12 +48,14 @@ import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.Body13
 import app.kaset.mobile.ui.ChamferShape
 import app.kaset.mobile.ui.Display26
+import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
+import app.kaset.mobile.ui.ScreenFrame
 import app.kaset.mobile.ui.SegTab
 import app.kaset.mobile.ui.SysHead
 import app.kaset.mobile.ui.theme.KasetAccent
@@ -101,22 +103,24 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
             .onFailure { model.laporGalat(it.message ?: "berkas tidak bisa dibaca") }
     }
 
-    Column(Modifier.fillMaxSize().background(KasetBg)) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(KasetBg)
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp),
-        ) {
+    ScreenFrame(
+        header = {
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(I18n.t("Statistik", "STATISTIK"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, modifier = Modifier.weight(1f))
-                Text("05 / LISTENING", style = Mono10, color = KasetAccent)
+                Text(
+                    I18n.t("Statistik", "STATISTIK"),
+                    style = Mono11.copy(fontWeight = FontWeight.Bold),
+                    color = KasetInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("05 / LISTENING", style = Mono10, color = KasetAccent, maxLines = 1)
             }
             Spacer(Modifier.height(10.dp))
-        }
-
+        },
+    ) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -125,17 +129,39 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
         ) {
             val pesan = model.pesanAksi
             if (pesan != null) {
-                Text(pesan, style = Mono10, color = KasetAccent)
-                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(KasetPanel)
+                        .border(1.dp, KasetAccent.copy(alpha = 0.5f))
+                        .padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(pesan, style = Mono10, color = KasetAccent, modifier = Modifier.weight(1f))
+                    app.kaset.mobile.ui.IconBtn(
+                        app.kaset.mobile.ui.KasetIcons.Close,
+                        "Tutup pesan",
+                        { model.bersihkanPesanAksi() },
+                        tint = KasetInkMuted,
+                        size = 40.dp,
+                        iconSize = 14.dp,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
             }
             val galat = model.galatAksi
             if (galat != null) {
-                Text(galat, style = Mono10, color = KasetDanger)
-                Spacer(Modifier.height(6.dp))
+                ErrorBanner(galat, onDismiss = { model.bersihkanGalatAksi() })
+                Spacer(Modifier.height(8.dp))
             }
 
             val st = model.stats
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+            ) {
                 SegTab(I18n.t("HariIni", "HARI INI"), model.statsRentang == "today", onClick = { model.muatStatistik("today") })
                 SegTab(I18n.t("Minggu", "MINGGU"), model.statsRentang == "week", onClick = { model.muatStatistik("week") })
                 SegTab(I18n.t("Bulan", "BULAN"), model.statsRentang == "month", onClick = { model.muatStatistik("month") })
@@ -344,7 +370,3 @@ private fun fmtDur(ms: Long): String {
 
 private suspend fun <T> withContextIo(blok: suspend () -> T): T =
     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { blok() }
-
-/** `statusBarsPadding` dibungkus supaya impor tidak bentrok dengan layar lain. */
-private fun Modifier.statusBarsPadding(): Modifier =
-    this.then(Modifier.padding(top = 0.dp))

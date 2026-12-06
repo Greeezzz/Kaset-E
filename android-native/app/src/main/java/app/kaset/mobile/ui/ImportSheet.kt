@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -155,6 +156,7 @@ fun ImportSheet(model: KasetAppModel, onTutup: () -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .heightIn(max = 480.dp)
+                .imePadding()
                 .verticalScroll(rememberScrollState()),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

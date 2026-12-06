@@ -391,7 +391,7 @@ fun LyricsPanel(
                             ),
                             verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
-                            itemsIndexed(baris) { i, b ->
+                            itemsIndexed(baris, key = { i, b -> "lyr_${i}_${b.timeMs}" }) { i, b ->
                                 val aktif = sinkron && i == aktifIndex
                                 val lewat = sinkron && i in 0 until aktifIndex
                                 val rom = b.romanized
@@ -658,7 +658,7 @@ private fun SheetCariLrclib(
                 galat != null -> Text(galat!!, style = Mono10, color = KasetAccent)
                 hasil.isEmpty() -> Text("Belum ada kandidat.", style = Mono10, color = KasetInkMuted)
                 else -> LazyColumn(Modifier.height(220.dp)) {
-                    itemsIndexed(hasil) { _, k ->
+                    itemsIndexed(hasil, key = { i, k -> "lrc_${i}_${k.id ?: k.trackName}" }) { _, k ->
                         Column(
                             Modifier
                                 .fillMaxWidth()

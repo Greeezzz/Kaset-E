@@ -30,6 +30,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -162,7 +164,17 @@ fun WalkmanSheet(
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     CornerBracket(Modifier.size(248.dp)) {
-                        CoverArt(thumbBersih(state.coverUrl), state.title, 232.dp)
+                        CoverArt(
+                            thumbTajam(state.coverUrl),
+                            state.title,
+                            232.dp,
+                            modifier = Modifier
+                                .clipToBounds()
+                                .graphicsLayer {
+                                    scaleX = 1.36f
+                                    scaleY = 1.36f
+                                },
+                        )
                     }
                 }
             }
@@ -349,14 +361,12 @@ fun WalkmanSheet(
 }
 
 /**
- * Thumbnail `hqdefault`/`sddefault` YouTube berformat 4:3 dan sering membawa
- * bar hitam bawaan untuk video 16:9. `mqdefault` 16:9 bersih, lalu
- * `ContentScale.Crop` memotong sisi tanpa menyisakan letterbox.
+ * Pakai `hqdefault.jpg` (480×360) agar tajam di cover besar Walkman, lalu
+ * dipotong `scale(1.36f)` di dalam `clipToBounds()` untuk membuang bar hitam
+ * letterbox 4:3 bawaan YouTube.
  */
-private fun thumbBersih(url: String?): String? = url
-    ?.replace("hqdefault.jpg", "mqdefault.jpg")
-    ?.replace("sddefault.jpg", "mqdefault.jpg")
-    ?.replace("maxresdefault.jpg", "mqdefault.jpg")
+private fun thumbTajam(url: String?): String? = url
+    ?.replace("mqdefault.jpg", "hqdefault.jpg")
 
 /** Input jam berhenti `hh:mm`; dipakai sekali untuk menghitung detik target. */
 @Composable

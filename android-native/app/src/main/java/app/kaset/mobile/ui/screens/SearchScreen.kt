@@ -128,11 +128,13 @@ fun SearchScreen(
                                 "HAPUS SEMUA",
                                 style = Mono10.copy(fontWeight = FontWeight.Bold),
                                 color = KasetInkMuted,
-                                modifier = Modifier.clickable { model.hapusSemuaRiwayatCari() },
+                                modifier = Modifier
+                                    .clickable { model.hapusSemuaRiwayatCari() }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
                             )
                         }
                         LazyColumn(Modifier.fillMaxSize()) {
-                            itemsIndexed(riwayat) { _, q ->
+                            itemsIndexed(riwayat, key = { i, q -> "hist_${i}_${q}" }) { _, q ->
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
@@ -156,8 +158,8 @@ fun SearchScreen(
                                         "Hapus riwayat",
                                         { model.hapusRiwayatCari(q) },
                                         tint = KasetInkMuted,
-                                        size = 30.dp,
-                                        iconSize = 14.dp,
+                                        size = 40.dp,
+                                        iconSize = 16.dp,
                                     )
                                 }
                                 Spacer(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
@@ -188,7 +190,7 @@ fun SearchScreen(
                     }
                     SysHead("Hasil Pencarian", meta = "${model.hasilCari.size} TRACK")
                     LazyColumn(Modifier.fillMaxSize()) {
-                        itemsIndexed(model.hasilCari) { i, t ->
+                        itemsIndexed(model.hasilCari, key = { i, t -> "res_${i}_${t.videoId}" }) { i, t ->
                             TrackRow(
                                 index = i,
                                 track = t,
@@ -231,7 +233,7 @@ fun SearchScreen(
                     if (model.saranCari.isNotEmpty()) {
                         SysHead("Saran Katalog", meta = "${model.saranCari.size}")
                         LazyColumn(Modifier.fillMaxSize()) {
-                            itemsIndexed(model.saranCari) { _, s ->
+                            itemsIndexed(model.saranCari, key = { i, s -> "sug_${i}_${s}" }) { _, s ->
                                 Row(
                                     Modifier
                                         .fillMaxWidth()

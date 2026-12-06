@@ -115,7 +115,7 @@ fun QueueSheet(
                 EmptyState("ANTREAN KOSONG", "Tambahkan lagu dari pencarian atau playlist.")
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
-                    itemsIndexed(state.queue) { i, t ->
+                    itemsIndexed(state.queue, key = { i, t -> "${i}_${t.videoId}" }) { i, t ->
                         QueueRow(
                             index = i,
                             track = t,
@@ -235,6 +235,6 @@ private fun QueueRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        IconBtn(KasetIcons.Close, "Hapus dari antrean", onRemove, tint = KasetInkMuted, size = 34.dp, iconSize = 14.dp)
+        IconBtn(KasetIcons.Close, "Hapus dari antrean", onRemove, tint = KasetInkMuted, size = 40.dp, iconSize = 16.dp)
     }
 }

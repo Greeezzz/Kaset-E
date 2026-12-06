@@ -186,7 +186,7 @@ fun HomeScreen(
                                     "Suka",
                                     { model.toggleSuka(t) },
                                     tint = if (model.likedIds.contains(t.videoId)) KasetAccent else KasetInkMuted,
-                                    size = 34.dp,
+                                    size = 40.dp,
                                     iconSize = 16.dp,
                                 )
                                 IconBtn(
@@ -194,7 +194,7 @@ fun HomeScreen(
                                     "Aksi lagu",
                                     { menuTrack = t },
                                     tint = KasetInkMuted,
-                                    size = 34.dp,
+                                    size = 40.dp,
                                     iconSize = 16.dp,
                                 )
                             },
@@ -220,7 +220,7 @@ fun HomeScreen(
                                 "Aksi lagu",
                                 { menuTrack = t },
                                 tint = KasetInkMuted,
-                                size = 34.dp,
+                                size = 40.dp,
                                 iconSize = 16.dp,
                             )
                         },

@@ -173,12 +173,12 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
 
         val pesan = model.pesanAksi
         if (pesan != null) {
-            BannerSukses(pesan)
+            BannerSukses(pesan, onDismiss = { model.bersihkanPesanAksi() })
             Spacer(Modifier.height(10.dp))
         }
         val galat = model.galatAksi
         if (galat != null) {
-            ErrorBanner(galat)
+            ErrorBanner(galat, onDismiss = { model.bersihkanGalatAksi() })
             Spacer(Modifier.height(10.dp))
         }
 
@@ -539,18 +539,28 @@ private fun SettingRow(judul: String, nilai: String, aktif: Boolean) {
 }
 
 @Composable
-private fun BannerSukses(pesan: String) {
+private fun BannerSukses(pesan: String, onDismiss: (() -> Unit)? = null) {
     Row(
         Modifier
             .fillMaxWidth()
             .background(KasetOk.copy(alpha = 0.12f))
             .border(1.dp, KasetOk.copy(alpha = 0.45f))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = if (onDismiss != null) 4.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("✓", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetOk)
         Spacer(Modifier.width(8.dp))
-        Text(pesan, style = Body12, color = KasetInk, maxLines = 3)
+        Text(pesan, style = Body12, color = KasetInk, maxLines = 3, modifier = Modifier.weight(1f))
+        if (onDismiss != null) {
+            app.kaset.mobile.ui.IconBtn(
+                app.kaset.mobile.ui.KasetIcons.Close,
+                "Tutup",
+                onDismiss,
+                tint = KasetInkMuted,
+                size = 40.dp,
+                iconSize = 14.dp,
+            )
+        }
     }
 }
 

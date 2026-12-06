@@ -168,7 +168,7 @@ fun LibraryScreen(
                     )
                 } else {
                     LazyColumn(Modifier.fillMaxSize()) {
-                        itemsIndexed(daftarPlaylist) { _, pl ->
+                        itemsIndexed(daftarPlaylist, key = { _, pl -> pl.id }) { _, pl ->
                             PlaylistRow(
                                 pl = pl,
                                 onOpen = { onOpenPlaylist(pl) },
@@ -186,7 +186,7 @@ fun LibraryScreen(
                     KasetChip("PUTAR SEMUA", { model.putar(model.likedTracks, 0) })
                     Spacer(Modifier.height(6.dp))
                     LazyColumn(Modifier.fillMaxSize()) {
-                        itemsIndexed(model.likedTracks) { i, t ->
+                        itemsIndexed(model.likedTracks, key = { i, t -> "like_${i}_${t.videoId}" }) { i, t ->
                             TrackRow(
                                 index = i,
                                 track = t,
@@ -215,7 +215,7 @@ fun LibraryScreen(
                     KasetButton("HAPUS RIWAYAT", { hapusRiwayat = true }, kecil = true)
                     Spacer(Modifier.height(6.dp))
                     LazyColumn(Modifier.fillMaxSize()) {
-                        itemsIndexed(model.recents) { i, t ->
+                        itemsIndexed(model.recents, key = { i, t -> "rec_${i}_${t.videoId}" }) { i, t ->
                             TrackRow(
                                 index = i,
                                 track = t,
@@ -466,7 +466,7 @@ fun PlaylistDetailScreen(
                 tampil.isEmpty() -> EmptyState("TIDAK ADA HASIL", "Tidak ada lagu yang cocok dengan filter.")
 
                 else -> LazyColumn(Modifier.fillMaxSize()) {
-                    itemsIndexed(tampil) { i, t ->
+                    itemsIndexed(tampil, key = { i, t -> "pl_${i}_${t.videoId}" }) { i, t ->
                         TrackRow(
                             index = i,
                             track = t,

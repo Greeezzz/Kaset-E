@@ -54,6 +54,7 @@ import app.kaset.mobile.ui.Display20
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.SegTab
+import app.kaset.mobile.ui.Tampilan
 import app.kaset.mobile.ui.formatWaktu
 import app.kaset.mobile.ui.theme.BarlowCondensed
 import app.kaset.mobile.ui.theme.IbmPlexMono
@@ -85,13 +86,15 @@ fun CassetteDeck(
     tiltEnabled: Boolean = false,
 ) {
     var pakaiCover by remember { mutableStateOf(true) }
-    val putar = rememberUpdatedState(state.isPlaying)
+    val animasiAktif = Tampilan.animasi
+    val aksenWarna = if (Tampilan.aksen) KasetAccent else KasetInk
+    val putar = rememberUpdatedState(state.isPlaying && animasiAktif)
 
     // Efek tilt 3D ringan: gravitasi → rotasi ±8°. Listener selalu dilepas
     // saat composable keluar atau toggle dimatikan.
     var rotX by remember { mutableFloatStateOf(0f) }
     var rotY by remember { mutableFloatStateOf(0f) }
-    if (tiltEnabled) {
+    if (tiltEnabled && animasiAktif) {
         val context = LocalContext.current
         DisposableEffect(Unit) {
             val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
@@ -368,15 +371,15 @@ private fun LcdStrip(state: PlaybackUiState, progress: Float) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(
-                "${formatWaktu(state.positionMs)} / ${if (state.durationMs > 0) formatWaktu(state.durationMs) else "--:--"}",
-                style = androidx.compose.ui.text.TextStyle(
-                    fontFamily = IbmPlexMono,
-                    fontSize = 15.sp,
-                    letterSpacing = 0.5.sp,
-                ),
-                color = if (state.isPlaying) KasetAccent else KasetInkMuted,
-            )
+                Text(
+                    "${formatWaktu(state.positionMs)} / ${if (state.durationMs > 0) formatWaktu(state.durationMs) else "--:--"}",
+                    style = androidx.compose.ui.text.TextStyle(
+                        fontFamily = IbmPlexMono,
+                        fontSize = 15.sp,
+                        letterSpacing = 0.5.sp,
+                    ),
+                    color = if (state.isPlaying && Tampilan.aksen) KasetAccent else KasetInkMuted,
+                )
             Text(
                 when {
                     state.isResolving || state.isBuffering -> "MENCARI STREAM"
@@ -388,30 +391,33 @@ private fun LcdStrip(state: PlaybackUiState, progress: Float) {
                 color = KasetInkMuted,
             )
         }
-        // VU meter: tinggi mengikuti posisi dalam bar, kanal kiri/kanan beda fase.
-        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-            repeat(2) { kanal ->
-                Canvas(Modifier.width(9.dp).height(26.dp)) {
-                    val segmen = 7
-                    val tinggi = size.height / segmen
-                    repeat(segmen) { i ->
-                        val aktif = state.isPlaying &&
-                            i.toFloat() / segmen <= (0.55f + 0.45f * kotak(progress * 6f + kanal * 2.1f))
-                        drawRect(
-                            color = if (!aktif) {
-                                KasetInkMuted.copy(alpha = 0.16f)
-                            } else if (i >= segmen - 2) {
-                                Color(0xFFFF5C52)
-                            } else {
-                                KasetAccent
-                            },
-                            topLeft = Offset(0f, size.height - (i + 1) * tinggi + 1f),
-                            size = Size(size.width, tinggi - 2f),
-                        )
+            // VU meter: tinggi mengikuti posisi dalam bar, kanal kiri/kanan beda fase.
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                repeat(2) { kanal ->
+                    Canvas(Modifier.width(9.dp).height(26.dp)) {
+                        val segmen = 7
+                        val tinggi = size.height / segmen
+                        val aktifVu = state.isPlaying && Tampilan.animasi
+                        repeat(segmen) { i ->
+                            val aktif = aktifVu &&
+                                i.toFloat() / segmen <= (0.55f + 0.45f * kotak(progress * 6f + kanal * 2.1f))
+                            drawRect(
+                                color = if (!aktif) {
+                                    KasetInkMuted.copy(alpha = 0.16f)
+                                } else if (i >= segmen - 2) {
+                                    Color(0xFFFF5C52)
+                                } else if (Tampilan.aksen) {
+                                    KasetAccent
+                                } else {
+                                    KasetInk
+                                },
+                                topLeft = Offset(0f, size.height - (i + 1) * tinggi + 1f),
+                                size = Size(size.width, tinggi - 2f),
+                            )
+                        }
                     }
                 }
             }
-        }
     }
 }
 
