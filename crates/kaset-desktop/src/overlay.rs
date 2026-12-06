@@ -177,32 +177,33 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
     };
 
     // Menu klik kanan tampil di posisi kursor, bukan di tengah layar.
-    if let Overlay::PlaylistMenu { id, name, pos } = active {
-        if let Some(p) = pos {
-            return menu_layer(
-                render_playlist_menu(*id, name, cx),
-                *p,
-                window,
-                cx,
-                root.animations_enabled,
-            );
-        }
+    if let Overlay::PlaylistMenu {
+        id,
+        name,
+        pos: Some(p),
+    } = active
+    {
+        return menu_layer(
+            render_playlist_menu(*id, name, cx),
+            *p,
+            window,
+            cx,
+            root.animations_enabled,
+        );
     }
     if let Overlay::TrackMenu {
         track,
         playlist_id,
-        pos,
+        pos: Some(p),
     } = active
     {
-        if let Some(p) = pos {
-            return menu_layer(
-                render_track_menu(track, *playlist_id, cx),
-                *p,
-                window,
-                cx,
-                root.animations_enabled,
-            );
-        }
+        return menu_layer(
+            render_track_menu(track, *playlist_id, cx),
+            *p,
+            window,
+            cx,
+            root.animations_enabled,
+        );
     }
 
     let content = match active {
@@ -224,7 +225,18 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
             field,
             name_focus,
             desc_focus,
-        } => render_edit(*id, name, desc, mode, *field, name_focus, desc_focus, cx),
+        } => render_edit(
+            EditForm {
+                id: *id,
+                name,
+                desc,
+                mode,
+                field: *field,
+                name_focus,
+                desc_focus,
+            },
+            cx,
+        ),
         Overlay::ConfirmDelete { id, name } => render_confirm_delete(*id, name, cx),
         Overlay::ConfirmClearHistory => render_confirm_history(cx),
     };
@@ -540,16 +552,28 @@ pub fn set_cover_mode(root: &mut Root, id: i64, mode: &str, cx: &mut Context<Roo
     cx.notify();
 }
 
-fn render_edit(
+/// Isi form edit playlist; dikelompokkan agar `render_edit` tidak menerima
+/// delapan parameter terpisah.
+struct EditForm<'a> {
     id: i64,
-    name: &str,
-    desc: &str,
-    mode: &str,
+    name: &'a str,
+    desc: &'a str,
+    mode: &'a str,
     field: EditField,
-    name_focus: &FocusHandle,
-    desc_focus: &FocusHandle,
-    cx: &mut Context<Root>,
-) -> Stateful<Div> {
+    name_focus: &'a FocusHandle,
+    desc_focus: &'a FocusHandle,
+}
+
+fn render_edit(form: EditForm<'_>, cx: &mut Context<Root>) -> Stateful<Div> {
+    let EditForm {
+        id,
+        name,
+        desc,
+        mode,
+        field,
+        name_focus,
+        desc_focus,
+    } = form;
     let name_focused = field == EditField::Name;
     let nf = name_focus.clone();
     let df = desc_focus.clone();

@@ -181,8 +181,6 @@ pub fn accent_text() -> Hsla {
 pub fn heart() -> Hsla {
     current().heart
 }
-/// Latar tab aktif: Light = pill kuning penuh, Dark = transparan (teks kuning).
-
 pub fn danger() -> Hsla {
     current().danger
 }

@@ -47,11 +47,8 @@ impl OsBridge {
     /// Ambil semua perintah OS yang menunggu (non-blocking).
     pub fn poll(&self) -> Vec<OsEvent> {
         let mut out = Vec::new();
-        loop {
-            match self.rx.try_recv() {
-                Ok(ev) => out.push(ev),
-                Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
-            }
+        while let Ok(ev) = self.rx.try_recv() {
+            out.push(ev);
         }
         out
     }
@@ -179,7 +176,7 @@ mod windows_impl {
         let mut smtc = match souvlaki::MediaControls::new(souvlaki::PlatformConfig {
             display_name: "Kaset",
             dbus_name: "kaset",
-            hwnd: Some(tray.window_handle() as *mut c_void),
+            hwnd: Some(tray.window_handle()),
         }) {
             Ok(mut c) => {
                 let tx = event_tx.clone();

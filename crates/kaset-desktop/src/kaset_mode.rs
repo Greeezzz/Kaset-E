@@ -108,13 +108,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     // Sisi kaset mengikuti CassetteDeck Android: separuh pertama antrean = A,
     // separuh kedua = B; antrean 1 lagu selalu A.
     let sisi = match (root.queue_active, root.queue_items.len()) {
-        (Some(i), total) if total > 1 => {
-            if i >= (total + 1) / 2 {
-                "SIDE B"
-            } else {
-                "SIDE A"
-            }
-        }
+        (Some(i), total) if total > 1 && i >= total.div_ceil(2) => "SIDE B",
         _ => "SIDE A",
     };
 

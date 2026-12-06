@@ -4,6 +4,11 @@ use std::time::Duration;
 /// Membangun rustls::ClientConfig murni Rust dengan root CA webpki
 /// tanpa ketergantungan pada verifier native platform (JNI Android).
 fn make_webpki_rustls_config() -> rustls::ClientConfig {
+    // Di workspace ini dua provider ikut terkompilasi (ring lewat gpui,
+    // aws-lc-rs lewat rustls default). Tanpa default eksplisit, `builder()`
+    // panic "Could not automatically determine the CryptoProvider" saat test
+    // gabungan; aplikasi sendiri sudah memasangnya di awal `main`.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let mut root_store = rustls::RootCertStore::empty();
     root_store.add_parsable_certificates(webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().cloned());
 

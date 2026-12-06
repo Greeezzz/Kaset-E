@@ -55,6 +55,25 @@ jobs:
       # Menjalankan seluruh test `kaset-core` (termasuk `pembaruan`) + `kaset`.
       - run: cargo test -p kaset-core -p kaset
 
+  # GPUI hanya punya backend Windows di build ini (`default-features = false`
+  # mematikan x11/wayland), jadi kaset-desktop diuji di Windows, bukan Linux.
+  desktop:
+    name: Desktop GPUI (fmt, clippy, test)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy, rustfmt
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: .
+      - run: cargo fmt --manifest-path crates/kaset-desktop/Cargo.toml --check
+      - run: cargo clippy -p kaset-desktop --all-targets -- -D warnings
+      # Terpisah dari `kaset-core -p kaset`: dua crate itu menarik provider
+      # rustls berbeda, dan penggabungan fitur pernah memicu panic CryptoProvider.
+      - run: cargo test -p kaset-desktop
+
   audit:
     name: Dependency audit
     runs-on: ubuntu-latest

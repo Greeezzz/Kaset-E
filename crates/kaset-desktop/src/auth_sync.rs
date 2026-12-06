@@ -474,21 +474,21 @@ fn baris_playlist(db: &Db) -> Result<Vec<BarisPlaylist>, String> {
     })
 }
 
-fn track_playlist(
-    db: &Db,
-) -> Result<
-    Vec<(
-        String,
-        String,
-        String,
-        String,
-        Option<String>,
-        i64,
-        i64,
-        i64,
-    )>,
+/// (uuid playlist, video_id, judul, artis, album, durasi, posisi, updated_at)
+type BarisTrackPlaylist = (
     String,
-> {
+    String,
+    String,
+    String,
+    Option<String>,
+    i64,
+    i64,
+    i64,
+);
+/// (video_id, judul, artis, album, durasi, updated_at)
+type BarisFavorit = (String, String, String, Option<String>, i64, i64);
+
+fn track_playlist(db: &Db) -> Result<Vec<BarisTrackPlaylist>, String> {
     raw(db, |c| {
         let mut stmt = c.prepare(
             "SELECT p.uuid, pt.video_id, t.title, t.artist, t.album,
@@ -518,9 +518,7 @@ fn track_playlist(
     })
 }
 
-fn favorit_lokal(
-    db: &Db,
-) -> Result<Vec<(String, String, String, Option<String>, i64, i64)>, String> {
+fn favorit_lokal(db: &Db) -> Result<Vec<BarisFavorit>, String> {
     raw(db, |c| {
         let mut stmt = c.prepare(
             "SELECT f.video_id, t.title, t.artist, t.album,
