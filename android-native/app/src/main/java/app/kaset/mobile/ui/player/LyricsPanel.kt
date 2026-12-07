@@ -229,40 +229,45 @@ fun LyricsPanel(
                             .fillMaxWidth()
                             .padding(bottom = 8.dp),
                         horizontalArrangement = Arrangement.Center,
-                            .clip(RoundedCornerShape(50))
-                            .background(KasetLirikPill)
-                            .border(1.dp, KasetLirikBorder, RoundedCornerShape(50))
-                            .clickable {
-                                c.ikutOtomatis = true
-                                scope.launch {
-                                    runCatching {
-                                        if (aktifIndex >= 0) {
-                                            val tinggi = listState.layoutInfo.viewportSize.height
-                                            listState.animateScrollToItem(
-                                                (aktifIndex - 1).coerceAtLeast(0),
-                                                -(tinggi * 0.32f).toInt(),
-                                            )
-                                        } else {
-                                            listState.animateScrollToItem(0)
+                    ) {
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(KasetLirikPill)
+                                .border(1.dp, KasetLirikBorder, RoundedCornerShape(50))
+                                .clickable {
+                                    c.ikutOtomatis = true
+                                    scope.launch {
+                                        runCatching {
+                                            if (aktifIndex >= 0) {
+                                                val tinggi =
+                                                    listState.layoutInfo.viewportSize.height
+                                                listState.animateScrollToItem(
+                                                    (aktifIndex - 1).coerceAtLeast(0),
+                                                    -(tinggi * 0.32f).toInt(),
+                                                )
+                                            } else {
+                                                listState.animateScrollToItem(0)
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        Box(
-                            Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(KasetLirikAccent),
-                        )
-                        Text(
-                            "IKUTI LIRIK",
-                            style = Mono10,
-                            color = KasetLirikText,
-                        )
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(KasetLirikAccent),
+                            )
+                            Text(
+                                "IKUTI LIRIK",
+                                style = Mono10,
+                                color = KasetLirikText,
+                            )
+                        }
                     }
                 }
             }
