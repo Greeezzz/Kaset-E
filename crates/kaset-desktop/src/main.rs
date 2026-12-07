@@ -1570,7 +1570,8 @@ impl Root {
         self.lyrics_open = true;
         self.lyrics_user_scrolled = false;
         if let Some(i) = self.lyrics_active {
-            self.lyrics_scroll.scroll_to_item(i);
+            // Buka di tengah lagu = langsung posisikan baris aktif ~32% layar.
+            self.gulir_ke_baris(false, i, false, cx);
         }
         if let Some(track) = self.selected_track.clone() {
             if matches!(self.lyrics_state, lyrics::LyricsState::Idle) {
@@ -4640,7 +4641,7 @@ impl Root {
                 (self.lyrics_active, &self.lyrics_state)
             {
                 if i < p.lines.len() {
-                    self.lyrics_fullscreen_scroll.scroll_to_item(i);
+                    self.gulir_ke_baris(true, i, false, cx);
                 }
             }
             if let Some(t) = self.selected_track.clone() {

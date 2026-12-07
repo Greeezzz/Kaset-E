@@ -1,11 +1,19 @@
 package app.kaset.mobile.ui.player
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,7 +41,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -63,20 +71,21 @@ internal fun SyncedLyricsList(
     offset: Long,
     listState: LazyListState,
     layarPenuh: Boolean,
+    menungguIntro: Boolean,
     onSeek: (Long) -> Unit,
     onUserScroll: () -> Unit,
 ) {
+    // Hanya drag NYATA pengguna yang mematikan auto-follow. Tap baris (seek) dan
+    // `animateScrollToItem` sendiri tidak boleh dianggap "user scroll".
+    val sedangDigeser by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(sedangDigeser) {
+        if (sedangDigeser) onUserScroll()
+    }
+
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        onUserScroll()
-                    }
-                },
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 14.dp,
                 end = 18.dp,
@@ -85,6 +94,19 @@ internal fun SyncedLyricsList(
             ),
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
+            // Indikator intro ikut layout: rata kiri sejajar teks lirik, tidak
+            // pernah menimpa baris pertama.
+            if (menungguIntro) {
+                item(key = "intro") {
+                    AnimatedVisibility(
+                        visible = menungguIntro,
+                        enter = fadeIn(tween(400)),
+                        exit = fadeOut(tween(250)) + shrinkVertically(tween(250)),
+                    ) {
+                        LirikIntroDots(Modifier.padding(start = 16.dp, top = 6.dp, bottom = 2.dp))
+                    }
+                }
+            }
             itemsIndexed(baris, key = { i, b -> "lyr_${i}_${b.timeMs}" }) { i, b ->
                 val aktif = sinkron && i == aktifIndex
                 val lewat = sinkron && i in 0 until aktifIndex
@@ -240,5 +262,30 @@ internal fun PlainLyricsView(
                 .align(Alignment.BottomCenter)
                 .background(Brush.verticalGradient(listOf(Color.Transparent, KasetLirikBg))),
         )
+    }
+}
+
+/** Tiga titik kuning berdenyut saat lirik belum mulai (intro 0:00). */
+@Composable
+internal fun LirikIntroDots(modifier: Modifier = Modifier) {
+    val transisi = rememberInfiniteTransition(label = "intro")
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        repeat(3) { i ->
+            val alpha by transisi.animateFloat(
+                initialValue = 0.2f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 900, delayMillis = i * 160),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "dot$i",
+            )
+            Box(
+                Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(KasetLirikAccent.copy(alpha = alpha)),
+            )
+        }
     }
 }

@@ -327,13 +327,15 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                                     .px_4()
                                     .flex()
                                     .items_center()
-                                    .gap_1()
-                                    .rounded(px(3.0))
-                                    .bg(theme::accent())
-                                    .text_size(px(10.5))
+                                    .gap_2()
+                                    .rounded_full()
+                                    .bg(theme::lirik_dasar().opacity(0.92))
+                                    .border_1()
+                                    .border_color(theme::lirik_garis(0.16))
+                                    .text_size(px(10.0))
                                     .font_family(theme::font_mono())
                                     .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(theme::accent_ink())
+                                    .text_color(theme::lirik_putih())
                                     .shadow_lg()
                                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                         cx.stop_propagation()
@@ -345,7 +347,14 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                                         cx.stop_propagation();
                                         this.kembali_ke_baris_aktif(cx)
                                     }))
-                                    .child("↑ KEMBALI KE BARIS AKTIF"),
+                                    .child(
+                                        div()
+                                            .w(px(6.0))
+                                            .h(px(6.0))
+                                            .rounded_full()
+                                            .bg(theme::lirik_aksen()),
+                                    )
+                                    .child("IKUTI LIRIK"),
                             ),
                     )
                 });

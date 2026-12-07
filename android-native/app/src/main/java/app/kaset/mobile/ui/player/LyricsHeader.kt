@@ -149,11 +149,15 @@ internal fun LyricsHeader(
                         .background(if (sinkron) KasetLirikAccent else KasetLirikMuted.copy(alpha = 0.6f)),
                 )
                 LyricsStatusLabel(memuat, adaLirik, sinkron)
-                Text(
-                    "· ${labelOffset(offset)}",
-                    style = Mono10,
-                    color = KasetLirikMuted,
-                )
+                // Offset hanya relevan untuk lirik tersinkron; lirik polos cukup
+                // menampilkan status supaya tidak dobel dengan pil KALIBRASI.
+                if (sinkron && adaLirik) {
+                    Text(
+                        "· ${labelOffset(offset)}",
+                        style = Mono10,
+                        color = KasetLirikMuted,
+                    )
+                }
             }
         }
         Spacer(Modifier.width(8.dp))

@@ -475,6 +475,44 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     }
                 }));
 
+            // Indikator intro ikut alur layout (bukan overlay) supaya tidak
+            // pernah menimpa baris pertama.
+            if root.lyrics_active.is_none()
+                && parsed
+                    .lines
+                    .first()
+                    .map(|l| (pos as i64) + 400 < l.time_ms)
+                    .unwrap_or(false)
+            {
+                let denyut = |fase: f32| {
+                    if !root.animations_enabled {
+                        0.7
+                    } else {
+                        0.25 + 0.75
+                            * (std::f32::consts::TAU * (root.anim_phase + fase))
+                                .sin()
+                                .abs()
+                    }
+                };
+                list = list.child(
+                    div()
+                        .w_full()
+                        .max_w(px(700.0))
+                        .mx_auto()
+                        .px(px(10.0))
+                        .py(px(7.0))
+                        .flex()
+                        .flex_row()
+                        .gap(px(6.0))
+                        .children((0..3).map(|i| {
+                            div()
+                                .w(px(6.0))
+                                .h(px(6.0))
+                                .rounded_full()
+                                .bg(theme::lirik_aksen().opacity(denyut(i as f32 * 0.16)))
+                        })),
+                );
+            }
             for (idx, line) in parsed.lines.iter().enumerate() {
                 let aktif = root.lyrics_active == Some(idx);
                 let roman = if root.lyrics_roman {
@@ -607,43 +645,6 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     &root.lyrics_fullscreen_scroll,
                     cx,
                 ))
-                .when(
-                    root.lyrics_active.is_none()
-                        && parsed
-                            .lines
-                            .first()
-                            .map(|l| (pos as i64) + 400 < l.time_ms)
-                            .unwrap_or(false),
-                    |el| {
-                        let denyut = |fase: f32| {
-                            if !root.animations_enabled {
-                                0.7
-                            } else {
-                                0.25 + 0.75
-                                    * (std::f32::consts::TAU * (root.anim_phase + fase))
-                                        .sin()
-                                        .abs()
-                            }
-                        };
-                        el.child(
-                            div()
-                                .absolute()
-                                .top(px(76.0))
-                                .left(px(0.0))
-                                .right(px(0.0))
-                                .flex()
-                                .justify_center()
-                                .gap(px(6.0))
-                                .children((0..3).map(|i| {
-                                    div()
-                                        .w(px(6.0))
-                                        .h(px(6.0))
-                                        .rounded_full()
-                                        .bg(theme::lirik_aksen().opacity(denyut(i as f32 * 0.16)))
-                                })),
-                        )
-                    },
-                )
                 .child(
                     div()
                         .absolute()
@@ -689,13 +690,16 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                                     .flex()
                                     .items_center()
                                     .gap_1()
-                                    .rounded(px(3.0))
-                                    .bg(theme::accent())
+                                    .gap_2()
+                                    .rounded_full()
+                                    .bg(theme::lirik_dasar().opacity(0.92))
+                                    .border_1()
+                                    .border_color(theme::lirik_garis(0.16))
                                     .shadow_lg()
-                                    .text_size(px(11.0))
+                                    .text_size(px(10.0))
                                     .font_family(theme::font_mono())
                                     .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(theme::accent_ink())
+                                    .text_color(theme::lirik_putih())
                                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                         cx.stop_propagation()
                                     })
@@ -706,7 +710,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                                         cx.stop_propagation();
                                         this.kembali_ke_baris_aktif(cx)
                                     }))
-                                    .child("↑ KEMBALI KE BARIS AKTIF"),
+                                    .child(
+                                        div()
+                                            .w(px(6.0))
+                                            .h(px(6.0))
+                                            .rounded_full()
+                                            .bg(theme::lirik_aksen()),
+                                    )
+                                    .child("IKUTI LIRIK"),
                             ),
                     )
                 });
