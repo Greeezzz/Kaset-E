@@ -43,8 +43,17 @@ object PlaybackStateHolder {
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
+    /** Naik setiap potongan waktu dengar benar-benar tertulis ke SQLite. */
+    private val _listenTick = MutableStateFlow(0L)
+    val listenTick: StateFlow<Long> = _listenTick.asStateFlow()
+
     fun edit(block: (PlaybackUiState) -> PlaybackUiState) {
         _state.update(block)
+    }
+
+    /** Service memanggil ini setelah `recordListenDelta` sukses. */
+    fun listenTercatat() {
+        _listenTick.update { it + 1 }
     }
 
     fun reset() {

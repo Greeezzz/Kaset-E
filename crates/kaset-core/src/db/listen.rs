@@ -70,9 +70,9 @@ impl Akumulator {
         if self.video_id.as_deref() != Some(video_id) {
             self.video_id = Some(video_id.to_string());
             self.posisi_terakhir = None;
-            self.mulai = sekarang_ms;
-            self.terkumpul = 0;
         }
+        self.mulai = sekarang_ms;
+        self.terkumpul = 0;
         sisa
     }
 
@@ -107,7 +107,13 @@ impl Akumulator {
 
         self.terkumpul += delta;
         if self.terkumpul >= MIN_SIMPAN_MS {
-            return self.ambil();
+            let p = self.ambil();
+            // Potongan berikutnya HARUS punya `started_at` baru; kalau tetap
+            // memakai `mulai` lama, baris kedua lagu yang sama bertabrakan
+            // dengan UNIQUE(user_id, video_id, started_at) di cloud dan
+            // durasinya membeku di potongan pertama.
+            self.mulai = sekarang_ms;
+            return p;
         }
         None
     }
@@ -510,5 +516,88 @@ mod tests {
             setelah_seek, 5_000,
             "waktu setelah seek harus tercatat penuh, bukan hilang"
         );
+    }
+
+    /// Setiap potongan hasil flush harus punya `started_at` baru. Kalau tidak,
+    /// baris kedua lagu yang sama bertabrakan dengan UNIQUE(user_id, video_id,
+    /// started_at) di `cloud_listen_events` dan durasi cloud membeku.
+    #[test]
+    fn setiap_potongan_punya_started_at_baru() {
+        let mut a = Akumulator::new();
+        a.ganti_lagu("vid", 1_000);
+        a.catat(0, 1_000);
+        let mut potongan = Vec::new();
+        for i in 1..=60 {
+            let ms = i * 250;
+            if let Some(p) = a.catat(ms, ms) {
+                potongan.push(p);
+            }
+        }
+        assert_eq!(potongan.len(), 3, "60 dtk → 3 potongan 5 dtk");
+        let mulai: Vec<i64> = potongan.iter().map(|p| p.started_at).collect();
+        assert!(
+            mulai.windows(2).all(|w| w[1] > w[0]),
+            "started_at harus naik antar potongan, dapat {mulai:?}"
+        );
+        assert_eq!(potongan.iter().map(|p| p.delta_ms).sum::<i64>(), 15_000);
+    }
+
+    /// Impor event harus idempoten: pasangan (video_id, started_at) yang sama
+    /// tidak boleh menambah baris kedua, dan ekspor mengembalikan metadata lagu.
+    #[test]
+    fn impor_event_idempoten_dan_ekspor_metadata() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        db.with(|c| {
+            c.execute(
+                "INSERT INTO tracks (video_id, title, artist, album, duration_ms, updated_at)
+                 VALUES ('v1', 'Lagu', 'Artis', NULL, 180000, 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let ev = ListenEventSync {
+            video_id: "v1".into(),
+            started_at: 1_000_000,
+            delta_ms: 30_000,
+            title: "Lagu".into(),
+            artist: "Artis".into(),
+            album: None,
+            duration_ms: 180_000,
+        };
+        assert_eq!(impor_event(&db, std::slice::from_ref(&ev)).unwrap(), 1);
+        assert_eq!(
+            impor_event(&db, std::slice::from_ref(&ev)).unwrap(),
+            0,
+            "pasangan video_id+started_at tidak boleh digandakan"
+        );
+
+        let keluar = ekspor_event(&db, 100).unwrap();
+        assert_eq!(keluar.len(), 1);
+        assert_eq!(keluar[0].delta_ms, 30_000);
+        assert_eq!(keluar[0].title, "Lagu");
+        assert_eq!(ringkasan(&db).unwrap().total_ms, 30_000);
+    }
+
+    /// Event dari perangkat lain harus membuat baris `tracks` yang belum ada,
+    /// kalau tidak statistiknya tidak akan pernah ikut di-ekspor balik.
+    #[test]
+    fn impor_event_membuat_lagu_baru() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let ev = ListenEventSync {
+            video_id: "baru".into(),
+            started_at: 2_000_000,
+            delta_ms: 12_000,
+            title: "Dari Desktop".into(),
+            artist: "Artis X".into(),
+            album: Some("Album".into()),
+            duration_ms: 200_000,
+        };
+        assert_eq!(impor_event(&db, &[ev]).unwrap(), 1);
+        let keluar = ekspor_event(&db, 100).unwrap();
+        assert_eq!(keluar.len(), 1);
+        assert_eq!(keluar[0].title, "Dari Desktop");
+        assert_eq!(keluar[0].duration_ms, 200_000);
     }
 }

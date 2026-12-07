@@ -107,6 +107,7 @@ class KasetAppModel(
     private var cariJob: Job? = null
     private var saranJob: Job? = null
     private var autoSyncJob: Job? = null
+    private var syncDengarJob: Job? = null
     private var pesanTimerJob: Job? = null
     private var pendingSync = false
 
@@ -595,11 +596,14 @@ class KasetAppModel(
                 .onSuccess { r ->
                     auth = repo.authStatus().getOrNull()
                     segarkan()
+                    // Statistik ikut segar: event dengar dari Desktop langsung
+                    // muncul tanpa user membuka ulang layar.
+                    if (stats != null) stats = repo.listeningStats(statsRentang)
                     if (manual) {
                         val tarik = r.playlistsPulled + r.tracksPulled +
-                            r.favoritesPulled + r.historyPulled
+                            r.favoritesPulled + r.historyPulled + r.listenPulled
                         val kirim = r.playlistsPushed + r.tracksPushed +
-                            r.favoritesPushed + r.historyPushed
+                            r.favoritesPushed + r.historyPushed + r.listenPushed
                         val peringatan = r.warnings.firstOrNull()?.let { w -> " · $w" } ?: ""
                         pesanAksi = "Tarik $tarik • Kirim $kirim$peringatan"
                     }
@@ -610,6 +614,21 @@ class KasetAppModel(
                 pendingSync = false
                 sinkron(manual = false)
             }
+        }
+    }
+
+    /**
+     * Sesi dengar tercatat → sync senyap ~20 dtk sekali. Timer TIDAK direset
+     * tiap flush 5 dtk (kalau direset, sync tak pernah jalan selama lagu
+     * diputar); job hanya dijadwalkan bila belum ada yang aktif.
+     * Gagal (offline) tidak menampilkan apa pun ke UI.
+     */
+    fun syncSetelahDengar() {
+        if (auth?.loggedIn != true) return
+        if (syncDengarJob?.isActive == true) return
+        syncDengarJob = scope.launch {
+            kotlinx.coroutines.delay(20_000)
+            sinkron(manual = false)
         }
     }
 
