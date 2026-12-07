@@ -48,6 +48,7 @@ pub mod resolver;
 pub mod state;
 pub mod sync_guard;
 pub mod unduh;
+pub mod warna_cover;
 
 #[cfg(test)]
 mod tests {

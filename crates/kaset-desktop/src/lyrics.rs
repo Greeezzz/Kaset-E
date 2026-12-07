@@ -114,12 +114,6 @@ pub fn label_offset(ms: i64) -> String {
 /// Isi lirik saja (tanpa strip alat) — dipakai Mode Lirik Lebar.
 pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     let mut body = div().flex_1().min_h(px(0.0)).w_full().flex().flex_col();
-    if let Some(trk) = &root.selected_track {
-        if let Some(warna) = root.covers.ambient(&trk.video_id) {
-            body = body.bg(covers::ambient_bg(theme::panel(), Some(warna)));
-        }
-    }
-
     if root.lyrics_search_open {
         body = body.child(render_search(root, window, cx));
     }
@@ -360,11 +354,6 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
     }
 }
 
-fn ts_label(ms: i64) -> String {
-    let s = (ms.max(0) as u64) / 1000;
-    format!("{}:{:02}", s / 60, s % 60)
-}
-
 fn render_line(
     root: &Root,
     cx: &mut Context<Root>,
@@ -401,15 +390,15 @@ fn render_line(
         .font_weight(gpui::FontWeight::MEDIUM)
         .line_height(px(fs * 1.5))
         .when(is_active, |el| {
-            el.text_color(theme::ink())
+            el.text_color(theme::lirik_putih())
                 .font_weight(gpui::FontWeight::BOLD)
         })
         .when(!is_active && lewat, |el| {
-            el.text_color(theme::muted().opacity(0.5))
+            el.text_color(theme::lirik_redup().opacity(0.45))
         })
         .when(!is_active && !lewat, |el| {
-            el.text_color(theme::muted())
-                .hover(|s| s.text_color(theme::ink()))
+            el.text_color(theme::lirik_redup().opacity(0.85))
+                .hover(|s| s.text_color(theme::lirik_putih()))
         })
         .child(SharedString::from(teks_utama));
 
@@ -432,23 +421,19 @@ fn render_line(
         content = content.child(
             div()
                 .mt(px(2.0))
-                .pl(px(8.0))
-                .border_l(px(2.0))
-                .border_color(if is_active {
-                    theme::accent()
-                } else {
-                    theme::line()
-                })
-                .text_size(px(13.5))
+                .text_size(px(13.0))
                 .text_color(if is_active {
-                    theme::ink()
+                    theme::lirik_putih().opacity(0.9)
                 } else {
-                    theme::muted()
+                    theme::lirik_redup().opacity(0.7)
                 })
                 .child(SharedString::from(t)),
         );
     }
 
+    // Baris bersih: tanpa kotak timestamp, tanpa garis tepi. Titik kuning kecil
+    // di kiri hanya muncul pada baris aktif; ruangnya selalu disisakan supaya
+    // teks tidak bergeser saat baris berganti.
     let mut row = div()
         .id(SharedString::from(format!("lyr-{idx}")))
         .w_full()
@@ -456,19 +441,12 @@ fn render_line(
         .flex_row()
         .items_start()
         .gap_2()
-        .mx_1()
-        .pl_3()
-        .pr_2()
-        .py_2()
-        .rounded(px(10.0))
-        .border_l(px(3.0))
-        .border_color(if is_active {
-            theme::accent()
-        } else {
-            theme::panel()
-        })
-        .when(is_active, |el| el.bg(theme::accent_soft()))
-        .when(!is_active, |el| el.hover(|s| s.bg(theme::panel_2())));
+        .px(px(6.0))
+        .py(px(10.0))
+        .rounded(px(8.0))
+        .when(!is_active, |el| {
+            el.hover(|s| s.bg(theme::lirik_garis(0.03)))
+        });
 
     if let Some(ts) = ts {
         let target = (ts - root.lyrics_offset).max(0);
@@ -477,36 +455,23 @@ fn render_line(
             .on_click(cx.listener(move |this, _, _window, cx| {
                 this.lyrics_user_scrolled = false;
                 this.seek_to_ms(target, cx);
-            }))
-            .child(
-                div()
-                    .w(px(50.0))
-                    .flex_none()
-                    .mt(px(2.0))
-                    .px_1()
-                    .py(px(1.0))
-                    .border_1()
-                    .border_color(if is_active {
-                        theme::accent_ink()
-                    } else {
-                        theme::panel()
-                    })
-                    .bg(if is_active {
-                        theme::accent()
-                    } else {
-                        theme::panel()
-                    })
-                    .text_size(px(11.0))
-                    .font_family(theme::font_mono())
-                    .text_center()
-                    .text_color(if is_active {
-                        theme::accent_ink()
-                    } else {
-                        theme::muted()
-                    })
-                    .child(SharedString::from(ts_label(ts))),
-            );
+            }));
     }
+
+    row = row.child(
+        div().w(px(14.0)).flex_none().flex().justify_center().child(
+            div()
+                .mt(px(fs * 0.55))
+                .w(px(6.0))
+                .h(px(6.0))
+                .rounded_full()
+                .bg(if is_active {
+                    theme::lirik_aksen()
+                } else {
+                    theme::lirik_dasar().opacity(0.0)
+                }),
+        ),
+    );
 
     if is_active {
         row.child(anim::enter(

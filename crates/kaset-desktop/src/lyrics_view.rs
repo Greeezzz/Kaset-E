@@ -84,9 +84,9 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
         .flex_row()
         .items_center()
         .gap_3()
-        .bg(theme::panel())
+        .bg(theme::lirik_dasar().opacity(0.35))
         .border_b_1()
-        .border_color(theme::line());
+        .border_color(theme::lirik_garis(0.08));
 
     if let Some(trk) = &root.selected_track {
         head = head.child(covers::art(44.0, &trk.video_id, &trk.title, &root.covers));
@@ -112,7 +112,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                                 .text_size(px(15.0))
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .font_family(theme::font_body())
-                                .text_color(theme::ink())
+                                .text_color(theme::lirik_putih())
                                 .whitespace_nowrap()
                                 .overflow_hidden()
                                 .child(SharedString::from(judul)),
@@ -143,13 +143,14 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 )
                 .child(
                     div()
-                        .text_size(px(11.5))
-                        .font_family(theme::font_body())
-                        .text_color(theme::muted())
+                        .text_size(px(10.5))
+                        .font_family(theme::font_mono())
+                        .text_color(theme::lirik_redup())
                         .whitespace_nowrap()
                         .overflow_hidden()
                         .child(SharedString::from(format!(
-                            "{} · Offset {}{} ms",
+                            "● {} · {} · {}{} ms",
+                            status,
                             artis,
                             if offset >= 0 { "+" } else { "" },
                             offset
@@ -230,14 +231,37 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 ),
         );
 
+    // Tint cover (sudah di-clamp `kaset_core::warna_cover`) memudar ke dasar
+    // gelap; titikterangnya di atas, bukan gradien penuh supaya teks tetap fokus.
+    let tint = root
+        .selected_track
+        .as_ref()
+        .and_then(|t| root.covers.ambient(&t.video_id))
+        .map(|w| gpui::Hsla { a: 1.0, ..w })
+        .unwrap_or_else(theme::lirik_dasar);
+
     let mut body = div()
         .id("wide-lyrics")
+        .relative()
         .flex_1()
         .min_w(px(0.0))
         .h_full()
         .flex()
         .flex_col()
-        .bg(theme::bg())
+        .bg(theme::lirik_dasar())
+        .child(
+            div()
+                .absolute()
+                .top(px(0.0))
+                .left(px(0.0))
+                .right(px(0.0))
+                .bottom(px(0.0))
+                .bg(gpui::linear_gradient(
+                    180.0,
+                    gpui::linear_color_stop(tint.opacity(0.88), 0.0),
+                    gpui::linear_color_stop(tint.opacity(0.10), 0.45),
+                )),
+        )
         .child(head);
 
     // Laci kalibrasi: offset, cari LRCLIB, impor .lrc.
@@ -253,9 +277,9 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 .items_center()
                 .gap_1p5()
                 .flex_wrap()
-                .bg(theme::panel())
+                .bg(theme::lirik_dasar().opacity(0.55))
                 .border_b_1()
-                .border_color(theme::line())
+                .border_color(theme::lirik_garis(0.07))
                 .child(
                     div()
                         .text_size(px(10.5))
@@ -370,7 +394,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
             .child(
                 div()
                     .w_full()
-                    .max_w(px(820.0))
+                    .max_w(px(700.0))
                     .flex_1()
                     .min_h(px(0.0))
                     .flex()

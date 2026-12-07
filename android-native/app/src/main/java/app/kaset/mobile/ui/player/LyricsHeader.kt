@@ -6,62 +6,95 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.kaset.mobile.audio.PlaybackUiState
-import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.IconBtn
-import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.KasetIcons
 import app.kaset.mobile.ui.KasetMotion
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
-import app.kaset.mobile.ui.theme.KasetAccent
-import app.kaset.mobile.ui.theme.KasetInk
-import app.kaset.mobile.ui.theme.KasetInkMuted
+import app.kaset.mobile.ui.theme.KasetLirikAccent
+import app.kaset.mobile.ui.theme.KasetLirikBorder
+import app.kaset.mobile.ui.theme.KasetLirikMuted
+import app.kaset.mobile.ui.theme.KasetLirikPill
+import app.kaset.mobile.ui.theme.KasetLirikText
+import app.kaset.mobile.ui.theme.IbmPlexMono
 
 /** URL KasetLyric — satu-satunya salinan di Android (parity `src/lib/kasetlyric.ts`). */
 private const val URL_KASETLYRIC = "https://arimakaori.github.io/kasetlyric/"
 
-/** Status sumber lirik di kanan judul `SheetPanel`. */
+/** Status sumber lirik: dipakai sub-baris header. */
 @Composable
 internal fun LyricsStatusLabel(memuat: Boolean, adaLirik: Boolean, sinkron: Boolean) {
     Text(
         when {
-            memuat -> "MEMUAT…"
+            memuat -> "MEMUAT"
             !adaLirik -> "TIDAK TERSEDIA"
             sinkron -> "TERSINKRON"
-            else -> "TEKS POLOS"
+            else -> "POLOS"
         },
         style = Mono10.copy(fontWeight = FontWeight.Bold),
-        color = if (sinkron) KasetAccent else KasetInkMuted,
+        color = if (sinkron) KasetLirikAccent else KasetLirikMuted,
     )
 }
 
+/** Chip kecil di dalam laci kalibrasi (token lirik, bukan chip tema terang). */
+@Composable
+private fun LirikChip(label: String, onClick: () -> Unit, aktif: Boolean = false) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (aktif) KasetLirikAccent else KasetLirikPill)
+            .border(1.dp, if (aktif) KasetLirikAccent else KasetLirikBorder, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+    ) {
+        Text(
+            label,
+            style = Mono10.copy(fontWeight = FontWeight.Bold),
+            color = if (aktif) app.kaset.mobile.ui.theme.KasetLirikBg else KasetLirikText,
+        )
+    }
+}
+
 /**
- * Header panel lirik: judul/artis, chip kalibrasi, dan panel kalibrasi lipat
- * (offset, aksara/latin, terjemahan, ukuran teks, LRCLIB, impor, hapus,
- * layar penuh, KasetLyric). Pada mode layar penuh hanya judul + tombol keluar.
+ * Header panel lirik: chevron tutup + judul tebal + sub-baris status (titik
+ * kuning · status · offset), pil `KALIBRASI` di kanan untuk membuka laci.
+ * Laci berisi offset, terjemahan, latin/aksara, ukuran, LRCLIB, impor, hapus.
  */
 @Composable
 internal fun LyricsHeader(
     state: PlaybackUiState,
+    memuat: Boolean,
+    sinkron: Boolean,
     adaLirik: Boolean,
     layarPenuh: Boolean,
+    onClose: () -> Unit,
     onKeluarLayarPenuh: () -> Unit,
     onToggleLayarPenuh: () -> Unit,
     offset: Long,
@@ -80,51 +113,79 @@ internal fun LyricsHeader(
     onKasetLyricGagal: () -> Unit,
 ) {
     val context = LocalContext.current
-    if (layarPenuh) {
-        Row(
-            Modifier.fillMaxWidth().padding(top = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconBtn(
+            KasetIcons.ChevronDown,
+            if (layarPenuh) "Keluar layar penuh" else "Tutup",
+            if (layarPenuh) onKeluarLayarPenuh else onClose,
+            tint = KasetLirikText,
+            size = 40.dp,
+        )
+        Spacer(Modifier.width(2.dp))
+        Column(Modifier.weight(1f).padding(start = 4.dp)) {
             Text(
                 state.title.ifBlank { "Belum ada lagu" },
-                style = Mono11.copy(fontWeight = FontWeight.Bold),
-                color = KasetInk,
+                fontFamily = IbmPlexMono,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = KasetLirikText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
             )
-            IconBtn(KasetIcons.Close, "Keluar layar penuh", onKeluarLayarPenuh)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(if (sinkron) KasetLirikAccent else KasetLirikMuted.copy(alpha = 0.6f)),
+                )
+                LyricsStatusLabel(memuat, adaLirik, sinkron)
+                Text(
+                    "· ${labelOffset(offset)}",
+                    style = Mono10,
+                    color = KasetLirikMuted,
+                )
+            }
         }
-        Spacer(Modifier.height(4.dp))
-        return
+        Spacer(Modifier.width(8.dp))
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(if (kalibrasiBuka) KasetLirikAccent else KasetLirikPill)
+                .border(
+                    1.dp,
+                    if (kalibrasiBuka) KasetLirikAccent else KasetLirikBorder,
+                    RoundedCornerShape(50),
+                )
+                .clickable(onClick = onToggleKalibrasi)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text("≡", style = Mono11, color = if (kalibrasiBuka) app.kaset.mobile.ui.theme.KasetLirikBg else KasetLirikText)
+            Text(
+                "KALIBRASI",
+                style = Mono10.copy(fontWeight = FontWeight.Bold),
+                color = if (kalibrasiBuka) app.kaset.mobile.ui.theme.KasetLirikBg else KasetLirikText,
+            )
+        }
     }
 
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                state.title.ifBlank { "Belum ada lagu" },
-                style = Body12.copy(fontWeight = FontWeight.SemiBold),
-                color = KasetInk,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                state.artist.ifBlank { "—" },
-                style = Mono10,
-                color = KasetInkMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (adaLirik) {
-            KasetChip(
-                labelOffset(offset),
-                onClick = onToggleKalibrasi,
-                aktif = kalibrasiBuka || offset != 0L,
-            )
-        }
-    }
-    Spacer(Modifier.height(8.dp))
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(KasetLirikBorder),
+    )
 
     AnimatedVisibility(
         visible = kalibrasiBuka,
@@ -132,28 +193,25 @@ internal fun LyricsHeader(
         exit = shrinkVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) +
             fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
     ) {
-        Column {
-            // Baris 1: offset sinkronisasi (tersembunyi rapi di dalam panel lipat).
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                item { KasetChip("−1 dtk", { onOffset(-1000) }) }
-                item { KasetChip("−100ms", { onOffset(-100) }) }
-                item { KasetChip("RESET", { onOffset(-offset) }) }
-                item { KasetChip("+100ms", { onOffset(100) }) }
-                item { KasetChip("+1 dtk", { onOffset(1000) }) }
+                item { LirikChip("−1 dtk", { onOffset(-1000) }) }
+                item { LirikChip("−100ms", { onOffset(-100) }) }
+                item { LirikChip("RESET", { onOffset(-offset) }, aktif = offset != 0L) }
+                item { LirikChip("+100ms", { onOffset(100) }) }
+                item { LirikChip("+1 dtk", { onOffset(1000) }) }
             }
             Spacer(Modifier.height(6.dp))
-
-            // Baris 2: mode tampilan & aksi lirik (dalam panel kalibrasi lipat).
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 item {
-                    KasetChip(
+                    LirikChip(
                         if (latin) "LATIN" else "AKSARA",
                         onToggleLatin,
                         aktif = latin,
                     )
                 }
                 item {
-                    KasetChip(
+                    LirikChip(
                         when (modeTerjemah) {
                             "id" -> "TERJEMAH: ID"
                             "en" -> "TERJEMAH: EN"
@@ -164,7 +222,7 @@ internal fun LyricsHeader(
                     )
                 }
                 item {
-                    KasetChip(
+                    LirikChip(
                         when (ukuran) {
                             0 -> "TEKS KECIL"
                             2 -> "TEKS BESAR"
@@ -173,12 +231,12 @@ internal fun LyricsHeader(
                         onCycleUkuran,
                     )
                 }
-                item { KasetChip("LRCLIB", onLrclib) }
-                item { KasetChip("IMPOR .LRC", onImporLrc) }
-                item { KasetChip("HAPUS", onHapus) }
-                item { KasetChip(if (layarPenuh) "NORMAL" else "LAYAR PENUH", onToggleLayarPenuh) }
+                item { LirikChip("LRCLIB", onLrclib) }
+                item { LirikChip("IMPOR .LRC", onImporLrc) }
+                item { LirikChip("HAPUS", onHapus) }
+                item { LirikChip(if (layarPenuh) "NORMAL" else "LAYAR PENUH", onToggleLayarPenuh) }
                 item {
-                    KasetChip(
+                    LirikChip(
                         "KASETLYRIC",
                         {
                             runCatching {
@@ -191,7 +249,6 @@ internal fun LyricsHeader(
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
         }
     }
 }

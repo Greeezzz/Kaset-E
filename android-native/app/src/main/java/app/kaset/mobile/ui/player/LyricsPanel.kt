@@ -2,6 +2,14 @@ package app.kaset.mobile.ui.player
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,15 +19,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.kaset.mobile.audio.PlaybackUiState
@@ -28,16 +42,17 @@ import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.LoadingDot
 import app.kaset.mobile.ui.Mono10
-import app.kaset.mobile.ui.SheetPanel
-import app.kaset.mobile.ui.theme.KasetInkMuted
+import app.kaset.mobile.ui.theme.KasetLirikAccent
+import app.kaset.mobile.ui.theme.KasetLirikBg
+import app.kaset.mobile.ui.theme.KasetLirikMuted
 
 /**
  * Panel lirik — parity A5 dengan desktop.
  *
- * Orchestrator tipis: state & aksi di `LyricsSyncState.kt`, header/toolbar di
- * `LyricsHeader.kt`, daftar lirik di `SyncedLyricsList.kt` + `PlainLyricsView.kt`,
- * dialog di `LyricsDialogs.kt`, bar transport di `LyricsTransportBar.kt`.
- * Kerja berat (parse, offset, terjemahan, cache) tetap di `kaset-core`.
+ * Orkestrator tipis: state & aksi di `LyricsSyncState.kt`, header + laci di
+ * `LyricsHeader.kt`, daftar di `SyncedLyricsList.kt` + `PlainLyricsView.kt`,
+ * dialog di `LyricsDialogs.kt`, transport di `LyricsTransportBar.kt`, tint
+ * cover di `AmbientCover.kt`.
  */
 @Composable
 fun LyricsPanel(
@@ -78,17 +93,34 @@ fun LyricsPanel(
         }
     }
 
-    SheetPanel(
-        judul = "Lirik",
-        onTutup = onClose,
-        tanpaHeader = c.layarPenuh,
-        aksi = { LyricsStatusLabel(c.memuat, c.lirik != null, c.sinkron) },
-    ) {
-        Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+    // Tint cover: bitmap Coil yang sudah di-cache, transisi antar lagu halus.
+    val tint = rememberCoverTint(state.coverUrl)
+    val tintHalus by animateColorAsState(
+        targetValue = tint,
+        animationSpec = tween(durationMillis = 600),
+        label = "lirikTint",
+    )
+
+    Box(Modifier.fillMaxSize().background(KasetLirikBg)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to tintHalus.copy(alpha = 0.92f),
+                        0.52f to tintHalus.copy(alpha = 0.18f),
+                        0.78f to KasetLirikBg,
+                    ),
+                ),
+        )
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             LyricsHeader(
                 state = state,
+                memuat = c.memuat,
+                sinkron = c.sinkron,
                 adaLirik = c.baris.isNotEmpty(),
                 layarPenuh = c.layarPenuh,
+                onClose = onClose,
                 onKeluarLayarPenuh = { c.layarPenuh = false },
                 onToggleLayarPenuh = { c.layarPenuh = !c.layarPenuh },
                 offset = c.offset,
@@ -141,6 +173,20 @@ fun LyricsPanel(
                     )
                 }
 
+                // Intro: sebelum baris pertama, denyut tiga titik kuning.
+                val barisPertama = c.baris.firstOrNull()?.timeMs
+                if (c.sinkron &&
+                    aktifIndex < 0 &&
+                    barisPertama != null &&
+                    state.positionMs + 400 < barisPertama
+                ) {
+                    LirikIntroDots(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 64.dp),
+                    )
+                }
+
                 if (c.memuatTerjemah) {
                     Row(
                         Modifier.align(Alignment.BottomStart).padding(8.dp),
@@ -148,7 +194,7 @@ fun LyricsPanel(
                     ) {
                         LoadingDot()
                         Spacer(Modifier.width(8.dp))
-                        Text("MENERJEMAHKAN…", style = Mono10, color = KasetInkMuted)
+                        Text("MENERJEMAHKAN…", style = Mono10, color = KasetLirikMuted)
                     }
                 }
             }
@@ -157,12 +203,12 @@ fun LyricsPanel(
                 Text(
                     "Lirik ini tidak bertimestamp — klik tidak akan melompat.",
                     style = Mono10,
-                    color = KasetInkMuted,
-                    modifier = Modifier.padding(top = 4.dp),
+                    color = KasetLirikMuted,
+                    modifier = Modifier.padding(start = 20.dp, top = 4.dp),
                 )
             }
 
-            LyricsTransportBar(state, onToggle)
+            LyricsTransportBar(state, onToggle, onSeek)
         }
     }
 
@@ -183,5 +229,30 @@ fun LyricsPanel(
                 c.hapusLirik()
             },
         )
+    }
+}
+
+/** Tiga titik kuning berdenyut saat lirik belum mulai (0:00–intro). */
+@Composable
+private fun LirikIntroDots(modifier: Modifier = Modifier) {
+    val transisi = rememberInfiniteTransition(label = "intro")
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        repeat(3) { i ->
+            val alpha by transisi.animateFloat(
+                initialValue = 0.2f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 900, delayMillis = i * 160),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "dot$i",
+            )
+            Box(
+                Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(KasetLirikAccent.copy(alpha = alpha)),
+            )
+        }
     }
 }
