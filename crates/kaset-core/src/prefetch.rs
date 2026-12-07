@@ -18,6 +18,18 @@ pub const UMUR_MAKS_MS: i64 = 10 * 60_000;
 /// Ambang prefetch: 75% durasi atau sisa <20 detik.
 pub const AMBANG_SISA_MS: u64 = 20_000;
 
+/// Jeda wajib setelah lagu baru mulai sebelum prefetch boleh jalan.
+///
+/// Skip cepat beruntun tidak boleh menjadi rentetan request InnerTube (memicu
+/// bot-check). Delapan detik cukup untuk membedakan "mendengarkan" vs "skip".
+pub const JEDA_PREFETCH: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Prefetch hanya boleh jalan bila jendela debounce lewat DAN resolver tidak
+/// sedang cooldown (bot-check). Mengembalikan false = skip diam-diam (no-op).
+pub fn boleh_prefetch(sedang_cooldown: bool, debounce_lewat: bool) -> bool {
+    !sedang_cooldown && debounce_lewat
+}
+
 /// Kapan prefetch sebaiknya dimulai untuk lagu aktif.
 pub fn saatnya_prefetch(posisi_ms: u64, durasi_ms: u64) -> bool {
     if durasi_ms == 0 {
@@ -185,5 +197,14 @@ mod tests {
         assert!(saatnya_prefetch(150_000, 200_000), "75% durasi");
         assert!(saatnya_prefetch(181_000, 200_000), "sisa <20 detik");
         assert!(!saatnya_prefetch(0, 0), "durasi tak diketahui");
+    }
+
+    #[test]
+    fn guard_cooldown_dan_debounce() {
+        assert!(boleh_prefetch(false, true), "normal: boleh");
+        assert!(!boleh_prefetch(false, false), "debounce belum lewat");
+        assert!(!boleh_prefetch(true, true), "cooldown bot-check: skip diam");
+        assert!(!boleh_prefetch(true, false));
+        assert_eq!(JEDA_PREFETCH.as_secs(), 8);
     }
 }

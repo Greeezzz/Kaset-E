@@ -479,6 +479,11 @@ struct Root {
     prefetch: Arc<Mutex<kaset_core::prefetch::PrefetchCache>>,
     /// `video_id` yang terakhir dicoba di-prefetch (guard anti resolve ulang).
     prefetch_id: Option<String>,
+    /// Prefetch tidak boleh jalan sebelum waktu ini (debounce 8 dtk per lagu).
+    prefetch_siap_pada: Option<Instant>,
+    /// Generasi prefetch: dinaikkan tiap ganti lagu/pause agar hasil yang
+    /// masih terbang dibuang, bukan disimpan setelah konteksnya basi.
+    prefetch_gen: Arc<AtomicU64>,
     /// Debounce + guard auto-sync Supabase (D1).
     sync_sched: kaset_core::sync_guard::SyncScheduler,
     /// Dialog login Email OTP 6 digit (D2).
@@ -1182,6 +1187,8 @@ impl Root {
             auth_boot: false,
             prefetch: Arc::new(Mutex::new(kaset_core::prefetch::PrefetchCache::new())),
             prefetch_id: None,
+            prefetch_siap_pada: None,
+            prefetch_gen: Arc::new(AtomicU64::new(0)),
             sync_sched: kaset_core::sync_guard::SyncScheduler::default(),
             search_force_closed: false,
             create_menu: false,
@@ -2441,8 +2448,11 @@ impl Root {
             .position(|t| t.video_id == track.video_id);
         self.selected_track = Some(track.clone());
         self.resolving_track_id = Some(track.video_id.clone());
-        // Prefetch berlaku per lagu aktif; lagu baru boleh memicu prefetch lagi.
+        // Prefetch berlaku per lagu aktif; lagu baru boleh memicu prefetch lagi
+        // setelah jeda 8 detik, dan hasil prefetch yang masih terbang dibuang.
         self.prefetch_id = None;
+        self.prefetch_siap_pada = Some(Instant::now() + kaset_core::prefetch::JEDA_PREFETCH);
+        self.prefetch_gen.fetch_add(1, Ordering::SeqCst);
         // URL lagu ini mungkin sudah disiapkan prefetch — pakai kalau masih valid
         // supaya perpindahan lagu tidak menunggu InnerTube.
         let prefetched = self
@@ -2558,65 +2568,101 @@ impl Root {
                 }
             };
 
-            // googlevideo.com men-throttle satu GET besar TANPA Range. Unduh
-            // per-potongan (Range) supaya tiap request kecil & cepat, dan
-            // progresnya terlihat di log. 512 KiB per potong sudah cukup cepat
-            // tanpa terlalu banyak round-trip.
-            const CHUNK: u64 = 512 * 1024;
+            // googlevideo.com men-throttle satu GET besar TANPA Range.
+            // Chunk pertama (512 KiB) untuk validasi URL + retry 403 + deteksi
+            // total; sisanya diunduh pipeline 2 MB × 2 koneksi paralel (pola
+            // sama dengan `audio_proxy.rs`), dirangkai berurutan tanpa lubang.
+            const CHUNK_AWAL: u64 = 512 * 1024;
+            const CHUNK: u64 = kaset_core::unduh::CHUNK_UNDUH;
+            const PARALEL: usize = kaset_core::unduh::MAKS_PARALEL;
             let mut buf: Vec<u8> = Vec::new();
             let mut start: u64 = 0;
             let mut total: Option<u64> = None;
             let mut retry_403 = false;
+            let mut pipeline = true;
+            let mut pertama = true;
+
+            /// Ambil satu rentang; mengembalikan status, total dari header, dan body.
+            async fn ambil_rentang(
+                client: &reqwest::Client,
+                url: &str,
+                start: u64,
+                end: u64,
+            ) -> Result<(reqwest::StatusCode, Option<u64>, Vec<u8>), String> {
+                let resp = client
+                    .get(url)
+                    .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
+                    .send()
+                    .await
+                    .map_err(|e| format!("koneksi gagal: {e}"))?;
+                let status = resp.status();
+                let total = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|cr| cr.rsplit('/').next())
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+                    .filter(|t| *t > 0)
+                    .or_else(|| resp.content_length().filter(|cl| *cl > 0));
+                let bytes = if status.is_success() {
+                    resp.bytes()
+                        .await
+                        .map(|b| b.to_vec())
+                        .map_err(|e| format!("baca potongan terputus: {e}"))?
+                } else {
+                    Vec::new()
+                };
+                Ok((status, total, bytes))
+            }
 
             loop {
                 if play_gen.load(Ordering::SeqCst) != gen {
                     return; // user ganti lagu / stop di tengah unduh
                 }
 
-                let end = start.saturating_add(CHUNK - 1);
-                let resp = match client
-                    .get(&resolved.url)
-                    .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
-                    .send()
-                    .await
-                {
-                    Ok(r) => r,
-                    Err(e) => {
-                        tracing::warn!(
-                            video_id = %video_id, start, error = %e,
-                            "unduh potongan gagal (jaringan)"
+                let ujung = if pertama { CHUNK_AWAL } else { CHUNK };
+                let jml = if pipeline && !pertama && total.is_some() {
+                    PARALEL
+                } else {
+                    1
+                };
+                let rentang: Vec<(u64, u64)> = match total {
+                    Some(t) => kaset_core::unduh::rentang_byte(t, start, ujung)
+                        .into_iter()
+                        .take(jml)
+                        .collect(),
+                    None => vec![(start, start.saturating_add(ujung - 1))],
+                };
+                if rentang.is_empty() {
+                    break;
+                }
+
+                let hasil: Vec<Result<(reqwest::StatusCode, Option<u64>, Vec<u8>), String>> =
+                    if rentang.len() == 2 {
+                        let (a, b) = tokio::join!(
+                            ambil_rentang(&client, &resolved.url, rentang[0].0, rentang[0].1),
+                            ambil_rentang(&client, &resolved.url, rentang[1].0, rentang[1].1)
                         );
+                        vec![a, b]
+                    } else {
+                        vec![ambil_rentang(&client, &resolved.url, rentang[0].0, rentang[0].1)
+                            .await]
+                    };
+
+                // Status batch pertama menentukan alur (retry 403 / 416 / error).
+                let status = match &hasil[0] {
+                    Ok((s, t, _)) => {
+                        if total.is_none() {
+                            total = *t;
+                        }
+                        *s
+                    }
+                    Err(e) => {
+                        tracing::warn!(video_id = %video_id, start, error = %e, "unduh potongan gagal");
                         audio.set_error(gen, format!("Unduh stream gagal: {e}"));
                         return;
                     }
                 };
-
-                let status = resp.status();
-
-                // Ukuran total: utamakan Content-Range ("bytes a-b/TOTAL"),
-                // fallback ke Content-Length (mis. server mengabaikan Range
-                // dan mengirim 200 utuh).
-                if total.is_none() {
-                    if let Some(cr) = resp
-                        .headers()
-                        .get(reqwest::header::CONTENT_RANGE)
-                        .and_then(|v| v.to_str().ok())
-                    {
-                        if let Some(t) = cr
-                            .rsplit('/')
-                            .next()
-                            .and_then(|s| s.trim().parse::<u64>().ok())
-                        {
-                            if t > 0 {
-                                total = Some(t);
-                            }
-                        }
-                    } else if let Some(cl) = resp.content_length() {
-                        if cl > 0 {
-                            total = Some(cl);
-                        }
-                    }
-                }
 
                 if status == reqwest::StatusCode::FORBIDDEN && start == 0 && !retry_403 {
                     retry_403 = true;
@@ -2634,6 +2680,8 @@ impl Root {
                             total = None;
                             start = 0;
                             buf.clear();
+                            pipeline = true;
+                            pertama = true;
                             let mut cb =
                                 reqwest::Client::builder().timeout(Duration::from_secs(60));
                             if let Some(ref ua) = resolved.user_agent {
@@ -2668,38 +2716,58 @@ impl Root {
                     return;
                 }
 
-                let chunk = match resp.bytes().await {
-                    Ok(b) => b,
-                    Err(e) => {
-                        tracing::warn!(
-                            video_id = %video_id, start, error = %e,
-                            "baca potongan stream terputus"
-                        );
-                        audio.set_error(gen, format!("Baca stream terputus: {e}"));
-                        return;
+                // Server mengabaikan Range (200 utuh): pakai body itu apa adanya
+                // lalu selesai — jangan minta chunk kedua yang isinya duplikat.
+                if status == reqwest::StatusCode::OK {
+                    let bytes = match hasil.into_iter().next() {
+                        Some(Ok((_, _, b))) => b,
+                        _ => Vec::new(),
+                    };
+                    if !bytes.is_empty() {
+                        buf.extend_from_slice(&bytes);
                     }
-                };
-
-                let got = chunk.len() as u64;
-                if got == 0 {
                     break;
                 }
-                buf.extend_from_slice(&chunk);
-                start += got;
+
+                // Batch paralel hanya sah kalau KEDUA respons 206; kalau tidak,
+                // buang hasilnya dan lanjut sekuensial dari `start` yang sama.
+                let semua_206 = hasil.iter().all(|r| {
+                    matches!(r, Ok((s, _, _)) if *s == reqwest::StatusCode::PARTIAL_CONTENT)
+                });
+                if !semua_206 {
+                    pipeline = false;
+                    continue;
+                }
+
+                let mut diterima: u64 = 0;
+                for r in hasil {
+                    let Ok((_, _, bytes)) = r else { continue };
+                    if bytes.is_empty() {
+                        continue;
+                    }
+                    diterima += bytes.len() as u64;
+                    buf.extend_from_slice(&bytes);
+                }
+                start = start.saturating_add(diterima);
+                pertama = false;
 
                 tracing::debug!(
                     video_id = %video_id,
                     unduh_kb = buf.len() / 1024,
                     total_kb = total.map(|t| t / 1024),
+                    pipeline,
                     "progres unduh potongan"
                 );
 
+                if diterima == 0 {
+                    break; // tidak ada kemajuan; hentikan agar tidak loop
+                }
                 match total {
                     Some(t) if start >= t => break,
                     Some(_) => {}
                     // Total tak diketahui: berhenti saat potongan terakhir
                     // lebih kecil dari yang diminta (server habis data).
-                    None if got < CHUNK => break,
+                    None if diterima < ujung => break,
                     None => {}
                 }
             }
@@ -2776,6 +2844,21 @@ impl Root {
         if !kaset_core::prefetch::saatnya_prefetch(self.audio_snap.position_ms, durasi) {
             return;
         }
+        // Debounce: jangan sentuh jaringan sebelum lagu baru berumur 8 detik.
+        // Skip cepat beruntun = nol request prefetch.
+        let debounce_lewat = self
+            .prefetch_siap_pada
+            .map(|siap| Instant::now() >= siap)
+            .unwrap_or(true);
+        let cooldown = self.state.resolver().sedang_cooldown();
+        if !kaset_core::prefetch::boleh_prefetch(cooldown, debounce_lewat) {
+            tracing::debug!(
+                cooldown,
+                debounce_lewat,
+                "prefetch dilewati (debounce/cooldown)"
+            );
+            return;
+        }
         let Some(berikut) = self
             .state
             .with_queue(|q| q.peek_next().map(|it| it.track.clone()))
@@ -2799,6 +2882,8 @@ impl Root {
 
         let state = Arc::clone(&self.state);
         let cache = Arc::clone(&self.prefetch);
+        let gen_ref = Arc::clone(&self.prefetch_gen);
+        let gen = gen_ref.load(Ordering::SeqCst);
         let video_id = berikut.video_id.clone();
         self.rt.spawn(async move {
             if !state.resolver_is_live() {
@@ -2806,6 +2891,11 @@ impl Root {
             }
             match state.resolver().resolve(&video_id, Quality::High).await {
                 Ok(stream) => {
+                    // Ganti lagu/pause sejak request ini dimulai → hasil basi.
+                    if gen_ref.load(Ordering::SeqCst) != gen {
+                        tracing::debug!(video_id = %video_id, "prefetch basi; dibuang");
+                        return;
+                    }
                     let sekarang = db::now_ms();
                     if stream.is_expired(sekarang) {
                         tracing::warn!(video_id = %video_id, "prefetch kedaluwarsa; dibuang");
@@ -2815,6 +2905,10 @@ impl Root {
                         c.simpan(stream, &video_id, sekarang);
                     }
                     tracing::info!(video_id = %video_id, "prefetch siap");
+                }
+                Err(_) if state.resolver().sedang_cooldown() => {
+                    // Cooldown bot-check: skip diam-diam, bukan error ke UI.
+                    tracing::debug!(video_id = %video_id, "prefetch dilewati: cooldown InnerTube");
                 }
                 Err(e) => tracing::warn!(video_id = %video_id, error = %e, "prefetch gagal"),
             }
@@ -2831,6 +2925,11 @@ impl Root {
     fn toggle_pause(&mut self, cx: &mut Context<Self>) {
         self.audio.toggle_pause();
         self.audio_snap = self.audio.snapshot();
+        if !matches!(self.audio_snap.status, PlaybackStatus::Playing) {
+            // Pause: batalkan jendela prefetch + buang hasil yang masih terbang.
+            self.prefetch_siap_pada = None;
+            self.prefetch_gen.fetch_add(1, Ordering::SeqCst);
+        }
         cx.notify();
     }
 
@@ -3040,6 +3139,10 @@ impl Root {
         if matches!(self.audio_snap.status, PlaybackStatus::Playing) {
             self.audio.toggle_pause();
             self.audio_snap = self.audio.snapshot();
+            // Pause = batalkan prefetch yang sedang berjalan (tidak ada request
+            // yang menumpuk saat user berhenti mendengarkan).
+            self.prefetch_siap_pada = None;
+            self.prefetch_gen.fetch_add(1, Ordering::SeqCst);
         }
     }
 

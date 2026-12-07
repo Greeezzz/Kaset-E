@@ -47,6 +47,7 @@ pub mod rekomendasi;
 pub mod resolver;
 pub mod state;
 pub mod sync_guard;
+pub mod unduh;
 
 #[cfg(test)]
 mod tests {
