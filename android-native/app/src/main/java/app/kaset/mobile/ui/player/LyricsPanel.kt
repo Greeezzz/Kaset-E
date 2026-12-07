@@ -218,16 +218,17 @@ fun LyricsPanel(
                 )
             }
 
-            Box(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth()) {
                 AnimatedVisibility(
                     visible = c.sinkron && !c.ikutOtomatis,
                     enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.94f),
                     exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.94f),
-                    modifier = Modifier.align(Alignment.Center),
                 ) {
                     Row(
                         Modifier
-                            .padding(bottom = 8.dp)
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
                             .clip(RoundedCornerShape(50))
                             .background(KasetLirikPill)
                             .border(1.dp, KasetLirikBorder, RoundedCornerShape(50))
