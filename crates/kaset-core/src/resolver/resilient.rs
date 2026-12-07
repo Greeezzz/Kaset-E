@@ -216,6 +216,13 @@ impl StreamResolver for ResilientResolver {
                         return Err(e);
                     }
 
+                    // Bot-check / cooldown resolver: retry hanya mengulang
+                    // pesan cooldown (dan menimpa alasan asli), bukan menembus
+                    // jaringan. Langsung kembalikan error percobaan pertama.
+                    if self.inner.sedang_cooldown() {
+                        return Err(e);
+                    }
+
                     let status = self.on_failure(false);
                     if attempt > self.policy.max_retries || status == BreakerStatus::Open {
                         return Err(e);
@@ -247,6 +254,7 @@ mod tests {
         fail_times: std::sync::Arc<AtomicU32>,
         calls: std::sync::Arc<AtomicU32>,
         permanent: bool,
+        cooldown: std::sync::Arc<std::sync::atomic::AtomicBool>,
     }
 
     impl ScriptedResolver {
@@ -255,12 +263,23 @@ mod tests {
                 fail_times: std::sync::Arc::new(AtomicU32::new(fail_times)),
                 calls: std::sync::Arc::new(AtomicU32::new(0)),
                 permanent,
+                cooldown: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             }
+        }
+
+        /// Simulasikan resolver dalam yang memasang cooldown bot-check.
+        fn dengan_cooldown(self) -> Self {
+            self.cooldown.store(true, Ordering::SeqCst);
+            self
         }
     }
 
     #[async_trait]
     impl StreamResolver for ScriptedResolver {
+        fn sedang_cooldown(&self) -> bool {
+            self.cooldown.load(Ordering::SeqCst)
+        }
+
         async fn resolve(&self, _id: &str, _q: Quality) -> AppResult<ResolvedStream> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             if self.fail_times.load(Ordering::SeqCst) > 0 {
@@ -315,6 +334,23 @@ mod tests {
         assert!(matches!(err, AppError::Stream { .. }));
         // 1 percobaan awal + 2 retry
         assert_eq!(inner.calls.load(Ordering::SeqCst), 3);
+    }
+
+    /// Inner dalam cooldown (bot-check) tidak boleh di-retry: retry hanya
+    /// mengulang pesan cooldown, menimpa alasan asli, dan menggelembungkan
+    /// `consecutive_failures`.
+    #[tokio::test]
+    async fn tidak_retry_saat_inner_cooldown() {
+        let inner = Box::new(ScriptedResolver::new(99, false).dengan_cooldown());
+        let r = ResilientResolver::with_policy(inner.clone(), fast_policy());
+        let err = r.resolve("x", Quality::High).await.unwrap_err();
+        assert!(matches!(err, AppError::Stream { .. }));
+        assert_eq!(
+            inner.calls.load(Ordering::SeqCst),
+            1,
+            "cooldown tidak boleh memicu retry tambahan"
+        );
+        assert_eq!(r.status(), BreakerStatus::Closed);
     }
 
     #[tokio::test]

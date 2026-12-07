@@ -18,8 +18,12 @@ pub struct InnerTubeResolver {
     error_sink: Option<Arc<RwLock<Option<String>>>>,
     /// Cache `visitorData` per client ID (`X-YouTube-Client-Name`).
     visitor_data: RwLock<HashMap<&'static str, String>>,
-    /// Cooldown singkat setelah bot-check agar prefetch tidak menembak terus.
-    bot_cooldown_until: RwLock<Option<Instant>>,
+    /// Cooldown bot-check PER CLIENT (label), bukan satu gerbang global:
+    /// client yang kena bot dilewati, client lain tetap dicoba.
+    cooldown: RwLock<HashMap<&'static str, Instant>>,
+    /// Alasan kegagalan terakhir; dipakai agar pesan cooldown tetap menyebut
+    /// akar masalahnya (mis. verifikasi bot), bukan pesan generik.
+    last_failure_reason: RwLock<Option<String>>,
 }
 
 const ENDPOINT: &str = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false";
@@ -30,6 +34,9 @@ const GUIDE_ENDPOINT: &str = "https://youtubei.googleapis.com/youtubei/v1/guide?
 /// Ukuran probe di ujung file (64 KB terakhir) untuk mendeteksi pagar PO Token
 /// YouTube (~60 detik pertama) di semua bitrate audio (termasuk Opus 160 kbps).
 const TAIL_PROBE_BYTES: u64 = 65_536;
+
+/// Lama cooldown per client setelah kena `LOGIN_REQUIRED` / bot-check.
+const COOLDOWN_CLIENT: Duration = Duration::from_secs(20);
 
 /// Satu konfigurasi client InnerTube: body context + header yang cocok.
 struct ClientProfil {
@@ -43,65 +50,21 @@ struct ClientProfil {
     context: serde_json::Value,
 }
 
-/// Urutan percobaan client InnerTube (paling tahan bot-check lebih dulu):
+/// Urutan client InnerTube yang TERVERIFIKASI memberi direct URL
+/// (probe live 7 Des 2026, tanpa login):
 ///
-/// 1) ANDROID_VR (1.60.19) — audio-only langsung, tanpa batas 1 MB
-/// 2) TVHTML5_SIMPLY_EMBEDDED_PLAYER — embedded TV, paling jarang kena
-///    LOGIN_REQUIRED untuk pemutaran tanpa login
-/// 3) WEB_EMBEDDED_PLAYER — embedded web, cadangan saat TV ditolak
-/// 4) IOS (20.10.4) — fallback mobile
-/// 5) ANDROID (20.10.38) — menyediakan progresif `itag=18`
-/// 6) ANDROID_VR_ALT (1.56.21) — cadangan VR terakhir
+/// 1) IOS (20.10.4)        — 5 audio format, direct `url`, Range 206
+/// 2) ANDROID (20.10.38)   — 5 audio format, direct `url`, Range 206
+/// 3) ANDROID_VR (1.65.10) — 4 audio format, direct `url`, Range 206
+///
+/// Versi lebih baru SENGAJA tidak dipakai: IOS 21.x, ANDROID 21.x, dan
+/// ANDROID_VR 1.71+ hanya mengembalikan `signatureCipher` tanpa `url`, jadi
+/// butuh JS player / PO token yang tidak ada di resolver Rust ini.
+/// Client lama yang sudah mati juga dibuang: ANDROID_VR 1.60.19 / 1.56.21
+/// (LOGIN_REQUIRED bot-check), TVHTML5_SIMPLY_EMBEDDED_PLAYER 2.0
+/// ("no longer supported"), WEB_EMBEDDED_PLAYER (video unavailable).
 fn profil_client() -> Vec<ClientProfil> {
     vec![
-        ClientProfil {
-            label: "ANDROID_VR",
-            header_nama: "28",
-            client_version: "1.60.19",
-            user_agent: "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-            pakai_visitor_data: true,
-            context_client_name: "ANDROID_VR",
-            context: serde_json::json!({
-                "clientName": "ANDROID_VR",
-                "clientVersion": "1.60.19",
-                "deviceMake": "Oculus",
-                "deviceModel": "Quest 3",
-                "osName": "Android",
-                "osVersion": "12L",
-                "androidSdkVersion": 32,
-                "hl": "en"
-            }),
-        },
-        ClientProfil {
-            label: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            header_nama: "85",
-            client_version: "2.0",
-            user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-            pakai_visitor_data: false,
-            context_client_name: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            context: serde_json::json!({
-                "clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-                "clientVersion": "2.0",
-                "clientScreen": "EMBED",
-                "hl": "en",
-                "thirdParty": { "embedUrl": "https://www.youtube.com" }
-            }),
-        },
-        ClientProfil {
-            label: "WEB_EMBEDDED_PLAYER",
-            header_nama: "56",
-            client_version: "1.20250204.01.00",
-            user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-            pakai_visitor_data: true,
-            context_client_name: "WEB_EMBEDDED_PLAYER",
-            context: serde_json::json!({
-                "clientName": "WEB_EMBEDDED_PLAYER",
-                "clientVersion": "1.20250204.01.00",
-                "clientScreen": "EMBED",
-                "hl": "en",
-                "thirdParty": { "embedUrl": "https://www.youtube.com" }
-            }),
-        },
         ClientProfil {
             label: "IOS",
             header_nama: "5",
@@ -136,15 +99,15 @@ fn profil_client() -> Vec<ClientProfil> {
             }),
         },
         ClientProfil {
-            label: "ANDROID_VR_ALT",
+            label: "ANDROID_VR",
             header_nama: "28",
-            client_version: "1.56.21",
-            user_agent: "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            client_version: "1.65.10",
+            user_agent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
             pakai_visitor_data: true,
             context_client_name: "ANDROID_VR",
             context: serde_json::json!({
                 "clientName": "ANDROID_VR",
-                "clientVersion": "1.56.21",
+                "clientVersion": "1.65.10",
                 "deviceMake": "Oculus",
                 "deviceModel": "Quest 3",
                 "osName": "Android",
@@ -223,7 +186,8 @@ impl InnerTubeResolver {
             client,
             error_sink,
             visitor_data: RwLock::new(HashMap::new()),
-            bot_cooldown_until: RwLock::new(None),
+            cooldown: RwLock::new(HashMap::new()),
+            last_failure_reason: RwLock::new(None),
         })
     }
 
@@ -713,15 +677,21 @@ pub(crate) fn ringkas_body(teks: &str) -> String {
 #[async_trait]
 impl StreamResolver for InnerTubeResolver {
     fn sedang_cooldown(&self) -> bool {
-        sisa_cooldown(*self.bot_cooldown_until.read(), Instant::now()).is_some()
+        self.semua_client_cooldown(Instant::now())
     }
 
     async fn resolve(&self, video_id: &str, quality: Quality) -> AppResult<ResolvedStream> {
         let now = Instant::now();
-        if let Some(sisa) = sisa_cooldown(*self.bot_cooldown_until.read(), now) {
+        if self.semua_client_cooldown(now) {
+            let sisa = self.sisa_cooldown_terlama(now).unwrap_or(COOLDOWN_CLIENT);
+            let dasar = self
+                .last_failure_reason
+                .read()
+                .clone()
+                .unwrap_or_else(|| "penyebab kegagalan tidak tercatat".into());
             return Err(AppError::stream(
                 format!(
-                    "InnerTube sedang cooldown {} detik setelah bot-check; coba lagi nanti.",
+                    "{dasar} — semua client sedang cooldown ({} dtk); coba lagi setelah itu.",
                     sisa.as_secs().max(1)
                 ),
                 false,
@@ -731,9 +701,16 @@ impl StreamResolver for InnerTubeResolver {
         let mut alasan: Vec<String> = Vec::new();
 
         for profil in profil_client() {
+            if self.client_cooldown(profil.label, now).is_some() {
+                tracing::info!(client = profil.label, "client masih cooldown, dilewati");
+                continue;
+            }
             match self.coba_client(&profil, video_id, quality).await {
                 Ok(stream) => {
-                    *self.bot_cooldown_until.write() = None;
+                    self.cooldown.write().remove(profil.label);
+                    if alasan.is_empty() {
+                        self.last_failure_reason.write().take();
+                    }
                     if !alasan.is_empty() {
                         let catatan = format!("fallback {}: {}", profil.label, alasan.join(" | "));
                         tracing::info!(catatan = %catatan, "InnerTube resolve berhasil via fallback");
@@ -747,15 +724,27 @@ impl StreamResolver for InnerTubeResolver {
                 }
                 Err(e) => {
                     tracing::warn!(client = profil.label, error = %e, "InnerTube client gagal");
+                    // Cooldown hanya untuk client yang benar-benar kena bot-check;
+                    // client lain tetap boleh dipakai request berikutnya.
+                    if ada_bot_check(std::slice::from_ref(&e)) {
+                        self.cooldown
+                            .write()
+                            .insert(profil.label, now + COOLDOWN_CLIENT);
+                    }
                     alasan.push(e);
                 }
             }
         }
 
-        if ada_bot_check(&alasan) {
-            *self.bot_cooldown_until.write() = Some(now + Duration::from_secs(60));
-        }
-        let semua_gagal = pesan_gagal(&alasan);
+        let semua_gagal = if alasan.is_empty() {
+            self.last_failure_reason
+                .read()
+                .clone()
+                .unwrap_or_else(|| "semua client sedang cooldown".into())
+        } else {
+            pesan_gagal(&alasan)
+        };
+        *self.last_failure_reason.write() = Some(semua_gagal.clone());
         if let Some(sink) = &self.error_sink {
             *sink.write() = Some(semua_gagal.clone());
         }
@@ -767,6 +756,29 @@ impl StreamResolver for InnerTubeResolver {
     }
 }
 
+impl InnerTubeResolver {
+    /// Sisa cooldown untuk satu label client, kalau masih aktif.
+    fn client_cooldown(&self, label: &'static str, now: Instant) -> Option<Duration> {
+        sisa_cooldown(self.cooldown.read().get(label).copied(), now)
+    }
+
+    /// True hanya bila SEMUA client sedang cooldown — satu client yang kena
+    /// bot-check tidak boleh memblokir rantai.
+    fn semua_client_cooldown(&self, now: Instant) -> bool {
+        profil_client()
+            .iter()
+            .all(|p| self.client_cooldown(p.label, now).is_some())
+    }
+
+    /// Sisa cooldown terlama (dipakai untuk pesan "coba lagi dalam N detik").
+    fn sisa_cooldown_terlama(&self, now: Instant) -> Option<Duration> {
+        profil_client()
+            .iter()
+            .filter_map(|p| self.client_cooldown(p.label, now))
+            .max()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -775,28 +787,91 @@ mod tests {
     fn profil_client_berurutan_sesuai_prioritas() {
         let p = profil_client();
         let label: Vec<&str> = p.iter().map(|c| c.label).collect();
+        assert_eq!(label, vec!["IOS", "ANDROID", "ANDROID_VR"]);
+        assert!(
+            p.iter().all(|c| !c.label.contains("EMBEDDED")),
+            "client embedded lama sudah mati, jangan dikembalikan"
+        );
+    }
+
+    /// Versi client di-pin persis. Versi lebih baru (IOS 21.x / ANDROID 21.x /
+    /// ANDROID_VR 1.71+) hanya memberi `signatureCipher` tanpa direct URL.
+    #[test]
+    fn versi_client_dipin_persis() {
+        let p = profil_client();
+        let pasangan: Vec<(&str, &str)> = p.iter().map(|c| (c.label, c.client_version)).collect();
         assert_eq!(
-            label,
+            pasangan,
             vec![
-                "ANDROID_VR",
-                "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-                "WEB_EMBEDDED_PLAYER",
-                "IOS",
-                "ANDROID",
-                "ANDROID_VR_ALT",
+                ("IOS", "20.10.4"),
+                ("ANDROID", "20.10.38"),
+                ("ANDROID_VR", "1.65.10"),
             ]
         );
-        // Client embedded wajib membawa thirdParty.embedUrl.
-        for c in p.iter().filter(|c| c.label.contains("EMBEDDED")) {
-            assert_eq!(
-                c.context
-                    .pointer("/thirdParty/embedUrl")
-                    .and_then(|v| v.as_str()),
-                Some("https://www.youtube.com"),
-                "{} tanpa embedUrl",
-                c.label
-            );
+    }
+
+    /// Cooldown berlaku per client: satu client yang kena bot-check tidak boleh
+    /// memblokir client lain, dan status global hanya true saat semuanya habis.
+    #[test]
+    fn cooldown_per_client_bukan_global() {
+        let r = InnerTubeResolver::new().unwrap();
+        let now = Instant::now();
+        r.cooldown.write().insert("IOS", now + COOLDOWN_CLIENT);
+        assert!(
+            !r.sedang_cooldown(),
+            "satu client cooldown ≠ semua cooldown"
+        );
+        assert!(r.client_cooldown("IOS", now).is_some());
+        assert!(r.client_cooldown("ANDROID", now).is_none());
+
+        for p in profil_client() {
+            r.cooldown.write().insert(p.label, now + COOLDOWN_CLIENT);
         }
+        assert!(r.sedang_cooldown());
+        assert!(r.sisa_cooldown_terlama(now).unwrap().as_secs() >= 19);
+
+        // Cooldown kedaluwarsa → kembali false tanpa perlu dibersihkan manual.
+        let basi = now - COOLDOWN_CLIENT - Duration::from_secs(1);
+        for p in profil_client() {
+            r.cooldown.write().insert(p.label, basi);
+        }
+        assert!(!r.sedang_cooldown());
+    }
+
+    /// Probe live: buktikan resolver Rust sendiri dapat direct URL audio dan
+    /// URL-nya bisa di-Range 0-1023 (206/200). Tidak pernah jalan di CI:
+    /// butuh `KASET_LIVE_PROBE=1` + `-- --ignored`.
+    #[tokio::test]
+    #[ignore = "butuh jaringan: set KASET_LIVE_PROBE=1 lalu jalankan dengan --ignored"]
+    async fn live_probe_innertube_direct_audio_url() {
+        if std::env::var("KASET_LIVE_PROBE").ok().as_deref() != Some("1") {
+            eprintln!("KASET_LIVE_PROBE!=1 — probe live dilewati");
+            return;
+        }
+        let r = InnerTubeResolver::new().unwrap();
+        let stream = r
+            .resolve("QJsPyBsMsmg", Quality::High)
+            .await
+            .unwrap_or_else(|e| panic!("resolve live gagal: {e}"));
+        println!(
+            "client menang: {:?} | itag/mime: {} | url: {}",
+            stream.client,
+            stream.mime,
+            &stream.url[..stream.url.len().min(80)]
+        );
+        assert!(stream.url.starts_with("https://"));
+
+        let resp = r
+            .client
+            .get(&stream.url)
+            .header(reqwest::header::RANGE, "bytes=0-1023")
+            .header(reqwest::header::ACCEPT, "*/*")
+            .send()
+            .await
+            .expect("probe Range gagal");
+        let code = resp.status().as_u16();
+        println!("Range 0-1023 → HTTP {code}");
+        assert!(code == 206 || code == 200, "status tak terduga: {code}");
     }
 
     #[test]
