@@ -1,87 +1,72 @@
 # Kaset
 
-Pemutar musik pribadi *local-first* untuk **Desktop (Windows/macOS/Linux)** dan **Android**. Cari lagu, putar tanpa iklan, kelola antrean, lirik tersinkronisasi, statistik dengar, serta sinkronisasi cloud opsional.
+Pemutar musik pribadi *local-first* untuk **Desktop** dan **Android**. Cari lagu dari YouTube Music, putar tanpa iklan, kelola antrean, lirik tersinkronisasi, statistik dengar, dan sinkronisasi cloud opsional.
 
-> **Status: Fase 1–4 Selesai (Desktop & Android) — Tahap Bug Hunting, Hardening & Stabilization.**  
-> Seluruh fitur inti sudah aktif; saat ini fokus pada pengujian lintas perangkat, perbaikan bug lapangan, dan stabilisasi sebelum rilis publik.
+Status: **aktif dikembangkan di `main`**. Desktop dan Android sama-sama UI native; jalur build Tauri Android sudah dihapus.
 
-## Fitur Utama
+## Struktur Proyek
 
-- **Pemutaran Audio Lintas Platform:**
-  - **Desktop:** Resolver `yt-dlp` otomatis + `InnerTube` fallback.
-  - **Android:** Resolver `InnerTube` murni Rust (WebPKI TLS, IPv4-consistent) + local HTTP `StreamBuffer` proxy + `KasetPlaybackService` (Foreground Service, `PARTIAL_WAKE_LOCK`, MediaSession notifikasi, & auto-next background).
-- **Antrean & Autoplay / Radio Queue:**
-  - Antrean penuh (drag-reorder, shuffle, smart shuffle berbasis riwayat dengar, repeat `OFF`/`ALL`/`ONE`).
-  - **Autoplay / Radio Queue** otomatis mengisi lagu terkait dari YouTube Music saat memutar dari halaman Search (dengan toggle `AUTOPLAY` di panel antrean).
-- **Lirik & Terjemahan:**
-  - Auto-fetch lirik tersinkronisasi (`.lrc`) dari LRCLIB, romanisasi aksara (Kanji/Kana/Hangul), **inline translate** (`ID`/`EN`), serta mode **Fullscreen Lyrics** tanpa reflow.
-- **Koleksi, Impor & Statistik:**
-  - Playlist kustom (nama, bio, cover kolase atau foto lokal), Lagu Disukai, Riwayat Putar, impor CSV/JSON/URL YouTube, dan layar **Stats** (total waktu dengar, streak harian, heatmap 24 jam, top lagu/artis).
-- **Cloud Sync Opsional (Supabase + RLS):**
-  - Login Google OAuth / Email OTP, **Auto-Sync** dua arah (playlist, favorit, riwayat putar, `listen_events` statistik, preferensi), **Custom Profile** (foto & nama tampilan), serta proteksi anti-duplikasi playlist lintas perangkat.
-- **In-App Update Checker:**
-  - Cek rilis terbaru dari GitHub Releases untuk Desktop & Android lengkap dengan banner notifikasi di aplikasi.
+| Bagian | Isi | Status |
+|--------|-----|--------|
+| `crates/kaset-core` | Domain Rust: audio proxy, antrean (`QueueManager`), resolver InnerTube + `yt-dlp`, katalog YouTube Music (`ytmapi-rs`), lirik LRCLIB + romanisasi, SQLite (`rusqlite`), cover art, impor playlist, rekomendasi, prefetch, auth & sync Supabase | **Core bersama** |
+| `crates/kaset-desktop` | UI native **Rust + GPUI** (tanpa webview) | **Desktop aktif** |
+| `crates/kaset-android-ffi` | Jembatan **UniFFI** → binding Kotlin (`kasetcore/kaset_android_ffi.kt`) | **Android aktif** |
+| `android-native` | App **Kotlin + Jetpack Compose + Media3/ExoPlayer** (`app.kaset.mobile`), `KasetMediaService` sebagai foreground service + MediaSession | **Android aktif** |
+| `src/`, `src-tauri/` | **Legacy**: Desktop Tauri 2 lama (React 19 + Vite + Zustand, crate `kaset`). Masih member workspace agar tetap ter-compile, tapi **bukan target pengembangan** — jangan tambah fitur di sini | Deprecated |
+| `website/` | Landing page Next.js (proyek Node terpisah, bukan crate Rust) | Terpisah |
+| `supabase/migrations` | Migrasi Postgres + RLS untuk Cloud Sync | Opsional |
 
-## Stack
+Alur dependensi:
 
-| Lapisan | Pilihan |
-|---------|---------|
-| Shell | Tauri 2 |
-| Logika | Rust |
-| UI | React 19 + TypeScript + Vite |
-| Database Lokal | SQLite (bundled `rusqlite`) |
-| Cloud Sync (Opsional) | Supabase (Auth + Postgres + RLS) |
-| State UI | Zustand |
+```
+kaset-core ──► kaset-desktop        (GPUI, langsung)
+kaset-core ──► kaset-android-ffi ──► android-native (UniFFI + JNA → Compose/Media3)
+```
 
 ## Menjalankan
 
-Prasyarat: Node 20+, Rust stable, dan **C toolchain** (Windows: MSVC Build Tools; Linux: `build-essential` + `libwebkit2gtk-4.1-dev`; macOS: Xcode CLT).
-
-Untuk memutar lagu di desktop, Kaset **mengunduh `yt-dlp` otomatis** saat pertama dijalankan (ke folder data aplikasi). Untuk dev, kamu bisa menunjuk binary sendiri lewat `KASET_YTDLP_PATH`.
+Prasyarat Desktop: Rust stable + C toolchain (Windows: MSVC Build Tools; Linux: `build-essential` + dev libs X11/Wayland; macOS: Xcode CLT). `yt-dlp` diunduh otomatis saat pertama dipakai; untuk dev bisa menunjuk binary sendiri lewat `KASET_YTDLP_PATH`.
 
 ```bash
-npm install         # dependensi frontend
-npm run dev         # UI saja di browser (pakai mock, tanpa Rust)
-npm run tauri dev   # aplikasi desktop lengkap
+cargo run --release -p kaset-desktop    # aplikasi desktop (GPUI)
+cargo check                             # seluruh workspace (core + desktop + ffi + legacy)
+cargo check -p kaset-desktop            # desktop saja, lebih cepat
+cargo test -p kaset-core                # unit test core (queue, lirik, impor, sync)
+cargo fmt --all --check
 ```
 
-Jika menggunakan Supabase proyek sendiri untuk Cloud Sync, salin konfigurasi environment (`VITE_SUPABASE_URL` & `VITE_SUPABASE_ANON_KEY`) dan jalankan migrasi SQL di folder `supabase/migrations/` pada Supabase SQL Editor.
-
-## Perintah
+Android dibangun di **GitHub Actions** (butuh NDK + JDK, tidak di mesin dev biasa):
 
 ```bash
-npm run lint          # ESLint
-npm run typecheck     # tsc --noEmit
-npm run test          # Vitest unit tests
-npm run build         # typecheck + bundle produksi
-npm run tauri build   # build executable & installer desktop
-cargo test  --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+gh workflow run "Build Android Native (arm64)"
+gh run watch     # artifact: kaset-android-native-arm64 → APK arm64-v8a (~20 MB)
 ```
+
+Workflow aktif: `.github/workflows/ci.yml` (fmt + clippy + test), `build-android-native.yml` (APK arm64), `release-desktop.yml` (rilis desktop).
+
+Kalau memakai proyek Supabase sendiri, jalankan `supabase/migrations/*.sql` di SQL Editor lalu isi kredensial di Pengaturan aplikasi.
 
 ## Dokumen
 
-Baca berurutan: [PRD](docs/PRD.md) → [MVP](docs/MVP.md) → [ARCHITECTURE](docs/ARCHITECTURE.md) → [DESIGN](docs/DESIGN.md) → [RELEASE](docs/RELEASE.md) → [AGENTS](docs/AGENTS.md).
-
-Dokumen tambahan:
-
-- [PROGRESS](docs/PROGRESS.md) — ringkasan status per fase.
-- [DESIGN-ENDFIELD](docs/DESIGN-ENDFIELD.md) — arah visual terkini (Endfield industrial tactical).
-- [FEATURES-V2](docs/FEATURES-V2.md) — listen stats, smart shuffle, import playlist, login opsional.
-- [REVIEW-V2](docs/REVIEW-V2.md) — keputusan dan koreksi V2.
-- [THUMBNAILS](docs/THUMBNAILS.md) — cache cover art & eviction LRU.
-- [RESILIENCE](docs/RESILIENCE.md) — backoff, klasifikasi error, dan circuit breaker.
+- [ARCHITECTURE](docs/ARCHITECTURE.md) — arsitektur aktual (core → GPUI / UniFFI → Compose).
+- [PROGRESS](docs/PROGRESS.md) — status terkini & rencana berikutnya.
+- [DESIGN-ENDFIELD](docs/DESIGN-ENDFIELD.md) — arah visual (industrial tactical).
 - [SETUP](docs/SETUP.md) — prasyarat dev dan jebakan build.
+- [SYNC-CONTRACT](docs/SYNC-CONTRACT.md) — kontrak sinkronisasi Supabase.
+- Arsip/riwayat: [PRD](docs/PRD.md), [MVP](docs/MVP.md), [FEATURES-V2](docs/FEATURES-V2.md), [REVIEW-V2](docs/REVIEW-V2.md), [RESILIENCE](docs/RESILIENCE.md), [THUMBNAILS](docs/THUMBNAILS.md), [PLAN-PERBAIKAN](docs/PLAN-PERBAIKAN.md).
 
 ## Struktur
 
 ```
-src/                  React UI (app/, features/, components/, hooks/, lib/, stores/)
-src-tauri/            Rust core + konfigurasi Tauri
-  migrations/         SQLite versioned migrations
-supabase/migrations/  Postgres + RLS migrations untuk Cloud Sync
-scripts/              Script patch Android (Manifest, MainActivity, KasetPlaybackService)
-docs/                 Dokumen proyek
+crates/
+  kaset-core/         domain Rust bersama (db, queue, resolver, lyrics, sync, …)
+  kaset-desktop/      UI GPUI (main.rs + view per layar)
+  kaset-android-ffi/  binding UniFFI untuk Android
+android-native/       app Android (Kotlin, Compose, Media3)
+supabase/migrations/  SQL Cloud Sync (Postgres + RLS)
+scripts/              utilitas Python (antara lain gen_kanji_bacaan.py)
+docs/                 dokumen proyek
+src/, src-tauri/      LEGACY Tauri desktop — arsip, jangan dikembangkan
 ```
 
 ## Disclaimer

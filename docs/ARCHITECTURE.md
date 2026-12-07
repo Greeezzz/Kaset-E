@@ -1,249 +1,178 @@
 # ARCHITECTURE — Kaset
 
+Dokumen ini menggambarkan arsitektur **aktual** di `main`. Bagian Tauri/React lama
+sudah dipindahkan ke catatan legacy di bagian akhir.
+
 ## 1. Stack
 
 | Lapisan | Pilihan |
 |---------|---------|
-| Shell aplikasi | **Tauri 2** (desktop + Android) |
-| Backend / logika | **Rust** |
-| UI | **React + TypeScript + Vite** |
-| State UI | Zustand (ringan) |
-| Database | **SQLite** lokal (`rusqlite` atau `sqlx`) |
-| Audio desktop | `rodio` + `symphonia` (atau webview `<audio>` sebagai opsi awal yang lebih cepat) |
-| Audio Android | **ExoPlayer/Media3** lewat plugin Kotlin (foreground service + MediaSession) |
-| Metadata YT Music | crate seperti `ytmapi-rs` (verifikasi masih aktif sebelum dipakai) |
-| Ekstraksi stream | crate seperti `rusty_ytdl`, atau memanggil `yt-dlp` eksternal yang diinstal pengguna (verifikasi dulu) |
-| CI/CD | GitHub Actions + `tauri-action` |
-
-> Catatan: nama crate di atas adalah titik awal. Agent harus mengecek versi terbaru, status maintenance, dan kompatibilitas sebelum memakainya, dan boleh menggantinya kalau ada opsi yang lebih sehat.
+| Core domain | **Rust** (`crates/kaset-core`) |
+| Desktop UI | **GPUI** (Rust native, tanpa webview) — `crates/kaset-desktop` |
+| Jembatan Android | **UniFFI** (`crates/kaset-android-ffi`) → binding Kotlin + JNA |
+| Android UI | **Kotlin + Jetpack Compose** (`android-native`, `app.kaset.mobile`) |
+| Audio Android | **Media3 / ExoPlayer 1.5.1** + `MediaSession` di `KasetMediaService` |
+| Database lokal | **SQLite** (`rusqlite`), migrasi bertingkat di `kaset-core/src/db` |
+| Metadata & stream | Katalog `ytmapi-rs`; resolver InnerTube (Rust) dan `yt-dlp` (desktop) |
+| Lirik | LRCLIB + cache `.lrc`, romanisasi, translate inline |
+| Cloud (opsional) | **Supabase** Auth + Postgres + RLS (`supabase/migrations`) |
+| CI/CD | GitHub Actions: `ci.yml`, `build-android-native.yml`, `release-desktop.yml` |
 
 ## 2. Diagram Tingkat Tinggi
 
 ```
-┌──────────────────────────── React UI ────────────────────────────┐
-│  Search · Player · Queue · Library · Settings                    │
-└───────────────▲──────────────────────────────┬───────────────────┘
-                │ events                       │ invoke (commands)
-┌───────────────┴──────────────────────────────▼───────────────────┐
-│                         Rust Core (src-tauri)                    │
-│  ┌──────────┐ ┌────────────┐ ┌───────────┐ ┌──────────────────┐  │
-│  │ Catalog  │ │  Resolver  │ │  Queue    │ │  Library (SQLite)│  │
-│  │ (trait)  │ │  (trait)   │ │  Manager  │ │  playlists, hist │  │
-│  └──────────┘ └────────────┘ └─────┬─────┘ └──────────────────┘  │
-│                                    │                             │
-│                           ┌────────▼────────┐                    │
-│                           │ PlayerBackend   │ (trait)            │
-│                           └───┬─────────┬───┘                    │
-└───────────────────────────────┼─────────┼────────────────────────┘
-                                │         │
-                  ┌─────────────▼──┐   ┌──▼───────────────────────┐
-                  │ Desktop audio  │   │ Android plugin (Kotlin)  │
-                  │ rodio/symphonia│   │ ExoPlayer + MediaSession │
-                  └────────────────┘   └──────────────────────────┘
+                     ┌──────────────────────────────────────────┐
+                     │            crates/kaset-core             │
+                     │  Rust, tanpa dependensi UI               │
+                     │  db(SQLite) · queue · catalog(ytmapi)    │
+                     │  resolver(InnerTube/yt-dlp) · lyrics     │
+                     │  audio_proxy · prefetch · auth · sync    │
+                     └───────────┬──────────────────┬───────────┘
+                                 │                  │
+                 ┌───────────────▼──────┐   ┌───────▼───────────────────┐
+                 │  crates/kaset-desktop│   │  crates/kaset-android-ffi │
+                 │  Rust + GPUI         │   │  UniFFI (blocking API)    │
+                 └──────────────────────┘   └───────┬───────────────────┘
+                                                    │ JNA
+                                        ┌───────────▼───────────────────┐
+                                        │        android-native         │
+                                        │  Compose UI + KasetAppModel   │
+                                        │  KasetMediaService (Media3)   │
+                                        │  MediaSession → lockscreen    │
+                                        └───────────────────────────────┘
 ```
 
-## 3. Prinsip Desain
+Aturan arah dependensi: **UI tidak pernah berisi logika domain**. Semua perilaku
+(antrean, shuffle, resolve, lirik, sync) hidup di `kaset-core`; desktop dan Android
+hanya memanggilnya. FFI bersifat *blocking* dari sisi Kotlin, jadi pemanggil wajib
+menjalankannya di `Dispatchers.IO`.
 
-1. **Abstraksi di titik rapuh.** Ekstraksi stream dan katalog YouTube sering berubah. Keduanya di balik trait supaya mudah diganti tanpa menyentuh UI.
-2. **Rust memegang logika, UI hanya menampilkan.** Queue, shuffle, dan persistensi ada di Rust. UI mengirim perintah dan mendengarkan event.
-3. **Satu `PlayerBackend`, dua implementasi.** Desktop dan Android memakai interface yang sama; perbedaan platform tersembunyi di belakangnya.
-4. **Offline-first.** Library tidak pernah butuh internet.
-5. **Tanpa telemetri, tanpa server.**
+## 3. Komponen Inti yang Aktif
 
-## 4. Trait Kunci (sketsa)
+### 3.1 Antrean (`kaset-core/src/queue`, `android/.../audio`)
 
-```rust
-// src-tauri/src/catalog/mod.rs
-#[async_trait]
-pub trait MusicCatalog: Send + Sync {
-    async fn search(&self, query: &str, filter: SearchFilter) -> Result<SearchResults>;
-    async fn suggestions(&self, query: &str) -> Result<Vec<String>>;
-    async fn track(&self, video_id: &str) -> Result<Track>;
-}
+- **Desktop**: `QueueManager` menyimpan `items` (urutan asli, tidak pernah diacak),
+  `order` (permutasi pemutaran), dan `cursor`. Mematikan shuffle hanya mengembalikan
+  `order` ke identitas, jadi urutan asli selalu utuh. `replace(tracks, start_index)`
+  menaruh lagu yang diklik sebagai cursor dan mengacak sisanya bila shuffle aktif.
+- **Android**: satu `queue` + `priorityCount` (bukan dua list), invariant
+  `[riwayat] + [aktif] + [antrean spesial…N] + [biasa…]`. `queueAsli` menyimpan urutan
+  sebelum diacak agar mode `off` benar-benar memulihkan urutan playlist.
+- **Antrean Spesial (Android)**: `Putar Berikutnya` menyisip di depan, `Tambah ke
+  Antrean` di belakang segmen spesial (FIFO); lagu keluar dari segmen saat diputar
+  atau di-skip. Shuffle hanya mengacak segmen biasa.
+- Memutar dari daftar yang sedang difilter (playlist/favorit/`Cari di playlist ini...`)
+  **selalu** memakai daftar penuh yang sudah disortir, dengan indeks asli lagu yang
+  diklik — filter hanya memengaruhi tampilan.
 
-// src-tauri/src/resolver/mod.rs
-#[async_trait]
-pub trait StreamResolver: Send + Sync {
-    /// Mengembalikan URL audio langsung + masa berlaku.
-    async fn resolve(&self, video_id: &str, quality: Quality) -> Result<ResolvedStream>;
-}
+### 3.2 Audio & resolver
 
-// src-tauri/src/player/mod.rs
-#[async_trait]
-pub trait PlayerBackend: Send + Sync {
-    async fn load(&self, stream: ResolvedStream, meta: TrackMeta) -> Result<()>;
-    async fn play(&self) -> Result<()>;
-    async fn pause(&self) -> Result<()>;
-    async fn seek(&self, position_ms: u64) -> Result<()>;
-    async fn set_volume(&self, volume: f32) -> Result<()>;
-    fn subscribe(&self) -> Receiver<PlayerEvent>; // Position, Ended, Error, StateChanged
-}
-```
+- Desktop: `yt-dlp` (diunduh otomatis) + fallback InnerTube; pemutaran di proses Rust
+  lewat `rodio` + `symphonia` (`crates/kaset-desktop/src/audio.rs`), bukan webview.
+- Android: resolver InnerTube murni Rust, proxy HTTP lokal (`audio_proxy.rs`) agar
+  ExoPlayer bisa streaming dengan TLS yang konsisten; foreground service +
+  `PARTIAL_WAKE_LOCK` agar audio tetap jalan saat layar mati.
+- URL stream kedaluwarsa: resolve ulang saat `expires_at` lewat atau seek gagal,
+  dibatasi percobaan + circuit breaker (`RESILIENCE.md`).
 
-URL stream dari YouTube **kedaluwarsa**. Resolve ulang kalau `expires_at` sudah lewat atau saat seek gagal.
+### 3.3 Artwork
 
-## 5. Struktur Folder
+- **Lockscreen / notifikasi (Android)**: `Artwork.kt` mengunduh 1024 px, memangkas
+  letterbox thumbnail 4:3, lalu center-crop ke **512×512** JPEG (q90) dan memasangnya
+  via `setArtworkData`. Tidak ada lagi `setArtworkUri` mentah, jadi cover tidak gepeng.
+- **Dalam aplikasi**: `CoverArt`/`coilModel` menaikkan URL ke resolusi lebih tinggi
+  dan fallback `maxresdefault` → `sddefault`; desktop memakai cache cover LRU
+  (`THUMBNAILS.md`).
+
+### 3.4 Lirik
+
+- Sumber utama LRCLIB (`kaset-core/src/lyrics`), cache `.lrc` di data app.
+- Romanisasi Kanji/Kana/Hangul dan translate inline (ID/EN).
+- Desktop: lirik inline + fullscreen, auto-follow baris aktif dengan target scroll
+  yang dijaga finite, tombol "Kembali ke Baris Aktif" memakai `.occlude()` +
+  `stop_propagation()` agar tidak menembus baris di belakangnya.
+- Android: `LyricsPanel.kt` (panel player) dengan perilaku serupa.
+
+### 3.5 Cloud Sync (opsional)
+
+- Supabase Auth (Google OAuth / email OTP) + tabel playlist, favorit, riwayat,
+  `listen_events`, profil/preferensi. Migrasi: `supabase/migrations/*.sql`.
+- `sync_guard.rs` mencegah tulis balik ganda dan duplikasi playlist lintas perangkat;
+  kontrak detail di `SYNC-CONTRACT.md`.
+
+## 4. Struktur Folder
 
 ```
 kaset/
-├── README.md
-├── PRD.md
-├── MVP.md
-├── ARCHITECTURE.md
-├── DESIGN.md
-├── RELEASE.md
-├── AGENTS.md
-├── LICENSE
-├── package.json
-├── vite.config.ts
-├── tsconfig.json
-├── .github/
-│   └── workflows/
-│       ├── ci.yml              # lint + test di setiap push/PR
-│       └── release.yml         # build semua platform saat tag v*
-├── src/                        # React UI
-│   ├── main.tsx
-│   ├── app/
-│   │   ├── App.tsx
-│   │   ├── routes.tsx
-│   │   └── layout/             # AppShell, Sidebar, MiniPlayer, BottomNav
-│   ├── features/
-│   │   ├── search/
-│   │   ├── player/             # NowPlaying, controls, progress
-│   │   ├── queue/
-│   │   ├── library/            # playlists, favorites, history
-│   │   └── settings/
-│   ├── components/             # tombol, kartu, list item, slider
-│   ├── hooks/
-│   ├── lib/
-│   │   ├── tauri.ts            # wrapper invoke + listen yang bertipe
-│   │   └── format.ts
-│   ├── stores/                 # zustand
-│   ├── styles/
-│   │   ├── tokens.css          # warna, spacing, tipografi
-│   │   └── global.css
-│   └── types/                  # tipe yang mirror struct Rust
-├── src-tauri/
-│   ├── Cargo.toml
-│   ├── tauri.conf.json
-│   ├── capabilities/
-│   ├── migrations/             # 0001_init.sql, dst.
-│   ├── src/
-│   │   ├── main.rs
-│   │   ├── lib.rs              # setup, register commands & plugin
-│   │   ├── commands/           # fungsi #[tauri::command]
-│   │   │   ├── search.rs
-│   │   │   ├── player.rs
-│   │   │   ├── queue.rs
-│   │   │   └── library.rs
-│   │   ├── catalog/            # trait + implementasi YT Music
-│   │   ├── resolver/           # trait + implementasi ekstraktor
-│   │   ├── player/
-│   │   │   ├── mod.rs          # trait PlayerBackend
-│   │   │   ├── desktop.rs      # rodio/symphonia
-│   │   │   └── android.rs      # jembatan ke plugin Kotlin
-│   │   ├── queue/              # QueueManager, shuffle, repeat
-│   │   ├── db/                 # koneksi, migrasi, repository
-│   │   ├── models/             # Track, Playlist, QueueItem, dll
-│   │   ├── events.rs           # event ke UI
-│   │   └── error.rs
-│   └── gen/android/            # dihasilkan Tauri (jangan edit manual kecuali perlu)
-└── plugins/
-    └── tauri-plugin-media/     # plugin Tauri khusus
-        ├── Cargo.toml
-        ├── src/                # sisi Rust plugin
-        └── android/            # Kotlin: PlaybackService, MediaSession, ExoPlayer
+├── Cargo.toml                 # workspace: core, desktop, android-ffi, src-tauri (legacy)
+├── crates/
+│   ├── kaset-core/            # domain Rust bersama
+│   │   └── src/{db,catalog,resolver,queue,lyrics,models,import,sync_guard,…}
+│   ├── kaset-desktop/         # UI GPUI
+│   │   └── src/{main,lyrics,lyrics_view,lyrics_fullscreen,queue_panel,right_panel,
+│   │            scrollbar,text_input,settings_view,stats_view,…}.rs
+│   └── kaset-android-ffi/     # UniFFI (a6.rs, a7.rs, lib.rs) + binding generator
+├── android-native/
+│   └── app/src/main/java/app/kaset/mobile/
+│       ├── MainActivity.kt
+│       ├── audio/             # KasetMediaService, PlaybackController, Artwork, …
+│       ├── kasetcore/         # binding UniFFI (generated)
+│       ├── data/              # repository, prefs, OAuth
+│       └── ui/                # Compose: screens/, player/, KasetAppModel.kt
+├── supabase/migrations/       # SQL Cloud Sync
+├── scripts/                   # utilitas Python
+├── docs/
+├── src/                       # LEGACY React UI (arsip)
+└── src-tauri/                 # LEGACY Tauri 2 shell (arsip)
 ```
 
-## 6. Alur Data Utama
+## 5. Alur Data Utama
 
-**Memutar lagu dari hasil pencarian**
-1. UI: `invoke("play_track", { videoId })`
-2. `QueueManager` menaruh lagu sebagai item aktif.
-3. `StreamResolver.resolve(videoId)` mengembalikan URL audio.
-4. `PlayerBackend.load(...)` lalu `play()`.
-5. Backend mengirim event `PlayerEvent::Position` berkala ke UI.
-6. Saat `Ended`, `QueueManager` memilih item berikutnya (menurut shuffle/repeat) dan siklus berulang.
+**Memutar lagu dari pencarian/playlist**
 
-**Prefetch:** resolve lagu berikutnya ketika sisa durasi lagu aktif sekitar 20 detik, supaya transisi cepat.
+1. UI (GPUI atau Compose) memanggil core: cari lagu → katalog `ytmapi-rs`.
+2. Core menyiapkan antrean (daftar penuh + indeks lagu yang diklik; shuffle dihormati).
+3. Resolver mengembalikan URL audio (yt-dlp / InnerTube, atau via proxy Android).
+4. Player memutar: desktop `rodio`/`symphonia` di dalam proses Rust; Android ExoPlayer
+   di `KasetMediaService`.
+5. Posisi/status dipancarkan kembali ke UI (event GPUI / `PlaybackStateHolder`).
+6. Saat lagu habis, core memilih item berikutnya sesuai shuffle/repeat dan siklus ulang.
 
-## 7. Skema Database (SQLite)
+**Prefetch**: lagu berikutnya di-resolve sebelum lagu aktif selesai (jeda prefetch
+masih bisa ditingkatkan — lihat Next Plan di `PROGRESS.md`).
 
-```sql
--- migrations/0001_init.sql
-PRAGMA foreign_keys = ON;
+## 6. Kontrak Desktop ↔ Core
 
-CREATE TABLE tracks (
-  video_id     TEXT PRIMARY KEY,
-  title        TEXT NOT NULL,
-  artist       TEXT NOT NULL,
-  album        TEXT,
-  duration_ms  INTEGER,
-  thumbnail    TEXT,
-  updated_at   INTEGER NOT NULL
-);
+Desktop memanggil `kaset-core` langsung (Rust), tanpa lapisan IPC. `kaset-desktop`
+hanya memegang state UI (`Root`), meneruskan aksi ke core, dan menyimpan preferensi
+tampilan. Tidak ada kode domain di `crates/kaset-desktop`.
 
-CREATE TABLE playlists (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  name        TEXT NOT NULL,
-  created_at  INTEGER NOT NULL,
-  updated_at  INTEGER NOT NULL
-);
+## 7. Kontrak Android ↔ Core
 
-CREATE TABLE playlist_tracks (
-  playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
-  video_id    TEXT    NOT NULL REFERENCES tracks(video_id),
-  position    INTEGER NOT NULL,
-  added_at    INTEGER NOT NULL,
-  PRIMARY KEY (playlist_id, position)
-);
+`crates/kaset-android-ffi` mengekspos fungsi blocking via UniFFI; binding Kotlin
+di-generate ke `android-native/.../kasetcore/kaset_android_ffi.kt`. Wajib:
 
-CREATE TABLE favorites (
-  video_id   TEXT PRIMARY KEY REFERENCES tracks(video_id),
-  added_at   INTEGER NOT NULL
-);
+- panggilan dari `Dispatchers.IO` (FFI punya runtime tokio sendiri),
+- tidak ada logika bisnis di sisi binding maupun di `KasetMediaService` selain
+  pemetaan ke Media3.
 
-CREATE TABLE history (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  video_id   TEXT NOT NULL REFERENCES tracks(video_id),
-  played_at  INTEGER NOT NULL
-);
-CREATE INDEX idx_history_played_at ON history(played_at DESC);
+## 8. Legacy: `src/` dan `src-tauri/` (JANGAN dikembangkan)
 
--- Queue yang disimpan agar bisa dipulihkan
-CREATE TABLE queue_items (
-  position       INTEGER PRIMARY KEY,
-  video_id       TEXT NOT NULL REFERENCES tracks(video_id),
-  original_order INTEGER NOT NULL  -- untuk membatalkan shuffle
-);
+- `src/` — UI lama berbasis **React 19 + TypeScript + Vite + Zustand**, dijalankan di
+  webview Tauri. Tidak ada lagi fitur baru di sini.
+- `src-tauri/` — shell **Tauri 2** (crate `kaset`) berisi command, tray, media keys,
+  dan `auth_server`. Masih member workspace agar `cargo check` tetap memvalidasinya,
+  tetapi bukan target pengembangan. Jalur build Tauri Android (`build-android.yml`,
+  `scripts/patch-android.py`, `src-tauri/gen/android`) sudah dihapus.
+- Untuk kontributor/AI agent baru: **ubah perilaku di `crates/kaset-core`**, UI di
+  `crates/kaset-desktop` atau `android-native`. Jangan menambah fitur di `src/` /
+  `src-tauri/`.
 
-CREATE TABLE settings (
-  key   TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-);
-```
+## 9. Prinsip Desain
 
-Setiap perubahan skema = file migrasi baru (`0002_*.sql`, dst.). Jangan edit migrasi yang sudah dirilis.
-
-## 8. Kontrak UI ↔ Rust
-
-**Commands (invoke):** `search`, `search_suggestions`, `play_track`, `toggle_play`, `next`, `previous`, `seek`, `set_volume`, `queue_add`, `queue_play_next`, `queue_remove`, `queue_move`, `queue_clear`, `queue_get`, `set_shuffle`, `set_repeat`, `playlist_*` (create/rename/delete/add/remove), `favorite_toggle`, `history_list`, `export_library`, `import_library`.
-
-**Events (listen):** `player://state`, `player://position`, `player://track-changed`, `player://error`, `queue://changed`.
-
-Tipe di `src/types/` harus mirror struct Rust (pertimbangkan `ts-rs` atau `specta` untuk generate otomatis).
-
-## 9. Android: Catatan Khusus
-
-- Foreground service dengan notifikasi media wajib agar audio tetap jalan.
-- Gunakan `MediaSession` untuk kontrol lock screen dan headset.
-- Tangani audio focus: pause saat telepon masuk, ducking untuk notifikasi.
-- Izin: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `POST_NOTIFICATIONS` (Android 13+), `WAKE_LOCK`.
-- Pada Android, ExoPlayer memegang audio; Rust mengirim perintah dan menerima event lewat plugin.
-
-## 10. Keputusan Terbuka (agent boleh usulkan)
-
-1. Desktop audio: `rodio` di Rust vs `<audio>` di webview. Mulai dari yang lebih cepat jadi, pindah kalau ada masalah.
-2. Ekstraktor: crate Rust vs `yt-dlp` eksternal. Pilih setelah uji coba ketahanannya.
-3. `rusqlite` vs `sqlx`.
-4. Pembuatan tipe TS otomatis (`ts-rs` / `specta`).
+1. Satu sumber logika (`kaset-core`) untuk dua UI — hindari divergensi desktop/Android.
+2. Abstraksi hanya di titik rapuh (resolver stream, katalog YouTube).
+3. Offline-first: library, antrean, lirik, dan cover tetap jalan tanpa jaringan.
+4. Tanpa telemetri; cloud sync murni opsional milik pengguna.
+5. Guard, bukan `clamp` pintar: nilai UI (scroll, clamp, durasi) wajib divalidasi
+   finite/sebelum dipakai (pelajaran dari crash `min > max` di scrollbar).
