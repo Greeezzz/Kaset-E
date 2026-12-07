@@ -40,7 +40,6 @@ import android.hardware.SensorManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -56,8 +55,6 @@ import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.SegTab
 import app.kaset.mobile.ui.Tampilan
 import app.kaset.mobile.ui.formatWaktu
-import app.kaset.mobile.ui.theme.BarlowCondensed
-import app.kaset.mobile.ui.theme.IbmPlexMono
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
 import app.kaset.mobile.ui.theme.KasetBg
@@ -66,6 +63,26 @@ import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
+import app.kaset.mobile.ui.theme.CassetteTitle
+import app.kaset.mobile.ui.theme.Lcd15
+import app.kaset.mobile.ui.theme.KasetLcdBg
+import app.kaset.mobile.ui.theme.KasetReelMetal
+import app.kaset.mobile.ui.theme.KasetReelSpoke
+import app.kaset.mobile.ui.theme.KasetReelWell
+import app.kaset.mobile.ui.theme.KasetTapeBrown
+import app.kaset.mobile.ui.theme.KasetTapeBrownRim
+import app.kaset.mobile.ui.theme.KasetTapeLabelBg
+import app.kaset.mobile.ui.theme.KasetTapeLabelInk
+import app.kaset.mobile.ui.theme.KasetTapeLabelMuted
+import app.kaset.mobile.ui.theme.KasetTapeScrimClear
+import app.kaset.mobile.ui.theme.KasetTapeScrimMedium
+import app.kaset.mobile.ui.theme.KasetTapeScrimSoft
+import app.kaset.mobile.ui.theme.KasetTapeScrimStrong
+import app.kaset.mobile.ui.theme.KasetTapeShellBottom
+import app.kaset.mobile.ui.theme.KasetScrewLine
+import app.kaset.mobile.ui.theme.KasetTapeShellTop
+import app.kaset.mobile.ui.theme.KasetTapeWindow
+import app.kaset.mobile.ui.theme.KasetVuPeak
 import coil.compose.AsyncImage
 import kotlin.math.cos
 import kotlin.math.sin
@@ -155,20 +172,20 @@ fun CassetteDeck(
                 .clip(RoundedCornerShape(10.dp))
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xFF2A2C2E), Color(0xFF1B1D1F)),
+                        listOf(KasetTapeShellTop, KasetTapeShellBottom),
                     ),
                 )
                 .border(1.dp, KasetLine, RoundedCornerShape(10.dp)),
         ) {
             // Label kaset: selalu gelap seperti fisik kaset agar kontras di Terminal Malam & Terminal Kertas.
-            val labelText = Color(0xFFF2F3F6)
-            val labelMuted = Color(0xFF949BA6)
+            val labelText = KasetTapeLabelInk
+            val labelMuted = KasetTapeLabelMuted
             Box(
                 Modifier
                     .fillMaxSize()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF0F1116)),
+                    .background(KasetTapeLabelBg),
             ) {
                 if (pakaiCover && !state.coverUrl.isNullOrBlank()) {
                     AsyncImage(
@@ -185,11 +202,11 @@ fun CassetteDeck(
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    0.0f to Color(0xCC0B0C0D),
-                                    0.36f to Color(0x990B0C0D),
-                                    0.55f to Color(0x2E0B0C0D),
-                                    0.78f to Color(0x4D0B0C0D),
-                                    1.0f to Color(0xCC0B0C0D),
+                                    0.0f to KasetTapeScrimStrong,
+                                    0.36f to KasetTapeScrimMedium,
+                                    0.55f to KasetTapeScrimClear,
+                                    0.78f to KasetTapeScrimSoft,
+                                    1.0f to KasetTapeScrimStrong,
                                 ),
                             ),
                     )
@@ -235,12 +252,7 @@ fun CassetteDeck(
                     Spacer(Modifier.height(2.dp))
                     Text(
                         state.title.ifBlank { "KASET KOSONG" },
-                        style = androidx.compose.ui.text.TextStyle(
-                            fontFamily = BarlowCondensed,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            lineHeight = 20.sp,
-                        ),
+                        style = CassetteTitle,
                         color = labelText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -281,8 +293,8 @@ fun CassetteDeck(
                 val cx2 = w * 0.69f
                 val cy = h * 0.585f
                 val r = w * 0.100f
-                val gelap = Color(0xFF141516)
-                val logam = Color(0xFF3A3D40)
+                val gelap = KasetReelWell
+                val logam = KasetReelMetal
 
                 // Dua jendela bundar.
                 listOf(cx1, cx2).forEach { cx ->
@@ -296,8 +308,8 @@ fun CassetteDeck(
                 val rB = r * (0.50f + 0.42f * progress)
                 listOf(cx1 to rA, cx2 to rB).forEach { (cx, rr) ->
                     val pusat = Offset(cx, cy)
-                    drawCircle(Color(0xFF4A3B2C), radius = rr, center = pusat)
-                    drawCircle(Color(0xFF6A543A), radius = rr, center = pusat, style = Stroke(rr * 0.18f))
+                    drawCircle(KasetTapeBrown, radius = rr, center = pusat)
+                    drawCircle(KasetTapeBrownRim, radius = rr, center = pusat, style = Stroke(rr * 0.18f))
                 }
 
                 // Hub + gigi: berputar di tempat tepat pada pusat reel (pivot = Offset(cx, cy)).
@@ -310,7 +322,7 @@ fun CassetteDeck(
                             val dx = (cos(a) * r * 0.30f).toFloat()
                             val dy = (sin(a) * r * 0.30f).toFloat()
                             drawLine(
-                                Color(0xFF202224),
+                                KasetReelSpoke,
                                 pusat,
                                 Offset(cx + dx, cy + dy),
                                 strokeWidth = r * 0.10f,
@@ -328,9 +340,9 @@ fun CassetteDeck(
                     lineTo(w * 0.34f, h * 0.91f)
                     close()
                 }
-                drawPath(p, Color(0xFF111213))
+                drawPath(p, KasetTapeWindow)
                 drawLine(
-                    Color(0xFF6A543A),
+                    KasetTapeBrownRim,
                     Offset(w * 0.34f, h * 0.86f),
                     Offset(w * 0.66f, h * 0.86f),
                     strokeWidth = h * 0.018f,
@@ -344,7 +356,7 @@ fun CassetteDeck(
                     Offset(w * 0.965f, h * 0.94f),
                 ).forEach { o ->
                     drawCircle(logam, radius = 3.2f, center = o)
-                    drawLine(Color(0xFF101112), Offset(o.x - 2f, o.y), Offset(o.x + 2f, o.y), strokeWidth = 1.2f)
+                    drawLine(KasetScrewLine, Offset(o.x - 2f, o.y), Offset(o.x + 2f, o.y), strokeWidth = 1.2f)
                 }
             }
         }
@@ -367,7 +379,7 @@ private fun LcdStrip(state: PlaybackUiState, progress: Float) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(3.dp))
-            .background(Color(0xFF0B0C0D))
+            .background(KasetLcdBg)
             .border(1.dp, KasetLine)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -375,11 +387,7 @@ private fun LcdStrip(state: PlaybackUiState, progress: Float) {
         Column(Modifier.weight(1f)) {
                 Text(
                     "${formatWaktu(state.positionMs)} / ${if (state.durationMs > 0) formatWaktu(state.durationMs) else "--:--"}",
-                    style = androidx.compose.ui.text.TextStyle(
-                        fontFamily = IbmPlexMono,
-                        fontSize = 15.sp,
-                        letterSpacing = 0.5.sp,
-                    ),
+                    style = Lcd15,
                     color = if (state.isPlaying && Tampilan.aksen) KasetAccent else KasetInkMuted,
                 )
             Text(
@@ -407,7 +415,7 @@ private fun LcdStrip(state: PlaybackUiState, progress: Float) {
                                 color = if (!aktif) {
                                     KasetInkMuted.copy(alpha = 0.16f)
                                 } else if (i >= segmen - 2) {
-                                    Color(0xFFFF5C52)
+                                    KasetVuPeak
                                 } else if (Tampilan.aksen) {
                                     KasetAccent
                                 } else {

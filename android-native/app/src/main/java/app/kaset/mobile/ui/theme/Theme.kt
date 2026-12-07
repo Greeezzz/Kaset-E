@@ -2,38 +2,101 @@ package app.kaset.mobile.ui.theme
 
 import android.app.Activity
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import app.kaset.mobile.R
 import app.kaset.mobile.ui.Tampilan
 
+// ============================================================================
 // Token "Refined Tactical" — 1:1 dengan kaset_mobile_ui_redesign_mockup.html
 // Terminal Malam (Dark) & Terminal Kertas (Light).
-val KasetBg: Color get() = if (Tampilan.darkTheme) Color(0xFF0C0D10) else Color(0xFFF3F2EC)
-val KasetPanel: Color get() = if (Tampilan.darkTheme) Color(0xFF14161B) else Color(0xFFFFFFFF)
-val KasetPanel2: Color get() = if (Tampilan.darkTheme) Color(0xFF1B1E25) else Color(0xFFE8E6DD)
-val KasetPanel3: Color get() = if (Tampilan.darkTheme) Color(0xFF232730) else Color(0xFFDFDDD2)
-val KasetInk: Color get() = if (Tampilan.darkTheme) Color(0xFFF2F3F6) else Color(0xFF14161A)
-val KasetInkMuted: Color get() = if (Tampilan.darkTheme) Color(0xFF949BA6) else Color(0xFF5D626C)
-val KasetInkDim: Color get() = if (Tampilan.darkTheme) Color(0xFF5C626E) else Color(0xFF8A8F99)
-val KasetLine: Color get() = if (Tampilan.darkTheme) Color(0x11FFFFFF) else Color(0x16121418)
-val KasetLineStrong: Color get() = if (Tampilan.darkTheme) Color(0x21FFFFFF) else Color(0x29121418)
-val KasetAccent: Color get() = if (Tampilan.darkTheme) Color(0xFFF2DA24) else Color(0xFFE6C800)
-val KasetAccentInk: Color get() = if (Tampilan.darkTheme) Color(0xFF0E0F12) else Color(0xFF14161A)
-val KasetAccentSoft: Color get() = if (Tampilan.darkTheme) Color(0x1FF2DA24) else Color(0x29E6C800)
-val KasetDanger: Color get() = if (Tampilan.darkTheme) Color(0xFFEF5350) else Color(0xFFD9383A)
-val KasetOk: Color get() = if (Tampilan.darkTheme) Color(0xFF4ADE80) else Color(0xFF16A34A)
+//
+// ATURAN: seluruh `Color(0x...)` di android-native hanya boleh hidup di file
+// ini. Layar/komponen memakai token semantik di bawah, bukan hex langsung.
+// ============================================================================
+
+// ---------------------------------------------------------------- palette inti
+
+private val TacticalInk = Color(0xFF14161A)
+private val TacticalInkInverse = Color(0xFFF2F3F6)
+private val TacticalMuted = Color(0xFF5D626C)
+private val TacticalMutedInverse = Color(0xFF949BA6)
+private val TacticalDim = Color(0xFF8A8F99)
+private val TacticalDimInverse = Color(0xFF5C626E)
+private val TacticalAccentDark = Color(0xFFF2DA24)
+private val TacticalAccentLight = Color(0xFFE6C800)
+private val TacticalDangerDark = Color(0xFFEF5350)
+private val TacticalDangerLight = Color(0xFFD9383A)
+private val TacticalOkDark = Color(0xFF4ADE80)
+private val TacticalOkLight = Color(0xFF16A34A)
+
+// ----------------------------------------------------------- surface & border
+
+private val BgDark = Color(0xFF0C0D10)
+private val BgLight = Color(0xFFF3F2EC)
+private val PanelDark = Color(0xFF14161B)
+private val PanelLight = Color(0xFFFFFFFF)
+private val Panel2Dark = Color(0xFF1B1E25)
+private val Panel2Light = Color(0xFFE8E6DD)
+private val Panel3Dark = Color(0xFF232730)
+private val Panel3Light = Color(0xFFDFDDD2)
+private val LineDark = Color(0x11FFFFFF)
+private val LineLight = Color(0x16121418)
+private val LineStrongDark = Color(0x21FFFFFF)
+private val LineStrongLight = Color(0x29121418)
+private val AccentInkDark = Color(0xFF0E0F12)
+private val AccentSoftDark = Color(0x1FF2DA24)
+private val AccentSoftLight = Color(0x29E6C800)
+
+// ---------------------------------------------------------- token semantik UI
+
+val KasetBg: Color get() = if (Tampilan.darkTheme) BgDark else BgLight
+val KasetPanel: Color get() = if (Tampilan.darkTheme) PanelDark else PanelLight
+val KasetPanel2: Color get() = if (Tampilan.darkTheme) Panel2Dark else Panel2Light
+val KasetPanel3: Color get() = if (Tampilan.darkTheme) Panel3Dark else Panel3Light
+val KasetInk: Color get() = if (Tampilan.darkTheme) TacticalInkInverse else TacticalInk
+val KasetInkMuted: Color get() = if (Tampilan.darkTheme) TacticalMutedInverse else TacticalMuted
+val KasetInkDim: Color get() = if (Tampilan.darkTheme) TacticalDimInverse else TacticalDim
+val KasetLine: Color get() = if (Tampilan.darkTheme) LineDark else LineLight
+val KasetLineStrong: Color get() = if (Tampilan.darkTheme) LineStrongDark else LineStrongLight
+val KasetAccent: Color get() = if (Tampilan.darkTheme) TacticalAccentDark else TacticalAccentLight
+val KasetAccentInk: Color get() = if (Tampilan.darkTheme) AccentInkDark else TacticalInk
+val KasetAccentSoft: Color get() = if (Tampilan.darkTheme) AccentSoftDark else AccentSoftLight
+val KasetDanger: Color get() = if (Tampilan.darkTheme) TacticalDangerDark else TacticalDangerLight
+val KasetOk: Color get() = if (Tampilan.darkTheme) TacticalOkDark else TacticalOkLight
+
+// ------------------------------------------------------ artwork kaset (statis)
+// Warna fisik kaset: sengaja TIDAK ikut tema supaya dek tetap terbaca sama di
+// Terminal Malam maupun Terminal Kertas.
+
+val KasetTapeShellTop = Color(0xFF2A2C2E)
+val KasetTapeShellBottom = Color(0xFF1B1D1F)
+val KasetTapeLabelInk = Color(0xFFF2F3F6)
+val KasetTapeLabelMuted = Color(0xFF949BA6)
+val KasetTapeLabelBg = Color(0xFF0F1116)
+val KasetTapeScrimStrong = Color(0xCC0B0C0D)
+val KasetTapeScrimMedium = Color(0x990B0C0D)
+val KasetTapeScrimClear = Color(0x2E0B0C0D)
+val KasetTapeScrimSoft = Color(0x4D0B0C0D)
+val KasetReelWell = Color(0xFF141516)
+val KasetReelMetal = Color(0xFF3A3D40)
+val KasetReelSpoke = Color(0xFF202224)
+val KasetTapeBrown = Color(0xFF4A3B2C)
+val KasetTapeBrownRim = Color(0xFF6A543A)
+val KasetTapeWindow = Color(0xFF111213)
+val KasetScrewLine = Color(0xFF101112)
+val KasetLcdBg = Color(0xFF0B0C0D)
+val KasetVuPeak = Color(0xFFFF5C52)
+
+// ------------------------------------------------------------------- font
 
 val BarlowCondensed = FontFamily(
     Font(R.font.barlow_condensed_bold, FontWeight.Bold),
@@ -51,90 +114,35 @@ val IbmPlexMono = FontFamily(
 )
 
 private val KasetDarkColors = darkColorScheme(
-    primary = Color(0xFFF2DA24),
-    onPrimary = Color(0xFF0E0F12),
-    secondary = Color(0xFF1B1E25),
-    onSecondary = Color(0xFFF2F3F6),
-    background = Color(0xFF0C0D10),
-    onBackground = Color(0xFFF2F3F6),
-    surface = Color(0xFF14161B),
-    onSurface = Color(0xFFF2F3F6),
-    surfaceVariant = Color(0xFF1B1E25),
-    onSurfaceVariant = Color(0xFF949BA6),
-    outline = Color(0x11FFFFFF),
-    error = Color(0xFFEF5350),
-    onError = Color(0xFFF2F3F6),
+    primary = TacticalAccentDark,
+    onPrimary = AccentInkDark,
+    secondary = Panel2Dark,
+    onSecondary = TacticalInkInverse,
+    background = BgDark,
+    onBackground = TacticalInkInverse,
+    surface = PanelDark,
+    onSurface = TacticalInkInverse,
+    surfaceVariant = Panel2Dark,
+    onSurfaceVariant = TacticalMutedInverse,
+    outline = LineDark,
+    error = TacticalDangerDark,
+    onError = TacticalInkInverse,
 )
 
 private val KasetLightColors = lightColorScheme(
-    primary = Color(0xFFE6C800),
-    onPrimary = Color(0xFF14161A),
-    secondary = Color(0xFFE8E6DD),
-    onSecondary = Color(0xFF14161A),
-    background = Color(0xFFF3F2EC),
-    onBackground = Color(0xFF14161A),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF14161A),
-    surfaceVariant = Color(0xFFE8E6DD),
-    onSurfaceVariant = Color(0xFF5D626C),
-    outline = Color(0x16121418),
-    error = Color(0xFFD9383A),
-    onError = Color(0xFFFFFFFF),
-)
-
-private val KasetTypography = Typography(
-    displaySmall = TextStyle(
-        fontFamily = BarlowCondensed,
-        fontWeight = FontWeight.Bold,
-        fontSize = 38.sp,
-        letterSpacing = 0.6.sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = BarlowCondensed,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        letterSpacing = 0.4.sp,
-    ),
-    titleLarge = TextStyle(
-        fontFamily = BarlowCondensed,
-        fontWeight = FontWeight.Bold,
-        fontSize = 22.sp,
-        letterSpacing = 0.4.sp,
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = BarlowCondensed,
-        fontWeight = FontWeight.Bold,
-        fontSize = 27.sp,
-        letterSpacing = 0.5.sp,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = IbmPlexSans,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-    ),
-    bodySmall = TextStyle(
-        fontFamily = IbmPlexSans,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-    ),
-    labelSmall = TextStyle(
-        fontFamily = IbmPlexMono,
-        fontWeight = FontWeight.Medium,
-        fontSize = 10.sp,
-        letterSpacing = 1.2.sp,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = IbmPlexMono,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 11.sp,
-        letterSpacing = 1.sp,
-    ),
-    labelLarge = TextStyle(
-        fontFamily = IbmPlexMono,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 12.sp,
-        letterSpacing = 0.8.sp,
-    ),
+    primary = TacticalAccentLight,
+    onPrimary = TacticalInk,
+    secondary = Panel2Light,
+    onSecondary = TacticalInk,
+    background = BgLight,
+    onBackground = TacticalInk,
+    surface = PanelLight,
+    onSurface = TacticalInk,
+    surfaceVariant = Panel2Light,
+    onSurfaceVariant = TacticalMuted,
+    outline = LineLight,
+    error = TacticalDangerLight,
+    onError = PanelLight,
 )
 
 @Composable
