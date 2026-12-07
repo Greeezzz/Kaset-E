@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.annotation.OptIn
@@ -20,7 +21,7 @@ import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -62,8 +63,12 @@ class KasetMediaService : MediaSessionService() {
     private var core: KasetCoreHandle? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val httpFactory = DefaultHttpDataSource.Factory()
-        .setAllowCrossProtocolRedirects(true)
+    /**
+     * WakeLock transisi: dipegang selama resolve + prepare lagu berikutnya.
+     * ExoPlayer melepas wake internalnya di STATE_ENDED, jadi tanpa lock ini CPU
+     * bisa tidur sebelum auto-next (layar mati) sempat mengambil stream baru.
+     */
+    private var transisiLock: PowerManager.WakeLock? = null
 
     private var queue: List<QueueTrack> = emptyList()
     private var currentIndex = -1
@@ -108,7 +113,6 @@ class KasetMediaService : MediaSessionService() {
         super.onCreate()
 
         player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -165,6 +169,7 @@ class KasetMediaService : MediaSessionService() {
         resolveJob?.cancel()
         prefetchJob?.cancel()
         saveQueueJob?.cancel()
+        lepasTransisiLock()
         scope.cancel()
         session?.release()
         session = null
@@ -306,6 +311,7 @@ class KasetMediaService : MediaSessionService() {
 
     private fun setQueue(tracks: List<QueueTrack>, startIndex: Int) {
         queueTouched = true
+        sleepEndOfTrack = false
         val sebelumnya = PlaybackStateHolder.state.value.videoId
         queueAsli = tracks.toList()
         priorityCount = 0
@@ -418,6 +424,7 @@ class KasetMediaService : MediaSessionService() {
         // Lagu baru: prefetch menunggu 8 detik, job prefetch lama dibatalkan.
         if (!isRetry) resetPrefetchWindow()
         if (!isRetry) retried = false
+        pegangTransisiLock()
 
         PlaybackStateHolder.edit {
             it.copy(
@@ -437,68 +444,83 @@ class KasetMediaService : MediaSessionService() {
         }
 
         resolveJob = scope.launch {
-            val handle = coreHandle()
-            var galat: String? = null
-            val stream = withContext(Dispatchers.IO) {
-                ambilPrefetch(track.videoId)
-                    ?: runCatching { handle?.resolveStream(track.videoId) }
-                        .onFailure { galat = pesanError(it) }
-                        .getOrNull()
-            }
-            if (stream == null) {
+            try {
+                val handle = coreHandle()
+                var galat: String? = null
+                val stream = withContext(Dispatchers.IO) {
+                    ambilPrefetch(track.videoId)
+                        ?: runCatching { handle?.resolveStream(track.videoId) }
+                            .onFailure { galat = pesanError(it) }
+                            .getOrNull()
+                }
+                if (stream == null) {
+                    PlaybackStateHolder.edit {
+                        it.copy(
+                            status = "error",
+                            errorDetail = galat ?: "kaset-core tidak mengembalikan URL audio",
+                            isBuffering = false,
+                        )
+                    }
+                    return@launch
+                }
+                // Guard: user sudah pindah lagu saat resolve berjalan.
+                if (queue.getOrNull(currentIndex)?.videoId != track.videoId) return@launch
+
+                // Factory baru per lagu: header/UA tidak lagi dibagi bersama
+                // prefetch atau lagu sebelumnya (sumber 403 di lagu ke-3).
+                val dataSourceFactory = DefaultHttpDataSource.Factory()
+                    .setAllowCrossProtocolRedirects(true)
+                    .setDefaultRequestProperties(stream.headers)
+                val item = MediaItem.Builder()
+                    .setMediaId(track.videoId)
+                    .setUri(stream.url)
+                    .setMimeType(stream.mimeType)
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(track.title)
+                            .setArtist(track.artist)
+                            .setAlbumTitle(track.album)
+                            // URI art ditaruh di metadata; `CoilArtworkLoader`
+                            // memotongnya jadi persegi 512 px sehingga tidak ada
+                            // bar hitam, dan URI berganti tiap lagu (anti stale).
+                            .apply {
+                                if (track.coverUrl.isNotBlank()) {
+                                    setArtworkUri(Uri.parse(coverUrlHd(track.coverUrl)))
+                                }
+                            }
+                            .build(),
+                    )
+                    .build()
+
+                player.setMediaSource(
+                    ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(item),
+                )
+                player.prepare()
+                if (startPositionMs > 0L) player.seekTo(startPositionMs)
+                // Timer sleep bisa habis saat resolve: siapkan lagu tanpa autoplay.
+                val dijedaTimer = PlaybackStateHolder.state.value.status == "sleep"
+                if (dijedaTimer) player.pause() else player.play()
+
                 PlaybackStateHolder.edit {
                     it.copy(
-                        status = "error",
-                        errorDetail = galat ?: "kaset-core tidak mengembalikan URL audio",
+                        status = if (dijedaTimer) "sleep" else "playing",
                         isBuffering = false,
+                        isPlaying = !dijedaTimer,
+                        durationMs = stream.durationMs ?: track.durationMs,
                     )
                 }
-                return@launch
+                catatRiwayat(track)
+                simpanAntrean()
+            } finally {
+                lepasTransisiLock()
             }
-            // Guard: user sudah pindah lagu saat resolve berjalan.
-            if (queue.getOrNull(currentIndex)?.videoId != track.videoId) return@launch
-
-            httpFactory.setDefaultRequestProperties(stream.headers)
-            val item = MediaItem.Builder()
-                .setMediaId(track.videoId)
-                .setUri(stream.url)
-                .setMimeType(stream.mimeType)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(track.title)
-                        .setArtist(track.artist)
-                        .setAlbumTitle(track.album)
-                        // URI art ditaruh di metadata; `CoilArtworkLoader`
-                        // memotongnya jadi persegi 512 px sehingga tidak ada
-                        // bar hitam, dan URI berganti tiap lagu (anti stale).
-                        .apply {
-                            if (track.coverUrl.isNotBlank()) {
-                                setArtworkUri(Uri.parse(coverUrlHd(track.coverUrl)))
-                            }
-                        }
-                        .build(),
-                )
-                .build()
-
-            player.setMediaItem(item)
-            player.prepare()
-            if (startPositionMs > 0L) player.seekTo(startPositionMs)
-            player.play()
-
-            PlaybackStateHolder.edit {
-                it.copy(
-                    status = "playing",
-                    isBuffering = false,
-                    durationMs = stream.durationMs ?: track.durationMs,
-                )
-            }
-            catatRiwayat(track)
-            simpanAntrean()
         }
     }
 
     private fun next(auto: Boolean = false) {
         if (queue.isEmpty()) return
+        // Skip manual membatalkan mode "sleep: akhir lagu ini".
+        if (!auto) sleepEndOfTrack = false
         if (auto && repeatMode == "one") {
             playCurrent(0L)
             return
@@ -527,6 +549,7 @@ class KasetMediaService : MediaSessionService() {
 
     private fun previous() {
         if (queue.isEmpty()) return
+        sleepEndOfTrack = false
         if (player.currentPosition > 3_000L) {
             player.seekTo(0L)
             return
@@ -546,6 +569,7 @@ class KasetMediaService : MediaSessionService() {
 
     private fun jumpTo(index: Int) {
         if (index !in queue.indices) return
+        sleepEndOfTrack = false
         val delta = index - currentIndex
         priorityCount = when {
             delta == 0 -> priorityCount
@@ -836,6 +860,18 @@ class KasetMediaService : MediaSessionService() {
             }
             return
         }
+        val status = PlaybackStateHolder.state.value.status
+        // Habis lagu / timer sleep: ExoPlayer di STATE_ENDED, `play()` mentah
+        // tidak memutar apa pun. Mulai ulang lagu dari awal lewat jalur resolve.
+        if (player.playbackState == Player.STATE_ENDED || status == "sleep" || status == "ended") {
+            playCurrent(0L)
+            return
+        }
+        // Error / player IDLE: `play()` tidak akan berbunyi; resolve ulang.
+        if (status == "error" || player.playerError != null || player.playbackState == Player.STATE_IDLE) {
+            playCurrent(player.currentPosition.coerceAtLeast(0L), isRetry = true)
+            return
+        }
         if (player.isPlaying) player.pause() else player.play()
     }
 
@@ -910,6 +946,25 @@ class KasetMediaService : MediaSessionService() {
             return
         }
         next(auto = true)
+    }
+
+    // ----------------------------------------------------------- wake lock
+
+    private fun pegangTransisiLock() {
+        runCatching {
+            if (transisiLock?.isHeld == true) transisiLock?.release()
+            val pm = getSystemService(PowerManager::class.java) ?: return
+            transisiLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kaset:transisi").apply {
+                setReferenceCounted(false)
+                // Batas pengaman: tidak pernah menahan CPU lebih dari 60 detik.
+                acquire(60_000L)
+            }
+        }
+    }
+
+    private fun lepasTransisiLock() {
+        runCatching { transisiLock?.takeIf { it.isHeld }?.release() }
+        transisiLock = null
     }
 
     // ---------------------------------------------------------------- artwork
