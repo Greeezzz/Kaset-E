@@ -46,4 +46,12 @@ pub trait StreamResolver: Send + Sync {
     fn is_live(&self) -> bool {
         true
     }
+
+    /// True saat resolver sedang menahan diri (mis. cooldown bot-check InnerTube).
+    ///
+    /// Prefetch memakainya untuk melewati resolve diam-diam: menabrak endpoint
+    /// saat cooldown hanya memperpanjang larangan dan memunculkan error.
+    fn sedang_cooldown(&self) -> bool {
+        false
+    }
 }

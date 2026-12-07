@@ -183,6 +183,10 @@ impl ResilientResolver {
 
 #[async_trait]
 impl StreamResolver for ResilientResolver {
+    fn sedang_cooldown(&self) -> bool {
+        self.inner.sedang_cooldown()
+    }
+
     async fn resolve(&self, video_id: &str, quality: Quality) -> AppResult<ResolvedStream> {
         self.gate()?;
 

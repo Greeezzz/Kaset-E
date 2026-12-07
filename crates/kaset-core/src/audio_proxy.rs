@@ -37,6 +37,7 @@ const MAKS_HEADER: usize = 8 * 1024;
 const CHUNK_AWAL: u64 = 512 * 1024;
 
 /// Potongan berikutnya (1 MB) agar hemat roundtrip sekaligus bebas throttling.
+/// Dipakai jalur fallback saat total byte belum diketahui / server menolak Range.
 const CHUNK_LANJUT: u64 = 1024 * 1024;
 
 /// Batas waktu diam (idle read) per potongan byte dari socket upstream.
@@ -551,6 +552,9 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
     }
     let mut offset: u64 = 0;
     let mut percobaan_gagal: u32 = 0;
+    // Pipeline Range hanya dicoba sekali; kalau server menolak, sisanya
+    // diunduh sekuensial tanpa mencoba lagi tiap iterasi.
+    let mut pipeline_dicoba = false;
 
     loop {
         if known_total > 0 && offset >= known_total {
@@ -563,6 +567,36 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
                 "downloader selesai 100%"
             );
             return;
+        }
+
+        // Setelah total diketahui (chunk pertama selesai), lanjutkan sisanya
+        // dengan pipeline 2 rentang paralel 2 MB. Jatuh ke jalur sekuensial
+        // kalau server mengabaikan `Range`.
+        if !pipeline_dicoba && known_total > 0 && offset > 0 {
+            pipeline_dicoba = true;
+            match unduh_sisa_pipeline(&proxy, &entri, buf, offset, known_total).await {
+                HasilPipeline::Selesai(total) => {
+                    buf.selesai.store(true, Ordering::Release);
+                    buf.notify.notify_waiters();
+                    tracing::debug!(
+                        total,
+                        client = %entri.client,
+                        "downloader selesai 100% (pipeline Range)"
+                    );
+                    return;
+                }
+                HasilPipeline::TidakDidukung(posisi) => {
+                    tracing::debug!(
+                        posisi,
+                        "server tidak mendukung Range chunk; kembali ke unduh sekuensial"
+                    );
+                    offset = posisi;
+                }
+                HasilPipeline::Gagal(kode, pesan) => {
+                    lapor_gagal_downloader(&proxy, &entri, kode, offset, known_total, pesan);
+                    return;
+                }
+            }
         }
 
         let ukuran_chunk = if offset == 0 {
@@ -735,6 +769,133 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
             }
         }
     }
+}
+
+/// Hasil pipeline unduhan chunk paralel.
+enum HasilPipeline {
+    /// Semua sisa byte sudah ditulis ke buffer.
+    Selesai(u64),
+    /// Server tidak membalas `206 Partial Content`; lanjutkan dari posisi ini
+    /// memakai jalur sekuensial lama.
+    TidakDidukung(u64),
+    Gagal(u16, String),
+}
+
+/// Unduh sisa stream (dari `mulai` sampai `total - 1`) memakai `Range` chunk
+/// 2 MB dengan **2 request paralel** (`tokio::join!`), lalu tulis ke buffer
+/// sesuai urutan. Tujuan: menembus throttle per-koneksi googlevideo tanpa
+/// membanjiri server.
+async fn unduh_sisa_pipeline(
+    proxy: &Proxy,
+    entri: &Entri,
+    buf: &StreamBuffer,
+    mulai: u64,
+    total: u64,
+) -> HasilPipeline {
+    let rentang = crate::unduh::rentang_byte(total, mulai, crate::unduh::CHUNK_UNDUH);
+    let mut posisi = mulai;
+    let mut idx = 0;
+    let mut percobaan_gagal: u32 = 0;
+
+    while idx < rentang.len() {
+        let batch: Vec<(u64, u64)> =
+            rentang[idx..(idx + crate::unduh::MAKS_PARALEL).min(rentang.len())].to_vec();
+        let mut hasil: Vec<Result<Vec<u8>, (u16, String)>> = Vec::with_capacity(batch.len());
+        if batch.len() == 2 {
+            let (a, b) = tokio::join!(
+                ambil_rentang_bytes(&proxy.client, entri, batch[0].0, batch[0].1, true),
+                ambil_rentang_bytes(&proxy.client, entri, batch[1].0, batch[1].1, true)
+            );
+            hasil.push(a);
+            hasil.push(b);
+        } else {
+            hasil.push(
+                ambil_rentang_bytes(&proxy.client, entri, batch[0].0, batch[0].1, true).await,
+            );
+        }
+
+        // Gagal karena server mengabaikan Range → jangan tulis apa pun, minta
+        // pemanggil memakai jalur sekuensial dari `posisi` terakhir yang aman.
+        if let Some((kode, _)) = hasil.iter().find_map(|r| r.as_ref().err()) {
+            if *kode == 200 || *kode == 416 {
+                return HasilPipeline::TidakDidukung(posisi);
+            }
+            percobaan_gagal += 1;
+            if percobaan_gagal >= 3 {
+                let (kode, pesan) = hasil
+                    .into_iter()
+                    .find_map(|r| r.err())
+                    .unwrap_or((502, "chunk gagal tanpa detail".to_string()));
+                return HasilPipeline::Gagal(kode, pesan);
+            }
+            tokio::time::sleep(Duration::from_millis(300 * percobaan_gagal as u64)).await;
+            continue;
+        }
+
+        for bytes in hasil.into_iter().flatten() {
+            if posisi.saturating_add(bytes.len() as u64) > MAKS_BUFFER_BYTES {
+                return HasilPipeline::Gagal(
+                    502,
+                    "ukuran stream melebihi batas memori".to_string(),
+                );
+            }
+            {
+                let mut data = buf.data.write();
+                data.extend_from_slice(&bytes);
+            }
+            posisi += bytes.len() as u64;
+            buf.notify.notify_waiters();
+        }
+        percobaan_gagal = 0;
+        idx += batch.len();
+    }
+
+    HasilPipeline::Selesai(posisi)
+}
+
+/// Ambil satu rentang `start..=end` dan baca seluruh body-nya ke memori.
+///
+/// Hanya menerima `206 Partial Content`; `200` dianggap server mengabaikan
+/// header `Range` (pemanggil harus fallback), dan body dipangkas tepat ke
+/// panjang yang diminta.
+async fn ambil_rentang_bytes(
+    client: &reqwest::Client,
+    entri: &Entri,
+    start: u64,
+    end: u64,
+    total_diketahui: bool,
+) -> Result<Vec<u8>, (u16, String)> {
+    let (mut resp, _pakai_query) =
+        ambil_range_upstream(client, entri, start, end, total_diketahui).await?;
+    let status = resp.status();
+    if status != reqwest::StatusCode::PARTIAL_CONTENT {
+        let kode = status.as_u16();
+        let body = resp.text().await.unwrap_or_default();
+        return Err((kode, crate::resolver::innertube::ringkas_body(&body)));
+    }
+    let mau = (end - start + 1) as usize;
+    let mut out: Vec<u8> = Vec::with_capacity(mau);
+    loop {
+        match tokio::time::timeout(IDLE_READ_TIMEOUT, resp.chunk()).await {
+            Ok(Ok(Some(bytes))) => {
+                let sisa = mau - out.len();
+                out.extend_from_slice(&bytes[..bytes.len().min(sisa)]);
+                if out.len() >= mau {
+                    break;
+                }
+            }
+            Ok(Ok(None)) => break,
+            Ok(Err(e)) => return Err((502, format!("stream chunk terputus: {e}"))),
+            Err(_) => return Err((502, "idle timeout saat membaca chunk".to_string())),
+        }
+    }
+    if out.len() < mau {
+        return Err((
+            502,
+            format!("chunk pendek: {} dari {} byte", out.len(), mau),
+        ));
+    }
+    Ok(out)
 }
 
 /// Ambil rentang bounded `start..=end` dari upstream.

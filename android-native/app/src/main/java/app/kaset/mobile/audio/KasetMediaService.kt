@@ -3,6 +3,7 @@ package app.kaset.mobile.audio
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.core.content.IntentCompat
@@ -42,6 +43,9 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
 private data class PrefetchedStream(val stream: AndroidStream, val savedAtMs: Long)
+
+/** Jeda wajib sebelum prefetch boleh menembak (debounce anti bot-check). */
+private const val PREFETCH_JEDA_MS = 8_000L
 
 /**
  * Service audio native A2.
@@ -87,6 +91,8 @@ class KasetMediaService : MediaSessionService() {
     private val prefetch = LinkedHashMap<String, PrefetchedStream>()
     private var prefetchJob: Job? = null
     private var lastPrefetchId: String? = null
+    /** Epoch (elapsedRealtime) paling awal prefetch boleh jalan; MAX = nonaktif. */
+    private var prefetchSiapPadaMs = 0L
 
     // Akumulator waktu mendengar (aturan identik dengan `kaset_core::db::listen`).
     private var listenTrack: QueueTrack? = null
@@ -405,6 +411,8 @@ class KasetMediaService : MediaSessionService() {
         val track = queue.getOrNull(currentIndex) ?: return
         resolveJob?.cancel()
         artworkJob?.cancel()
+        // Lagu baru: prefetch menunggu 8 detik, job prefetch lama dibatalkan.
+        if (!isRetry) resetPrefetchWindow()
         if (!isRetry) retried = false
 
         PlaybackStateHolder.edit {
@@ -739,6 +747,22 @@ class KasetMediaService : MediaSessionService() {
 
     // ------------------------------------------------------------- prefetch
 
+    /** Jendela prefetch baru: 8 dtk sejak lagu mulai; job lama dibatalkan. */
+    private fun resetPrefetchWindow() {
+        prefetchJob?.cancel()
+        prefetchJob = null
+        lastPrefetchId = null
+        prefetchSiapPadaMs = SystemClock.elapsedRealtime() + PREFETCH_JEDA_MS
+    }
+
+    /** Batalkan prefetch sepenuhnya (pause/stop) tanpa menjadwalkan ulang. */
+    private fun cancelPrefetch() {
+        prefetchJob?.cancel()
+        prefetchJob = null
+        lastPrefetchId = null
+        prefetchSiapPadaMs = Long.MAX_VALUE
+    }
+
     /** Ambil URL yang sudah disiapkan; buang kalau kedaluwarsa atau terlalu tua. */
     private fun ambilPrefetch(videoId: String): AndroidStream? {
         val p = prefetch.remove(videoId) ?: return null
@@ -754,6 +778,8 @@ class KasetMediaService : MediaSessionService() {
      */
     private fun maybePrefetch() {
         if (!player.isPlaying) return
+        // Debounce: skip cepat beruntun tidak boleh memicu rentetan resolve.
+        if (SystemClock.elapsedRealtime() < prefetchSiapPadaMs) return
         val durasi = player.duration.takeIf { it > 0L }
             ?: queue.getOrNull(currentIndex)?.durationMs
             ?: return
@@ -810,7 +836,14 @@ class KasetMediaService : MediaSessionService() {
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             PlaybackStateHolder.edit { it.copy(isPlaying = isPlaying) }
-            if (!isPlaying) flushListen(minMs = 1_000L)
+            if (!isPlaying) {
+                flushListen(minMs = 1_000L)
+                // Pause/stop: batalkan prefetch yang menunggu atau sedang jalan.
+                cancelPrefetch()
+            } else if (prefetchSiapPadaMs == Long.MAX_VALUE) {
+                // Play lagi setelah pause: beri jendela debounce baru.
+                resetPrefetchWindow()
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {

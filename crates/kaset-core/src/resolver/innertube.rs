@@ -712,6 +712,10 @@ pub(crate) fn ringkas_body(teks: &str) -> String {
 
 #[async_trait]
 impl StreamResolver for InnerTubeResolver {
+    fn sedang_cooldown(&self) -> bool {
+        sisa_cooldown(*self.bot_cooldown_until.read(), Instant::now()).is_some()
+    }
+
     async fn resolve(&self, video_id: &str, quality: Quality) -> AppResult<ResolvedStream> {
         let now = Instant::now();
         if let Some(sisa) = sisa_cooldown(*self.bot_cooldown_until.read(), now) {
