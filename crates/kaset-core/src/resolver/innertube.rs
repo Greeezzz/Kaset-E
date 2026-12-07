@@ -50,12 +50,18 @@ struct ClientProfil {
     context: serde_json::Value,
 }
 
-/// Urutan client InnerTube yang TERVERIFIKASI memberi direct URL
-/// (probe live 7 Des 2026, tanpa login):
+/// Urutan client InnerTube yang TERVERIFIKASI (probe live 8 Des 2026):
 ///
-/// 1) IOS (20.10.4)        — 5 audio format, direct `url`, Range 206
-/// 2) ANDROID (20.10.38)   — 5 audio format, direct `url`, Range 206
-/// 3) ANDROID_VR (1.65.10) — 4 audio format, direct `url`, Range 206
+/// 1) VISIONOS (1.02)      — direct `url` + HLS, **Range tail 206** (seluruh file)
+/// 2) IOS (20.10.4)        — direct `url`, Range 206 hanya jendela awal (~1 MB)
+/// 3) ANDROID (20.10.38)   — sama seperti IOS: tail 403 karena pagar PO Token
+/// 4) ANDROID_VR (1.65.10) — sama, dan di sebagian IP kena `LOGIN_REQUIRED`
+///
+/// **VISIONOS wajib `visitorData`**: tanpa visitor ia menjawab
+/// `LOGIN_REQUIRED`; dengan `visitorData` (tanpa cookie/HTML) ia
+/// `playabilityStatus=OK`, memberi direct `url` yang lolos probe tail 64 KB di
+/// ujung file, plus `hlsManifestUrl`. Client lain tetap dicoba sebagai cadangan
+/// karena jendela awal ~1 MB masih bisa diputar walau tail gagal.
 ///
 /// Versi lebih baru SENGAJA tidak dipakai: IOS 21.x, ANDROID 21.x, dan
 /// ANDROID_VR 1.71+ hanya mengembalikan `signatureCipher` tanpa `url`, jadi
@@ -65,6 +71,23 @@ struct ClientProfil {
 /// ("no longer supported"), WEB_EMBEDDED_PLAYER (video unavailable).
 fn profil_client() -> Vec<ClientProfil> {
     vec![
+        ClientProfil {
+            label: "VISIONOS",
+            header_nama: "101",
+            client_version: "1.02",
+            user_agent: "com.google.visionos.youtube/1.02 (iPad; U; CPU visionOS 1_0 like Mac OS X)",
+            pakai_visitor_data: true,
+            context_client_name: "VISIONOS",
+            context: serde_json::json!({
+                "clientName": "VISIONOS",
+                "clientVersion": "1.02",
+                "deviceMake": "Apple",
+                "deviceModel": "RealityDevice14,1",
+                "osName": "visionOS",
+                "osVersion": "1.0.21O209",
+                "hl": "en"
+            }),
+        },
         ClientProfil {
             label: "IOS",
             header_nama: "5",
@@ -151,6 +174,11 @@ struct StreamingData {
     adaptive_formats: Vec<FormatItem>,
     #[serde(default)]
     formats: Vec<FormatItem>,
+    /// Playlist HLS dari client yang mendukungnya (mis. VISIONOS).
+    /// Belum dipakai resolver; disiapkan untuk jalur HLS di masa depan.
+    #[serde(default, rename = "hlsManifestUrl")]
+    #[allow(dead_code)]
+    hls_manifest_url: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -787,7 +815,7 @@ mod tests {
     fn profil_client_berurutan_sesuai_prioritas() {
         let p = profil_client();
         let label: Vec<&str> = p.iter().map(|c| c.label).collect();
-        assert_eq!(label, vec!["IOS", "ANDROID", "ANDROID_VR"]);
+        assert_eq!(label, vec!["VISIONOS", "IOS", "ANDROID", "ANDROID_VR"]);
         assert!(
             p.iter().all(|c| !c.label.contains("EMBEDDED")),
             "client embedded lama sudah mati, jangan dikembalikan"
@@ -803,6 +831,7 @@ mod tests {
         assert_eq!(
             pasangan,
             vec![
+                ("VISIONOS", "1.02"),
                 ("IOS", "20.10.4"),
                 ("ANDROID", "20.10.38"),
                 ("ANDROID_VR", "1.65.10"),
@@ -815,6 +844,7 @@ mod tests {
     #[test]
     fn cooldown_per_client_bukan_global() {
         let r = InnerTubeResolver::new().unwrap();
+        assert_eq!(profil_client().len(), 4, "4 client berurutan");
         let now = Instant::now();
         r.cooldown.write().insert("IOS", now + COOLDOWN_CLIENT);
         assert!(
@@ -838,9 +868,10 @@ mod tests {
         assert!(!r.sedang_cooldown());
     }
 
-    /// Probe live: buktikan resolver Rust sendiri dapat direct URL audio dan
-    /// URL-nya bisa di-Range 0-1023 (206/200). Tidak pernah jalan di CI:
-    /// butuh `KASET_LIVE_PROBE=1` + `-- --ignored`.
+    /// Probe live: resolver Rust sendiri harus dapat direct URL audio dari
+    /// `VISIONOS`+visitorData dan lolos **tail probe** (64 KB terakhir), bukan
+    /// cuma jendela awal ~1 MB. Tidak pernah jalan di CI: butuh
+    /// `KASET_LIVE_PROBE=1` + `-- --ignored`.
     #[tokio::test]
     #[ignore = "butuh jaringan: set KASET_LIVE_PROBE=1 lalu jalankan dengan --ignored"]
     async fn live_probe_innertube_direct_audio_url() {
@@ -849,29 +880,46 @@ mod tests {
             return;
         }
         let r = InnerTubeResolver::new().unwrap();
-        let stream = r
-            .resolve("QJsPyBsMsmg", Quality::High)
-            .await
-            .unwrap_or_else(|e| panic!("resolve live gagal: {e}"));
-        println!(
-            "client menang: {:?} | itag/mime: {} | url: {}",
-            stream.client,
-            stream.mime,
-            &stream.url[..stream.url.len().min(80)]
-        );
-        assert!(stream.url.starts_with("https://"));
+        for video_id in ["Lur-rvf6A1c", "QJsPyBsMsmg"] {
+            let stream = r
+                .resolve(video_id, Quality::High)
+                .await
+                .unwrap_or_else(|e| panic!("resolve live {video_id} gagal: {e}"));
+            println!(
+                "{video_id}: client={:?} mime={} url={}",
+                stream.client,
+                stream.mime,
+                &stream.url[..stream.url.len().min(72)]
+            );
+            assert!(stream.url.starts_with("https://"));
+            assert_eq!(
+                stream.client.as_deref(),
+                Some("VISIONOS"),
+                "{video_id}: harus menang lewat VISIONOS"
+            );
 
-        let resp = r
-            .client
-            .get(&stream.url)
-            .header(reqwest::header::RANGE, "bytes=0-1023")
-            .header(reqwest::header::ACCEPT, "*/*")
-            .send()
-            .await
-            .expect("probe Range gagal");
-        let code = resp.status().as_u16();
-        println!("Range 0-1023 → HTTP {code}");
-        assert!(code == 206 || code == 200, "status tak terduga: {code}");
+            // Tail probe penuh: kalau URL diputus di ~1,14 MB, ini akan 403.
+            let clen = parse_clen_url(&stream.url).expect("URL tanpa clen");
+            let range = format!("bytes={}-{}", clen - TAIL_PROBE_BYTES, clen - 1);
+            let resp = r
+                .client
+                .get(&stream.url)
+                .header(reqwest::header::RANGE, range.clone())
+                .header(
+                    reqwest::header::USER_AGENT,
+                    stream.user_agent.clone().unwrap_or_default(),
+                )
+                .header(reqwest::header::ACCEPT, "*/*")
+                .send()
+                .await
+                .expect("probe tail gagal");
+            let code = resp.status().as_u16();
+            println!("{video_id}: tail {range} → HTTP {code}");
+            assert!(
+                code == 206 || code == 200,
+                "{video_id}: tail probe {code} (pagar PO Token masih aktif)"
+            );
+        }
     }
 
     #[test]
@@ -1000,6 +1048,7 @@ mod tests {
                     audio_quality: None,
                 },
             ],
+            hls_manifest_url: None,
             formats: vec![FormatItem {
                 itag: Some(18),
                 url: Some("https://x/muxed18".into()),
@@ -1041,6 +1090,7 @@ mod tests {
                     audio_quality: None,
                 },
             ],
+            hls_manifest_url: None,
             formats: vec![],
         };
         assert!(kumpulkan_kandidat_audio(streaming, Quality::High).is_empty());
