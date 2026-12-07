@@ -224,6 +224,40 @@ pub fn lcd_ink() -> Hsla {
     gpui::rgb(0xB9E36B).into()
 }
 
+// ------------------------------------------------- lirik ambient (dua tema)
+// Panel lirik sengaja SELALU gelap di kedua tema: gradasi tint cover meluruh ke
+// `lirik_dasar`, jadi teks putih & aksen kuning kontrasnya konsisten.
+
+/// Dasar gradasi panel lirik.
+pub fn lirik_dasar() -> Hsla {
+    gpui::rgb(0x0B0C0E).into()
+}
+
+/// Teks lirik aktif.
+pub fn lirik_putih() -> Hsla {
+    gpui::rgb(0xFFFFFF).into()
+}
+
+/// Teks lirik non-aktif / metadata di atas gradasi.
+pub fn lirik_redup() -> Hsla {
+    gpui::rgb(0x9AA0AA).into()
+}
+
+/// Aksen lirik (titik aktif, progres seek, tombol putar).
+pub fn lirik_aksen() -> Hsla {
+    gpui::rgb(0xFFE600).into()
+}
+
+/// Garis/hover tipis putih di atas panel lirik gelap (`alpha` 0..1).
+pub fn lirik_garis(alpha: f32) -> Hsla {
+    Hsla {
+        h: 0.0,
+        s: 0.0,
+        l: 1.0,
+        a: alpha,
+    }
+}
+
 pub fn seg_empty() -> Hsla {
     current().seg_empty
 }

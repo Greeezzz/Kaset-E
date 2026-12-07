@@ -96,6 +96,16 @@ val KasetScrewLine = Color(0xFF101112)
 val KasetLcdBg = Color(0xFF0B0C0D)
 val KasetVuPeak = Color(0xFFFF5C52)
 
+// ------------------------------------------------------------ panel lirik
+// Panel lirik selalu gelap (dua tema): gradasi tint cover meluruh ke dasar ini.
+val KasetLirikBg = Color(0xFF0B0C0E)
+val KasetLirikText = Color(0xFFFFFFFF)
+val KasetLirikMuted = Color(0xFF9AA0AA)
+val KasetLirikAccent = Color(0xFFFFE600)
+val KasetLirikPill = Color(0x1FFFFFFF)
+val KasetLirikBorder = Color(0x1AFFFFFF)
+val KasetLirikTrack = Color(0x24FFFFFF)
+
 // ------------------------------------------------------------------- font
 
 val BarlowCondensed = FontFamily(

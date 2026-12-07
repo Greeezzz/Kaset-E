@@ -8,7 +8,6 @@
 //! menulis file. Render hanya membaca `CoverCache::path`. Pengunduhan terjadi
 //! di background (`prefetch`), hasilnya dipoll loop UI 250 ms lewat `drain`.
 
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,8 +45,6 @@ pub struct CoverCache {
     thumb_paths: HashMap<String, PathBuf>,
     /// Warna dominan dari thumb, dipakai latar ambient lirik.
     ambient: HashMap<String, gpui::Hsla>,
-    /// Varian blur 96 px untuk latar fullscreen lirik (cache per video_id).
-    blur: RefCell<HashMap<String, PathBuf>>,
     pending: HashSet<String>,
     thumbs: HashSet<String>,
     failed: HashSet<String>,
@@ -66,7 +63,6 @@ impl CoverCache {
             paths: HashMap::new(),
             thumb_paths: HashMap::new(),
             ambient: HashMap::new(),
-            blur: RefCell::new(HashMap::new()),
             pending: HashSet::new(),
             thumbs: HashSet::new(),
             failed: HashSet::new(),
@@ -90,32 +86,6 @@ impl CoverCache {
     /// Warna dominan cover (dari thumb), None kalau belum dihitung/tidak ada.
     pub fn ambient(&self, video_id: &str) -> Option<gpui::Hsla> {
         self.ambient.get(video_id).copied()
-    }
-
-    /// Path gambar blur kecil untuk ambient fullscreen. Dibuat sekali dari
-    /// thumb 96 px lalu di-cache; kegagalan apa pun jatuh ke thumb biasa.
-    pub fn blur_path(&self, video_id: &str) -> Option<PathBuf> {
-        if let Some(p) = self.blur.borrow().get(video_id) {
-            return Some(p.clone());
-        }
-        let src = self.path_thumb(video_id)?;
-        let dir = kaset_core::paths::covers_dir()?;
-        let target = dir.join(file_name(video_id).replace(".jpg", ".blur.jpg"));
-        if !target.is_file() {
-            let bytes = std::fs::read(&src).ok()?;
-            let img = image::load_from_memory(&bytes).ok()?;
-            let kecil = img.thumbnail(96, 96);
-            let blurred = image::DynamicImage::ImageRgba8(image::imageops::blur(&kecil, 10.0));
-            let _ = simpan_jpeg(&blurred, &target);
-        }
-        if target.is_file() {
-            self.blur
-                .borrow_mut()
-                .insert(video_id.to_string(), target.clone());
-            Some(target)
-        } else {
-            Some(src)
-        }
     }
 
     /// Antre unduhan untuk id yang belum punya cover. Aman dipanggil tiap tick.
@@ -303,36 +273,17 @@ fn kecilkan(base: &Path, thumb: &Path) {
     let _ = simpan_jpeg(&img.thumbnail(96, 96), thumb);
 }
 
-/// Ambil warna rata-rata dari thumbnail kecil (sampling 24×24, murah).
+/// Tint ambient dari bytes cover (rumus sama persis dengan Android).
+/// Downsample 24×24 + clamp saturasi/lightness ada di `kaset_core::warna_cover`.
 fn baca_ambient(path: &Path) -> Option<gpui::Hsla> {
     let bytes = std::fs::read(path).ok()?;
-    let img = image::load_from_memory(&bytes).ok()?;
-    let kecil = img.thumbnail(24, 24).to_rgb8();
-    let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
-    for p in kecil.pixels() {
-        r += p[0] as u64;
-        g += p[1] as u64;
-        b += p[2] as u64;
-        n += 1;
-    }
-    if n == 0 {
-        return None;
-    }
-    let rgb = ((r / n) as u32) << 16 | ((g / n) as u32) << 8 | (b / n) as u32;
-    Some(gpui::rgb(rgb).into())
-}
-
-/// Campur warna cover ke latar dasar dengan porsi aman agar kontras teks tetap.
-pub fn ambient_bg(base: gpui::Hsla, cover: Option<gpui::Hsla>) -> gpui::Hsla {
-    let Some(c) = cover else {
-        return base;
-    };
-    gpui::Hsla {
-        h: c.h,
-        s: (base.s * 0.65 + c.s * 0.35).clamp(0.0, 0.60),
-        l: (base.l * 0.84 + c.l * 0.16).clamp(0.02, 0.92),
-        a: base.a,
-    }
+    let t = kaset_core::warna_cover::tinta_dari_bytes(&bytes)?;
+    Some(gpui::Hsla {
+        h: t.h,
+        s: t.s,
+        l: t.l,
+        a: 1.0,
+    })
 }
 
 fn gambar_valid(bytes: &[u8]) -> bool {
