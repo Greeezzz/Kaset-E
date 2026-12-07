@@ -2,6 +2,7 @@ package app.kaset.mobile.audio
 
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -15,6 +16,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -31,6 +33,7 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,7 +43,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 
 private data class PrefetchedStream(val stream: AndroidStream, val savedAtMs: Long)
 
@@ -80,7 +82,6 @@ class KasetMediaService : MediaSessionService() {
     private var queueTouched = false
 
     private var resolveJob: Job? = null
-    private var artworkJob: Job? = null
     private var tickerJob: Job? = null
     private var sleepJob: Job? = null
     private var saveQueueJob: Job? = null
@@ -101,6 +102,7 @@ class KasetMediaService : MediaSessionService() {
     private var listenStartedAtMs: Long = 0L
 
     private val imageLoader by lazy { ImageLoader(this) }
+    private val artworkLoader by lazy { CoilArtworkLoader() }
 
     override fun onCreate() {
         super.onCreate()
@@ -121,6 +123,10 @@ class KasetMediaService : MediaSessionService() {
 
         session = MediaSession.Builder(this, sessionPlayer)
             .setCallback(sessionCallback)
+            // Artwork lockscreen/notifikasi memakai Coil yang sama dengan UI:
+            // cache hangat, persegi 512 px, dan URI per lagu sehingga cover
+            // lagu sebelumnya tidak pernah tertinggal.
+            .setBitmapLoader(artworkLoader)
             .build()
 
         startTicker()
@@ -157,7 +163,6 @@ class KasetMediaService : MediaSessionService() {
         sleepJob?.cancel()
         tickerJob?.cancel()
         resolveJob?.cancel()
-        artworkJob?.cancel()
         prefetchJob?.cancel()
         saveQueueJob?.cancel()
         scope.cancel()
@@ -410,7 +415,6 @@ class KasetMediaService : MediaSessionService() {
         if (!isRetry) flushListen(minMs = 1_000L, resetTrack = true)
         val track = queue.getOrNull(currentIndex) ?: return
         resolveJob?.cancel()
-        artworkJob?.cancel()
         // Lagu baru: prefetch menunggu 8 detik, job prefetch lama dibatalkan.
         if (!isRetry) resetPrefetchWindow()
         if (!isRetry) retried = false
@@ -464,9 +468,14 @@ class KasetMediaService : MediaSessionService() {
                         .setTitle(track.title)
                         .setArtist(track.artist)
                         .setAlbumTitle(track.album)
-                        // Artwork TIDAK memakai `setArtworkUri`: URL mentah 4:3
-                        // membuat lockscreen memasang bar hitam kiri-kanan.
-                        // `loadArtwork` memasang JPEG persegi 1:1 setelah siap.
+                        // URI art ditaruh di metadata; `CoilArtworkLoader`
+                        // memotongnya jadi persegi 512 px sehingga tidak ada
+                        // bar hitam, dan URI berganti tiap lagu (anti stale).
+                        .apply {
+                            if (track.coverUrl.isNotBlank()) {
+                                setArtworkUri(Uri.parse(coverUrlHd(track.coverUrl)))
+                            }
+                        }
                         .build(),
                 )
                 .build()
@@ -483,7 +492,6 @@ class KasetMediaService : MediaSessionService() {
                     durationMs = stream.durationMs ?: track.durationMs,
                 )
             }
-            loadArtwork(track)
             catatRiwayat(track)
             simpanAntrean()
         }
@@ -906,50 +914,64 @@ class KasetMediaService : MediaSessionService() {
 
     // ---------------------------------------------------------------- artwork
 
-    private fun loadArtwork(track: QueueTrack) {
-        if (track.coverUrl.isBlank()) return
-        artworkJob?.cancel()
-        artworkJob = scope.launch {
-            val bytes = withContext(Dispatchers.IO) { ambilArtwork(track.coverUrl) } ?: return@launch
-            if (queue.getOrNull(currentIndex)?.videoId != track.videoId) return@launch
-
-            val index = player.currentMediaItemIndex
-            val item = player.currentMediaItem ?: return@launch
-            val metadata = item.mediaMetadata.buildUpon()
-                .setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                .build()
-            player.replaceMediaItem(index, item.buildUpon().setMediaMetadata(metadata).build())
-        }
-    }
-
     /**
-     * Cover lockscreen/notification: unduh versi HD, buang bar letterbox 4:3,
-     * lalu center-crop persegi 512 px. `maxresdefault` bisa 404 → fallback
-     * otomatis ke `sddefault`/`hqdefault`.
+     * BitmapLoader Media3 berbasis Coil.
+     *
+     * MediaSession meminta artwork per `artworkUri` di metadata item aktif, jadi
+     * cover selalu mengikuti lagu yang sedang diputar (bukan sisa lagu lama).
+     * Coil memakai cache memory/disk yang sama dengan UI, lalu hasilnya
+     * dipotong letterbox + center-crop + downscale 512 px agar ringan di
+     * Binder/SystemUI.
      */
-    private suspend fun ambilArtwork(url: String): ByteArray? {
-        val kandidat = listOfNotNull(coverUrlHd(url), coverUrlAman(url)).distinct()
-        for (u in kandidat) {
-            val hasil = runCatching { unduhKotak(u) }.getOrNull()
-            if (hasil != null) return hasil
-        }
-        return null
-    }
+    private inner class CoilArtworkLoader : BitmapLoader {
+        override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> =
+            selesai { imageLoader.execute(
+                ImageRequest.Builder(this@KasetMediaService)
+                    .data(data)
+                    .size(1024, 1024)
+                    .allowHardware(false)
+                    .build(),
+            ) }
 
-    private suspend fun unduhKotak(url: String): ByteArray? {
-        val request = ImageRequest.Builder(this)
-            .data(url)
-            .size(1024, 1024)
-            .allowHardware(false)
-            .build()
-        val result = imageLoader.execute(request) as? SuccessResult ?: return null
-        val sumber = result.drawable.toBitmap()
-        val kotak = buatArtworkKotak(sumber, 512)
-        val out = ByteArrayOutputStream()
-        kotak.compress(Bitmap.CompressFormat.JPEG, 90, out)
-        if (kotak !== sumber) kotak.recycle()
-        sumber.recycle()
-        return out.toByteArray()
+        override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> =
+            selesai { imageLoader.execute(
+                ImageRequest.Builder(this@KasetMediaService)
+                    .data(uri)
+                    .size(1024, 1024)
+                    .allowHardware(false)
+                    .build(),
+            ) }
+
+        override fun loadBitmapFromMetadata(metadata: MediaMetadata): ListenableFuture<Bitmap> {
+            val uri = metadata.artworkUri ?: return Futures.immediateFailedFuture(
+                IllegalArgumentException("metadata tanpa artworkUri"),
+            )
+            return loadBitmap(uri)
+        }
+
+        override fun supportsMimeType(mimeType: String): Boolean = mimeType.startsWith("image/")
+
+        /** Jalankan permintaan Coil di IO lalu selesaikan future-nya. */
+        private fun selesai(blok: suspend () -> coil.request.ImageResult): ListenableFuture<Bitmap> {
+            val future = SettableFuture.create<Bitmap>()
+            scope.launch {
+                val bitmap = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val hasil = blok() as? SuccessResult ?: return@runCatching null
+                        val sumber = hasil.drawable.toBitmap()
+                        val kotak = buatArtworkKotak(sumber, 512)
+                        if (kotak !== sumber) sumber.recycle()
+                        kotak
+                    }.getOrNull()
+                }
+                if (bitmap != null) {
+                    future.set(bitmap)
+                } else {
+                    future.setException(IllegalStateException("artwork tidak tersedia"))
+                }
+            }
+            return future
+        }
     }
 
     // ------------------------------------------------------------ sleep timer
