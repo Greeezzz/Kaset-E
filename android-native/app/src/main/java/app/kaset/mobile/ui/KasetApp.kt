@@ -75,6 +75,12 @@ fun KasetApp() {
 
     val state by PlaybackStateHolder.state.collectAsState()
 
+    // Potongan waktu dengar baru tertulis service → sync senyap ter-debounce.
+    val listenTick by PlaybackStateHolder.listenTick.collectAsState()
+    LaunchedEffect(listenTick) {
+        if (listenTick > 0) model.syncSetelahDengar()
+    }
+
     // Riwayat + kartu Beranda/Pustaka ikut segar tiap lagu mulai diputar.
     // `record_play` ditulis service di latar; jeda kecil menunggu commit DB.
     LaunchedEffect(state.videoId) {

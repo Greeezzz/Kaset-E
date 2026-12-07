@@ -1042,7 +1042,7 @@ class KasetMediaService : MediaSessionService() {
                 ?: return@launch
             runCatching {
                 handle.recordListenDelta(track.toAndroidTrack(), delta, started)
-            }
+            }.onSuccess { PlaybackStateHolder.listenTercatat() }
         }
     }
 

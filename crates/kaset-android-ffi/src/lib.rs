@@ -922,6 +922,9 @@ pub struct AndroidSyncResult {
     pub favorites_pushed: u32,
     pub history_pulled: u32,
     pub history_pushed: u32,
+    /// Potongan waktu dengar (`cloud_listen_events`) yang ikut tersinkron.
+    pub listen_pulled: u32,
+    pub listen_pushed: u32,
     pub synced_at_ms: i64,
     /// Bagian yang gagal tapi tidak menggagalkan seluruh sync.
     pub warnings: Vec<String>,
@@ -938,6 +941,8 @@ impl AndroidSyncResult {
             favorites_pushed: 0,
             history_pulled: 0,
             history_pushed: 0,
+            listen_pulled: 0,
+            listen_pushed: 0,
             synced_at_ms: 0,
             warnings: Vec::new(),
         }
@@ -1432,6 +1437,21 @@ struct CloudHistory {
     played_at: i64,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct CloudListen {
+    video_id: String,
+    started_at: i64,
+    delta_ms: i64,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    artist: String,
+    #[serde(default)]
+    album: Option<String>,
+    #[serde(default)]
+    duration_ms: Option<i64>,
+}
+
 /// Sync dua arah: playlist, lagu playlist, favorit, riwayat. Urutannya penting —
 /// tombstone cloud diterapkan lebih dulu supaya push tidak menghidupkan baris
 /// yang sudah dihapus perangkat lain (kontrak sync §2).
@@ -1776,6 +1796,74 @@ async fn sinkron(
                     r.history_pulled += 1;
                 }
             }
+        }
+    }
+
+    // 6. Peristiwa dengar (stats): push lalu pull.
+    // Idempoten dua arah — server punya UNIQUE(user_id, video_id, started_at)
+    // dan `resolution=ignore-duplicates`, sedangkan `impor_event` menolak
+    // pasangan yang sudah ada. Aman dipanggil berulang tanpa menggandakan
+    // angka durasi dengar.
+    if let Ok(events) = kaset_core::db::listen::ekspor_event(db, 2000) {
+        let rows: Vec<_> = events
+            .iter()
+            .map(|e| {
+                serde_json::json!({
+                    "user_id": uid,
+                    "video_id": e.video_id,
+                    "started_at": e.started_at,
+                    "delta_ms": e.delta_ms,
+                    "title": e.title,
+                    "artist": e.artist,
+                    "album": e.album,
+                    "duration_ms": e.duration_ms,
+                })
+            })
+            .collect();
+        if !rows.is_empty() {
+            match kirim_bertahap(
+                client,
+                base,
+                key,
+                "cloud_listen_events?on_conflict=user_id,video_id,started_at",
+                &token,
+                rows,
+                "resolution=ignore-duplicates,return=minimal",
+            )
+            .await
+            {
+                Ok(n) => r.listen_pushed = n,
+                Err(e) => r.warnings.push(format!("dengar: {e}")),
+            }
+        }
+    }
+
+    if let Ok(rows) = panggil_semua::<CloudListen>(
+        client,
+        base,
+        key,
+        &format!(
+            "cloud_listen_events?user_id=eq.{uid}&select=video_id,started_at,delta_ms,title,artist,album,duration_ms&order=started_at.desc"
+        ),
+        &token,
+    )
+    .await
+    {
+        let events: Vec<kaset_core::db::listen::ListenEventSync> = rows
+            .into_iter()
+            .map(|e| kaset_core::db::listen::ListenEventSync {
+                video_id: e.video_id,
+                started_at: e.started_at,
+                delta_ms: e.delta_ms,
+                title: e.title,
+                artist: e.artist,
+                album: e.album,
+                duration_ms: e.duration_ms.unwrap_or(0),
+            })
+            .collect();
+        match kaset_core::db::listen::impor_event(db, &events) {
+            Ok(n) => r.listen_pulled = n as u32,
+            Err(e) => r.warnings.push(format!("dengar: {e}")),
         }
     }
 
