@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.core.content.IntentCompat
@@ -21,6 +22,7 @@ import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -35,6 +37,8 @@ import coil.request.SuccessResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,6 +54,9 @@ private data class PrefetchedStream(val stream: AndroidStream, val savedAtMs: Lo
 /** Jeda wajib sebelum prefetch boleh menembak (debounce anti bot-check). */
 private const val PREFETCH_JEDA_MS = 8_000L
 
+/** Key extras MediaMetadata: daftar URL cover cadangan untuk BitmapLoader. */
+private const val KUNCI_COVER_FALLBACK = "kaset_cover_fallbacks"
+
 /**
  * Service audio native A2.
  *
@@ -62,7 +69,27 @@ class KasetMediaService : MediaSessionService() {
     private var session: MediaSession? = null
     private var core: KasetCoreHandle? = null
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /**
+     * Exception di satu job tidak boleh mematikan proses (gejala "Kaset
+     * ke-close" saat auto-next di layar mati). Handler mencatat + set status
+     * error supaya user bisa pulih lewat tombol play (toggle()).
+     */
+    private val penjagaCrash = CoroutineExceptionHandler { _, e ->
+        Log.e("KasetService", "coroutine crash", e)
+        PlaybackStateHolder.edit {
+            it.copy(
+                status = "error",
+                isBuffering = false,
+                isPlaying = false,
+                errorDetail = pesanError(e),
+            )
+        }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + penjagaCrash)
+    /** `true` selama resolve/prepare transisi lagu (foreground harus ditahan). */
+    private var sedangTransisi = false
+    /** videoId yang sudah di-enqueue ke ExoPlayer sebagai lagu berikutnya. */
+    private var antreanBerikutnyaVideoId: String? = null
     /**
      * WakeLock transisi: dipegang selama resolve + prepare lagu berikutnya.
      * ExoPlayer melepas wake internalnya di STATE_ENDED, jadi tanpa lock ini CPU
@@ -161,6 +188,19 @@ class KasetMediaService : MediaSessionService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    /**
+     * Android 12+ melarang start foreground dari background. Saat transisi
+     * antar-lagu (layar mati) kita paksa `startInForegroundRequired = true` dan
+     * menelan exception-nya, supaya service tidak menjatuhkan proses.
+     */
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        runCatching {
+            super.onUpdateNotification(session, startInForegroundRequired || sedangTransisi)
+        }.onFailure { e ->
+            Log.w("KasetService", "onUpdateNotification gagal (foreground ditahan)", e)
+        }
+    }
 
     override fun onDestroy() {
         flushListen(minMs = 1_000L, resetTrack = true)
@@ -312,6 +352,7 @@ class KasetMediaService : MediaSessionService() {
     private fun setQueue(tracks: List<QueueTrack>, startIndex: Int) {
         queueTouched = true
         sleepEndOfTrack = false
+        bersihkanAntreanTerjadwal()
         val sebelumnya = PlaybackStateHolder.state.value.videoId
         queueAsli = tracks.toList()
         priorityCount = 0
@@ -425,6 +466,8 @@ class KasetMediaService : MediaSessionService() {
         if (!isRetry) resetPrefetchWindow()
         if (!isRetry) retried = false
         pegangTransisiLock()
+        sedangTransisi = true
+        antreanBerikutnyaVideoId = null
 
         PlaybackStateHolder.edit {
             it.copy(
@@ -466,40 +509,38 @@ class KasetMediaService : MediaSessionService() {
                 // Guard: user sudah pindah lagu saat resolve berjalan.
                 if (queue.getOrNull(currentIndex)?.videoId != track.videoId) return@launch
 
-                // Factory baru per lagu: header/UA tidak lagi dibagi bersama
-                // prefetch atau lagu sebelumnya (sumber 403 di lagu ke-3).
-                val dataSourceFactory = DefaultHttpDataSource.Factory()
-                    .setAllowCrossProtocolRedirects(true)
-                    .setDefaultRequestProperties(stream.headers)
-                val item = MediaItem.Builder()
-                    .setMediaId(track.videoId)
-                    .setUri(stream.url)
-                    .setMimeType(stream.mimeType)
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle(track.title)
-                            .setArtist(track.artist)
-                            .setAlbumTitle(track.album)
-                            // URI art ditaruh di metadata; `CoilArtworkLoader`
-                            // memotongnya jadi persegi 512 px sehingga tidak ada
-                            // bar hitam, dan URI berganti tiap lagu (anti stale).
-                            .apply {
-                                if (track.coverUrl.isNotBlank()) {
-                                    setArtworkUri(Uri.parse(coverUrlHd(track.coverUrl)))
-                                }
-                            }
-                            .build(),
-                    )
-                    .build()
+                val source = runCatching { buatSumberMedia(track, stream) }.getOrNull()
+                if (source == null) {
+                    PlaybackStateHolder.edit {
+                        it.copy(
+                            status = "error",
+                            errorDetail = "gagal menyiapkan media source",
+                            isBuffering = false,
+                        )
+                    }
+                    return@launch
+                }
 
-                player.setMediaSource(
-                    ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(item),
-                )
-                player.prepare()
-                if (startPositionMs > 0L) player.seekTo(startPositionMs)
                 // Timer sleep bisa habis saat resolve: siapkan lagu tanpa autoplay.
                 val dijedaTimer = PlaybackStateHolder.state.value.status == "sleep"
-                if (dijedaTimer) player.pause() else player.play()
+                val siap = runCatching {
+                    player.setMediaSource(source)
+                    player.prepare()
+                    if (startPositionMs > 0L) player.seekTo(startPositionMs)
+                    if (dijedaTimer) player.pause() else player.play()
+                }
+                if (siap.isFailure) {
+                    val e = siap.exceptionOrNull()
+                    PlaybackStateHolder.edit {
+                        it.copy(
+                            status = "error",
+                            errorDetail = e?.let(::pesanError) ?: "player gagal start",
+                            isBuffering = false,
+                            isPlaying = false,
+                        )
+                    }
+                    return@launch
+                }
 
                 PlaybackStateHolder.edit {
                     it.copy(
@@ -509,18 +550,99 @@ class KasetMediaService : MediaSessionService() {
                         durationMs = stream.durationMs ?: track.durationMs,
                     )
                 }
-                catatRiwayat(track)
-                simpanAntrean()
+                runCatching { catatRiwayat(track) }
+                runCatching { simpanAntrean() }
             } finally {
+                sedangTransisi = false
                 lepasTransisiLock()
             }
+        }
+    }
+
+    /** Kandidat URL cover berurutan (HD -> aman -> mentah -> hqdefault). */
+    private fun kandidatCover(url: String?): List<String> {
+        val mentah = url.orEmpty()
+        if (mentah.isBlank()) return emptyList()
+        val hasil = ArrayList<String>(4)
+        for (k in listOf(coverUrlHd(mentah), coverUrlAman(mentah), mentah, coverUrlHq(mentah))) {
+            if (k == null || k.isBlank()) continue
+            if (!hasil.contains(k)) hasil.add(k)
+        }
+        return hasil
+    }
+
+    /** Bangun MediaSource terisolasi + metadata lengkap (termasuk fallback art). */
+    private fun buatSumberMedia(track: QueueTrack, stream: AndroidStream): MediaSource {
+        val dataSourceFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setDefaultRequestProperties(stream.headers)
+        val fallback = kandidatCover(track.coverUrl)
+        val metadata = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .setAlbumTitle(track.album)
+            .apply {
+                fallback.firstOrNull()?.let { setArtworkUri(Uri.parse(it)) }
+                if (fallback.isNotEmpty()) {
+                    setExtras(Bundle().apply {
+                        putStringArrayList(KUNCI_COVER_FALLBACK, ArrayList(fallback))
+                    })
+                }
+            }
+            .build()
+        val item = MediaItem.Builder()
+            .setMediaId(track.videoId)
+            .setUri(stream.url)
+            .setMimeType(stream.mimeType)
+            .setMediaMetadata(metadata)
+            .build()
+        return ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(item)
+    }
+
+    /**
+     * Enqueue lagu berikutnya ke ExoPlayer sebelum lagu aktif habis, supaya
+     * transisi tidak pernah menyentuh STATE_ENDED (celah tempat service turun
+     * dari foreground dan proses dibunuh OEM di layar mati).
+     */
+    private fun antrekanLaguBerikutnyaJikaSiap() {
+        if (sleepEndOfTrack) return
+        // Repeat ONE diurus jalur STATE_ENDED (ulang lagu yang sama), bukan pre-queue.
+        if (repeatMode == "one") return
+        if (player.mediaItemCount > 1) return
+        if (antreanBerikutnyaVideoId != null) return
+
+        val nextIndex = when {
+            priorityCount > 0 && currentIndex + 1 <= queue.lastIndex -> currentIndex + 1
+            currentIndex in 0 until queue.lastIndex -> currentIndex + 1
+            repeatMode == "all" && queue.isNotEmpty() -> 0
+            else -> return
+        }
+        val berikut = queue.getOrNull(nextIndex) ?: return
+        if (berikut.videoId == queue.getOrNull(currentIndex)?.videoId) return
+        // Jangan salin dari map prefetch (nanti dipakai ulang saat transisi).
+        val stream = prefetch[berikut.videoId]?.stream ?: return
+        if (stream.expiresAtMs in 1..System.currentTimeMillis()) return
+
+        val source = runCatching { buatSumberMedia(berikut, stream) }.getOrNull() ?: return
+        val ok = runCatching { player.addMediaSource(source) }.isSuccess
+        if (ok) antreanBerikutnyaVideoId = berikut.videoId
+    }
+
+    /** Buang semua media yang dijadwalkan di belakang item aktif. */
+    private fun bersihkanAntreanTerjadwal() {
+        antreanBerikutnyaVideoId = null
+        while (player.mediaItemCount > player.currentMediaItemIndex + 1 && player.mediaItemCount > 0) {
+            player.removeMediaItem(player.mediaItemCount - 1)
         }
     }
 
     private fun next(auto: Boolean = false) {
         if (queue.isEmpty()) return
         // Skip manual membatalkan mode "sleep: akhir lagu ini".
-        if (!auto) sleepEndOfTrack = false
+        if (!auto) {
+            sleepEndOfTrack = false
+            bersihkanAntreanTerjadwal()
+        }
         if (auto && repeatMode == "one") {
             playCurrent(0L)
             return
@@ -550,6 +672,7 @@ class KasetMediaService : MediaSessionService() {
     private fun previous() {
         if (queue.isEmpty()) return
         sleepEndOfTrack = false
+        bersihkanAntreanTerjadwal()
         if (player.currentPosition > 3_000L) {
             player.seekTo(0L)
             return
@@ -570,6 +693,7 @@ class KasetMediaService : MediaSessionService() {
     private fun jumpTo(index: Int) {
         if (index !in queue.indices) return
         sleepEndOfTrack = false
+        bersihkanAntreanTerjadwal()
         val delta = index - currentIndex
         priorityCount = when {
             delta == 0 -> priorityCount
@@ -660,6 +784,7 @@ class KasetMediaService : MediaSessionService() {
             else -> "off"
         }
         if (m == shuffleMode) return
+        bersihkanAntreanTerjadwal()
         val aktifId = queue.getOrNull(currentIndex)?.videoId
         val dasar = if (queueAsli.size == queue.size) queueAsli.toList() else queue.toList()
 
@@ -768,6 +893,7 @@ class KasetMediaService : MediaSessionService() {
     }
 
     private fun setRepeat(mode: String) {
+        bersihkanAntreanTerjadwal()
         repeatMode = when (mode.trim().lowercase()) {
             "all" -> "all"
             "one" -> "one"
@@ -878,6 +1004,61 @@ class KasetMediaService : MediaSessionService() {
     // ---------------------------------------------------------------- listener
 
     private val playerListener = object : Player.Listener {
+        /**
+         * Transisi otomatis lewat pre-queue: ExoPlayer tidak pernah menyentuh
+         * STATE_ENDED antar-lagu, jadi foreground service tidak turun di
+         * tengah transisi (penyebab app dibunuh OEM saat layar mati).
+         */
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) return
+            flushListen(minMs = 1_000L, resetTrack = true)
+
+            val id = mediaItem?.mediaId
+            val idx = queue.indexOfFirst { it.videoId == id }
+            if (idx >= 0) {
+                val lompat = idx - currentIndex
+                currentIndex = idx
+                priorityCount = when {
+                    idx == 0 -> 0
+                    priorityCount > 0 && lompat > 0 -> (priorityCount - lompat).coerceAtLeast(0)
+                    else -> 0
+                }
+            } else if (currentIndex < queue.lastIndex) {
+                currentIndex++
+                if (priorityCount > 0) priorityCount--
+            }
+
+            val berikut = queue.getOrNull(currentIndex)
+            if (berikut != null) {
+                PlaybackStateHolder.edit {
+                    it.copy(
+                        videoId = berikut.videoId,
+                        title = berikut.title,
+                        artist = berikut.artist,
+                        coverUrl = berikut.coverUrl,
+                        index = currentIndex,
+                        total = queue.size,
+                        status = "playing",
+                        isBuffering = false,
+                        isPlaying = player.isPlaying,
+                        positionMs = 0L,
+                        durationMs = berikut.durationMs,
+                        errorDetail = null,
+                        priorityCount = priorityCount,
+                    )
+                }
+                runCatching { catatRiwayat(berikut) }
+            }
+            runCatching { simpanAntrean() }
+
+            // Ringkas timeline: buang item yang sudah selesai.
+            if (player.currentMediaItemIndex > 0) {
+                runCatching { player.removeMediaItem(0) }
+            }
+            antreanBerikutnyaVideoId = null
+            syncQueueState()
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             PlaybackStateHolder.edit { it.copy(isPlaying = isPlaying) }
             if (!isPlaying) {
@@ -980,49 +1161,81 @@ class KasetMediaService : MediaSessionService() {
      */
     private inner class CoilArtworkLoader : BitmapLoader {
         override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> =
-            selesai { imageLoader.execute(
-                ImageRequest.Builder(this@KasetMediaService)
-                    .data(data)
-                    .size(1024, 1024)
-                    .allowHardware(false)
-                    .build(),
-            ) }
+            selesai { muatSatu(data) }
 
         override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> =
-            selesai { imageLoader.execute(
-                ImageRequest.Builder(this@KasetMediaService)
-                    .data(uri)
-                    .size(1024, 1024)
-                    .allowHardware(false)
-                    .build(),
-            ) }
+            selesai {
+                val teks: String = uri.toString()
+                val daftar = kandidatCover(teks)
+                muatKandidat(if (daftar.isEmpty()) listOf(teks) else daftar)
+            }
 
         override fun loadBitmapFromMetadata(metadata: MediaMetadata): ListenableFuture<Bitmap> {
-            val uri = metadata.artworkUri ?: return Futures.immediateFailedFuture(
-                IllegalArgumentException("metadata tanpa artworkUri"),
-            )
-            return loadBitmap(uri)
+            val daftar = ArrayList<String>()
+            val uriMetadata = metadata.artworkUri
+            if (uriMetadata != null) {
+                val teksUri: String = uriMetadata.toString()
+                if (teksUri.isNotBlank()) daftar.add(teksUri)
+            }
+            val cadangan = metadata.extras?.getStringArrayList(KUNCI_COVER_FALLBACK)
+            if (cadangan != null) {
+                for (u in cadangan) {
+                    if (u.isNotBlank() && !daftar.contains(u)) daftar.add(u)
+                }
+            }
+            if (daftar.isEmpty()) {
+                return Futures.immediateFailedFuture(
+                    IllegalArgumentException("metadata tanpa artworkUri"),
+                )
+            }
+            return selesai { muatKandidat(daftar) }
         }
 
-        override fun supportsMimeType(mimeType: String): Boolean = mimeType.startsWith("image/")
+        override fun supportsMimeType(mimeType: String): Boolean =
+            mimeType.isBlank() || mimeType.startsWith("image/")
 
-        /** Jalankan permintaan Coil di IO lalu selesaikan future-nya. */
-        private fun selesai(blok: suspend () -> coil.request.ImageResult): ListenableFuture<Bitmap> {
+        /** Coba tiap URL berurutan; yang pertama sukses dipotong persegi 512. */
+        private suspend fun muatKandidat(urls: List<String>): Bitmap? {
+            for (u in urls) {
+                val bersih = u.trim()
+                if (bersih.isEmpty()) continue
+                muatSatu(bersih)?.let { return it }
+            }
+            return null
+        }
+
+        private suspend fun muatSatu(data: Any): Bitmap? {
+            val result = runCatching {
+                imageLoader.execute(
+                    ImageRequest.Builder(this@KasetMediaService)
+                        .data(data)
+                        .size(1024, 1024)
+                        .allowHardware(false)
+                        .build(),
+                )
+            }.getOrNull() as? SuccessResult ?: return null
+            val sumber = result.drawable.toBitmap()
+            val kotak = buatArtworkKotak(sumber, 512)
+            if (kotak !== sumber) sumber.recycle()
+            return kotak
+        }
+
+        /** Jalankan di IO lalu selesaikan future; cancel ikut membatalkan future. */
+        private fun selesai(blok: suspend () -> Bitmap?): ListenableFuture<Bitmap> {
             val future = SettableFuture.create<Bitmap>()
             scope.launch {
-                val bitmap = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val hasil = blok() as? SuccessResult ?: return@runCatching null
-                        val sumber = hasil.drawable.toBitmap()
-                        val kotak = buatArtworkKotak(sumber, 512)
-                        if (kotak !== sumber) sumber.recycle()
-                        kotak
-                    }.getOrNull()
-                }
-                if (bitmap != null) {
-                    future.set(bitmap)
-                } else {
-                    future.setException(IllegalStateException("artwork tidak tersedia"))
+                try {
+                    val bitmap = withContext(Dispatchers.IO) { blok() }
+                    if (bitmap != null) {
+                        future.set(bitmap)
+                    } else {
+                        future.setException(IllegalStateException("artwork tidak tersedia"))
+                    }
+                } catch (ce: CancellationException) {
+                    future.cancel(false)
+                    throw ce
+                } catch (e: Exception) {
+                    future.setException(e)
                 }
             }
             return future
@@ -1040,6 +1253,8 @@ class KasetMediaService : MediaSessionService() {
             seconds == 0L -> PlaybackStateHolder.edit { it.copy(sleepRemainingMs = 0L) }
             seconds < 0L -> {
                 sleepEndOfTrack = true
+                // Mode "akhir lagu ini" = jangan pre-queue lagu berikutnya.
+                bersihkanAntreanTerjadwal()
                 PlaybackStateHolder.edit { it.copy(sleepRemainingMs = -1L) }
             }
 
@@ -1073,6 +1288,7 @@ class KasetMediaService : MediaSessionService() {
                     }
                     queue.getOrNull(currentIndex)?.let { trackListenTick(it, pos) }
                     maybePrefetch()
+                    antrekanLaguBerikutnyaJikaSiap()
                 }
                 delay(500L)
             }
