@@ -1,5 +1,6 @@
 pub mod mock;
 pub mod youtube_music;
+pub mod youtube_search;
 
 use async_trait::async_trait;
 
