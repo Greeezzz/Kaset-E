@@ -169,7 +169,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .text_color(theme::muted())
                                 .whitespace_nowrap()
                                 .overflow_hidden()
-                                .child(SharedString::from(trk.artist.clone())),
+                                .child(SharedString::from(root.label_artis(trk))),
                         ),
                 ),
         );
@@ -317,7 +317,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                                 .text_color(theme::muted())
                                                 .whitespace_nowrap()
                                                 .overflow_hidden()
-                                                .child(SharedString::from(trk.artist.clone())),
+                                                .child(SharedString::from(this.label_artis(trk))),
                                         )
                                         .when(is_saran, |el| {
                                             el.child(

@@ -19,6 +19,7 @@ mod lyrics;
 mod lyrics_fullscreen;
 mod lyrics_view;
 mod mix_dialog;
+mod offline_manager;
 mod os_integration;
 mod otp_dialog;
 mod overlay;
@@ -129,6 +130,8 @@ enum ActiveView {
     Settings,
     Stats,
     Kaset,
+    /// Pustaka unduhan offline (Phase 4B-2B).
+    Offline,
 }
 
 impl ActiveView {
@@ -150,6 +153,7 @@ impl ActiveView {
             ActiveView::Playlist(_) => "pl",
             ActiveView::Favorites => "fav",
             ActiveView::History => "hist",
+            ActiveView::Offline => "off",
             ActiveView::Settings => "settings",
             ActiveView::Stats => "stats",
             ActiveView::Kaset => "kaset",
@@ -351,6 +355,13 @@ fn muat_playlist(state: &AppState) -> LoadResult {
 struct Root {
     rt: Arc<tokio::runtime::Runtime>,
     state: Arc<AppState>,
+    /// Unduhan offline (Phase 4B-2B): worker paralel maks 2 di runtime ini.
+    offline: offline_manager::OfflineManager,
+    /// Snapshot beku untuk render; diperbarui hanya saat versi berubah.
+    offline_snap: offline_manager::OfflineSnapshot,
+    offline_versi: u64,
+    /// Konfirmasi 2-klik "HAPUS SEMUA UNDUHAN" (hindari salah pencet).
+    offline_confirm: Option<Instant>,
     audio: Arc<AudioEngine>,
     play_gen: Arc<AtomicU64>,
     load: LoadResult,
@@ -657,6 +668,16 @@ impl Root {
                     }
                 }
 
+                if root.offline.versi() != root.offline_versi {
+                    root.offline_versi = root.offline.versi();
+                    root.offline_snap = root.offline.snapshot();
+                    // Tab UNDUHAN membaca snapshot langsung; segarkan daftarnya.
+                    if root.view == ActiveView::Offline {
+                        root.load_collection(cx);
+                    }
+                    cx.notify();
+                }
+
                 if import_dialog::poll(root) {
                     cx.notify();
                 }
@@ -941,7 +962,10 @@ impl Root {
                 // 479 id diantrekan, sehingga ratusan JPEG maxres ter-decode.
                 let mut ids: Vec<String> = Vec::new();
                 match root.view {
-                    ActiveView::Playlist(_) | ActiveView::Favorites | ActiveView::History => {
+                    ActiveView::Playlist(_)
+                    | ActiveView::Favorites
+                    | ActiveView::History
+                    | ActiveView::Offline => {
                         let tampil = root.track_indices();
                         let lo = root.cover_window.0.min(tampil.len());
                         let hi = (root.cover_window.1 + 8).min(tampil.len());
@@ -1108,6 +1132,7 @@ impl Root {
         rpc.set_enabled(rpc_awal);
         let update_rx = Some(mulai_cek_rilis(&rt, env!("CARGO_PKG_VERSION")));
 
+        let offline = offline_manager::OfflineManager::new(Arc::clone(&rt), Arc::clone(&state));
         let fav_ids: HashSet<String> = db::library::list_favorites(&state.db)
             .map(|v| v.into_iter().map(|t| t.video_id).collect())
             .unwrap_or_default();
@@ -1116,6 +1141,10 @@ impl Root {
         let mut root = Self {
             rt,
             state,
+            offline,
+            offline_snap: offline_manager::OfflineSnapshot::default(),
+            offline_versi: u64::MAX,
+            offline_confirm: None,
             audio,
             play_gen: Arc::new(AtomicU64::new(0)),
             load,
@@ -2418,7 +2447,7 @@ impl Root {
                     }
                 }
             }
-            ActiveView::Favorites | ActiveView::History => {
+            ActiveView::Favorites | ActiveView::History | ActiveView::Offline => {
                 self.selected_playlist = None;
                 self.load_collection(cx);
             }
@@ -2475,6 +2504,116 @@ impl Root {
             return;
         }
         self.set_view(ActiveView::Playlist(pl.id), cx);
+    }
+
+    // --------------------------------------------------------- offline 4B-2B
+
+    fn permintaan_unduh(trk: &TrackRow) -> offline_manager::UnduhPermintaan {
+        offline_manager::UnduhPermintaan {
+            video_id: trk.video_id.clone(),
+            title: trk.title.clone(),
+            artist: trk.artist.clone(),
+            album: String::new(),
+            duration_secs: (trk.duration_ms.unwrap_or(0) / 1000) as i64,
+            cover_url: format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", trk.video_id),
+        }
+    }
+
+    fn unduh_track(&mut self, trk: &TrackRow, cx: &mut Context<Self>) {
+        self.offline.unduh(Self::permintaan_unduh(trk));
+        self.show_toast(format!("Mengunduh: {}", trk.title), ToastKind::Info);
+        cx.notify();
+    }
+
+    fn batal_unduh_track(&mut self, trk: &TrackRow, cx: &mut Context<Self>) {
+        self.offline.batal(&trk.video_id);
+        self.show_toast(
+            format!("Unduhan dibatalkan: {}", trk.title),
+            ToastKind::Info,
+        );
+        cx.notify();
+    }
+
+    fn hapus_unduhan_track(&mut self, trk: &TrackRow, cx: &mut Context<Self>) {
+        self.offline.hapus(&trk.video_id);
+        self.show_toast(format!("Unduhan dihapus: {}", trk.title), ToastKind::Info);
+        cx.notify();
+    }
+
+    fn unduh_playlist(&mut self, cx: &mut Context<Self>) {
+        let daftar: Vec<TrackRow> = self.tracks.clone();
+        for trk in &daftar {
+            if !self.offline_snap.offline_ids.contains(&trk.video_id) {
+                self.offline.unduh(Self::permintaan_unduh(trk));
+            }
+        }
+        self.show_toast("Antrean unduhan playlist dimulai", ToastKind::Info);
+        cx.notify();
+    }
+
+    fn batal_unduh_playlist(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = offline_manager::OfflineManager::ids_unik(
+            &self
+                .tracks
+                .iter()
+                .map(|t| t.video_id.clone())
+                .collect::<Vec<_>>(),
+        );
+        self.offline.batal_banyak(&ids);
+        self.show_toast("Antrean unduhan playlist dibatalkan", ToastKind::Info);
+        cx.notify();
+    }
+
+    /// Konfirmasi dua klik khas GPUI untuk hapus seluruh unduhan.
+    pub(crate) fn hapus_semua_unduhan_konfirmasi(&mut self, cx: &mut Context<Self>) {
+        if self.offline_snap.jumlah() == 0 {
+            return;
+        }
+        let kini = Instant::now();
+        let lanjut = self
+            .offline_confirm
+            .is_some_and(|t| kini.duration_since(t) < Duration::from_secs(4));
+        if lanjut {
+            self.offline_confirm = None;
+            self.offline.hapus_semua();
+            self.show_toast("Semua unduhan dihapus", ToastKind::Ok);
+        } else {
+            self.offline_confirm = Some(kini);
+            self.show_toast(
+                "Tekan HAPUS SEMUA UNDUHAN sekali lagi untuk konfirmasi",
+                ToastKind::Danger,
+            );
+        }
+        cx.notify();
+    }
+
+    /// Label artis + penanda offline kecil (● tersimpan, ↓ sedang diunduh).
+    pub(crate) fn label_artis(&self, trk: &TrackRow) -> String {
+        let mut teks = trk.artist.clone();
+        if self.offline_snap.downloading_ids.contains(&trk.video_id)
+            || self.offline_snap.queued_ids.contains(&trk.video_id)
+        {
+            teks.push_str("  ↓");
+        } else if self.offline_snap.offline_ids.contains(&trk.video_id) {
+            teks.push_str("  ●");
+        }
+        teks
+    }
+
+    pub(crate) fn offline_snap_ref(&self) -> &offline_manager::OfflineSnapshot {
+        &self.offline_snap
+    }
+
+    fn status_offline_track(&self, video_id: &str) -> offline_manager::StatusTrack {
+        if self.offline_snap.downloading_ids.contains(video_id)
+            || self.offline_snap.queued_ids.contains(video_id)
+        {
+            offline_manager::StatusTrack::Mengunduh
+        } else if self.offline_snap.offline_ids.contains(video_id) {
+            offline_manager::StatusTrack::Tersimpan
+        } else {
+            offline_manager::StatusTrack::Belum
+        }
     }
 
     /// Mulai memutar `track`. Tidak menyentuh cursor antrean — pemanggil yang
@@ -2534,6 +2673,36 @@ impl Root {
         let durasi_asli = track.duration_ms;
 
         self.rt.spawn(async move {
+            // Local-first: file unduhan diputar langsung dari disk (0 request
+            // audio), tetap jalan saat PC offline / mode pesawat.
+            if let Some(dir) = kaset_core::paths::downloads_dir() {
+                if let Some(file) =
+                    kaset_core::offline::resolusi_file_offline(&state.db, &dir, &video_id)
+                {
+                    match tokio::fs::read(&file.path).await {
+                        Ok(bytes) if !bytes.is_empty() => {
+                            if play_gen.load(Ordering::SeqCst) != gen {
+                                return;
+                            }
+                            tracing::info!(
+                                video_id = %video_id,
+                                path = %file.path.display(),
+                                bytes = bytes.len(),
+                                "memutar file offline lokal"
+                            );
+                            audio.play_bytes(gen, bytes);
+                            return;
+                        }
+                        Ok(_) => {
+                            tracing::warn!(video_id = %video_id, "file offline kosong; fallback streaming")
+                        }
+                        Err(e) => {
+                            tracing::warn!(video_id = %video_id, error = %e, "gagal baca file offline; fallback streaming")
+                        }
+                    }
+                }
+            }
+
             tracing::info!(video_id = %video_id, title = %title, "resolve stream dimulai");
 
             // Pastikan resolver asli sudah siap kalau user klik cepat saat startup.
@@ -3848,6 +4017,15 @@ impl Root {
                 "RIWAYAT PUTAR".to_string(),
                 None,
             ),
+            ActiveView::Offline => (
+                "KOLEKSI // UNDUHAN  ●".to_string(),
+                "UNDUHAN".to_string(),
+                Some(format!(
+                    "{} LAGU · {}",
+                    self.offline_snap.jumlah(),
+                    offline_manager::format_ukuran(self.offline_snap.total_bytes)
+                )),
+            ),
             ActiveView::Home => ("HOME".to_string(), "HOME".to_string(), None),
             // Halaman dengan render sendiri; ini hanya jaring aman.
             ActiveView::Settings => ("PENGATURAN".to_string(), "PENGATURAN".to_string(), None),
@@ -4020,6 +4198,13 @@ impl Root {
         ) && !self.tracks.is_empty()
             && matches!(self.view, ActiveView::Playlist(_) | ActiveView::Favorites)
         {
+            let ids_unduh: Vec<String> = self.tracks.iter().map(|t| t.video_id.clone()).collect();
+            let prog_unduh = offline_manager::progres_playlist(
+                &ids_unduh,
+                &self.offline_snap.offline_ids,
+                &self.offline_snap.downloading_ids,
+                &self.offline_snap.queued_ids,
+            );
             let baris_aksi = div()
                 .w_full()
                 .flex()
@@ -4098,6 +4283,51 @@ impl Root {
                                 theme::muted()
                             },
                         )),
+                )
+                .child(
+                    div()
+                        .id("pl-download")
+                        .cursor_pointer()
+                        .h(px(34.0))
+                        .px_3()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .rounded(px(3.0))
+                        .border_1()
+                        .border_color(
+                            if prog_unduh.status() == offline_manager::StatusPlaylist::Selesai {
+                                theme::accent()
+                            } else {
+                                theme::line()
+                            },
+                        )
+                        .when(
+                            prog_unduh.status() == offline_manager::StatusPlaylist::Mengunduh,
+                            |el| el.bg(theme::accent().opacity(0.15)),
+                        )
+                        .hover(|s| s.bg(theme::panel_2()))
+                        .text_size(px(10.0))
+                        .font_family(theme::font_mono())
+                        .text_color(theme::accent_text())
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            let ids: Vec<String> =
+                                this.tracks.iter().map(|t| t.video_id.clone()).collect();
+                            let prog = offline_manager::progres_playlist(
+                                &ids,
+                                &this.offline_snap.offline_ids,
+                                &this.offline_snap.downloading_ids,
+                                &this.offline_snap.queued_ids,
+                            );
+                            if prog.aktif > 0 {
+                                this.batal_unduh_playlist(cx);
+                            } else {
+                                this.unduh_playlist(cx);
+                            }
+                        }))
+                        .child(assets::icon("download", 13.0, theme::accent_text()))
+                        .child(SharedString::from(prog_unduh.label())),
                 )
                 .child(div().flex_1())
                 .child({
@@ -4256,6 +4486,10 @@ impl Root {
                     "Tekan ♥ pada baris lagu untuk menyimpannya di sini.",
                 ),
                 ActiveView::History => ("RIWAYAT KOSONG", "Lagu yang diputar akan muncul di sini."),
+                ActiveView::Offline => (
+                    "BELUM ADA UNDUHAN",
+                    "Unduh lagu dari menu ⋯ agar bisa diputar tanpa internet.",
+                ),
                 _ => (
                     "NO TRACKS // STANDBY",
                     "Playlist ini masih kosong. Cari lagu (Ctrl+K) lalu tambahkan.",
@@ -4318,6 +4552,9 @@ impl Root {
                     let is_hover = this.hover_track.as_deref() == Some(trk.video_id.as_str());
                     let hover_vid = trk.video_id.clone();
                     let is_fav = this.fav_ids.contains(&trk.video_id);
+                    let is_offline = this.offline_snap.offline_ids.contains(&trk.video_id);
+                    let is_unduh = this.offline_snap.downloading_ids.contains(&trk.video_id)
+                        || this.offline_snap.queued_ids.contains(&trk.video_id);
                     let trk_fav = trk.clone();
                     let trk_menu = trk.clone();
 
@@ -4462,12 +4699,39 @@ impl Root {
                                             )
                                             .child(
                                                 div()
-                                                    .text_xs()
-                                                    .font_family(theme::font_body())
-                                                    .whitespace_nowrap()
-                                                    .overflow_hidden()
-                                                    .text_color(theme::muted())
-                                                    .child(SharedString::from(trk.artist.clone())),
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_family(theme::font_body())
+                                                            .whitespace_nowrap()
+                                                            .overflow_hidden()
+                                                            .text_color(theme::muted())
+                                                            .child(SharedString::from(
+                                                                trk.artist.clone(),
+                                                            )),
+                                                    )
+                                                    .when(is_offline, |el| {
+                                                        el.child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_family(theme::font_mono())
+                                                                .text_color(theme::accent_text())
+                                                                .child("●"),
+                                                        )
+                                                    })
+                                                    .when(is_unduh, |el| {
+                                                        el.child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_family(theme::font_mono())
+                                                                .text_color(theme::accent_text())
+                                                                .child("↓"),
+                                                        )
+                                                    }),
                                             ),
                                     ),
                             )
@@ -5088,6 +5352,19 @@ impl Root {
             ActiveView::History => {
                 db::library::list_history(&self.state.db, 200).map_err(|e| e.to_string())
             }
+            ActiveView::Offline => Ok(self
+                .offline_snap
+                .tracks
+                .iter()
+                .map(|o| Track {
+                    video_id: o.video_id.clone(),
+                    title: o.title.clone(),
+                    artist: o.artist.clone(),
+                    album: (!o.album.is_empty()).then(|| o.album.clone()),
+                    duration_ms: (o.duration_secs > 0).then_some((o.duration_secs * 1000) as u64),
+                    cover_key: Track::cover_key_for(&o.video_id),
+                })
+                .collect()),
             ActiveView::Home
             | ActiveView::Settings
             | ActiveView::Stats

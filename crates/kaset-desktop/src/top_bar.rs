@@ -292,6 +292,16 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 this.set_view(ActiveView::History, cx);
             },
         ))
+        .child(baris(
+            "pm-offline",
+            "download",
+            "UNDUHAN OFFLINE",
+            cx,
+            |this, cx| {
+                this.profile_menu = false;
+                this.set_view(ActiveView::Offline, cx);
+            },
+        ))
         .child(baris("pm-set", "settings", "PENGATURAN", cx, |this, cx| {
             this.profile_menu = false;
             this.set_view(ActiveView::Settings, cx);
