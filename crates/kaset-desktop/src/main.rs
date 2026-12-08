@@ -10,6 +10,7 @@ mod assets;
 mod audio;
 mod auth_sync;
 mod covers;
+mod discord_rpc;
 mod files;
 mod home_view;
 mod import_dialog;
@@ -466,6 +467,9 @@ struct Root {
     os: Option<os_integration::OsBridge>,
     /// Snapshot terakhir yang dikirim ke OS, supaya tidak spam update.
     os_last: Option<(String, String, os_integration::OsPlayback)>,
+    /// Worker Discord Rich Presence (background thread, non-blocking).
+    rpc: discord_rpc::DiscordRpc,
+    rpc_enabled: bool,
     /// Riwayat pencarian (DB) untuk dropdown.
     /// Dropdown profil di top bar.
     profile_menu: bool,
@@ -744,6 +748,28 @@ impl Root {
                         });
                     }
                     root.os_last = Some(kunci);
+                }
+
+                // Discord Rich Presence: worker thread, non-blocking. Worker
+                // sendiri yang men-dedupe tick & seek < 2 dtk.
+                if root.rpc_enabled {
+                    match (&root.selected_track, &root.audio_snap.status) {
+                        (Some(_), PlaybackStatus::Idle)
+                        | (Some(_), PlaybackStatus::Error(_))
+                        | (None, _) => root.rpc.clear(),
+                        (Some(t), status) => root.rpc.update(discord_rpc::RpcTrackState {
+                            video_id: t.video_id.clone(),
+                            title: t.title.clone(),
+                            artist: t.artist.clone(),
+                            album: None,
+                            cover_url: (!t.video_id.is_empty()).then(|| {
+                                format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", t.video_id)
+                            }),
+                            is_playing: matches!(status, PlaybackStatus::Playing),
+                            position_ms: root.audio_snap.position_ms,
+                            duration_ms: t.duration_ms,
+                        }),
+                    }
                 }
 
                 // Saran pencarian: debounce 250-300 ms lewat generasi counter.
@@ -1070,6 +1096,16 @@ impl Root {
             .flatten()
             .map(|v| !matches!(v.trim(), "0" | "false" | "off"))
             .unwrap_or(true);
+        let rpc_awal = db::get_setting(&state.db, settings_view::KEY_RPC)
+            .ok()
+            .flatten()
+            .map(|v| !matches!(v.trim(), "0" | "false" | "off"))
+            .unwrap_or(true);
+        let rpc = discord_rpc::DiscordRpc::mulai(
+            std::env::var("KASET_DISCORD_CLIENT_ID")
+                .unwrap_or_else(|_| discord_rpc::DEFAULT_CLIENT_ID.to_string()),
+        );
+        rpc.set_enabled(rpc_awal);
         let update_rx = Some(mulai_cek_rilis(&rt, env!("CARGO_PKG_VERSION")));
 
         let fav_ids: HashSet<String> = db::library::list_favorites(&state.db)
@@ -1180,6 +1216,8 @@ impl Root {
             listen_last: Instant::now(),
             os: os_integration::start(),
             os_last: None,
+            rpc,
+            rpc_enabled: rpc_awal,
             profile_menu: false,
             auth: auth_sync::AuthState::load(),
             auth_rx: None,

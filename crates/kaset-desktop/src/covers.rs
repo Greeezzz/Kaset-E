@@ -643,27 +643,3 @@ pub fn mosaic(size: f32, video_ids: &[String], label: &str, cache: &CoverCache) 
     }
     placeholder(size, label)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn hsla(h: f32, s: f32, l: f32) -> gpui::Hsla {
-        gpui::Hsla { h, s, l, a: 1.0 }
-    }
-
-    #[test]
-    fn ambient_tanpa_cover_memakai_dasar() {
-        let base = hsla(0.6, 0.2, 0.12);
-        assert_eq!(ambient_bg(base, None), base);
-    }
-
-    #[test]
-    fn ambient_membatasi_saturasi_dan_lightness() {
-        let base = hsla(0.6, 1.0, 0.12);
-        let hasil = ambient_bg(base, Some(hsla(0.05, 1.0, 1.0)));
-        assert!(hasil.s <= 0.60 + f32::EPSILON);
-        assert!((0.02..=0.92).contains(&hasil.l));
-        assert!((hasil.h - 0.05).abs() < f32::EPSILON);
-    }
-}

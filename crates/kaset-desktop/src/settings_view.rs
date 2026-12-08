@@ -32,6 +32,8 @@ pub const KEY_AKSEN: &str = "aksen_visual";
 pub const KEY_ANIM: &str = "animasi_ui";
 pub const KEY_GRID: &str = "latar_grid";
 pub const KEY_GARIS: &str = "garis_aksen";
+/// `DISCORD RICH PRESENCE`: tampilkan lagu aktif di profil Discord.
+pub const KEY_RPC: &str = "discord_rpc";
 
 fn mode_key(m: theme::Mode) -> &'static str {
     match m {
@@ -186,6 +188,13 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 "Corner brackets pada cover & panel mode kaset.",
                 ui::switch("set-aksen", root.accent_visual)
                     .on_click(cx.listener(|this, _, _window, cx| this.toggle_accent_visual(cx))),
+            ))
+            .child(ui::card_rule())
+            .child(pref_row(
+                "DISCORD RICH PRESENCE",
+                "Tampilkan lagu yang diputar di profil Discord (Listening to Kaset).",
+                ui::switch("set-rpc", root.rpc_enabled)
+                    .on_click(cx.listener(|this, _, _window, cx| this.toggle_discord_rpc(cx))),
             )),
     );
 
@@ -504,6 +513,18 @@ impl Root {
         self.accent_lines = !self.accent_lines;
         let v = if self.accent_lines { "1" } else { "0" };
         self.simpan_pref(KEY_GARIS, v);
+        cx.notify();
+    }
+
+    /// `DISCORD RICH PRESENCE`: langsung nyalakan/bersihkan tanpa restart.
+    pub(crate) fn toggle_discord_rpc(&mut self, cx: &mut Context<Self>) {
+        self.rpc_enabled = !self.rpc_enabled;
+        let v = if self.rpc_enabled { "1" } else { "0" };
+        self.simpan_pref(KEY_RPC, v);
+        self.rpc.set_enabled(self.rpc_enabled);
+        if !self.rpc_enabled {
+            self.rpc.clear();
+        }
         cx.notify();
     }
 
