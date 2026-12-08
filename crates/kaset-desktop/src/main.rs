@@ -671,6 +671,10 @@ impl Root {
                 if root.offline.versi() != root.offline_versi {
                     root.offline_versi = root.offline.versi();
                     root.offline_snap = root.offline.snapshot();
+                    // Tab UNDUHAN membaca snapshot langsung; segarkan daftarnya.
+                    if root.view == ActiveView::Offline {
+                        root.load_collection(cx);
+                    }
                     cx.notify();
                 }
 
