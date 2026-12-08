@@ -254,6 +254,7 @@ fun WalkmanSheet(
                                     244.dp,
                                     radius = 16.dp,
                                     modifier = Modifier.clipToBounds(),
+                                    videoId = state.videoId,
                                 )
                             }
                         }

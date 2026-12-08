@@ -35,6 +35,9 @@ class OfflineDownloadManager(
         private set
     var stats by mutableStateOf(OfflineStorageStats(trackCount = 0L, totalBytes = 0L))
         private set
+    /** Gagal/batal pada sesi ini; direset saat user menekan unduh lagi. */
+    var failedIds by mutableStateOf<Set<String>>(emptySet())
+        private set
     var sibuk by mutableStateOf(false)
         private set
 
@@ -42,8 +45,17 @@ class OfflineDownloadManager(
     private val jobs = HashMap<String, Job>()
 
     init {
-        scope.launch { muatUlang() }
+        scope.launch {
+            muatUlang()
+            // Backfill cover lagu offline lama (best-effort, saat online).
+            if (!backfillSelesai) {
+                backfillSelesai = true
+                repo.backfillCovers(offlineTracks)
+            }
+        }
     }
+
+    private var backfillSelesai = false
 
     suspend fun muatUlang() {
         val ids = repo.offlineIds()
@@ -60,27 +72,30 @@ class OfflineDownloadManager(
         if (id.isBlank()) return
         if (id in offlineIds || id in downloadingIds || id in queuedDownloadIds) return
         queuedDownloadIds = queuedDownloadIds + id
+        failedIds = failedIds - id
         jobs[id]?.cancel()
         jobs[id] = scope.launch {
-            semaphore.withPermit {
-                queuedDownloadIds = queuedDownloadIds - id
-                downloadingIds = downloadingIds + id
-                try {
-                    repo.preloadCover(track.coverUrl)
+            try {
+                semaphore.withPermit {
+                    queuedDownloadIds = queuedDownloadIds - id
+                    downloadingIds = downloadingIds + id
+                    repo.simpanCoverOffline(id, repo.kandidatCoverUrl(track.coverUrl))
                     val hasil = withContext(Dispatchers.IO) { repo.unduhOffline(track) }
-                    if (hasil.isSuccess) {
-                        val info = hasil.getOrNull()
-                        if (info != null) {
-                            repo.preloadCover(info.coverUrl)
-                            offlineIds = offlineIds + id
-                            offlineTracks = (listOf(info) + offlineTracks.filterNot { it.videoId == id })
-                            stats = repo.offlineStats()
-                        }
+                    val info = hasil.getOrNull()
+                    if (info != null) {
+                        repo.simpanCoverOffline(id, repo.kandidatCoverUrl(info.coverUrl))
+                        offlineIds = offlineIds + id
+                        offlineTracks = listOf(info) + offlineTracks.filterNot { it.videoId == id }
+                        stats = repo.offlineStats()
+                    } else {
+                        failedIds = failedIds + id
                     }
-                } finally {
-                    downloadingIds = downloadingIds - id
-                    jobs.remove(id)
                 }
+            } finally {
+                // Selalu bersih — sukses, gagal, batal saat antre, maupun cancel job.
+                queuedDownloadIds = queuedDownloadIds - id
+                downloadingIds = downloadingIds - id
+                jobs.remove(id)
             }
         }
     }
@@ -88,10 +103,21 @@ class OfflineDownloadManager(
     /** Masukkan seluruh lagu playlist yang belum offline ke antrean. */
     fun unduhPlaylist(tracks: List<AndroidTrack>) {
         sibuk = true
-        for (t in tracks) {
-            if (t.videoId !in offlineIds) unduhLagu(t)
+        val unik = tracks.filter { it.videoId.isNotBlank() }.distinctBy { it.videoId }
+        for (t in unik) {
+            if (t.videoId !in offlineIds) {
+                failedIds = failedIds - t.videoId
+                unduhLagu(t)
+            }
         }
         sibuk = queuedDownloadIds.isNotEmpty() || downloadingIds.isNotEmpty()
+    }
+
+    /** Batalkan semua unduhan aktif milik satu playlist. */
+    fun batalPlaylist(tracks: List<AndroidTrack>) {
+        for (id in tracks.map { it.videoId }.filter { it.isNotBlank() }.distinct()) {
+            if (id in downloadingIds || id in queuedDownloadIds) batalUnduh(id)
+        }
     }
 
     fun batalUnduh(videoId: String) {
@@ -103,6 +129,8 @@ class OfflineDownloadManager(
 
     fun hapusUnduhan(videoId: String) {
         batalUnduh(videoId)
+        repo.hapusCoverOffline(videoId)
+        failedIds = failedIds - videoId
         scope.launch {
             withContext(Dispatchers.IO) { repo.hapusUnduhan(videoId) }
             muatUlang()
@@ -114,17 +142,22 @@ class OfflineDownloadManager(
         jobs.clear()
         downloadingIds = emptySet()
         queuedDownloadIds = emptySet()
+        failedIds = emptySet()
+        repo.hapusSemuaCoverOffline()
         scope.launch {
             withContext(Dispatchers.IO) { repo.hapusSemuaUnduhan() }
             muatUlang()
         }
     }
 
-    /** `terunduh x/y` untuk header playlist. */
-    fun progresPlaylist(tracks: List<AndroidTrack>): Pair<Int, Int> {
-        val total = tracks.size
-        val selesai = tracks.count { it.videoId in offlineIds }
-        return selesai to total
+    /** Progres per videoId unik (lagu duplikat tidak menggelembungkan penyebut). */
+    fun progresPlaylist(tracks: List<AndroidTrack>): PlaylistDownloadProgress {
+        val unik = tracks.map { it.videoId }.filter { it.isNotBlank() }.distinct()
+        return PlaylistDownloadProgress(
+            total = unik.size,
+            terunduh = unik.count { it in offlineIds },
+            aktif = unik.count { it in downloadingIds || it in queuedDownloadIds },
+        )
     }
 }
 
@@ -138,3 +171,9 @@ fun OfflineDownloadManager.menuStatus(videoId: String): OfflineMenuStatus = when
 /** Pasang aksi offline standar ke TrackMenuSheet. */
 fun OfflineDownloadManager.pasangMenu(track: AndroidTrack): Triple<OfflineMenuStatus, () -> Unit, () -> Unit> =
     Triple(menuStatus(track.videoId), { unduhLagu(track) }, { if (track.videoId in offlineIds) hapusUnduhan(track.videoId) else batalUnduh(track.videoId) })
+
+/** Snapshot progres unduhan satu playlist. */
+data class PlaylistDownloadProgress(val total: Int, val terunduh: Int, val aktif: Int) {
+    val selesai: Boolean get() = total > 0 && aktif == 0 && terunduh >= total
+    val sebagian: Boolean get() = total > 0 && aktif == 0 && terunduh in 1 until total
+}

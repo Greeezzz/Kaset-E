@@ -578,25 +578,23 @@ fun PlaylistDetailScreen(
 
                         Spacer(Modifier.height(8.dp))
                         run {
-                            val (selesai, total) = model.offline.progresPlaylist(penuh)
-                            val sedang = penuh.any {
-                                it.videoId in model.offline.downloadingIds || it.videoId in model.offline.queuedDownloadIds
-                            }
+                            val p = model.offline.progresPlaylist(penuh)
                             val label = when {
-                                total == 0 -> I18n.p("TIDAK ADA LAGU", "NO TRACKS")
-                                selesai == total -> I18n.p("TERUNDUH", "DOWNLOADED")
-                                sedang -> I18n.p("MENGUNDUH", "DOWNLOADING") + " $selesai/$total"
-                                else -> I18n.p("UNDUH", "DOWNLOAD") + " ($total)"
+                                p.total == 0 -> I18n.p("TIDAK ADA LAGU", "NO TRACKS")
+                                p.aktif > 0 -> I18n.p("MENGUNDUH", "DOWNLOADING") + " ${p.terunduh}/${p.total}"
+                                p.selesai -> I18n.p("TERUNDUH", "DOWNLOADED")
+                                p.terunduh > 0 -> I18n.p("TERUNDUH", "DOWNLOADED") + " ${p.terunduh}/${p.total}"
+                                else -> I18n.p("UNDUH", "DOWNLOAD") + " (${p.total})"
                             }
                             KasetButton(
                                 label,
                                 {
-                                    if (selesai < total) model.offline.unduhPlaylist(penuh)
-                                    else model.offline.hapusSemua()
+                                    if (p.aktif > 0) model.offline.batalPlaylist(penuh)
+                                    else model.offline.unduhPlaylist(penuh)
                                 },
                                 kecil = true,
-                                aksen = selesai < total,
-                                enabled = total > 0,
+                                aksen = !p.selesai,
+                                enabled = p.total > 0,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }

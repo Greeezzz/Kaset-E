@@ -330,17 +330,27 @@ fun CoverArt(
     size: Dp,
     modifier: Modifier = Modifier,
     radius: Dp = 10.dp,
+    videoId: String? = null,
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(radius)
     // Coba maxres dulu; Coil melaporkan error bila 404 → turun ke sddefault.
     var hd by remember(url) { mutableStateOf(true) }
+    // Cover permanen hasil unduhan offline: menang atas URL apa pun & tidak
+    // pernah terhapus eviksi disk cache Coil.
+    val lokal = remember(url, videoId) {
+        videoId?.takeIf { it.isNotBlank() }?.let { id ->
+            java.io.File(context.filesDir, "offline_covers/$id.jpg")
+                .takeIf { it.exists() && it.length() > 0L }
+        }
+    }
     val sumber = when {
+        lokal != null -> android.net.Uri.fromFile(lokal).toString()
         url.isNullOrBlank() -> null
         hd -> coverUrlHd(url)
         else -> coverUrlAman(url)
     }
-    val perluCrop43 = coverPerluCrop43(sumber)
+    val perluCrop43 = lokal == null && coverPerluCrop43(sumber)
     Box(
         modifier = modifier
             .size(size)
@@ -611,7 +621,7 @@ fun TrackRow(
                 )
             }
         }
-        CoverArt(track.coverUrl, track.title, 46.dp, radius = 10.dp)
+        CoverArt(track.coverUrl, track.title, 46.dp, radius = 10.dp, videoId = track.videoId)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(

@@ -19,8 +19,16 @@ import app.kaset.mobile.kasetcore.AndroidTrack
 import app.kaset.mobile.kasetcore.KasetCoreHandle
 import app.kaset.mobile.kasetcore.OfflineStorageStats
 import app.kaset.mobile.kasetcore.OfflineTrackInfo
+import android.graphics.Bitmap
+import androidx.core.graphics.drawable.toBitmap
+import app.kaset.mobile.audio.coverUrlAman
+import app.kaset.mobile.audio.coverUrlHd
+import app.kaset.mobile.audio.coverUrlHq
 import coil.imageLoader
 import coil.request.ImageRequest
+import coil.request.SuccessResult
+import java.io.File
+import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -116,16 +124,84 @@ class KasetRepository(context: Context) {
     suspend fun hapusSemuaUnduhan(): Long =
         io { it.hapusSemuaUnduhanOffline() }.getOrElse { 0L }
 
-    /** Best-effort: cover disk-cache siap sebelum mode pesawat. */
-    fun preloadCover(url: String?) {
-        val mentah = url.orEmpty()
-        if (mentah.isBlank()) return
-        val req = ImageRequest.Builder(appContext)
-            .data(mentah)
-            .size(544)
-            .build()
-        appContext.imageLoader.enqueue(req)
+    // ------------------------------------------------- cover offline permanen
+
+    private val coverDir: File
+        get() = File(appContext.filesDir, "offline_covers").also { it.mkdirs() }
+
+    /** File cover permanen, atau null bila belum ada. */
+    fun coverLokal(videoId: String): File? {
+        if (videoId.isBlank()) return null
+        val f = File(coverDir, "$videoId.jpg")
+        return f.takeIf { it.exists() && it.length() > 0L }
     }
+
+    fun coverLokalPath(videoId: String): String? = coverLokal(videoId)?.absolutePath
+
+    /**
+     * Simpan cover ke `filesDir/offline_covers/<video_id>.jpg` (JPEG 85, maks
+     * 512 px, tulis `.tmp` → rename). Best-effort: gagal cover tidak pernah
+     * menggagalkan unduhan audio.
+     */
+    suspend fun simpanCoverOffline(videoId: String, urls: List<String>) = withContext(Dispatchers.IO) {
+        if (videoId.isBlank() || coverLokal(videoId) != null) return@withContext
+        val unik = urls.mapNotNull { it.trim().takeIf(String::isNotBlank) }.distinct()
+        for (u in unik) {
+            val drawable = runCatching {
+                (appContext.imageLoader.execute(
+                    ImageRequest.Builder(appContext)
+                        .data(u)
+                        .size(512, 512)
+                        .allowHardware(false)
+                        .build(),
+                ) as? SuccessResult)?.drawable
+            }.getOrNull() ?: continue
+            val bitmap = runCatching { drawable.toBitmap() }.getOrNull() ?: continue
+            val sisi = maxOf(bitmap.width, bitmap.height).coerceAtLeast(1)
+            val kotak = if (sisi > 512) {
+                val skala = 512f / sisi
+                Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * skala).toInt().coerceAtLeast(1),
+                    (bitmap.height * skala).toInt().coerceAtLeast(1),
+                    true,
+                )
+            } else {
+                bitmap
+            }
+            val tmp = File(coverDir, "$videoId.jpg.tmp")
+            val ok = runCatching {
+                FileOutputStream(tmp).use { out -> kotak.compress(Bitmap.CompressFormat.JPEG, 85, out) }
+            }.isSuccess
+            if (kotak !== bitmap) kotak.recycle()
+            if (ok && tmp.renameTo(File(coverDir, "$videoId.jpg"))) return@withContext
+            tmp.delete()
+        }
+    }
+
+    fun hapusCoverOffline(videoId: String) {
+        if (videoId.isBlank()) return
+        File(coverDir, "$videoId.jpg").delete()
+        File(coverDir, "$videoId.jpg.tmp").delete()
+    }
+
+    fun hapusSemuaCoverOffline() {
+        coverDir.listFiles()?.forEach { it.delete() }
+        coverDir.delete()
+    }
+
+    /** Isi cover yang hilang untuk lagu offline lama (saat online). */
+    suspend fun backfillCovers(tracks: List<OfflineTrackInfo>) = withContext(Dispatchers.IO) {
+        for (t in tracks) {
+            if (coverLokal(t.videoId) != null) continue
+            simpanCoverOffline(t.videoId, kandidatCoverUrl(t.coverUrl))
+        }
+    }
+
+    fun kandidatCoverUrl(coverUrl: String?): List<String> =
+        listOf(coverUrlAman(coverUrl), coverUrl, coverUrlHd(coverUrl), coverUrlHq(coverUrl))
+            .mapNotNull { it?.trim()?.takeIf(String::isNotBlank) }
+            .distinct()
 
     suspend fun lyrics(track: AndroidTrack): AndroidLyrics? = io {
         it.getOrFetchLyrics(

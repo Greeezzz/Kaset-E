@@ -327,7 +327,7 @@ fun HomeScreen(
                                 .width(122.dp)
                                 .clickable { model.putar(sumber, i) },
                         ) {
-                            CoverArt(t.coverUrl, t.title, 122.dp, radius = 13.dp)
+                            CoverArt(t.coverUrl, t.title, 122.dp, radius = 13.dp, videoId = t.videoId)
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 t.title,

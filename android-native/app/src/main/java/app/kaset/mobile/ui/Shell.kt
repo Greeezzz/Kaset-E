@@ -167,7 +167,7 @@ fun MiniPlayerBar(
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CoverArt(state.coverUrl, state.title, 44.dp, radius = 10.dp)
+                CoverArt(state.coverUrl, state.title, 44.dp, radius = 10.dp, videoId = state.videoId)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(

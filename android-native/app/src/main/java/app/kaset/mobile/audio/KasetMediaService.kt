@@ -613,8 +613,10 @@ class KasetMediaService : MediaSessionService() {
     }
 
     /** Metadata lengkap + rantai fallback cover, dipakai sumber online & lokal. */
-    private fun metadataUntuk(track: QueueTrack): MediaMetadata {
-        val fallback = kandidatCover(track.coverUrl)
+    private fun metadataUntuk(track: QueueTrack, coverLokal: File? = null): MediaMetadata {
+        val fallback = ArrayList<String>(4)
+        coverLokal?.let { fallback.add(Uri.fromFile(it).toString()) }
+        for (u in kandidatCover(track.coverUrl)) if (!fallback.contains(u)) fallback.add(u)
         return MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
@@ -646,11 +648,13 @@ class KasetMediaService : MediaSessionService() {
 
     /** MediaSource dari file unduhan lokal: 0 request jaringan. */
     private fun buatSumberMediaLokal(track: QueueTrack, info: OfflineTrackInfo): MediaSource {
+        val coverLokal = File(filesDir, "offline_covers/${track.videoId}.jpg")
+            .takeIf { it.exists() && it.length() > 0L }
         val item = MediaItem.Builder()
             .setMediaId(track.videoId)
             .setUri(Uri.fromFile(File(info.filePath)))
             .setMimeType(info.mimeType)
-            .setMediaMetadata(metadataUntuk(track))
+            .setMediaMetadata(metadataUntuk(track, coverLokal))
             .build()
         return ProgressiveMediaSource.Factory(DefaultDataSource.Factory(this))
             .createMediaSource(item)
