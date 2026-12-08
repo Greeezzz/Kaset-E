@@ -505,7 +505,7 @@ private fun NowPlayingQueueCard(
                 )
             }
         }
-        CoverArt(track.coverUrl, track.title, 42.dp, radius = 9.dp)
+        CoverArt(track.coverUrl, track.title, 42.dp, radius = 9.dp, videoId = track.videoId)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -571,7 +571,7 @@ private fun UpNextQueueRow(
                 maxLines = 1,
             )
         }
-        CoverArt(track.coverUrl, track.title, 42.dp, radius = 9.dp)
+        CoverArt(track.coverUrl, track.title, 42.dp, radius = 9.dp, videoId = track.videoId)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(

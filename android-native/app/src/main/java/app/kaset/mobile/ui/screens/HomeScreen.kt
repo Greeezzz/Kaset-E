@@ -48,6 +48,7 @@ import app.kaset.mobile.ui.Display26
 import app.kaset.mobile.ui.EmptyState
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetAppModel
+import app.kaset.mobile.ui.pasangMenu
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.KasetIcons
@@ -282,6 +283,9 @@ fun HomeScreen(
                             aktif = state.videoId == t.videoId,
                             isPlaying = state.isPlaying,
                             onClick = { model.putar(model.saranHome, i) },
+                                offline = t.videoId in model.offline.offlineIds,
+                                mengunduh = t.videoId in model.offline.downloadingIds || t.videoId in model.offline.queuedDownloadIds,
+
                             modifier = Modifier.fillMaxWidth(),
                             aksi = {
                                 Box(Modifier.graphicsLayer { scaleX = heartScale.value; scaleY = heartScale.value }) {
@@ -323,7 +327,7 @@ fun HomeScreen(
                                 .width(122.dp)
                                 .clickable { model.putar(sumber, i) },
                         ) {
-                            CoverArt(t.coverUrl, t.title, 122.dp, radius = 13.dp)
+                            CoverArt(t.coverUrl, t.title, 122.dp, radius = 13.dp, videoId = t.videoId)
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 t.title,
@@ -369,6 +373,9 @@ fun HomeScreen(
                         aktif = state.videoId == t.videoId,
                         isPlaying = state.isPlaying,
                         onClick = { model.putar(model.likedTracks, i) },
+                                offline = t.videoId in model.offline.offlineIds,
+                                mengunduh = t.videoId in model.offline.downloadingIds || t.videoId in model.offline.queuedDownloadIds,
+
                     )
                 }
             }
@@ -378,6 +385,7 @@ fun HomeScreen(
 
     val menu = menuTrack
     if (menu != null) {
+        val (statusOffline, aksiUnduh, aksiBatal) = model.offline.pasangMenu(menu)
         TrackMenuSheet(
             track = menu,
             liked = model.likedIds.contains(menu.videoId),
@@ -386,6 +394,10 @@ fun HomeScreen(
             onQueue = { model.tambahKeAntrean(menu) },
             onPlaylist = { pilihUntuk = menu },
             onLike = { model.toggleSuka(menu) },
+            offlineStatus = statusOffline,
+            onUnduh = aksiUnduh,
+            onBatalUnduh = aksiBatal,
+            onHapusUnduhan = aksiBatal,
             onRelated = { onOpenRelated(menu) },
         )
     }

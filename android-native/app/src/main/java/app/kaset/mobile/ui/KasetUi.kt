@@ -330,17 +330,27 @@ fun CoverArt(
     size: Dp,
     modifier: Modifier = Modifier,
     radius: Dp = 10.dp,
+    videoId: String? = null,
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(radius)
     // Coba maxres dulu; Coil melaporkan error bila 404 → turun ke sddefault.
     var hd by remember(url) { mutableStateOf(true) }
+    // Cover permanen hasil unduhan offline: menang atas URL apa pun & tidak
+    // pernah terhapus eviksi disk cache Coil.
+    val lokal = remember(url, videoId) {
+        videoId?.takeIf { it.isNotBlank() }?.let { id ->
+            java.io.File(context.filesDir, "offline_covers/$id.jpg")
+                .takeIf { it.exists() && it.length() > 0L }
+        }
+    }
     val sumber = when {
+        lokal != null -> android.net.Uri.fromFile(lokal).toString()
         url.isNullOrBlank() -> null
         hd -> coverUrlHd(url)
         else -> coverUrlAman(url)
     }
-    val perluCrop43 = coverPerluCrop43(sumber)
+    val perluCrop43 = lokal == null && coverPerluCrop43(sumber)
     Box(
         modifier = modifier
             .size(size)
@@ -572,6 +582,8 @@ fun TrackRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isPlaying: Boolean = false,
+    offline: Boolean = false,
+    mengunduh: Boolean = false,
     aksi: (@Composable () -> Unit)? = null,
 ) {
     val rowShape = RoundedCornerShape(12.dp)
@@ -609,7 +621,7 @@ fun TrackRow(
                 )
             }
         }
-        CoverArt(track.coverUrl, track.title, 46.dp, radius = 10.dp)
+        CoverArt(track.coverUrl, track.title, 46.dp, radius = 10.dp, videoId = track.videoId)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -627,6 +639,19 @@ fun TrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        if (offline || mengunduh) {
+            Spacer(Modifier.width(6.dp))
+            if (offline) {
+                Icon(
+                    KasetIcons.Download,
+                    contentDescription = "Tersimpan offline",
+                    tint = KasetAccent,
+                    modifier = Modifier.width(13.dp).height(13.dp),
+                )
+            } else {
+                LoadingDot()
+            }
         }
         val durasi = track.durationMs
         if (durasi != null && durasi > 0) {

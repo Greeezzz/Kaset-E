@@ -62,6 +62,7 @@ import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetAppModel
+import app.kaset.mobile.ui.pasangMenu
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.KasetIcons
@@ -171,6 +172,7 @@ fun LibraryScreen(
                     "PLAYLIST" to I18n.p("Playlist", "Playlists"),
                     "DISUKAI" to I18n.p("Disukai", "Liked"),
                     "RIWAYAT" to I18n.p("Riwayat", "History"),
+                    "UNDUHAN" to I18n.p("Unduhan", "Offline"),
                 ).forEach { (id, label) ->
                     val aktif = tab == id
                     val tabShape = RoundedCornerShape(8.dp)
@@ -243,6 +245,9 @@ fun LibraryScreen(
                                 track = t,
                                 aktif = state.videoId == t.videoId,
                                 onClick = { model.putar(model.likedTracks, i) },
+                                offline = t.videoId in model.offline.offlineIds,
+                                mengunduh = t.videoId in model.offline.downloadingIds || t.videoId in model.offline.queuedDownloadIds,
+
                                 aksi = {
                                     IconBtn(
                                         KasetIcons.HeartFilled,
@@ -259,6 +264,8 @@ fun LibraryScreen(
                 }
             }
 
+            "UNDUHAN" -> OfflineLibraryTab(model, state)
+
             else -> if (model.recents.isEmpty()) {
                 EmptyState("BELUM ADA RIWAYAT", "Putar lagu untuk mengisi riwayat.")
             } else {
@@ -272,6 +279,9 @@ fun LibraryScreen(
                                 track = t,
                                 aktif = state.videoId == t.videoId,
                                 onClick = { model.putar(model.recents, i) },
+                                offline = t.videoId in model.offline.offlineIds,
+                                mengunduh = t.videoId in model.offline.downloadingIds || t.videoId in model.offline.queuedDownloadIds,
+
                             )
                         }
                     }
@@ -566,6 +576,29 @@ fun PlaylistDetailScreen(
                             )
                         }
 
+                        Spacer(Modifier.height(8.dp))
+                        run {
+                            val p = model.offline.progresPlaylist(penuh)
+                            val label = when {
+                                p.total == 0 -> I18n.p("TIDAK ADA LAGU", "NO TRACKS")
+                                p.aktif > 0 -> I18n.p("MENGUNDUH", "DOWNLOADING") + " ${p.terunduh}/${p.total}"
+                                p.selesai -> I18n.p("TERUNDUH", "DOWNLOADED")
+                                p.terunduh > 0 -> I18n.p("TERUNDUH", "DOWNLOADED") + " ${p.terunduh}/${p.total}"
+                                else -> I18n.p("UNDUH", "DOWNLOAD") + " (${p.total})"
+                            }
+                            KasetButton(
+                                label,
+                                {
+                                    if (p.aktif > 0) model.offline.batalPlaylist(penuh)
+                                    else model.offline.unduhPlaylist(penuh)
+                                },
+                                kecil = true,
+                                aksen = !p.selesai,
+                                enabled = p.total > 0,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
                         Spacer(Modifier.height(14.dp))
                         KasetTextField(
                             nilai = filter,
@@ -615,6 +648,9 @@ fun PlaylistDetailScreen(
                             aktif = state.videoId == t.videoId,
                             isPlaying = state.isPlaying,
                             onClick = { model.putar(penuh, item.index) },
+                                offline = t.videoId in model.offline.offlineIds,
+                                mengunduh = t.videoId in model.offline.downloadingIds || t.videoId in model.offline.queuedDownloadIds,
+
                             aksi = {
                                 IconBtn(
                                     KasetIcons.More,
@@ -635,6 +671,7 @@ fun PlaylistDetailScreen(
 
     val menu = menuTrack
     if (menu != null) {
+        val (statusOffline, aksiUnduh, aksiBatal) = model.offline.pasangMenu(menu)
         TrackMenuSheet(
             track = menu,
             liked = model.likedIds.contains(menu.videoId),
@@ -643,6 +680,10 @@ fun PlaylistDetailScreen(
             onQueue = { model.tambahKeAntrean(menu) },
             onPlaylist = { pilihUntuk = menu },
             onLike = { model.toggleSuka(menu) },
+            offlineStatus = statusOffline,
+            onUnduh = aksiUnduh,
+            onBatalUnduh = aksiBatal,
+            onHapusUnduhan = aksiBatal,
             onRemoveFromPlaylist = {
                 // Hapus di akhir: track yang sedang tampil tidak lagi valid.
                 model.hapusLaguDariPlaylist(playlist.id, menu.videoId)
@@ -767,4 +808,69 @@ private fun formatDurasiPlaylist(totalMs: Long): String? {
     val menit = totalMin % 60L
     val jLabel = I18n.p("j", "h")
     return if (jam > 0) "${jam}$jLabel ${menit}m" else "${menit}m"
+}
+
+/** Tab UNDUHAN: daftar dari SQLite lokal, 100% bisa diputar tanpa internet. */
+@Composable
+private fun OfflineLibraryTab(model: KasetAppModel, state: PlaybackUiState) {
+    val tracks = model.offline.offlineTracks
+    if (tracks.isEmpty()) {
+        EmptyState(
+            "BELUM ADA UNDUHAN",
+            "Unduh lagu dari menu aksi agar bisa diputar tanpa internet.",
+        )
+        return
+    }
+    val daftar = tracks.map { info ->
+        AndroidTrack(
+            videoId = info.videoId,
+            title = info.title,
+            artist = info.artist,
+            album = info.album.ifBlank { null },
+            durationMs = info.durationSecs * 1000L,
+            coverKey = "v:${info.videoId}",
+            coverUrl = info.coverUrl,
+        )
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Text(
+            "${tracks.size} ${I18n.p("LAGU", "TRACKS")} · ${formatBytes(model.offline.stats.totalBytes)}",
+            style = Mono10,
+            color = KasetInkDim,
+        )
+        Spacer(Modifier.height(6.dp))
+        KasetChip("PUTAR SEMUA", { model.putar(daftar, 0) })
+        Spacer(Modifier.height(6.dp))
+        LazyColumn(Modifier.fillMaxSize()) {
+            itemsIndexed(tracks, key = { _, info -> "off_${info.videoId}" }) { i, info ->
+                TrackRow(
+                    index = i,
+                    track = daftar[i],
+                    aktif = state.videoId == info.videoId,
+                    offline = true,
+                    onClick = { model.putar(daftar, i) },
+                    aksi = {
+                        IconBtn(
+                            KasetIcons.Trash,
+                            "Hapus unduhan",
+                            { model.offline.hapusUnduhan(info.videoId) },
+                            tint = KasetInkDim,
+                            size = 36.dp,
+                            iconSize = 16.dp,
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** "42,5 MB" gaya Indonesia. */
+fun formatBytes(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format("%.1f KB", kb).replace('.', ',')
+    val mb = kb / 1024.0
+    if (mb < 1024.0) return String.format("%.1f MB", mb).replace('.', ',')
+    return String.format("%.2f GB", mb / 1024.0).replace('.', ',')
 }

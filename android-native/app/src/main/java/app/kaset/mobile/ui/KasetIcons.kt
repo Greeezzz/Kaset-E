@@ -277,6 +277,14 @@ object KasetIcons {
         }
     }
 
+    val Download: ImageVector by lazy {
+        garis("download") {
+            moveTo(12f, 3f); lineTo(12f, 15f)
+            moveTo(7f, 10f); lineTo(12f, 15f); lineTo(17f, 10f)
+            moveTo(4f, 20f); lineTo(20f, 20f)
+        }
+    }
+
     val Open: ImageVector by lazy {
         garis("open") {
             moveTo(14f, 4f); lineTo(20f, 4f); lineTo(20f, 10f)

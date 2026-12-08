@@ -44,6 +44,10 @@ fun TrackMenuSheet(
     onLike: () -> Unit,
     onRelated: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
+    offlineStatus: OfflineMenuStatus = OfflineMenuStatus.BELUM,
+    onUnduh: (() -> Unit)? = null,
+    onBatalUnduh: (() -> Unit)? = null,
+    onHapusUnduhan: (() -> Unit)? = null,
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -75,6 +79,14 @@ fun TrackMenuSheet(
                 if (liked) "Hapus dari suka" else "Suka",
                 tint = if (liked) KasetAccent else KasetInk,
             ) { jalankan(onLike) }
+            when {
+                offlineStatus == OfflineMenuStatus.MENGUNDUH && onBatalUnduh != null ->
+                    MenuRow(KasetIcons.Download, "Batalkan unduhan", tint = KasetAccent) { jalankan(onBatalUnduh) }
+                offlineStatus == OfflineMenuStatus.TERSIMPAN && onHapusUnduhan != null ->
+                    MenuRow(KasetIcons.Download, "Hapus unduhan", tint = KasetAccent) { jalankan(onHapusUnduhan) }
+                offlineStatus == OfflineMenuStatus.BELUM && onUnduh != null ->
+                    MenuRow(KasetIcons.Download, "Unduh offline") { jalankan(onUnduh) }
+            }
             if (onRelated != null) {
                 MenuRow(KasetIcons.Search, "Lagu terkait") { jalankan(onRelated) }
             }
@@ -111,3 +123,6 @@ private fun MenuRow(icon: ImageVector, label: String, tint: Color = KasetInk, on
 private fun Box1() {
     androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
 }
+
+/** Status offline sebuah lagu untuk menu aksi. */
+enum class OfflineMenuStatus { BELUM, MENGUNDUH, TERSIMPAN }

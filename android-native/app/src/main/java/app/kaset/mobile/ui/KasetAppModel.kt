@@ -31,6 +31,9 @@ class KasetAppModel(
     val versiApp: String,
     val prefs: KasetPrefs,
 ) {
+    /** Antrean unduhan offline + state reaktif untuk UI. */
+    val offline = OfflineDownloadManager(repo, scope)
+
     var playlists by mutableStateOf<List<AndroidPlaylist>>(emptyList())
         private set
     var recents by mutableStateOf<List<AndroidTrack>>(emptyList())
