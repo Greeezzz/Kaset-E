@@ -62,6 +62,7 @@ import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetAppModel
+import app.kaset.mobile.ui.pasangMenu
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.KasetIcons
@@ -829,6 +830,7 @@ private fun OfflineLibraryTab(model: KasetAppModel, state: PlaybackUiState) {
             artist = info.artist,
             album = info.album.ifBlank { null },
             durationMs = info.durationSecs * 1000L,
+            coverKey = "v:${info.videoId}",
             coverUrl = info.coverUrl,
         )
     }
