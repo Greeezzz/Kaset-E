@@ -162,12 +162,12 @@ fn worker(client_id: String, rx: Receiver<Perintah>) {
 
 fn kirim_clear(conn: &mut Option<Koneksi>) {
     if let Some(c) = conn.as_mut() {
-        let _ = c.kirim(&cmd_clear());
+        let _ = c.kirim_tunggu(&cmd_clear());
     }
 }
 
 fn kirim_aktivitas(conn: &mut Koneksi, s: &RpcTrackState) -> io::Result<()> {
-    conn.kirim(&cmd_activity(s))
+    conn.kirim_tunggu(&cmd_activity(s))
 }
 
 // --------------------------------------------------------------- payload
@@ -323,19 +323,56 @@ enum Koneksi {
 
 impl Koneksi {
     fn buka(client_id: &str) -> io::Result<Self> {
-        let conn = Self::cari_pipe()?;
-        let mut conn = conn;
-        // Klon handle pembaca SEBELUM handshake: balasan `op 0` (READY) +
-        // error frame dibaca thread drain agar buffer pipe tidak tersumbat.
-        if let Ok(mut pembaca) = conn.ambil_pembaca() {
-            std::thread::Builder::new()
-                .name("kaset-discord-rpc-read".into())
-                .spawn(move || while baca_frame(&mut pembaca).is_ok() {})
-                .ok();
-        }
+        let mut conn = Self::cari_pipe()?;
+        // Handshake WAJIB op 0. Discord menolak frame op 1 pertama dengan
+        // error 1003 `did not handshake` lalu menutup pipe.
         let handshake = serde_json::json!({ "v": 1, "client_id": client_id });
-        conn.kirim(&handshake)?;
+        conn.kirim_op(0, &handshake)?;
+        // Baca READY secara sinkron: tidak boleh ada read paralel yang
+        // menggantung karena pipe sinkron Windows memblokir WriteFile berikutnya.
+        let balasan = conn.baca_pesan()?;
+        if balasan.get("evt").and_then(|v| v.as_str()) != Some("READY") {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("handshake Discord ditolak: {balasan}"),
+            ));
+        }
         Ok(conn)
+    }
+
+    /// Baca satu frame, tangani CLOSE/PING/ERROR kontrol.
+    fn baca_pesan(&mut self) -> io::Result<serde_json::Value> {
+        for _ in 0..10 {
+            let (op, v) = self.baca_frame()?;
+            match op {
+                // CLOSE: putuskan koneksi, lazy reconnect yang mengurus.
+                2 => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "Discord mengirim CLOSE",
+                    ))
+                }
+                // PING: balas PONG dan lanjutkan menunggu balasan asli.
+                3 => {
+                    self.kirim_op(4, &v)?;
+                    continue;
+                }
+                _ => return Ok(v),
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "terlalu banyak frame kontrol Discord",
+        ))
+    }
+
+    fn baca_frame(&mut self) -> io::Result<(u32, serde_json::Value)> {
+        match self {
+            #[cfg(windows)]
+            Koneksi::Pipe(f) => baca_frame(f),
+            #[cfg(unix)]
+            Koneksi::Socket(s) => baca_frame(s),
+        }
     }
 
     fn cari_pipe() -> io::Result<Self> {
@@ -389,23 +426,35 @@ impl Koneksi {
         Err(terakhir.unwrap_or_else(|| io::Error::new(io::ErrorKind::NotFound, "discord-ipc")))
     }
 
-    /// Handle baca terpisah (duplikat) untuk thread drain; menulis tetap di
-    /// handle utama sehingga kedua arah tidak saling mengunci.
-    fn ambil_pembaca(&self) -> io::Result<Box<dyn Read + Send>> {
-        match self {
-            #[cfg(windows)]
-            Koneksi::Pipe(f) => Ok(Box::new(f.try_clone()?)),
-            #[cfg(unix)]
-            Koneksi::Socket(s) => Ok(Box::new(s.try_clone()?)),
+    /// Kirim perintah (op 1) lalu tunggu balasan dengan `nonce` yang sama.
+    fn kirim_tunggu(&mut self, value: &serde_json::Value) -> io::Result<()> {
+        let nonce = value
+            .get("nonce")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        self.kirim_op(1, value)?;
+        for _ in 0..10 {
+            let balasan = self.baca_pesan()?;
+            if balasan.get("evt").and_then(|v| v.as_str()) == Some("ERROR") {
+                return Err(io::Error::other(format!("Discord error: {balasan}")));
+            }
+            if balasan
+                .get("nonce")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                == nonce
+            {
+                return Ok(());
+            }
         }
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "balasan SET_ACTIVITY tidak diterima",
+        ))
     }
 
-    fn kirim(&mut self, value: &serde_json::Value) -> io::Result<()> {
-        let payload = serde_json::to_vec(value)?;
-        let mut frame = Vec::with_capacity(payload.len() + 8);
-        frame.extend_from_slice(&1u32.to_le_bytes());
-        frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        frame.extend_from_slice(&payload);
+    fn kirim_op(&mut self, op: u32, value: &serde_json::Value) -> io::Result<()> {
+        let frame = frame_bytes(op, value)?;
         match self {
             #[cfg(windows)]
             Koneksi::Pipe(f) => {
@@ -422,14 +471,27 @@ impl Koneksi {
     }
 }
 
-/// Baca satu frame balasan Discord (READY, error, dst.) dari pipe/socket.
-fn baca_frame<R: Read>(r: &mut R) -> io::Result<serde_json::Value> {
+/// Frame IPC: `[op u32 LE][len u32 LE][JSON UTF-8]`.
+fn frame_bytes(op: u32, value: &serde_json::Value) -> io::Result<Vec<u8>> {
+    let payload = serde_json::to_vec(value)?;
+    let mut frame = Vec::with_capacity(payload.len() + 8);
+    frame.extend_from_slice(&op.to_le_bytes());
+    frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    frame.extend_from_slice(&payload);
+    Ok(frame)
+}
+
+/// Baca satu frame balasan Discord (READY, error, PING/PONG, dst.).
+fn baca_frame<R: Read>(r: &mut R) -> io::Result<(u32, serde_json::Value)> {
     let mut head = [0u8; 8];
     r.read_exact(&mut head)?;
+    let op = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
     let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
     let mut buf = vec![0u8; len.min(1024 * 1024)];
     r.read_exact(&mut buf)?;
-    serde_json::from_slice(&buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    let v =
+        serde_json::from_slice(&buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    Ok((op, v))
 }
 
 #[cfg(test)]
@@ -537,6 +599,25 @@ mod tests {
 
         let jeda = lagu("Clarity", 5_000, false);
         assert!(perlu_kirim(terkirim.as_ref(), &jeda, now));
+    }
+
+    #[test]
+    fn framing_handshake_op_0_dan_perintah_op_1() {
+        let handshake = serde_json::json!({ "v": 1, "client_id": DEFAULT_CLIENT_ID });
+        let f = frame_bytes(0, &handshake).unwrap();
+        assert_eq!(&f[..4], &0u32.to_le_bytes());
+        assert_eq!(
+            u32::from_le_bytes([f[4], f[5], f[6], f[7]]) as usize,
+            f.len() - 8
+        );
+
+        let cmd = cmd_activity(&lagu("Clarity", 1_000, true));
+        let f = frame_bytes(1, &cmd).unwrap();
+        assert_eq!(&f[..4], &1u32.to_le_bytes());
+        assert_eq!(
+            u32::from_le_bytes([f[4], f[5], f[6], f[7]]) as usize,
+            f.len() - 8
+        );
     }
 
     #[test]
