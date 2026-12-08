@@ -128,12 +128,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .gap_2()
-                .p_2()
-                .rounded_lg()
+                .gap_2p5()
+                .p_3p5()
+                .rounded(px(14.0))
                 .bg(theme::panel())
+                .border_1()
+                .border_color(theme::line())
                 .cursor_pointer()
-                .hover(|s| s.bg(theme::panel_2()))
+                .hover(|s| s.border_color(theme::line_strong()).bg(theme::panel_2()))
                 .on_click(cx.listener(move |this, _, _w, cx| this.select_playlist(pc.clone(), cx)))
                 .child(cover)
                 .child(
@@ -152,6 +154,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                     div()
                                         .text_sm()
                                         .font_family(theme::font_body())
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme::ink())
                                         .whitespace_nowrap()
                                         .overflow_hidden()
@@ -161,7 +164,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                     div()
                                         .text_xs()
                                         .font_family(theme::font_mono())
-                                        .text_color(theme::muted())
+                                        .text_color(theme::dim())
                                         .child(SharedString::from(format!(
                                             "{} TRACKS",
                                             pl.track_count
@@ -171,14 +174,16 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .child(
                             div()
                                 .id(SharedString::from(format!("home-play-{}", pl.id)))
-                                .w(px(30.0))
-                                .h(px(30.0))
+                                .w(px(34.0))
+                                .h(px(34.0))
+                                .flex_none()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded_full()
+                                .rounded(px(4.0))
                                 .bg(theme::accent())
                                 .cursor_pointer()
+                                .hover(|s| s.opacity(0.88))
                                 .on_click(cx.listener(move |this, _, _w, cx| {
                                     this.play_playlist(pp.clone(), cx)
                                 }))
@@ -208,11 +213,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_2()
-                .p_2()
-                .rounded_md()
+                .gap_3()
+                .p_2p5()
+                .rounded(px(12.0))
+                .bg(theme::panel())
+                .border_1()
+                .border_color(theme::line())
                 .cursor_pointer()
-                .hover(|s| s.bg(theme::panel_2()))
+                .hover(|s| s.border_color(theme::line_strong()).bg(theme::panel_2()))
                 .on_click(
                     cx.listener(move |this, _, _w, cx| this.play_search_track(t_play.clone(), cx)),
                 )
@@ -223,7 +231,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         this.open_track_menu_at(&t_menu, None, pos, cx);
                     }),
                 )
-                .child(covers::art(40.0, &trk.video_id, &trk.title, &root.covers))
+                .child(covers::art(44.0, &trk.video_id, &trk.title, &root.covers))
                 .child(
                     div()
                         .flex()
@@ -355,20 +363,23 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .flex_1()
         .min_h(px(0.0))
         .overflow_y_scroll()
+        .px_7()
+        .py_6()
         .flex()
         .flex_col()
-        .gap_5()
+        .gap_6()
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap_1p5()
+                .when(root.accent_lines, |el| el.child(ui::hairline()))
                 .child(
                     div()
                         .text_xs()
                         .font_family(theme::font_mono())
                         .text_color(theme::accent_text())
-                        .child("00//HOME"),
+                        .child("00 // HOME"),
                 )
                 .child(
                     div()
@@ -382,8 +393,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             div()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .child(judul_seksi("01//LANJUTKAN", ""))
+                .gap_3()
+                .child(judul_seksi("01 // LANJUTKAN", ""))
                 .child(if root.load.playlists.is_empty() {
                     ui::empty_state(
                         "BELUM ADA PLAYLIST",
@@ -404,7 +415,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .child(judul_seksi("02//TERAKHIR DIPUTAR", ""))
+                        .child(judul_seksi("02 // TERAKHIR DIPUTAR", ""))
                         .child(
                             div()
                                 .id("home-lihat-semua")
@@ -439,7 +450,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .child(judul_seksi("03//SARAN UNTUKMU", ""))
+                        .child(judul_seksi("03 // SARAN UNTUKMU", ""))
                         .child(
                             div()
                                 .id("home-reload")

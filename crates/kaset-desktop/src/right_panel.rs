@@ -66,7 +66,11 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
             this.panel_tab = crate::queue_panel::PanelTab::Queue;
             cx.notify();
         }))
-        .child("ANTREAN");
+        .child(if jumlah > 0 {
+            SharedString::from(format!("ANTREAN {jumlah}"))
+        } else {
+            SharedString::from("ANTREAN")
+        });
 
     let header = div()
         .w_full()
