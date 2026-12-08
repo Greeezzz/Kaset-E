@@ -9,7 +9,7 @@ use crate::db::Db;
 use crate::queue::QueueManager;
 use crate::resolver::ResilientResolver;
 #[cfg(not(target_os = "android"))]
-use crate::resolver::YtDlpResolver;
+use crate::resolver::{InnerTubeResolver, YtDlpResolver};
 
 /// State global aplikasi yang dibagikan ke setiap command.
 pub struct AppState {
@@ -236,17 +236,35 @@ impl AppState {
     /// Kalau yt-dlp tidak tersedia, jatuh ke `upgrade_resolver` biasa.
     #[cfg(not(target_os = "android"))]
     pub async fn upgrade_resolver_prefer_aac(&self) -> bool {
-        match crate::resolver::ytdlp::ensure_available().await {
-            Ok(path) => {
-                let real: Arc<dyn StreamResolver> = Arc::new(ResilientResolver::new(Box::new(
-                    YtDlpResolver::with_binary_prefer_aac(path.clone()),
-                )));
+        let fallback_slot: Arc<RwLock<Option<Arc<YtDlpResolver>>>> = Arc::new(RwLock::new(None));
+
+        match InnerTubeResolver::with_sink(Some(self.last_resolver_error.clone())) {
+            Ok(primary) => {
+                let hybrid = DesktopHybridResolver {
+                    primary,
+                    fallback: Arc::clone(&fallback_slot),
+                };
+                let real: Arc<dyn StreamResolver> =
+                    Arc::new(ResilientResolver::new(Box::new(hybrid)));
                 *self.resolver.write() = real;
                 *self.last_resolver_error.write() = None;
-                tracing::info!(path = %path.display(), "resolver yt-dlp (prefer AAC) aktif");
+                tracing::info!(
+                    "resolver desktop aktif instan (InnerTube primary; yt-dlp fallback disiapkan di background)"
+                );
+
+                tokio::spawn(async move {
+                    if let Ok(bin) = crate::resolver::ytdlp::ensure_available().await {
+                        *fallback_slot.write() =
+                            Some(Arc::new(YtDlpResolver::with_binary_prefer_aac(bin)));
+                        tracing::info!("yt-dlp fallback desktop siap di background");
+                    }
+                });
                 true
             }
-            Err(_) => self.upgrade_resolver().await,
+            Err(e) => {
+                tracing::warn!(error = %e, "InnerTube primary gagal dibuat; jatuh ke upgrade_resolver");
+                self.upgrade_resolver().await
+            }
         }
     }
 
@@ -258,5 +276,117 @@ impl AppState {
     /// Folder cache cover: <data_dir>/covers.
     pub fn covers_dir(&self) -> std::path::PathBuf {
         self.data_dir.join("covers")
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn is_symphonia_compatible_mime(mime: &str) -> bool {
+    let lower = mime.to_ascii_lowercase();
+    lower.contains("audio/mp4")
+        || lower.contains("video/mp4")
+        || lower.contains("audio/mpeg")
+        || lower.contains("audio/mp3")
+}
+
+#[cfg(not(target_os = "android"))]
+struct DesktopHybridResolver {
+    primary: InnerTubeResolver,
+    fallback: Arc<RwLock<Option<Arc<YtDlpResolver>>>>,
+}
+
+#[cfg(not(target_os = "android"))]
+#[async_trait::async_trait]
+impl StreamResolver for DesktopHybridResolver {
+    async fn resolve(
+        &self,
+        video_id: &str,
+        quality: crate::models::Quality,
+    ) -> crate::error::AppResult<crate::models::ResolvedStream> {
+        let mut last_err = None;
+        if !self.primary.sedang_cooldown() {
+            match self.primary.resolve(video_id, quality).await {
+                Ok(stream) if is_symphonia_compatible_mime(&stream.mime) => {
+                    return Ok(stream);
+                }
+                Ok(stream) => {
+                    tracing::warn!(
+                        video_id,
+                        mime = %stream.mime,
+                        "InnerTube mengembalikan format non-MP4/MP3; fallback ke yt-dlp"
+                    );
+                    last_err = Some(crate::error::AppError::invalid(format!(
+                        "mime tidak didukung desktop: {}",
+                        stream.mime
+                    )));
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        video_id,
+                        error = %e,
+                        "InnerTube primary gagal; fallback ke yt-dlp"
+                    );
+                    last_err = Some(e);
+                }
+            }
+        }
+        let yd = self.fallback.read().clone();
+        if let Some(yd) = yd {
+            return yd.resolve(video_id, quality).await;
+        }
+        Err(last_err.unwrap_or_else(|| {
+            crate::error::AppError::invalid("InnerTube cooldown dan yt-dlp belum tersedia")
+        }))
+    }
+
+    async fn resolve_with_client(
+        &self,
+        video_id: &str,
+        quality: crate::models::Quality,
+        client: &str,
+    ) -> crate::error::AppResult<crate::models::ResolvedStream> {
+        let mut last_err = None;
+        if !self.primary.sedang_cooldown() {
+            match self
+                .primary
+                .resolve_with_client(video_id, quality, client)
+                .await
+            {
+                Ok(stream) if is_symphonia_compatible_mime(&stream.mime) => {
+                    return Ok(stream);
+                }
+                Ok(stream) => {
+                    tracing::warn!(
+                        video_id,
+                        client,
+                        mime = %stream.mime,
+                        "InnerTube resolve_with_client non-MP4/MP3; fallback ke yt-dlp"
+                    );
+                    last_err = Some(crate::error::AppError::invalid(format!(
+                        "mime tidak didukung desktop: {}",
+                        stream.mime
+                    )));
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        video_id,
+                        client,
+                        error = %e,
+                        "InnerTube resolve_with_client gagal; fallback ke yt-dlp"
+                    );
+                    last_err = Some(e);
+                }
+            }
+        }
+        let yd = self.fallback.read().clone();
+        if let Some(yd) = yd {
+            return yd.resolve_with_client(video_id, quality, client).await;
+        }
+        Err(last_err.unwrap_or_else(|| {
+            crate::error::AppError::invalid("InnerTube cooldown dan yt-dlp belum tersedia")
+        }))
+    }
+
+    fn sedang_cooldown(&self) -> bool {
+        self.primary.sedang_cooldown() && self.fallback.read().is_none()
     }
 }

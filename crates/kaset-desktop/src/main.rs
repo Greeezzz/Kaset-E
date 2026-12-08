@@ -1254,10 +1254,11 @@ impl Root {
             auth_rx: None,
             hapus_riwayat_rx: None,
             auth_boot: false,
-            http_client: reqwest::Client::builder()
-                .timeout(Duration::from_secs(60))
-                .build()
-                .unwrap_or_else(|_| reqwest::Client::new()),
+            http_client: kaset_core::http_client::build_streaming_client(
+                Some(Duration::from_secs(60)),
+                Some(Duration::from_secs(10)),
+            )
+            .unwrap_or_else(|_| reqwest::Client::new()),
             prefetch: Arc::new(Mutex::new(kaset_core::prefetch::PrefetchCache::new())),
             prefetch_id: None,
             prefetch_siap_pada: None,
@@ -2768,31 +2769,44 @@ impl Root {
                 video_id = %video_id,
                 mime = %resolved.mime,
                 bitrate = ?resolved.bitrate_kbps,
-                "mengunduh stream audio secara progresif"
+                "mengunduh stream audio (sliding window 3 menit + sparse seek)"
             );
 
-            // googlevideo.com men-throttle satu GET besar TANPA Range.
-            // Chunk pertama (512 KiB) untuk validasi URL + retry 403 + deteksi
-            // total; begitu chunk awal siap, playback langsung dimulai sementara
-            // sisa chunk 2 MB × 2 koneksi paralel terus mengalir ke buffer.
-            const CHUNK_AWAL: u64 = 512 * 1024;
-            const CHUNK: u64 = kaset_core::unduh::CHUNK_UNDUH;
-            const PARALEL: usize = kaset_core::unduh::MAKS_PARALEL;
-            let mut stream_buf: Option<Arc<audio::ProgressiveBuffer>> = None;
-            let mut start: u64 = 0;
-            let mut total: Option<u64> = None;
-            let mut retry_403 = false;
-            let mut pipeline = true;
-            let mut pertama = true;
-
-            /// Ambil satu rentang; mengembalikan status, total dari header, dan body.
+            /// Ambil satu rentang; mengembalikan (status, total_len, body, via_query_range).
             async fn ambil_rentang(
                 client: &reqwest::Client,
                 url: &str,
                 ua: Option<&str>,
                 start: u64,
                 end: u64,
-            ) -> Result<(reqwest::StatusCode, Option<u64>, Vec<u8>), String> {
+            ) -> Result<(reqwest::StatusCode, Option<u64>, Vec<u8>, bool), String> {
+                if is_googlevideo_url(url) {
+                    let ranged_url = with_range_query(url, start, end);
+                    let mut req = client.get(&ranged_url);
+                    if let Some(ua) = ua {
+                        req = req.header(reqwest::header::USER_AGENT, ua);
+                    }
+                    let resp = req
+                        .send()
+                        .await
+                        .map_err(|e| format!("koneksi gagal: {e}"))?;
+                    let status = resp.status();
+                    if status != reqwest::StatusCode::NOT_FOUND
+                        && status != reqwest::StatusCode::BAD_REQUEST
+                    {
+                        let total = extract_clen_from_url(url);
+                        let bytes = if status.is_success() {
+                            resp.bytes()
+                                .await
+                                .map(|b| b.to_vec())
+                                .map_err(|e| format!("baca potongan terputus: {e}"))?
+                        } else {
+                            Vec::new()
+                        };
+                        return Ok((status, total, bytes, true));
+                    }
+                }
+
                 let mut req = client
                     .get(url)
                     .header(reqwest::header::RANGE, format!("bytes={start}-{end}"));
@@ -2804,14 +2818,16 @@ impl Root {
                     .await
                     .map_err(|e| format!("koneksi gagal: {e}"))?;
                 let status = resp.status();
-                let total = resp
-                    .headers()
-                    .get(reqwest::header::CONTENT_RANGE)
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|cr| cr.rsplit('/').next())
-                    .and_then(|s| s.trim().parse::<u64>().ok())
-                    .filter(|t| *t > 0)
-                    .or_else(|| resp.content_length().filter(|cl| *cl > 0));
+                let total = if status == reqwest::StatusCode::PARTIAL_CONTENT {
+                    resp.headers()
+                        .get(reqwest::header::CONTENT_RANGE)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|cr| cr.rsplit('/').next())
+                        .and_then(|s| s.trim().parse::<u64>().ok())
+                        .filter(|t| *t > 0)
+                } else {
+                    resp.content_length().filter(|cl| *cl > 0)
+                };
                 let bytes = if status.is_success() {
                     resp.bytes()
                         .await
@@ -2820,198 +2836,524 @@ impl Root {
                 } else {
                     Vec::new()
                 };
-                Ok((status, total, bytes))
+                Ok((status, total, bytes, false))
             }
 
-            loop {
-                if play_gen.load(Ordering::SeqCst) != gen {
-                    if let Some(ref sb) = stream_buf {
-                        sb.abort();
-                    }
-                    return; // user ganti lagu / stop di tengah unduh
-                }
+            enum PageFetchOutcome {
+                Complete(Vec<u8>),
+                RangeNotSatisfiable,
+                Forbidden,
+                HttpStatus(reqwest::StatusCode),
+                Error(String),
+                Aborted,
+            }
 
-                let ujung = if pertama { CHUNK_AWAL } else { CHUNK };
-                let jml = if pipeline && !pertama && total.is_some() {
-                    PARALEL
+            #[allow(clippy::too_many_arguments)]
+            async fn ambil_halaman_penuh(
+                client: &reqwest::Client,
+                url: &str,
+                ua: Option<&str>,
+                start: u64,
+                end: u64,
+                initial: Option<Vec<u8>>,
+                play_gen: &AtomicU64,
+                gen: u64,
+                sb: Option<&audio::PagedSparseBuffer>,
+            ) -> PageFetchOutcome {
+                let expected = (end.saturating_sub(start) + 1) as usize;
+                let mut acc = initial.unwrap_or_default();
+                const MAX_SUB_REQ: usize = 16;
+                for _ in 0..MAX_SUB_REQ {
+                    if acc.len() >= expected {
+                        return PageFetchOutcome::Complete(acc);
+                    }
+                    if play_gen.load(Ordering::SeqCst) != gen
+                        || sb.is_some_and(|b| b.is_aborted())
+                    {
+                        return PageFetchOutcome::Aborted;
+                    }
+                    let sub_start = start + acc.len() as u64;
+                    match ambil_rentang(client, url, ua, sub_start, end).await {
+                        Ok((reqwest::StatusCode::RANGE_NOT_SATISFIABLE, _, _, _)) => {
+                            if acc.is_empty() {
+                                return PageFetchOutcome::RangeNotSatisfiable;
+                            }
+                            return PageFetchOutcome::Complete(acc);
+                        }
+                        Ok((reqwest::StatusCode::FORBIDDEN, _, _, _)) => {
+                            return PageFetchOutcome::Forbidden;
+                        }
+                        Ok((s, _, bytes, _)) if s.is_success() => {
+                            if bytes.is_empty() {
+                                if acc.is_empty() {
+                                    return PageFetchOutcome::Error(
+                                        "Potongan stream kosong".into(),
+                                    );
+                                }
+                                return PageFetchOutcome::Complete(acc);
+                            }
+                            let take = bytes.len().min(expected - acc.len());
+                            acc.extend_from_slice(&bytes[..take]);
+                        }
+                        Ok((s, _, _, _)) => return PageFetchOutcome::HttpStatus(s),
+                        Err(e) => return PageFetchOutcome::Error(e),
+                    }
+                }
+                if acc.is_empty() {
+                    PageFetchOutcome::Error("Melebihi batas sub-request potongan halaman".into())
                 } else {
-                    1
-                };
-                let rentang: Vec<(u64, u64)> = match total {
-                    Some(t) => kaset_core::unduh::rentang_byte(t, start, ujung)
-                        .into_iter()
-                        .take(jml)
-                        .collect(),
-                    None => vec![(start, start.saturating_add(ujung - 1))],
-                };
-                if rentang.is_empty() {
-                    break;
+                    PageFetchOutcome::Complete(acc)
                 }
+            }
 
-                let ua = resolved.user_agent.as_deref();
-                let hasil: Vec<Result<(reqwest::StatusCode, Option<u64>, Vec<u8>), String>> =
-                    if rentang.len() == 2 {
-                        let (a, b) = tokio::join!(
-                            ambil_rentang(&client, &resolved.url, ua, rentang[0].0, rentang[0].1),
-                            ambil_rentang(&client, &resolved.url, ua, rentang[1].0, rentang[1].1)
-                        );
-                        vec![a, b]
-                    } else {
-                        vec![ambil_rentang(
-                            &client,
-                            &resolved.url,
-                            ua,
-                            rentang[0].0,
-                            rentang[0].1,
-                        )
-                        .await]
-                    };
+            let page_u64 = audio::PAGE_SIZE as u64;
+            let mut retry_403_awal = false;
 
-                // Status batch pertama menentukan alur (retry 403 / 416 / error).
-                let status = match &hasil[0] {
-                    Ok((s, t, _)) => {
-                        if total.is_none() {
-                            total = *t;
-                        }
-                        *s
-                    }
-                    Err(e) => {
-                        if let Some(ref sb) = stream_buf {
-                            sb.abort();
-                        }
-                        tracing::warn!(video_id = %video_id, start, error = %e, "unduh potongan gagal");
-                        audio.set_error(gen, format!("Unduh stream gagal: {e}"));
+            // Jalur cepat startup: jika URL googlevideo sudah memuat `clen`,
+            // unduh halaman 0 (256 KiB) lewat `&range=`, lalu mulai playback seketika;
+            // halaman 1..window_pages diisi oleh background downloader paralel.
+            let (sb, total_len) = if is_googlevideo_url(&resolved.url)
+                && extract_clen_from_url(&resolved.url).is_some()
+            {
+                loop {
+                    if play_gen.load(Ordering::SeqCst) != gen {
                         return;
                     }
-                };
-
-                if status == reqwest::StatusCode::FORBIDDEN && start == 0 && !retry_403 {
-                    retry_403 = true;
-                    tracing::warn!(
-                        video_id = %video_id,
-                        "unduh pertama 403; resolve ulang dengan android_vr,ios"
-                    );
-                    match state
-                        .resolver()
-                        .resolve_with_client(&video_id, Quality::High, "android_vr,ios")
-                        .await
+                    let Some(total_len) = extract_clen_from_url(&resolved.url) else {
+                        audio.set_error(gen, "Panjang stream clen hilang setelah re-resolve".into());
+                        return;
+                    };
+                    if total_len == 0 {
+                        audio.set_error(gen, "Stream kosong (clen=0)".into());
+                        return;
+                    }
+                    let p0_end = (page_u64 - 1).min(total_len - 1);
+                    match ambil_halaman_penuh(
+                        &client,
+                        &resolved.url,
+                        resolved.user_agent.as_deref(),
+                        0,
+                        p0_end,
+                        None,
+                        &play_gen,
+                        gen,
+                        None,
+                    )
+                    .await
                     {
-                        Ok(r) => {
-                            resolved = r;
-                            total = None;
-                            start = 0;
-                            pipeline = true;
-                            pertama = true;
-                            continue;
+                        PageFetchOutcome::Complete(b0) => {
+                            let sb = audio::PagedSparseBuffer::new(Some(total_len), durasi_asli);
+                            sb.insert_page(0, b0);
+                            if total_len <= page_u64 {
+                                sb.finish();
+                                audio.play_stream(gen, sb);
+                                return;
+                            }
+                            tracing::info!(
+                                video_id = %video_id,
+                                total_kb = total_len / 1024,
+                                "mulai streaming audio progresif (startup cepat halaman 0)"
+                            );
+                            audio.play_stream(gen, Arc::clone(&sb));
+                            break (sb, total_len);
                         }
-                        Err(e) => {
-                            tracing::warn!(video_id = %video_id, error = %e, "retry 403 gagal");
-                            audio.set_error(gen, format!("Stream HTTP 403 (retry gagal: {e})"));
+                        PageFetchOutcome::Forbidden if !retry_403_awal => {
+                            retry_403_awal = true;
+                            tracing::warn!(
+                                video_id = %video_id,
+                                "startup halaman 0 403; resolve ulang dengan android_vr,ios"
+                            );
+                            match state
+                                .resolver()
+                                .resolve_with_client(&video_id, Quality::High, "android_vr,ios")
+                                .await
+                            {
+                                Ok(r) => {
+                                    resolved = r;
+                                    continue;
+                                }
+                                Err(e) => {
+                                    audio.set_error(gen, format!("Stream HTTP 403 (retry gagal: {e})"));
+                                    return;
+                                }
+                            }
+                        }
+                        PageFetchOutcome::Aborted => return,
+                        PageFetchOutcome::Forbidden => {
+                            audio.set_error(gen, "Stream HTTP 403".into());
+                            return;
+                        }
+                        PageFetchOutcome::HttpStatus(s) => {
+                            audio.set_error(gen, format!("Stream HTTP {s}"));
+                            return;
+                        }
+                        PageFetchOutcome::RangeNotSatisfiable => {
+                            audio.set_error(gen, "Stream HTTP 416".into());
+                            return;
+                        }
+                        PageFetchOutcome::Error(e) => {
+                            audio.set_error(gen, format!("Unduh stream gagal: {e}"));
                             return;
                         }
                     }
                 }
-                if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
-                    // start sudah melewati akhir berkas: selesai.
-                    break;
-                }
-                if !status.is_success() {
-                    if let Some(ref sb) = stream_buf {
-                        sb.abort();
+            } else {
+                // 1) Jalur umum bila `clen` tidak tersedia: unduh halaman 0 untuk deteksi total_len.
+                let (first_status, total, mut first_bytes, via_query_range) = loop {
+                    if play_gen.load(Ordering::SeqCst) != gen {
+                        return;
                     }
-                    tracing::warn!(
-                        video_id = %video_id, %status, start,
-                        "unduh potongan HTTP gagal"
-                    );
-                    audio.set_error(gen, format!("Stream HTTP {status}"));
+                    let res = ambil_rentang(
+                        &client,
+                        &resolved.url,
+                        resolved.user_agent.as_deref(),
+                        0,
+                        page_u64 - 1,
+                    )
+                    .await;
+                    let (status, total, bytes, via_qr) = match res {
+                        Ok(v) => v,
+                        Err(e) => {
+                            tracing::warn!(video_id = %video_id, error = %e, "unduh halaman awal gagal");
+                            audio.set_error(gen, format!("Unduh stream gagal: {e}"));
+                            return;
+                        }
+                    };
+                    if status == reqwest::StatusCode::FORBIDDEN && !retry_403_awal {
+                        retry_403_awal = true;
+                        tracing::warn!(
+                            video_id = %video_id,
+                            "unduh pertama 403; resolve ulang dengan android_vr,ios"
+                        );
+                        match state
+                            .resolver()
+                            .resolve_with_client(&video_id, Quality::High, "android_vr,ios")
+                            .await
+                        {
+                            Ok(r) => {
+                                resolved = r;
+                                continue;
+                            }
+                            Err(e) => {
+                                tracing::warn!(video_id = %video_id, error = %e, "retry 403 gagal");
+                                audio.set_error(gen, format!("Stream HTTP 403 (retry gagal: {e})"));
+                                return;
+                            }
+                        }
+                    }
+                    if !status.is_success() {
+                        tracing::warn!(video_id = %video_id, %status, "unduh awal HTTP gagal");
+                        audio.set_error(gen, format!("Stream HTTP {status}"));
+                        return;
+                    }
+                    break (status, total, bytes, via_qr);
+                };
+
+                if first_bytes.is_empty() {
+                    audio.set_error(gen, "Stream kosong (tidak ada byte diterima)".into());
+                    return;
+                }
+                if play_gen.load(Ordering::SeqCst) != gen {
                     return;
                 }
 
-                // Server mengabaikan Range (200 utuh): masukkan body ke buffer
-                // lalu selesai — jangan minta chunk kedua yang isinya duplikat.
-                if status == reqwest::StatusCode::OK {
-                    let bytes = match hasil.into_iter().next() {
-                        Some(Ok((_, _, b))) => b,
-                        _ => Vec::new(),
-                    };
-                    if !bytes.is_empty() {
-                        let sb = stream_buf.get_or_insert_with(|| {
-                            let b = audio::ProgressiveBuffer::new(Some(bytes.len() as u64));
-                            audio.play_stream(gen, Arc::clone(&b));
-                            b
-                        });
-                        sb.push(&bytes);
-                    }
-                    break;
+                // Server mengabaikan header Range (200 utuh): masukkan seluruh body lalu selesai.
+                if !via_query_range && first_status == reqwest::StatusCode::OK {
+                    let sb =
+                        audio::PagedSparseBuffer::new(Some(first_bytes.len() as u64), durasi_asli);
+                    sb.insert_sequential(&first_bytes);
+                    sb.finish();
+                    audio.play_stream(gen, sb);
+                    return;
                 }
 
-                // Batch paralel hanya sah kalau KEDUA respons 206; kalau tidak,
-                // buang hasilnya dan lanjut sekuensial dari `start` yang sama.
-                let semua_206 = hasil.iter().all(|r| {
-                    matches!(r, Ok((s, _, _)) if *s == reqwest::StatusCode::PARTIAL_CONTENT)
-                });
-                if !semua_206 {
-                    pipeline = false;
+                // 2) Jika total_len tidak diketahui: fallback sekuensial aman
+                let Some(total_len) = total else {
+                    let sb = audio::PagedSparseBuffer::new(None, durasi_asli);
+                    let mut offset = first_bytes.len() as u64;
+                    let mut pending = first_bytes;
+                    let mut next_page_idx: usize = 0;
+                    let mut started = false;
+                    let mut retried_403 = false;
+
+                    while pending.len() >= audio::PAGE_SIZE {
+                        let page_data: Vec<u8> = pending.drain(..audio::PAGE_SIZE).collect();
+                        sb.insert_page(next_page_idx, page_data);
+                        next_page_idx += 1;
+                        if !started {
+                            started = true;
+                            audio.play_stream(gen, Arc::clone(&sb));
+                        }
+                    }
+
+                    loop {
+                        if play_gen.load(Ordering::SeqCst) != gen || sb.is_aborted() {
+                            sb.abort();
+                            return;
+                        }
+                        let res = ambil_rentang(
+                            &client,
+                            &resolved.url,
+                            resolved.user_agent.as_deref(),
+                            offset,
+                            offset + page_u64 - 1,
+                        )
+                        .await;
+                        match res {
+                            Ok((reqwest::StatusCode::RANGE_NOT_SATISFIABLE, _, _, _)) => {
+                                if !pending.is_empty() {
+                                    sb.insert_page(next_page_idx, std::mem::take(&mut pending));
+                                }
+                                sb.finish();
+                                if !started {
+                                    audio.play_stream(gen, Arc::clone(&sb));
+                                }
+                                return;
+                            }
+                            Ok((reqwest::StatusCode::FORBIDDEN, _, _, _)) if !retried_403 => {
+                                retried_403 = true;
+                                if let Ok(r) = state.resolver().resolve(&video_id, Quality::High).await
+                                {
+                                    resolved = r;
+                                    continue;
+                                }
+                                sb.set_error("Stream HTTP 403".into());
+                                audio.set_error(gen, "Stream HTTP 403".into());
+                                return;
+                            }
+                            Ok((s, _, bytes, _)) if s.is_success() => {
+                                if bytes.is_empty() {
+                                    if !pending.is_empty() {
+                                        sb.insert_page(next_page_idx, std::mem::take(&mut pending));
+                                    }
+                                    sb.finish();
+                                    if !started {
+                                        audio.play_stream(gen, Arc::clone(&sb));
+                                    }
+                                    return;
+                                }
+                                let n = bytes.len() as u64;
+                                pending.extend_from_slice(&bytes);
+                                offset += n;
+                                retried_403 = false;
+                                while pending.len() >= audio::PAGE_SIZE {
+                                    let page_data: Vec<u8> =
+                                        pending.drain(..audio::PAGE_SIZE).collect();
+                                    sb.insert_page(next_page_idx, page_data);
+                                    next_page_idx += 1;
+                                    if !started {
+                                        started = true;
+                                        audio.play_stream(gen, Arc::clone(&sb));
+                                    }
+                                }
+                                if n < page_u64 {
+                                    if !pending.is_empty() {
+                                        sb.insert_page(next_page_idx, std::mem::take(&mut pending));
+                                    }
+                                    sb.finish();
+                                    if !started {
+                                        audio.play_stream(gen, Arc::clone(&sb));
+                                    }
+                                    return;
+                                }
+                            }
+                            Ok((s, _, _, _)) => {
+                                let msg = format!("Stream HTTP {s}");
+                                sb.set_error(msg.clone());
+                                audio.set_error(gen, msg);
+                                return;
+                            }
+                            Err(e) => {
+                                let msg = format!("Unduh stream gagal: {e}");
+                                sb.set_error(msg.clone());
+                                audio.set_error(gen, msg);
+                                return;
+                            }
+                        }
+                    }
+                };
+
+                // Lengkapi halaman 0 jika server mengirim short 206 (< total_len.min(PAGE_SIZE)).
+                let page0_end = (page_u64 - 1).min(total_len - 1);
+                let page0_expected = (page0_end + 1) as usize;
+                if first_bytes.len() < page0_expected {
+                    match ambil_halaman_penuh(
+                        &client,
+                        &resolved.url,
+                        resolved.user_agent.as_deref(),
+                        0,
+                        page0_end,
+                        Some(first_bytes),
+                        &play_gen,
+                        gen,
+                        None,
+                    )
+                    .await
+                    {
+                        PageFetchOutcome::Complete(full) => first_bytes = full,
+                        PageFetchOutcome::Aborted => return,
+                        PageFetchOutcome::Forbidden => {
+                            audio.set_error(gen, "Stream HTTP 403 saat melengkapi halaman 0".into());
+                            return;
+                        }
+                        PageFetchOutcome::HttpStatus(s) => {
+                            audio.set_error(gen, format!("Stream HTTP {s}"));
+                            return;
+                        }
+                        PageFetchOutcome::RangeNotSatisfiable => {
+                            audio.set_error(gen, "Stream HTTP 416 saat melengkapi halaman 0".into());
+                            return;
+                        }
+                        PageFetchOutcome::Error(e) => {
+                            audio.set_error(gen, format!("Unduh stream gagal: {e}"));
+                            return;
+                        }
+                    }
+                }
+
+                let first_len = first_bytes.len() as u64;
+                let sb = audio::PagedSparseBuffer::new(Some(total_len), durasi_asli);
+                sb.insert_page(0, first_bytes);
+
+                tracing::info!(
+                    video_id = %video_id,
+                    awal_kb = first_len / 1024,
+                    total_kb = total_len / 1024,
+                    "mulai streaming audio progresif"
+                );
+                audio.play_stream(gen, Arc::clone(&sb));
+                (sb, total_len)
+            };
+
+            // 3) Loop on-demand: prioritas urgent_page (sparse seek) & paralel 2 halaman dalam jendela ~3 menit.
+            let mut retried_403_mid = false;
+            loop {
+                if play_gen.load(Ordering::SeqCst) != gen || sb.is_aborted() {
+                    sb.abort();
+                    return;
+                }
+
+                let pages = sb.next_pages_to_fetch(2);
+                if pages.is_empty() {
+                    sb.wait_for_demand().await;
                     continue;
                 }
 
-                let mut diterima: u64 = 0;
-                let mut chunks: Vec<Vec<u8>> = Vec::with_capacity(hasil.len());
-                for r in hasil {
-                    let Ok((_, _, bytes)) = r else { continue };
-                    if bytes.is_empty() {
-                        continue;
+                let make_range = |page_idx: usize| -> (u64, u64) {
+                    let start = (page_idx as u64) * page_u64;
+                    let end = (start + page_u64 - 1).min(total_len - 1);
+                    (start, end)
+                };
+
+                let outcomes: Vec<(usize, PageFetchOutcome)> = if pages.len() == 2 {
+                    let p0 = pages[0];
+                    let p1 = pages[1];
+                    let (s0, e0) = make_range(p0);
+                    let (s1, e1) = make_range(p1);
+                    let (o0, o1) = tokio::join!(
+                        ambil_halaman_penuh(
+                            &client,
+                            &resolved.url,
+                            resolved.user_agent.as_deref(),
+                            s0,
+                            e0,
+                            None,
+                            &play_gen,
+                            gen,
+                            Some(&sb),
+                        ),
+                        ambil_halaman_penuh(
+                            &client,
+                            &resolved.url,
+                            resolved.user_agent.as_deref(),
+                            s1,
+                            e1,
+                            None,
+                            &play_gen,
+                            gen,
+                            Some(&sb),
+                        ),
+                    );
+                    vec![(p0, o0), (p1, o1)]
+                } else {
+                    let p0 = pages[0];
+                    let (s0, e0) = make_range(p0);
+                    let o0 = ambil_halaman_penuh(
+                        &client,
+                        &resolved.url,
+                        resolved.user_agent.as_deref(),
+                        s0,
+                        e0,
+                        None,
+                        &play_gen,
+                        gen,
+                        Some(&sb),
+                    )
+                    .await;
+                    vec![(p0, o0)]
+                };
+
+                let mut need_reresolve = false;
+                for (page_idx, outcome) in outcomes {
+                    match outcome {
+                        PageFetchOutcome::Complete(bytes) => {
+                            sb.insert_page(page_idx, bytes);
+                            retried_403_mid = false;
+                        }
+                        PageFetchOutcome::Aborted => {
+                            sb.abort();
+                            return;
+                        }
+                        PageFetchOutcome::RangeNotSatisfiable => {
+                            sb.finish();
+                            return;
+                        }
+                        PageFetchOutcome::Forbidden => {
+                            need_reresolve = true;
+                        }
+                        PageFetchOutcome::HttpStatus(s) => {
+                            let msg = format!("Stream HTTP {s}");
+                            tracing::warn!(video_id = %video_id, %s, page_idx, "unduh halaman HTTP gagal");
+                            sb.set_error(msg.clone());
+                            audio.set_error(gen, msg);
+                            return;
+                        }
+                        PageFetchOutcome::Error(e) => {
+                            let msg = format!("Unduh stream gagal: {e}");
+                            tracing::warn!(video_id = %video_id, page_idx, error = %e, "unduh halaman gagal");
+                            sb.set_error(msg.clone());
+                            audio.set_error(gen, msg);
+                            return;
+                        }
                     }
-                    diterima += bytes.len() as u64;
-                    chunks.push(bytes);
                 }
 
-                if !chunks.is_empty() {
-                    let mulai_baru = stream_buf.is_none();
-                    let sb = stream_buf
-                        .get_or_insert_with(|| audio::ProgressiveBuffer::new(total));
-                    for c in chunks {
-                        sb.push(&c);
-                    }
-                    if mulai_baru && play_gen.load(Ordering::SeqCst) == gen {
-                        tracing::info!(
+                if need_reresolve {
+                    if !retried_403_mid {
+                        retried_403_mid = true;
+                        tracing::warn!(
                             video_id = %video_id,
-                            awal_kb = diterima / 1024,
-                            total_kb = total.map(|t| t / 1024),
-                            "mulai streaming audio progresif"
+                            "halaman lanjutan 403 (URL mungkin kedaluwarsa); resolve ulang"
                         );
-                        audio.play_stream(gen, Arc::clone(sb));
+                        match state.resolver().resolve(&video_id, Quality::High).await {
+                            Ok(r) => {
+                                resolved = r;
+                                continue;
+                            }
+                            Err(e) => {
+                                let msg = format!("Stream HTTP 403 (re-resolve gagal: {e})");
+                                sb.set_error(msg.clone());
+                                audio.set_error(gen, msg);
+                                return;
+                            }
+                        }
+                    } else {
+                        let msg = "Stream HTTP 403 setelah re-resolve".to_string();
+                        sb.set_error(msg.clone());
+                        audio.set_error(gen, msg);
+                        return;
                     }
                 }
-
-                start = start.saturating_add(diterima);
-                pertama = false;
-
-                tracing::debug!(
-                    video_id = %video_id,
-                    unduh_kb = start / 1024,
-                    total_kb = total.map(|t| t / 1024),
-                    pipeline,
-                    "progres unduh potongan"
-                );
-
-                if diterima == 0 {
-                    break; // tidak ada kemajuan; hentikan agar tidak loop
-                }
-                match total {
-                    Some(t) if start >= t => break,
-                    Some(_) => {}
-                    // Total tak diketahui: berhenti saat potongan terakhir
-                    // lebih kecil dari yang diminta (server habis data).
-                    None if diterima < ujung => break,
-                    None => {}
-                }
-            }
-
-            if let Some(sb) = stream_buf {
-                sb.finish();
-            } else if play_gen.load(Ordering::SeqCst) == gen {
-                audio.set_error(gen, "Stream kosong (tidak ada byte diterima)".into());
             }
         });
     }
@@ -6785,5 +7127,87 @@ mod tests_mirror {
         let k = vec![trk("aaaaaaaaaaa", None), trk("bbbbbbbbbbb", Some(100))];
         let pilih = pilih_kandidat_mirror(&k, "aaaaaaaaaaa", None).unwrap();
         assert_eq!(pilih.video_id, "bbbbbbbbbbb");
+    }
+}
+
+fn is_googlevideo_url(url_str: &str) -> bool {
+    url::Url::parse(url_str)
+        .ok()
+        .and_then(|u| {
+            u.host_str().map(|h| {
+                h.eq_ignore_ascii_case("googlevideo.com") || h.ends_with(".googlevideo.com")
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn extract_clen_from_url(url_str: &str) -> Option<u64> {
+    let u = url::Url::parse(url_str).ok()?;
+    u.query_pairs()
+        .find(|(k, _)| k == "clen")
+        .and_then(|(_, v)| v.trim().parse::<u64>().ok())
+        .filter(|&n| n > 0)
+}
+
+fn with_range_query(url_str: &str, start: u64, end: u64) -> String {
+    let Ok(mut u) = url::Url::parse(url_str) else {
+        let sep = if url_str.contains('?') { '&' } else { '?' };
+        return format!("{url_str}{sep}range={start}-{end}");
+    };
+    let pairs: Vec<(String, String)> = u
+        .query_pairs()
+        .filter(|(k, _)| k != "range")
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    {
+        let mut q = u.query_pairs_mut();
+        q.clear();
+        for (k, v) in pairs {
+            q.append_pair(&k, &v);
+        }
+        q.append_pair("range", &format!("{start}-{end}"));
+    }
+    u.into()
+}
+
+#[cfg(test)]
+mod tests_stream_url {
+    use super::{extract_clen_from_url, is_googlevideo_url, with_range_query};
+
+    #[test]
+    fn deteksi_host_googlevideo() {
+        assert!(is_googlevideo_url("https://rr3---sn-4g5e6nsz.googlevideo.com/videoplayback?itag=140"));
+        assert!(is_googlevideo_url("https://googlevideo.com/videoplayback"));
+        assert!(!is_googlevideo_url("https://example.com/audio.m4a"));
+    }
+
+    #[test]
+    fn ekstrak_clen_dari_url() {
+        assert_eq!(
+            extract_clen_from_url("https://rr1.googlevideo.com/videoplayback?itag=140&clen=3449447&mime=audio%2Fmp4"),
+            Some(3_449_447)
+        );
+        assert_eq!(
+            extract_clen_from_url("https://rr1.googlevideo.com/videoplayback?itag=140"),
+            None
+        );
+        assert_eq!(
+            extract_clen_from_url("https://rr1.googlevideo.com/videoplayback?clen=0"),
+            None
+        );
+    }
+
+    #[test]
+    fn with_range_query_tambah_dan_ganti_param_range() {
+        let u1 = "https://rr1.googlevideo.com/videoplayback?itag=140&clen=1000";
+        let r1 = with_range_query(u1, 0, 524287);
+        assert!(r1.contains("itag=140"));
+        assert!(r1.contains("clen=1000"));
+        assert!(r1.contains("range=0-524287"));
+
+        let u2 = "https://rr1.googlevideo.com/videoplayback?itag=140&range=0-100&clen=1000";
+        let r2 = with_range_query(u2, 524288, 1048575);
+        assert!(r2.contains("range=524288-1048575"));
+        assert!(!r2.contains("range=0-100"));
     }
 }
