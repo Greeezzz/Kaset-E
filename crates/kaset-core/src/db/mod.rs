@@ -3,6 +3,7 @@ pub mod library;
 pub mod listen;
 pub mod lyrics;
 pub(crate) mod migrations;
+pub mod offline;
 pub mod playlist;
 pub mod queue;
 pub mod search_history;
