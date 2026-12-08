@@ -38,6 +38,17 @@ fun coverUrlAman(url: String?): String? {
     return u
 }
 
+/** URL cadangan terakhir (hqdefault 480×360, nyaris selalu ada). */
+fun coverUrlHq(url: String?): String? {
+    val u = url?.trim().orEmpty()
+    if (u.isBlank()) return url
+    if (u.contains("lh3.googleusercontent.com") || u.contains("yt3.ggpht.com")) {
+        return "${u.substringBefore('=')}=w360-h360-l90-rj"
+    }
+    if (u.contains("i.ytimg.com/vi/")) return u.replace(VARIAN_YTIMG, "/hqdefault.jpg")
+    return u
+}
+
 /** Varian 4:3 ber-letterbox: hanya ini yang perlu over-crop 1.36×. */
 fun coverPerluCrop43(url: String?): Boolean {
     val u = url ?: return false
