@@ -172,9 +172,10 @@ pub fn render(model: &Rc<Model>, handle: &UniformListScrollHandle, cx: &mut Cont
                     cx.listener(move |_this, ev: &gpui::MouseDownEvent, _w, cx| {
                         cx.stop_propagation();
                         let y = f32::from(ev.position.y);
-                        model_thumb.mulai_seret(y);
-                        let rasio = model_thumb.rasio_dari_y(y, model_thumb.thumb_h.get() / 2.0);
+                        let thumb_h = model_thumb.thumb_h.get();
+                        let rasio = model_thumb.rasio_dari_y(y, thumb_h / 2.0);
                         model_thumb.lompat(&handle_thumb, rasio);
+                        model_thumb.grab.set(Some(thumb_h / 2.0));
                         cx.notify();
                     }),
                 )
@@ -318,7 +319,7 @@ pub fn render_free(model: &Rc<FreeModel>, handle: &ScrollHandle, cx: &mut Contex
                         this.lyrics_user_scrolled = true;
                         this.lyrics_anim = None;
                         let y = f32::from(ev.position.y);
-                        model_thumb.mulai_seret(y, rasio, tinggi, thumb, atas);
+                        model_thumb.grab.set(Some(thumb / 2.0));
                         let r = model_thumb.rasio_dari_y(y, tinggi, thumb, atas);
                         let x = handle_thumb.offset().x;
                         handle_thumb.set_offset(gpui::point(x, px(-r * max)));

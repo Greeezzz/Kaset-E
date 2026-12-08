@@ -118,7 +118,9 @@ pub fn pill(id: impl Into<SharedString>, text: impl Into<SharedString>, on: bool
         .px_2p5()
         .flex()
         .items_center()
-        .rounded(px(7.0))
+        .rounded_full()
+        .border_1()
+        .border_color(if on { theme::accent() } else { theme::line() })
         .bg(if on {
             theme::accent()
         } else {
@@ -153,7 +155,7 @@ pub fn badge(_id: impl Into<SharedString>, text: impl Into<SharedString>) -> Div
         .items_center()
         .rounded(px(6.0))
         .bg(theme::accent_soft())
-        .text_color(theme::accent())
+        .text_color(theme::accent_text())
         .text_size(px(10.0))
         .font_family(theme::font_mono())
         .font_weight(gpui::FontWeight::BOLD)
@@ -193,8 +195,8 @@ pub fn switch(id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
         .id(id.into())
         .flex_none()
         .relative()
-        .w(px(40.0))
-        .h(px(22.0))
+        .w(px(44.0))
+        .h(px(24.0))
         .rounded_full()
         .cursor_pointer()
         .bg(if on {
@@ -212,14 +214,14 @@ pub fn switch(id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
             div()
                 .absolute()
                 .top(px(2.0))
-                .left(if on { px(20.0) } else { px(2.0) })
-                .w(px(16.0))
-                .h(px(16.0))
+                .left(if on { px(22.0) } else { px(2.0) })
+                .w(px(18.0))
+                .h(px(18.0))
                 .rounded_full()
                 .bg(if on {
                     theme::accent_ink()
                 } else {
-                    theme::dim()
+                    theme::muted()
                 }),
         )
 }

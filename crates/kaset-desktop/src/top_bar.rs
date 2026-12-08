@@ -12,25 +12,45 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
         .flex()
         .flex_row()
         .items_center()
-        .gap_2()
+        .gap_2p5()
+        .flex_none()
+        .min_w(px(180.0))
         .child(
             div()
+                .id("brand-home-btn")
                 .flex_none()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .pr_2()
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.86))
+                .on_click(cx.listener(|this, _, _w, cx| this.set_view(ActiveView::Home, cx)))
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(3.0))
+                        .bg(theme::accent())
+                        .text_color(theme::accent_ink())
+                        .text_size(px(14.0))
                         .font_family(theme::font_display())
                         .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(theme::ink())
-                        .child("KASET"),
+                        .child("K"),
                 )
-                .child(ui::badge("brand-badge", "DESKTOP")),
+                .child(
+                    div()
+                        .text_size(px(14.5))
+                        .font_family(theme::font_body())
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(theme::ink())
+                        .child("Kaset"),
+                ),
         )
+        .child(div().h(px(16.0)).w(px(1.0)).bg(theme::line_strong()))
         .child(
             div()
                 .id("profile-btn")
@@ -38,9 +58,17 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .px_1()
+                .pl_1()
+                .pr_2p5()
                 .py_1()
-                .rounded_md()
+                .rounded_full()
+                .bg(theme::panel())
+                .border_1()
+                .border_color(if root.profile_menu {
+                    theme::accent()
+                } else {
+                    theme::line()
+                })
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::panel_2()))
                 .on_click(cx.listener(|this, _, _w, cx| {
@@ -53,8 +81,8 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 }))
                 .child(
                     div()
-                        .w(px(30.0))
-                        .h(px(30.0))
+                        .w(px(24.0))
+                        .h(px(24.0))
                         .flex()
                         .flex_none()
                         .items_center()
@@ -71,12 +99,23 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                             )
                         })
                         .when(root.auth.avatar().is_none(), |el| {
-                            el.child(assets::icon("user", 16.0, theme::accent_text()))
+                            el.child(assets::icon("user", 13.0, theme::accent_text()))
                         }),
+                )
+                .child(
+                    div()
+                        .max_w(px(100.0))
+                        .text_xs()
+                        .font_family(theme::font_body())
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme::muted())
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .child(SharedString::from(root.auth.nama().to_string())),
                 )
                 .child(assets::icon(
                     "sort",
-                    12.0,
+                    11.0,
                     if root.profile_menu {
                         theme::accent_text()
                     } else {
@@ -100,6 +139,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 }),
         );
 
+    let home_aktif = root.view == ActiveView::Home;
     let tengah = div()
         .flex_1()
         .flex()
@@ -111,19 +151,26 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
             div()
                 .id("home-btn")
                 .flex_none()
-                .w(px(34.0))
-                .h(px(34.0))
+                .w(px(36.0))
+                .h(px(36.0))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_md()
+                .rounded(px(10.0))
+                .bg(theme::panel())
+                .border_1()
+                .border_color(if home_aktif {
+                    theme::accent()
+                } else {
+                    theme::line()
+                })
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::panel_2()))
                 .on_click(cx.listener(|this, _, _w, cx| this.set_view(ActiveView::Home, cx)))
                 .child(assets::icon(
                     "home",
-                    18.0,
-                    if root.view == ActiveView::Home {
+                    16.0,
+                    if home_aktif {
                         theme::accent_text()
                     } else {
                         theme::muted()
@@ -137,20 +184,89 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 .child(root.render_search(window, cx)),
         );
 
+    let stats_aktif = root.view == ActiveView::Stats;
+    let settings_aktif = root.view == ActiveView::Settings;
+    let kanan = div()
+        .flex_none()
+        .min_w(px(120.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap_1p5()
+        .child(
+            div()
+                .id("top-stats-btn")
+                .w(px(32.0))
+                .h(px(32.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.0))
+                .bg(theme::panel())
+                .border_1()
+                .border_color(if stats_aktif {
+                    theme::accent()
+                } else {
+                    theme::line()
+                })
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::panel_2()))
+                .on_click(cx.listener(|this, _, _w, cx| this.set_view(ActiveView::Stats, cx)))
+                .child(assets::icon(
+                    "stats",
+                    15.0,
+                    if stats_aktif {
+                        theme::accent_text()
+                    } else {
+                        theme::muted()
+                    },
+                )),
+        )
+        .child(
+            div()
+                .id("top-settings-btn")
+                .w(px(32.0))
+                .h(px(32.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.0))
+                .bg(theme::panel())
+                .border_1()
+                .border_color(if settings_aktif {
+                    theme::accent()
+                } else {
+                    theme::line()
+                })
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::panel_2()))
+                .on_click(cx.listener(|this, _, _w, cx| this.set_view(ActiveView::Settings, cx)))
+                .child(assets::icon(
+                    "settings",
+                    15.0,
+                    if settings_aktif {
+                        theme::accent_text()
+                    } else {
+                        theme::muted()
+                    },
+                )),
+        );
+
     div()
         .w_full()
         .h(px(54.0))
         .flex()
         .flex_row()
         .items_center()
-        .gap_4()
-        .px_3()
-        .bg(theme::panel())
+        .gap_3()
+        .px_3p5()
+        .bg(theme::bg())
         .border_b_1()
         .border_color(theme::line())
         .child(kiri)
         .child(tengah)
-        .child(div().w(px(120.0)))
+        .child(kanan)
 }
 
 fn baris(

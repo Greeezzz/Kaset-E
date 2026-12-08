@@ -490,6 +490,8 @@ struct Root {
     /// Hasil hapus riwayat cloud: `None` = tidak ada job, `Some` = menunggu.
     hapus_riwayat_rx: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
     auth_boot: bool,
+    /// Klien HTTP bersama untuk unduh stream (reuse koneksi TCP/TLS antar lagu).
+    http_client: reqwest::Client,
     /// Cache URL stream lagu berikutnya (D1: prefetch).
     prefetch: Arc<Mutex<kaset_core::prefetch::PrefetchCache>>,
     /// `video_id` yang terakhir dicoba di-prefetch (guard anti resolve ulang).
@@ -1252,6 +1254,10 @@ impl Root {
             auth_rx: None,
             hapus_riwayat_rx: None,
             auth_boot: false,
+            http_client: reqwest::Client::builder()
+                .timeout(Duration::from_secs(60))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new()),
             prefetch: Arc::new(Mutex::new(kaset_core::prefetch::PrefetchCache::new())),
             prefetch_id: None,
             prefetch_siap_pada: None,
@@ -2667,6 +2673,7 @@ impl Root {
         let state = Arc::clone(&self.state);
         let audio = Arc::clone(&self.audio);
         let play_gen = Arc::clone(&self.play_gen);
+        let client = self.http_client.clone();
         let video_id = track.video_id.clone();
         let title = track.title.clone();
         let artist = track.artist.clone();
@@ -2761,29 +2768,17 @@ impl Root {
                 video_id = %video_id,
                 mime = %resolved.mime,
                 bitrate = ?resolved.bitrate_kbps,
-                "mengunduh stream audio"
+                "mengunduh stream audio secara progresif"
             );
-
-            let mut client_builder = reqwest::Client::builder().timeout(Duration::from_secs(60));
-            if let Some(ref ua) = resolved.user_agent {
-                client_builder = client_builder.user_agent(ua.clone());
-            }
-            let mut client = match client_builder.build() {
-                Ok(c) => c,
-                Err(e) => {
-                    audio.set_error(gen, format!("HTTP client gagal: {e}"));
-                    return;
-                }
-            };
 
             // googlevideo.com men-throttle satu GET besar TANPA Range.
             // Chunk pertama (512 KiB) untuk validasi URL + retry 403 + deteksi
-            // total; sisanya diunduh pipeline 2 MB × 2 koneksi paralel (pola
-            // sama dengan `audio_proxy.rs`), dirangkai berurutan tanpa lubang.
+            // total; begitu chunk awal siap, playback langsung dimulai sementara
+            // sisa chunk 2 MB × 2 koneksi paralel terus mengalir ke buffer.
             const CHUNK_AWAL: u64 = 512 * 1024;
             const CHUNK: u64 = kaset_core::unduh::CHUNK_UNDUH;
             const PARALEL: usize = kaset_core::unduh::MAKS_PARALEL;
-            let mut buf: Vec<u8> = Vec::new();
+            let mut stream_buf: Option<Arc<audio::ProgressiveBuffer>> = None;
             let mut start: u64 = 0;
             let mut total: Option<u64> = None;
             let mut retry_403 = false;
@@ -2794,12 +2789,17 @@ impl Root {
             async fn ambil_rentang(
                 client: &reqwest::Client,
                 url: &str,
+                ua: Option<&str>,
                 start: u64,
                 end: u64,
             ) -> Result<(reqwest::StatusCode, Option<u64>, Vec<u8>), String> {
-                let resp = client
+                let mut req = client
                     .get(url)
-                    .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
+                    .header(reqwest::header::RANGE, format!("bytes={start}-{end}"));
+                if let Some(ua) = ua {
+                    req = req.header(reqwest::header::USER_AGENT, ua);
+                }
+                let resp = req
                     .send()
                     .await
                     .map_err(|e| format!("koneksi gagal: {e}"))?;
@@ -2825,6 +2825,9 @@ impl Root {
 
             loop {
                 if play_gen.load(Ordering::SeqCst) != gen {
+                    if let Some(ref sb) = stream_buf {
+                        sb.abort();
+                    }
                     return; // user ganti lagu / stop di tengah unduh
                 }
 
@@ -2845,16 +2848,23 @@ impl Root {
                     break;
                 }
 
+                let ua = resolved.user_agent.as_deref();
                 let hasil: Vec<Result<(reqwest::StatusCode, Option<u64>, Vec<u8>), String>> =
                     if rentang.len() == 2 {
                         let (a, b) = tokio::join!(
-                            ambil_rentang(&client, &resolved.url, rentang[0].0, rentang[0].1),
-                            ambil_rentang(&client, &resolved.url, rentang[1].0, rentang[1].1)
+                            ambil_rentang(&client, &resolved.url, ua, rentang[0].0, rentang[0].1),
+                            ambil_rentang(&client, &resolved.url, ua, rentang[1].0, rentang[1].1)
                         );
                         vec![a, b]
                     } else {
-                        vec![ambil_rentang(&client, &resolved.url, rentang[0].0, rentang[0].1)
-                            .await]
+                        vec![ambil_rentang(
+                            &client,
+                            &resolved.url,
+                            ua,
+                            rentang[0].0,
+                            rentang[0].1,
+                        )
+                        .await]
                     };
 
                 // Status batch pertama menentukan alur (retry 403 / 416 / error).
@@ -2866,6 +2876,9 @@ impl Root {
                         *s
                     }
                     Err(e) => {
+                        if let Some(ref sb) = stream_buf {
+                            sb.abort();
+                        }
                         tracing::warn!(video_id = %video_id, start, error = %e, "unduh potongan gagal");
                         audio.set_error(gen, format!("Unduh stream gagal: {e}"));
                         return;
@@ -2887,21 +2900,8 @@ impl Root {
                             resolved = r;
                             total = None;
                             start = 0;
-                            buf.clear();
                             pipeline = true;
                             pertama = true;
-                            let mut cb =
-                                reqwest::Client::builder().timeout(Duration::from_secs(60));
-                            if let Some(ref ua) = resolved.user_agent {
-                                cb = cb.user_agent(ua.clone());
-                            }
-                            client = match cb.build() {
-                                Ok(c) => c,
-                                Err(e) => {
-                                    audio.set_error(gen, format!("HTTP client gagal: {e}"));
-                                    return;
-                                }
-                            };
                             continue;
                         }
                         Err(e) => {
@@ -2916,6 +2916,9 @@ impl Root {
                     break;
                 }
                 if !status.is_success() {
+                    if let Some(ref sb) = stream_buf {
+                        sb.abort();
+                    }
                     tracing::warn!(
                         video_id = %video_id, %status, start,
                         "unduh potongan HTTP gagal"
@@ -2924,7 +2927,7 @@ impl Root {
                     return;
                 }
 
-                // Server mengabaikan Range (200 utuh): pakai body itu apa adanya
+                // Server mengabaikan Range (200 utuh): masukkan body ke buffer
                 // lalu selesai — jangan minta chunk kedua yang isinya duplikat.
                 if status == reqwest::StatusCode::OK {
                     let bytes = match hasil.into_iter().next() {
@@ -2932,7 +2935,12 @@ impl Root {
                         _ => Vec::new(),
                     };
                     if !bytes.is_empty() {
-                        buf.extend_from_slice(&bytes);
+                        let sb = stream_buf.get_or_insert_with(|| {
+                            let b = audio::ProgressiveBuffer::new(Some(bytes.len() as u64));
+                            audio.play_stream(gen, Arc::clone(&b));
+                            b
+                        });
+                        sb.push(&bytes);
                     }
                     break;
                 }
@@ -2948,20 +2956,40 @@ impl Root {
                 }
 
                 let mut diterima: u64 = 0;
+                let mut chunks: Vec<Vec<u8>> = Vec::with_capacity(hasil.len());
                 for r in hasil {
                     let Ok((_, _, bytes)) = r else { continue };
                     if bytes.is_empty() {
                         continue;
                     }
                     diterima += bytes.len() as u64;
-                    buf.extend_from_slice(&bytes);
+                    chunks.push(bytes);
                 }
+
+                if !chunks.is_empty() {
+                    let mulai_baru = stream_buf.is_none();
+                    let sb = stream_buf
+                        .get_or_insert_with(|| audio::ProgressiveBuffer::new(total));
+                    for c in chunks {
+                        sb.push(&c);
+                    }
+                    if mulai_baru && play_gen.load(Ordering::SeqCst) == gen {
+                        tracing::info!(
+                            video_id = %video_id,
+                            awal_kb = diterima / 1024,
+                            total_kb = total.map(|t| t / 1024),
+                            "mulai streaming audio progresif"
+                        );
+                        audio.play_stream(gen, Arc::clone(sb));
+                    }
+                }
+
                 start = start.saturating_add(diterima);
                 pertama = false;
 
                 tracing::debug!(
                     video_id = %video_id,
-                    unduh_kb = buf.len() / 1024,
+                    unduh_kb = start / 1024,
                     total_kb = total.map(|t| t / 1024),
                     pipeline,
                     "progres unduh potongan"
@@ -2980,27 +3008,11 @@ impl Root {
                 }
             }
 
-            if buf.is_empty() {
+            if let Some(sb) = stream_buf {
+                sb.finish();
+            } else if play_gen.load(Ordering::SeqCst) == gen {
                 audio.set_error(gen, "Stream kosong (tidak ada byte diterima)".into());
-                return;
             }
-
-            if play_gen.load(Ordering::SeqCst) != gen {
-                return;
-            }
-
-            let bytes = buf;
-
-            if play_gen.load(Ordering::SeqCst) != gen {
-                return;
-            }
-
-            tracing::info!(
-                video_id = %video_id,
-                kb = bytes.len() / 1024,
-                "memutar audio native"
-            );
-            audio.play_bytes(gen, bytes);
         });
     }
 
@@ -6023,9 +6035,29 @@ impl Render for Root {
                 }),
             )
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _w, cx| {
+                if ev.pressed_button != Some(MouseButton::Left) {
+                    let any_active = this.pl_scroll_model.aktif()
+                        || this.queue_scroll_model.aktif()
+                        || this.lirik_scroll_model.aktif()
+                        || this.lirik_fs_scroll_model.aktif();
+                    this.pl_scroll_model.lepas();
+                    this.queue_scroll_model.lepas();
+                    this.lirik_scroll_model.lepas();
+                    this.lirik_fs_scroll_model.lepas();
+                    if any_active {
+                        cx.notify();
+                        return;
+                    }
+                }
                 if this.pl_scroll_model.aktif() {
                     this.pl_scroll_model
                         .seret(&this.pl_scroll, f32::from(ev.position.y));
+                    cx.notify();
+                    return;
+                }
+                if this.queue_scroll_model.aktif() {
+                    this.queue_scroll_model
+                        .seret(&this.queue_scroll, f32::from(ev.position.y));
                     cx.notify();
                     return;
                 }
@@ -6045,6 +6077,19 @@ impl Render for Root {
                 cx.listener(|this, _, _w, cx| {
                     this.vol_drag = false;
                     this.pl_scroll_model.lepas();
+                    this.queue_scroll_model.lepas();
+                    this.lirik_scroll_model.lepas();
+                    this.lirik_fs_scroll_model.lepas();
+                    player_bar::selesaikan_seek(this, cx);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _w, cx| {
+                    this.vol_drag = false;
+                    this.pl_scroll_model.lepas();
+                    this.queue_scroll_model.lepas();
                     this.lirik_scroll_model.lepas();
                     this.lirik_fs_scroll_model.lepas();
                     player_bar::selesaikan_seek(this, cx);

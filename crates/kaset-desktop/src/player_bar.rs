@@ -104,7 +104,15 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
         .gap_2()
         .overflow_hidden();
     if let Some(trk) = &root.selected_track {
-        kiri = kiri.child(covers::art(52.0, &trk.video_id, &trk.title, &root.covers));
+        kiri = kiri.child(
+            div()
+                .flex_none()
+                .rounded(px(10.0))
+                .overflow_hidden()
+                .border_1()
+                .border_color(theme::line_strong())
+                .child(covers::art(44.0, &trk.video_id, &trk.title, &root.covers)),
+        );
     }
     kiri = kiri
         .child(
@@ -375,12 +383,12 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     div()
                         .id("pb-play")
                         .flex_none()
-                        .w(px(42.0))
-                        .h(px(42.0))
+                        .w(px(38.0))
+                        .h(px(38.0))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_full()
+                        .rounded(px(4.0))
                         .bg(theme::accent())
                         .cursor_pointer()
                         .hover(|s| s.opacity(0.9))
