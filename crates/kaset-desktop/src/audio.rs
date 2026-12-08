@@ -1,4 +1,5 @@
 //! Mesin audio native Pure Rust (`rodio` + `symphonia`) untuk Kaset Desktop.
+use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -6,6 +7,12 @@ use std::time::Duration;
 
 use rodio::{Decoder, OutputStream, Sink, Source};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
+use tokio::sync::Notify;
+
+/// Ukuran satu halaman buffer sparse (256 KiB).
+pub const PAGE_SIZE: usize = 256 * 1024;
+/// Batas maksimum halaman yang disimpan di RAM per lagu aktif (~12 MiB).
+const MAX_CACHED_PAGES: usize = 48;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlaybackStatus {
@@ -47,7 +54,7 @@ enum AudioCmd {
     },
     PlayStream {
         generation: u64,
-        stream: Arc<ProgressiveBuffer>,
+        stream: Arc<PagedSparseBuffer>,
     },
     TogglePause,
     Stop,
@@ -73,83 +80,237 @@ fn panik_message(p: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
+fn compute_window_pages(total_len: Option<u64>, duration_ms: Option<u64>) -> usize {
+    if let (Some(total), Some(dur)) = (total_len, duration_ms) {
+        if total > 0 && dur > 0 {
+            let bytes = ((total as u128 * 180_000) / (dur as u128)) as u64;
+            let clamped = bytes.clamp(2 * 1024 * 1024, 6 * 1024 * 1024);
+            return ((clamped as usize).div_ceil(PAGE_SIZE)).max(2);
+        }
+    }
+    16
+}
+
 #[derive(Default)]
 struct BufState {
-    data: Vec<u8>,
+    pages: BTreeMap<usize, Vec<u8>>,
     total_len: Option<u64>,
+    seq_next_page: usize,
+    reader_pos: u64,
+    urgent_page: Option<usize>,
+    window_pages: usize,
     eof: bool,
     aborted: bool,
+    error: Option<String>,
 }
 
-/// Buffer byte bertumbuh untuk streaming progresif (download chunk -> decoder).
-pub struct ProgressiveBuffer {
+/// Buffer halaman sparse dengan jendela baca-maju ~3 menit dan dukungan
+/// on-demand sparse seek (download hanya halaman yang dibutuhkan).
+pub struct PagedSparseBuffer {
     state: Mutex<BufState>,
-    cv: Condvar,
+    reader_cv: Condvar,
+    downloader_notify: Arc<Notify>,
 }
 
-impl ProgressiveBuffer {
-    pub fn new(total_len: Option<u64>) -> Arc<Self> {
-        let mut st = BufState::default();
-        st.total_len = total_len;
-        if let Some(t) = total_len {
-            if t <= 32 * 1024 * 1024 {
-                st.data.reserve(t as usize);
+fn expected_page_len(total_len: Option<u64>, page_idx: usize) -> usize {
+    match total_len {
+        Some(total) => {
+            let start = (page_idx as u64).saturating_mul(PAGE_SIZE as u64);
+            if start >= total {
+                0
+            } else {
+                ((total - start) as usize).min(PAGE_SIZE)
             }
         }
+        None => PAGE_SIZE,
+    }
+}
+
+fn is_page_complete(st: &BufState, page_idx: usize) -> bool {
+    let expected = expected_page_len(st.total_len, page_idx);
+    if expected == 0 {
+        return true;
+    }
+    st.pages
+        .get(&page_idx)
+        .map(|p| st.eof || p.len() >= expected)
+        .unwrap_or(false)
+}
+
+impl PagedSparseBuffer {
+    pub fn new(total_len: Option<u64>, duration_ms: Option<u64>) -> Arc<Self> {
+        let st = BufState {
+            total_len,
+            window_pages: compute_window_pages(total_len, duration_ms),
+            ..BufState::default()
+        };
         Arc::new(Self {
             state: Mutex::new(st),
-            cv: Condvar::new(),
+            reader_cv: Condvar::new(),
+            downloader_notify: Arc::new(Notify::new()),
         })
     }
 
-    pub fn push(&self, chunk: &[u8]) {
+    /// Sisipkan satu halaman (`page_idx * PAGE_SIZE`) dan jalankan eviction
+    /// bila jumlah halaman di RAM melebihi `MAX_CACHED_PAGES`.
+    pub fn insert_page(&self, page_idx: usize, data: Vec<u8>) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.aborted {
+            return;
+        }
+        st.pages.insert(page_idx, data);
+        st.seq_next_page = st.seq_next_page.max(page_idx + 1);
+        if st.urgent_page == Some(page_idx) && is_page_complete(&st, page_idx) {
+            st.urgent_page = None;
+        }
+
+        while st.pages.len() > MAX_CACHED_PAGES {
+            let reader_page = (st.reader_pos as usize) / PAGE_SIZE;
+            let min_keep = reader_page.saturating_sub(2);
+            let max_keep = reader_page.saturating_add(st.window_pages);
+            let urgent = st.urgent_page;
+
+            let victim = st
+                .pages
+                .keys()
+                .copied()
+                .filter(|&k| k != 0 && Some(k) != urgent && !(k >= min_keep && k <= max_keep))
+                .max_by_key(|&k| k.abs_diff(reader_page));
+
+            match victim {
+                Some(k) => {
+                    st.pages.remove(&k);
+                }
+                None => break,
+            }
+        }
+        self.reader_cv.notify_all();
+    }
+
+    /// Jalur sekuensial untuk respons `200 OK` atau panjang berkas tak diketahui.
+    pub fn insert_sequential(&self, chunk: &[u8]) {
         if chunk.is_empty() {
             return;
         }
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if st.aborted || st.eof {
-            return;
+        for slice in chunk.chunks(PAGE_SIZE) {
+            let page_idx = {
+                let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if st.aborted {
+                    return;
+                }
+                st.seq_next_page
+            };
+            self.insert_page(page_idx, slice.to_vec());
         }
-        st.data.extend_from_slice(chunk);
-        self.cv.notify_all();
+    }
+
+    fn collect_pages_to_fetch(st: &BufState, max_count: usize) -> Vec<usize> {
+        if max_count == 0 || st.aborted || st.error.is_some() || st.eof {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(max_count);
+        if let Some(u) = st.urgent_page {
+            if !is_page_complete(st, u) {
+                out.push(u);
+                if out.len() >= max_count {
+                    return out;
+                }
+            }
+        }
+        let reader_page = (st.reader_pos as usize) / PAGE_SIZE;
+        let Some(total) = st.total_len else {
+            if !out.contains(&st.seq_next_page) {
+                out.push(st.seq_next_page);
+            }
+            return out;
+        };
+        if total == 0 {
+            return out;
+        }
+        let last_page = ((total - 1) as usize) / PAGE_SIZE;
+        let end_page = last_page.min(reader_page.saturating_add(st.window_pages));
+        for p in reader_page..=end_page {
+            if !is_page_complete(st, p) && !out.contains(&p) {
+                out.push(p);
+                if out.len() >= max_count {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    /// Tentukan hingga `max_count` halaman berikutnya untuk diunduh
+    /// (`urgent_page` dulu, lalu jendela read-ahead ~3 menit di depan `reader_pos`).
+    pub fn next_pages_to_fetch(&self, max_count: usize) -> Vec<usize> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        Self::collect_pages_to_fetch(&st, max_count)
+    }
+
+    #[cfg(test)]
+    pub fn next_page_to_fetch(&self) -> Option<usize> {
+        self.next_pages_to_fetch(1).into_iter().next()
+    }
+
+    /// Tunggu permintaan baru tanpa celah lost-wakeup (`enable()` sebelum cek ulang).
+    pub async fn wait_for_demand(&self) {
+        let notified = self.downloader_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.aborted
+                || st.error.is_some()
+                || st.eof
+                || !Self::collect_pages_to_fetch(&st, 1).is_empty()
+            {
+                return;
+            }
+        }
+        notified.await;
     }
 
     pub fn finish(&self) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.eof = true;
-        self.cv.notify_all();
+        self.reader_cv.notify_all();
+        self.downloader_notify.notify_waiters();
+    }
+
+    pub fn set_error(&self, msg: String) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.error = Some(msg);
+        self.reader_cv.notify_all();
+        self.downloader_notify.notify_waiters();
     }
 
     pub fn abort(&self) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.aborted = true;
-        self.cv.notify_all();
+        self.reader_cv.notify_all();
+        self.downloader_notify.notify_waiters();
+    }
+
+    pub fn is_aborted(&self) -> bool {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.aborted
     }
 
     pub fn total_len(&self) -> Option<u64> {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.total_len
     }
-}
 
-/// `MediaSource` seekable yang membaca dari `ProgressiveBuffer` secara progresif.
-pub struct ProgressiveMediaSource {
-    buf: Arc<ProgressiveBuffer>,
-    pos: u64,
-}
-
-impl ProgressiveMediaSource {
-    pub fn new(buf: Arc<ProgressiveBuffer>) -> Self {
-        Self { buf, pos: 0 }
+    pub fn page0_bytes(&self) -> Option<Vec<u8>> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.pages.get(&0).cloned()
     }
-}
 
-impl Read for ProgressiveMediaSource {
-    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+    fn read_at_blocking(&self, pos: &mut u64, out: &mut [u8]) -> std::io::Result<usize> {
         if out.is_empty() {
             return Ok(0);
         }
-        let mut st = self.buf.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             if st.aborted {
                 return Err(std::io::Error::new(
@@ -157,19 +318,74 @@ impl Read for ProgressiveMediaSource {
                     "stream aborted",
                 ));
             }
-            let pos = self.pos as usize;
-            if pos < st.data.len() {
-                let avail = &st.data[pos..];
-                let n = avail.len().min(out.len());
-                out[..n].copy_from_slice(&avail[..n]);
-                self.pos += n as u64;
-                return Ok(n);
+            if let Some(ref msg) = st.error {
+                return Err(std::io::Error::new(std::io::ErrorKind::Other, msg.clone()));
             }
+            if let Some(total) = st.total_len {
+                if *pos >= total {
+                    return Ok(0);
+                }
+            }
+
+            let page_idx = (*pos as usize) / PAGE_SIZE;
+            let in_page = (*pos as usize) % PAGE_SIZE;
+
+            if let Some(page) = st.pages.get(&page_idx) {
+                if in_page < page.len() {
+                    let avail = &page[in_page..];
+                    let n = avail.len().min(out.len());
+                    out[..n].copy_from_slice(&avail[..n]);
+
+                    let old_page = (st.reader_pos as usize) / PAGE_SIZE;
+                    *pos += n as u64;
+                    st.reader_pos = *pos;
+                    let new_page = (st.reader_pos as usize) / PAGE_SIZE;
+                    if new_page != old_page {
+                        self.downloader_notify.notify_one();
+                    }
+                    return Ok(n);
+                } else if st.eof {
+                    return Ok(0);
+                }
+            }
+
             if st.eof {
                 return Ok(0);
             }
-            st = self.buf.cv.wait(st).unwrap_or_else(|e| e.into_inner());
+
+            st.urgent_page = Some(page_idx);
+            st.reader_pos = *pos;
+            self.downloader_notify.notify_one();
+            st = self
+                .reader_cv
+                .wait(st)
+                .unwrap_or_else(|e| e.into_inner());
         }
+    }
+
+    #[cfg(test)]
+    pub fn set_reader_pos_for_test(&self, pos: u64) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.reader_pos = pos;
+        self.downloader_notify.notify_one();
+    }
+}
+
+/// `MediaSource` seekable yang membaca dari `PagedSparseBuffer` secara progresif.
+pub struct ProgressiveMediaSource {
+    buf: Arc<PagedSparseBuffer>,
+    pos: u64,
+}
+
+impl ProgressiveMediaSource {
+    pub fn new(buf: Arc<PagedSparseBuffer>) -> Self {
+        Self { buf, pos: 0 }
+    }
+}
+
+impl Read for ProgressiveMediaSource {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        self.buf.read_at_blocking(&mut self.pos, out)
     }
 }
 
@@ -202,7 +418,10 @@ impl Seek for ProgressiveMediaSource {
 
 impl MediaSource for ProgressiveMediaSource {
     fn is_seekable(&self) -> bool {
-        self.buf.total_len().is_some()
+        // Wajib false saat probe stream online supaya `symphonia-format-isomp4`
+        // berhenti di header awal (`ftyp`+`moov`+`sidx`) tanpa men-scan `moof`
+        // hingga EOF sebelum sampel PCM pertama keluar.
+        false
     }
 
     fn byte_len(&self) -> Option<u64> {
@@ -253,6 +472,366 @@ impl MediaSource for ByteSource {
     }
 }
 
+/// Satu entri segmen media pada box `sidx` ISO BMFF (ISO/IEC 14496-12).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SidxSegment {
+    pub start_time_secs: f64,
+    pub duration_secs: f64,
+    pub byte_offset: u64,
+    pub size: u32,
+}
+
+/// Indeks seek ringan untuk fragmented MP4: menyimpan header inisial (`ftyp`+`moov`)
+/// dan daftar segmen hasil parsing box `sidx` di awal halaman 0.
+#[derive(Debug, Clone)]
+pub struct Fmp4SeekIndex {
+    pub init_bytes: Vec<u8>,
+    pub segments: Vec<SidxSegment>,
+}
+
+impl Fmp4SeekIndex {
+    /// Cari segmen terakhir dengan `start_time_secs <= target_secs` secara O(log N).
+    pub fn find_segment(&self, target_secs: f64) -> Option<&SidxSegment> {
+        if self.segments.is_empty() {
+            return None;
+        }
+        let target = if target_secs.is_finite() {
+            target_secs.max(0.0)
+        } else {
+            0.0
+        };
+        let idx = self
+            .segments
+            .partition_point(|seg| seg.start_time_secs <= target);
+        Some(&self.segments[idx.saturating_sub(1)])
+    }
+}
+
+fn read_u16_be(b: &[u8], off: usize) -> Option<u16> {
+    b.get(off..off + 2)
+        .map(|s| u16::from_be_bytes([s[0], s[1]]))
+}
+
+fn read_u32_be(b: &[u8], off: usize) -> Option<u32> {
+    b.get(off..off + 4)
+        .map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
+}
+
+fn read_u64_be(b: &[u8], off: usize) -> Option<u64> {
+    b.get(off..off + 8)
+        .map(|s| u64::from_be_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]))
+}
+
+fn parse_sidx_payload(
+    payload: &[u8],
+    sidx_end_offset: u64,
+    out: &mut Vec<SidxSegment>,
+) -> Option<()> {
+    if payload.len() < 12 {
+        return None;
+    }
+    let version = payload[0];
+    let mut p = 4usize; // version (1) + flags (3)
+    p += 4; // reference_id
+    let timescale = read_u32_be(payload, p)?;
+    if timescale == 0 {
+        return None;
+    }
+    p += 4;
+
+    let (earliest_pts, first_offset) = match version {
+        0 => {
+            let ept = read_u32_be(payload, p)? as u64;
+            let fo = read_u32_be(payload, p + 4)? as u64;
+            p += 8;
+            (ept, fo)
+        }
+        1 => {
+            let ept = read_u64_be(payload, p)?;
+            let fo = read_u64_be(payload, p + 8)?;
+            p += 16;
+            (ept, fo)
+        }
+        _ => return None,
+    };
+
+    p += 2; // reserved
+    let reference_count = read_u16_be(payload, p)? as usize;
+    p += 2;
+
+    let mut cur_offset = sidx_end_offset.checked_add(first_offset)?;
+    let mut cur_time = earliest_pts;
+    let ts_f64 = timescale as f64;
+
+    for _ in 0..reference_count {
+        if p + 12 > payload.len() {
+            break;
+        }
+        let word0 = read_u32_be(payload, p)?;
+        let ref_type = (word0 >> 31) & 1;
+        let referenced_size = word0 & 0x7FFF_FFFF;
+        let subsegment_duration = read_u32_be(payload, p + 4)?;
+        p += 12;
+
+        if ref_type == 0 {
+            out.push(SidxSegment {
+                start_time_secs: (cur_time as f64) / ts_f64,
+                duration_secs: (subsegment_duration as f64) / ts_f64,
+                byte_offset: cur_offset,
+                size: referenced_size,
+            });
+        }
+        cur_offset = cur_offset.checked_add(referenced_size as u64)?;
+        cur_time = cur_time.checked_add(subsegment_duration as u64)?;
+    }
+
+    Some(())
+}
+
+/// Parse box MP4 top-level (`ftyp`, `moov`, `sidx` versi 0/1) dari awalan halaman 0.
+pub fn parse_fmp4_seek_index(prefix: &[u8]) -> Option<Fmp4SeekIndex> {
+    let mut init_bytes = Vec::new();
+    let mut segments = Vec::new();
+    let mut offset = 0usize;
+
+    while offset + 8 <= prefix.len() {
+        let size32 = read_u32_be(prefix, offset)? as usize;
+        let btype = &prefix[offset + 4..offset + 8];
+        let (box_size, header_len) = if size32 == 1 {
+            if offset + 16 > prefix.len() {
+                break;
+            }
+            let size64 = read_u64_be(prefix, offset + 8)?;
+            let Ok(sz) = usize::try_from(size64) else {
+                break;
+            };
+            (sz, 16usize)
+        } else if size32 == 0 {
+            break;
+        } else {
+            (size32, 8usize)
+        };
+
+        if box_size < header_len || offset.saturating_add(box_size) > prefix.len() {
+            break;
+        }
+
+        if btype == b"ftyp" || btype == b"moov" {
+            init_bytes.extend_from_slice(&prefix[offset..offset + box_size]);
+        } else if btype == b"sidx" {
+            let payload = &prefix[offset + header_len..offset + box_size];
+            let sidx_end_offset = (offset + box_size) as u64;
+            let _ = parse_sidx_payload(payload, sidx_end_offset, &mut segments);
+        } else if btype == b"moof" || btype == b"mdat" {
+            break;
+        }
+
+        offset += box_size;
+    }
+
+    if init_bytes.is_empty() || segments.is_empty() {
+        return None;
+    }
+
+    Some(Fmp4SeekIndex {
+        init_bytes,
+        segments,
+    })
+}
+
+/// `MediaSource` virtual non-seekable untuk lompat instan ke offset fragmen `moof`
+/// tertentu: menyajikan `init_bytes` (`ftyp`+`moov`) di awal lalu membaca langsung
+/// dari `frag_byte_offset` pada `PagedSparseBuffer` (memicu `urgent_page` target).
+pub struct SplicedFmp4Source {
+    init_bytes: Arc<Vec<u8>>,
+    buf: Arc<PagedSparseBuffer>,
+    frag_byte_offset: u64,
+    pos: u64,
+}
+
+impl SplicedFmp4Source {
+    pub fn new(init_bytes: Arc<Vec<u8>>, buf: Arc<PagedSparseBuffer>, frag_byte_offset: u64) -> Self {
+        Self {
+            init_bytes,
+            buf,
+            frag_byte_offset,
+            pos: 0,
+        }
+    }
+}
+
+impl Read for SplicedFmp4Source {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        let init_len = self.init_bytes.len() as u64;
+        if self.pos < init_len {
+            let start = self.pos as usize;
+            let avail = &self.init_bytes[start..];
+            let n = avail.len().min(out.len());
+            out[..n].copy_from_slice(&avail[..n]);
+            self.pos += n as u64;
+            return Ok(n);
+        }
+
+        let mut phys_pos = self
+            .frag_byte_offset
+            .saturating_add(self.pos.saturating_sub(init_len));
+        let start_phys = phys_pos;
+        let n = self.buf.read_at_blocking(&mut phys_pos, out)?;
+        let advanced = phys_pos.saturating_sub(start_phys).max(n as u64);
+        self.pos += advanced;
+        Ok(n)
+    }
+}
+
+impl Seek for SplicedFmp4Source {
+    fn seek(&mut self, _pos: SeekFrom) -> std::io::Result<u64> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "spliced fmp4 stream is not seekable",
+        ))
+    }
+}
+
+impl MediaSource for SplicedFmp4Source {
+    fn is_seekable(&self) -> bool {
+        false
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        None
+    }
+}
+
+struct ProbedSymphonia {
+    format: Box<dyn symphonia::core::formats::FormatReader>,
+    decoder: Box<dyn symphonia::core::codecs::Decoder>,
+    track_id: u32,
+    time_base: Option<symphonia::core::units::TimeBase>,
+    sample_rate: u32,
+    channels: u16,
+    duration: Option<Duration>,
+}
+
+fn probe_symphonia(ms: Box<dyn MediaSource>) -> Result<ProbedSymphonia, String> {
+    use symphonia::core::codecs::DecoderOptions;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+
+    let mss = MediaSourceStream::new(ms, Default::default());
+    let probed = symphonia::default::get_probe()
+        .format(
+            &Hint::new(),
+            mss,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .map_err(|e| format!("probe: {e}"))?;
+
+    let format = probed.format;
+    let track = format
+        .default_track()
+        .ok_or_else(|| "tidak ada track audio".to_string())?;
+    let track_id = track.id;
+    let params = track.codec_params.clone();
+
+    let decoder = symphonia::default::get_codecs()
+        .make(&params, &DecoderOptions::default())
+        .map_err(|e| format!("codec: {e}"))?;
+
+    let time_base = params.time_base;
+    let sample_rate = params.sample_rate.unwrap_or(44_100);
+    let channels = params.channels.map(|c| c.count() as u16).unwrap_or(2);
+    let duration = params.n_frames.and_then(|n| {
+        time_base.map(|tb| {
+            let t = tb.calc_time(n);
+            Duration::from_secs(t.seconds) + Duration::from_secs_f64(t.frac)
+        })
+    });
+
+    Ok(ProbedSymphonia {
+        format,
+        decoder,
+        track_id,
+        time_base,
+        sample_rate,
+        channels,
+        duration,
+    })
+}
+
+fn decode_packet_into(
+    format: &mut dyn symphonia::core::formats::FormatReader,
+    decoder: &mut dyn symphonia::core::codecs::Decoder,
+    track_id: u32,
+    time_base: Option<symphonia::core::units::TimeBase>,
+    skip_until: Option<(f64, f64)>, // (target_abs_secs, seg_start_secs)
+    samples: &mut Vec<f32>,
+    sample_rate: &mut u32,
+    channels: &mut u16,
+) -> Result<bool, String> {
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::errors::Error as SymError;
+
+    samples.clear();
+    let mut abs_ts_mode: Option<bool> = None;
+
+    loop {
+        let packet = match format.next_packet() {
+            Ok(p) => p,
+            Err(SymError::IoError(ref e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                return Ok(false);
+            }
+            Err(SymError::ResetRequired) => return Ok(false),
+            Err(e) => return Err(format!("packet: {e}")),
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+
+        if let Some((target_abs, seg_start)) = skip_until {
+            if let Some(tb) = time_base {
+                let t = tb.calc_time(packet.ts);
+                let pkt_secs = (t.seconds as f64) + t.frac;
+                let is_abs = *abs_ts_mode.get_or_insert(pkt_secs + 1.0 >= seg_start);
+                let threshold = if is_abs {
+                    target_abs - 0.05
+                } else {
+                    (target_abs - seg_start).max(0.0) - 0.05
+                };
+                if pkt_secs < threshold {
+                    let _ = decoder.decode(&packet);
+                    continue;
+                }
+            }
+        }
+
+        match decoder.decode(&packet) {
+            Ok(decoded) => {
+                let spec = *decoded.spec();
+                *sample_rate = spec.rate;
+                *channels = spec.channels.count() as u16;
+                let cap = decoded.capacity() as u64;
+                if cap == 0 {
+                    continue;
+                }
+                let mut sbuf = SampleBuffer::<f32>::new(cap, spec);
+                sbuf.copy_interleaved_ref(decoded);
+                samples.extend_from_slice(sbuf.samples());
+                if !samples.is_empty() {
+                    return Ok(true);
+                }
+            }
+            // Frame rusak: lewati, jangan gagalkan seluruh lagu.
+            Err(SymError::DecodeError(_)) => continue,
+            Err(e) => return Err(format!("decode: {e}")),
+        }
+    }
+}
+
 /// Decoder streaming berbasis Symphonia yang mengimplementasikan `rodio::Source`
 /// dan mendekode paket audio secara on-demand tanpa memuat seluruh PCM ke RAM.
 pub struct SymphoniaStreamSource {
@@ -264,54 +843,22 @@ pub struct SymphoniaStreamSource {
     duration: Option<Duration>,
     samples: Vec<f32>,
     sample_idx: usize,
+    stream_seek: Option<(Arc<PagedSparseBuffer>, Arc<Fmp4SeekIndex>)>,
 }
 
 impl SymphoniaStreamSource {
     pub fn from_media_source(ms: Box<dyn MediaSource>) -> Result<Self, String> {
-        use symphonia::core::codecs::DecoderOptions;
-        use symphonia::core::formats::FormatOptions;
-        use symphonia::core::meta::MetadataOptions;
-        use symphonia::core::probe::Hint;
-
-        let mss = MediaSourceStream::new(ms, Default::default());
-        let probed = symphonia::default::get_probe()
-            .format(
-                &Hint::new(),
-                mss,
-                &FormatOptions::default(),
-                &MetadataOptions::default(),
-            )
-            .map_err(|e| format!("probe: {e}"))?;
-
-        let format = probed.format;
-        let track = format
-            .default_track()
-            .ok_or_else(|| "tidak ada track audio".to_string())?;
-        let track_id = track.id;
-        let params = track.codec_params.clone();
-
-        let decoder = symphonia::default::get_codecs()
-            .make(&params, &DecoderOptions::default())
-            .map_err(|e| format!("codec: {e}"))?;
-
-        let sample_rate = params.sample_rate.unwrap_or(44_100);
-        let channels = params.channels.map(|c| c.count() as u16).unwrap_or(2);
-        let duration = params.n_frames.and_then(|n| {
-            params.time_base.map(|tb| {
-                let t = tb.calc_time(n);
-                Duration::from_secs(t.seconds) + Duration::from_secs_f64(t.frac)
-            })
-        });
-
+        let probed = probe_symphonia(ms)?;
         let mut src = Self {
-            format,
-            decoder,
-            track_id,
-            sample_rate,
-            channels,
-            duration,
+            format: probed.format,
+            decoder: probed.decoder,
+            track_id: probed.track_id,
+            sample_rate: probed.sample_rate,
+            channels: probed.channels,
+            duration: probed.duration,
             samples: Vec::new(),
             sample_idx: 0,
+            stream_seek: None,
         };
 
         // Dekode paket pertama saat init supaya `sample_rate` & `channels`
@@ -322,46 +869,31 @@ impl SymphoniaStreamSource {
         Ok(src)
     }
 
-    fn decode_next_packet(&mut self) -> Result<bool, String> {
-        use symphonia::core::audio::SampleBuffer;
-        use symphonia::core::errors::Error as SymError;
-
-        self.samples.clear();
-        self.sample_idx = 0;
-
-        loop {
-            let packet = match self.format.next_packet() {
-                Ok(p) => p,
-                Err(SymError::IoError(ref e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                    return Ok(false);
-                }
-                Err(SymError::ResetRequired) => return Ok(false),
-                Err(e) => return Err(format!("packet: {e}")),
-            };
-            if packet.track_id() != self.track_id {
-                continue;
-            }
-            match self.decoder.decode(&packet) {
-                Ok(decoded) => {
-                    let spec = *decoded.spec();
-                    self.sample_rate = spec.rate;
-                    self.channels = spec.channels.count() as u16;
-                    let cap = decoded.capacity() as u64;
-                    if cap == 0 {
-                        continue;
-                    }
-                    let mut sbuf = SampleBuffer::<f32>::new(cap, spec);
-                    sbuf.copy_interleaved_ref(decoded);
-                    self.samples.extend_from_slice(sbuf.samples());
-                    if !self.samples.is_empty() {
-                        return Ok(true);
-                    }
-                }
-                // Frame rusak: lewati, jangan gagalkan seluruh lagu.
-                Err(SymError::DecodeError(_)) => continue,
-                Err(e) => return Err(format!("decode: {e}")),
-            }
+    pub fn from_paged_stream(buf: Arc<PagedSparseBuffer>) -> Result<Self, String> {
+        let seek_index = buf
+            .page0_bytes()
+            .and_then(|p0| parse_fmp4_seek_index(&p0))
+            .map(Arc::new);
+        let ms: Box<dyn MediaSource> = Box::new(ProgressiveMediaSource::new(Arc::clone(&buf)));
+        let mut src = Self::from_media_source(ms)?;
+        if let Some(idx) = seek_index {
+            src.stream_seek = Some((buf, idx));
         }
+        Ok(src)
+    }
+
+    fn decode_next_packet(&mut self) -> Result<bool, String> {
+        self.sample_idx = 0;
+        decode_packet_into(
+            &mut *self.format,
+            &mut *self.decoder,
+            self.track_id,
+            None,
+            None,
+            &mut self.samples,
+            &mut self.sample_rate,
+            &mut self.channels,
+        )
     }
 }
 
@@ -408,6 +940,48 @@ impl Source for SymphoniaStreamSource {
     }
 
     fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
+        if let Some((ref buf, ref index)) = self.stream_seek {
+            let not_supported = || rodio::source::SeekError::NotSupported {
+                underlying_source: std::any::type_name::<Self>(),
+            };
+            let target_secs = pos.as_secs_f64();
+            let seg = index.find_segment(target_secs).ok_or_else(not_supported)?;
+            let spliced = SplicedFmp4Source::new(
+                Arc::new(index.init_bytes.clone()),
+                Arc::clone(buf),
+                seg.byte_offset,
+            );
+            let mut probed = probe_symphonia(Box::new(spliced)).map_err(|_| not_supported())?;
+            let mut new_samples = Vec::new();
+            let mut rate = probed.sample_rate;
+            let mut ch = probed.channels;
+            let skip_until = if (target_secs - seg.start_time_secs).max(0.0) > 0.05 {
+                Some((target_secs, seg.start_time_secs))
+            } else {
+                None
+            };
+            decode_packet_into(
+                &mut *probed.format,
+                &mut *probed.decoder,
+                probed.track_id,
+                probed.time_base,
+                skip_until,
+                &mut new_samples,
+                &mut rate,
+                &mut ch,
+            )
+            .map_err(|_| not_supported())?;
+
+            self.format = probed.format;
+            self.decoder = probed.decoder;
+            self.track_id = probed.track_id;
+            self.sample_rate = rate;
+            self.channels = ch;
+            self.samples = new_samples;
+            self.sample_idx = 0;
+            return Ok(());
+        }
+
         use symphonia::core::formats::{SeekMode, SeekTo};
         use symphonia::core::units::Time;
 
@@ -448,10 +1022,9 @@ impl PlaySource {
     }
 }
 
-/// Buat sumber streaming dari `ProgressiveBuffer` menggunakan `SymphoniaStreamSource`.
-fn buat_sumber_stream(buf: Arc<ProgressiveBuffer>) -> Result<PlaySource, String> {
-    let ms: Box<dyn MediaSource> = Box::new(ProgressiveMediaSource::new(buf));
-    let src = SymphoniaStreamSource::from_media_source(ms)?;
+/// Buat sumber streaming dari `PagedSparseBuffer` menggunakan `SymphoniaStreamSource`.
+fn buat_sumber_stream(buf: Arc<PagedSparseBuffer>) -> Result<PlaySource, String> {
+    let src = SymphoniaStreamSource::from_paged_stream(buf)?;
     Ok(PlaySource::Symphonia(Box::new(src)))
 }
 
@@ -513,7 +1086,7 @@ fn buat_sumber(bytes: &[u8]) -> Result<(PlaySource, Option<tempfile::NamedTempFi
 pub struct AudioEngine {
     tx: Sender<AudioCmd>,
     state: Arc<Mutex<AudioSnapshot>>,
-    active_stream: Mutex<Option<Arc<ProgressiveBuffer>>>,
+    active_stream: Mutex<Option<Arc<PagedSparseBuffer>>>,
 }
 
 impl AudioEngine {
@@ -766,7 +1339,7 @@ impl AudioEngine {
         }
     }
 
-    fn swap_active_stream(&self, next: Option<Arc<ProgressiveBuffer>>) {
+    fn swap_active_stream(&self, next: Option<Arc<PagedSparseBuffer>>) {
         if let Ok(mut guard) = self.active_stream.lock() {
             if let Some(old) = guard.take() {
                 old.abort();
@@ -800,7 +1373,7 @@ impl AudioEngine {
         let _ = self.tx.send(AudioCmd::PlayBytes { generation, bytes });
     }
 
-    pub fn play_stream(&self, generation: u64, stream: Arc<ProgressiveBuffer>) {
+    pub fn play_stream(&self, generation: u64, stream: Arc<PagedSparseBuffer>) {
         self.swap_active_stream(Some(Arc::clone(&stream)));
         let _ = self.tx.send(AudioCmd::PlayStream { generation, stream });
     }
@@ -875,38 +1448,319 @@ mod decode_probe {
     }
 
     #[test]
-    fn progressive_buffer_baca_bertahap_dan_eof() {
+    fn paged_buffer_baca_lintas_halaman_dan_halaman_akhir_parsial() {
         use std::io::Read;
-        let buf = super::ProgressiveBuffer::new(Some(10));
+        let total = (super::PAGE_SIZE + 123) as u64;
+        let buf = super::PagedSparseBuffer::new(Some(total), None);
+        let p0 = vec![0xAAu8; super::PAGE_SIZE];
+        let p1 = vec![0xBBu8; 123];
         let buf_w = std::sync::Arc::clone(&buf);
         let h = std::thread::spawn(move || {
-            buf_w.push(b"hello");
+            buf_w.insert_page(0, p0);
             std::thread::sleep(std::time::Duration::from_millis(15));
-            buf_w.push(b"world");
-            buf_w.finish();
+            buf_w.insert_page(1, p1);
         });
 
         let mut src = super::ProgressiveMediaSource::new(buf);
         let mut out = Vec::new();
         src.read_to_end(&mut out).unwrap();
         h.join().unwrap();
-        assert_eq!(&out, b"helloworld");
+        assert_eq!(out.len(), total as usize);
+        assert!(out[..super::PAGE_SIZE].iter().all(|&b| b == 0xAA));
+        assert!(out[super::PAGE_SIZE..].iter().all(|&b| b == 0xBB));
     }
 
     #[test]
-    fn progressive_buffer_abort_membangunkan_reader() {
+    fn sliding_window_berhenti_saat_penuh_dan_lanjut_saat_reader_maju() {
+        // 30 MiB, 20 menit (1_200_000 ms) -> jendela 3 menit = 4.5 MiB -> 18 halaman (0..=18)
+        let total = 30 * 1024 * 1024u64;
+        let buf = super::PagedSparseBuffer::new(Some(total), Some(1_200_000));
+        for p in 0..=18 {
+            assert_eq!(buf.next_page_to_fetch(), Some(p));
+            buf.insert_page(p, vec![0u8; super::PAGE_SIZE]);
+        }
+        // Jendela 3 menit penuh (0..=18), halaman 19 tidak diambil sebelum reader maju.
+        assert_eq!(buf.next_page_to_fetch(), None);
+
+        // Reader maju ke halaman 2 -> jendela bergeser ke 2..=20 -> halaman 19 diminta.
+        buf.set_reader_pos_for_test((2 * super::PAGE_SIZE) as u64);
+        assert_eq!(buf.next_page_to_fetch(), Some(19));
+    }
+
+    #[test]
+    fn sparse_seek_memprioritaskan_urgent_page() {
+        use std::io::{Read, Seek, SeekFrom};
+        let total = (30 * super::PAGE_SIZE) as u64;
+        let buf = super::PagedSparseBuffer::new(Some(total), None);
+        buf.insert_page(0, vec![0x11u8; super::PAGE_SIZE]);
+
+        let buf_r = std::sync::Arc::clone(&buf);
+        let reader = std::thread::spawn(move || {
+            let mut src = super::ProgressiveMediaSource::new(buf_r);
+            src.seek(SeekFrom::Start((20 * super::PAGE_SIZE) as u64))
+                .unwrap();
+            let mut byte = [0u8; 1];
+            src.read_exact(&mut byte).unwrap();
+            byte[0]
+        });
+
+        // Tunggu sebentar hingga reader menyetel urgent_page = 20
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(buf.next_page_to_fetch(), Some(20));
+        buf.insert_page(20, vec![0x77u8; super::PAGE_SIZE]);
+
+        assert_eq!(reader.join().unwrap(), 0x77);
+    }
+
+    #[test]
+    fn eviction_menjaga_halaman_nol_dan_jendela_aktif() {
+        let total = (70 * super::PAGE_SIZE) as u64;
+        let buf = super::PagedSparseBuffer::new(Some(total), None);
+        for p in 0..30 {
+            buf.insert_page(p, vec![p as u8; 16]);
+        }
+        // Pindah reader ke halaman 45 lalu masukkan halaman 30..60 (total > 48 halaman)
+        buf.set_reader_pos_for_test((45 * super::PAGE_SIZE) as u64);
+        for p in 30..60 {
+            buf.insert_page(p, vec![p as u8; 16]);
+        }
+        let st = buf.state.lock().unwrap();
+        assert!(st.pages.len() <= super::MAX_CACHED_PAGES);
+        assert!(st.pages.contains_key(&0), "halaman 0 wajib dipertahankan");
+        assert!(st.pages.contains_key(&45), "halaman aktif wajib dipertahankan");
+    }
+
+    #[test]
+    fn abort_membangunkan_reader_dan_menghentikan_downloader() {
         use std::io::Read;
-        let buf = super::ProgressiveBuffer::new(Some(100));
+        let buf = super::PagedSparseBuffer::new(Some(10 * super::PAGE_SIZE as u64), None);
         let buf_w = std::sync::Arc::clone(&buf);
         let h = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(15));
             buf_w.abort();
         });
 
-        let mut src = super::ProgressiveMediaSource::new(buf);
+        let mut src = super::ProgressiveMediaSource::new(std::sync::Arc::clone(&buf));
         let mut out = [0u8; 16];
         let err = src.read(&mut out).unwrap_err();
         h.join().unwrap();
         assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+        assert_eq!(buf.next_page_to_fetch(), None);
+    }
+
+    #[test]
+    fn short_206_halaman_parsial_tetap_diminta_ulang_tanpa_deadlock() {
+        let total = (3 * super::PAGE_SIZE) as u64;
+        let buf = super::PagedSparseBuffer::new(Some(total), None);
+        // Server mengembalikan short 206 hanya 128 KiB untuk halaman 0
+        buf.insert_page(0, vec![0xAAu8; 128 * 1024]);
+        // Karena belum >= PAGE_SIZE, halaman 0 tetap dianggap belum lengkap
+        assert_eq!(buf.next_pages_to_fetch(2), vec![0, 1]);
+
+        // Setelah halaman 0 dilengkapi jadi PAGE_SIZE penuh, giliran 1 & 2
+        buf.insert_page(0, vec![0xAAu8; super::PAGE_SIZE]);
+        assert_eq!(buf.next_pages_to_fetch(2), vec![1, 2]);
+    }
+
+    #[test]
+    fn insert_page_nol_lalu_insert_sequential_tidak_menimpa_halaman_nol() {
+        let buf = super::PagedSparseBuffer::new(None, None);
+        buf.insert_page(0, vec![0x11u8; super::PAGE_SIZE]);
+        buf.insert_sequential(&vec![0x22u8; super::PAGE_SIZE]);
+        let st = buf.state.lock().unwrap();
+        assert_eq!(st.pages.get(&0).unwrap()[0], 0x11);
+        assert_eq!(st.pages.get(&1).unwrap()[0], 0x22);
+    }
+
+    #[test]
+    fn next_pages_to_fetch_prioritas_urgent_dan_batas_jendela() {
+        let total = (30 * super::PAGE_SIZE) as u64;
+        let buf = super::PagedSparseBuffer::new(Some(total), Some(1_200_000));
+        // Simulasi reader minta halaman 20 (urgent) saat jendela normal di 0..=9
+        {
+            let mut st = buf.state.lock().unwrap();
+            st.urgent_page = Some(20);
+        }
+        assert_eq!(buf.next_pages_to_fetch(2), vec![20, 0]);
+        buf.insert_page(20, vec![0u8; super::PAGE_SIZE]);
+        assert_eq!(buf.next_pages_to_fetch(2), vec![0, 1]);
+    }
+
+    #[test]
+    fn wait_for_demand_langsung_selesai_bila_abort_sebelum_await() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let buf = super::PagedSparseBuffer::new(Some(super::PAGE_SIZE as u64), None);
+            buf.insert_page(0, vec![0u8; super::PAGE_SIZE]);
+            // Simulasi abort tepat sebelum wait_for_demand().await
+            buf.abort();
+            tokio::time::timeout(
+                std::time::Duration::from_millis(100),
+                buf.wait_for_demand(),
+            )
+            .await
+            .expect("wait_for_demand tidak boleh hang setelah abort");
+        });
+    }
+
+    fn build_mp4_box(btype: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let size = (8 + payload.len()) as u32;
+        let mut out = Vec::with_capacity(size as usize);
+        out.extend_from_slice(&size.to_be_bytes());
+        out.extend_from_slice(btype);
+        out.extend_from_slice(payload);
+        out
+    }
+
+    fn build_sidx_v0(
+        timescale: u32,
+        earliest_pts: u32,
+        first_offset: u32,
+        entries: &[(u32, u32)], // (size, duration)
+    ) -> Vec<u8> {
+        let mut p = Vec::new();
+        p.push(0); // version = 0
+        p.extend_from_slice(&[0, 0, 0]); // flags
+        p.extend_from_slice(&1u32.to_be_bytes()); // reference_id
+        p.extend_from_slice(&timescale.to_be_bytes());
+        p.extend_from_slice(&earliest_pts.to_be_bytes());
+        p.extend_from_slice(&first_offset.to_be_bytes());
+        p.extend_from_slice(&0u16.to_be_bytes()); // reserved
+        p.extend_from_slice(&(entries.len() as u16).to_be_bytes());
+        for &(sz, dur) in entries {
+            p.extend_from_slice(&(sz & 0x7FFF_FFFF).to_be_bytes());
+            p.extend_from_slice(&dur.to_be_bytes());
+            p.extend_from_slice(&0x8000_0000u32.to_be_bytes()); // sap
+        }
+        build_mp4_box(b"sidx", &p)
+    }
+
+    fn build_sidx_v1(
+        timescale: u32,
+        earliest_pts: u64,
+        first_offset: u64,
+        entries: &[(u32, u32)],
+    ) -> Vec<u8> {
+        let mut p = Vec::new();
+        p.push(1); // version = 1
+        p.extend_from_slice(&[0, 0, 0]);
+        p.extend_from_slice(&1u32.to_be_bytes());
+        p.extend_from_slice(&timescale.to_be_bytes());
+        p.extend_from_slice(&earliest_pts.to_be_bytes());
+        p.extend_from_slice(&first_offset.to_be_bytes());
+        p.extend_from_slice(&0u16.to_be_bytes());
+        p.extend_from_slice(&(entries.len() as u16).to_be_bytes());
+        for &(sz, dur) in entries {
+            p.extend_from_slice(&(sz & 0x7FFF_FFFF).to_be_bytes());
+            p.extend_from_slice(&dur.to_be_bytes());
+            p.extend_from_slice(&0x8000_0000u32.to_be_bytes());
+        }
+        build_mp4_box(b"sidx", &p)
+    }
+
+    #[test]
+    fn parse_sidx_v0_v1_dan_binary_search_segmen() {
+        let ftyp = build_mp4_box(b"ftyp", b"isom\x00\x00\x02\x00");
+        let moov = build_mp4_box(b"moov", b"dummy_moov_payload");
+
+        // sidx v0: timescale 1000, ept=0, first_offset=0, segmen 5 detik (5000ms) x 4
+        let entries_v0 = vec![(1000, 5000), (1200, 5000), (1400, 5000), (1600, 5000)];
+        let sidx_v0 = build_sidx_v0(1000, 0, 0, &entries_v0);
+        let moof = build_mp4_box(b"moof", b"frag0");
+
+        let mut blob_v0 = Vec::new();
+        blob_v0.extend_from_slice(&ftyp);
+        blob_v0.extend_from_slice(&moov);
+        blob_v0.extend_from_slice(&sidx_v0);
+        let expected_sidx_end_v0 = blob_v0.len() as u64;
+        blob_v0.extend_from_slice(&moof);
+
+        let idx_v0 = super::parse_fmp4_seek_index(&blob_v0).expect("sidx v0 harus ter-parse");
+        assert_eq!(idx_v0.init_bytes.len(), ftyp.len() + moov.len());
+        assert_eq!(idx_v0.segments.len(), 4);
+        assert_eq!(idx_v0.segments[0].byte_offset, expected_sidx_end_v0);
+        assert_eq!(idx_v0.segments[1].byte_offset, expected_sidx_end_v0 + 1000);
+        assert_eq!(idx_v0.segments[2].start_time_secs, 10.0);
+        assert_eq!(idx_v0.segments[2].byte_offset, expected_sidx_end_v0 + 2200);
+
+        // Binary search segmen berdasarkan target detik
+        assert_eq!(idx_v0.find_segment(-1.0).unwrap().start_time_secs, 0.0);
+        assert_eq!(idx_v0.find_segment(4.9).unwrap().start_time_secs, 0.0);
+        assert_eq!(idx_v0.find_segment(5.0).unwrap().start_time_secs, 5.0);
+        assert_eq!(idx_v0.find_segment(12.3).unwrap().start_time_secs, 10.0);
+        assert_eq!(idx_v0.find_segment(99.0).unwrap().start_time_secs, 15.0);
+
+        // sidx v1: timescale 44100, ept=44100 (mulai 1.0s), first_offset=16, 2 segmen masing-masing 2.0s
+        let entries_v1 = vec![(8000, 88200), (9000, 88200)];
+        let sidx_v1 = build_sidx_v1(44100, 44100, 16, &entries_v1);
+        let mut blob_v1 = Vec::new();
+        blob_v1.extend_from_slice(&ftyp);
+        blob_v1.extend_from_slice(&moov);
+        blob_v1.extend_from_slice(&sidx_v1);
+        let expected_sidx_end_v1 = blob_v1.len() as u64;
+        blob_v1.extend_from_slice(&moof);
+
+        let idx_v1 = super::parse_fmp4_seek_index(&blob_v1).expect("sidx v1 harus ter-parse");
+        assert_eq!(idx_v1.segments.len(), 2);
+        assert_eq!(idx_v1.segments[0].start_time_secs, 1.0);
+        assert_eq!(idx_v1.segments[0].byte_offset, expected_sidx_end_v1 + 16);
+        assert_eq!(idx_v1.segments[1].start_time_secs, 3.0);
+        assert_eq!(
+            idx_v1.segments[1].byte_offset,
+            expected_sidx_end_v1 + 16 + 8000
+        );
+    }
+
+    #[test]
+    fn spliced_fmp4_source_baca_init_lalu_sparse_seek_tanpa_halaman_perantara() {
+        use std::io::Read;
+        use symphonia::core::io::MediaSource;
+
+        let total = (25 * super::PAGE_SIZE) as u64;
+        let buf = super::PagedSparseBuffer::new(Some(total), Some(1_200_000));
+        buf.insert_page(0, vec![0x11u8; super::PAGE_SIZE]);
+
+        let init = std::sync::Arc::new(vec![0xAA, 0xBB, 0xCC, 0xDD]);
+        let frag_offset = (20 * super::PAGE_SIZE + 7) as u64;
+
+        let mut src = super::SplicedFmp4Source::new(
+            std::sync::Arc::clone(&init),
+            std::sync::Arc::clone(&buf),
+            frag_offset,
+        );
+        assert!(!src.is_seekable());
+
+        // 1) Baca 4 byte pertama harus langsung keluar dari init_bytes
+        let mut head = [0u8; 4];
+        src.read_exact(&mut head).unwrap();
+        assert_eq!(head, [0xAA, 0xBB, 0xCC, 0xDD]);
+
+        // 2) Baca byte berikutnya -> harus memicu urgent_page = 20 tanpa meminta halaman 1..19
+        let buf_r = std::sync::Arc::clone(&buf);
+        let reader = std::thread::spawn(move || {
+            let mut frag = [0u8; 3];
+            src.read_exact(&mut frag).unwrap();
+            frag
+        });
+
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let requested = buf_r.next_pages_to_fetch(2);
+        assert_eq!(requested[0], 20, "harus langsung meminta halaman target 20");
+        assert!(
+            !requested.contains(&1) && !requested.contains(&19),
+            "halaman perantara tidak boleh diminta saat sparse seek: {:?}",
+            requested
+        );
+
+        let mut p20 = vec![0x55u8; super::PAGE_SIZE];
+        p20[7] = 0xDE;
+        p20[8] = 0xAD;
+        p20[9] = 0xBE;
+        buf_r.insert_page(20, p20);
+
+        assert_eq!(reader.join().unwrap(), [0xDE, 0xAD, 0xBE]);
     }
 }
