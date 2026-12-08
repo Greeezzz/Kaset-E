@@ -10,6 +10,7 @@ import app.kaset.mobile.kasetcore.AndroidLyrics
 import app.kaset.mobile.kasetcore.AndroidTrack
 import app.kaset.mobile.ui.KasetAppModel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -84,6 +85,8 @@ internal class LyricsController(
 
     private var muatUlang: (() -> Unit)? = null
     private var videoIdAktif: String? = null
+    private var muatJob: Job? = null
+    private var terjemahJob: Job? = null
 
     val baris get() = lirik?.lines.orEmpty()
     val sinkron get() = apakahSinkron(lirik)
@@ -101,6 +104,9 @@ internal class LyricsController(
         coverUrl: String?,
     ) {
         videoIdAktif = videoId
+        // Respons lagu lama yang datang terlambat tidak boleh menimpa lagu aktif.
+        muatJob?.cancel()
+        terjemahJob?.cancel()
         if (videoId == null) {
             memuat = false
             muatUlang = null
@@ -123,7 +129,8 @@ internal class LyricsController(
         coverUrl: String?,
     ) {
         memuat = true
-        scope.launch {
+        muatJob?.cancel()
+        muatJob = scope.launch {
             lirik = model.lirik(
                 AndroidTrack(
                     videoId = videoId,
@@ -135,6 +142,7 @@ internal class LyricsController(
                     coverUrl = coverUrl.orEmpty(),
                 ),
             )
+            if (videoId != videoIdAktif) return@launch
             memuat = false
             ikutOtomatis = true
         }
@@ -143,9 +151,12 @@ internal class LyricsController(
     /** Terjemahan dimuat saat mode aktif dan daftar baris sudah diketahui. */
     fun muatTerjemahan(videoId: String?) {
         if (modeTerjemah == "off" || videoId == null || lirik == null) return
-        scope.launch {
+        terjemahJob?.cancel()
+        terjemahJob = scope.launch {
             memuatTerjemah = true
-            terjemahan = model.terjemahLirik(videoId, modeTerjemah).getOrElse { emptyList() }
+            val hasil = model.terjemahLirik(videoId, modeTerjemah).getOrElse { emptyList() }
+            if (videoId != videoIdAktif) return@launch
+            terjemahan = hasil
             memuatTerjemah = false
         }
     }

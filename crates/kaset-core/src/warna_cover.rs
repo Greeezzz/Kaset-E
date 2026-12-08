@@ -169,10 +169,23 @@ pub fn rgb_dominan<I: IntoIterator<Item = [u8; 3]>>(piksel: I) -> Option<[u8; 3]
     None
 }
 
+/// Batas decode: cover asli maksimal 4K, alokasi maksimal 64 MB. Mencegah
+/// decompression bomb (header PNG/JPEG raksasa) memakan memori proses.
+const MAKS_DIMENSI_GAMBAR: u32 = 4096;
+const MAKS_ALOKASI_GAMBAR: u64 = 64 * 1024 * 1024;
+
 /// Baca bytes gambar (JPEG/PNG/WebP), downsample ringan 24×24, lalu hasilkan
 /// tint ambient. `None` jika gambar tidak bisa didekode.
 pub fn tinta_dari_bytes(bytes: &[u8]) -> Option<Tinta> {
-    let img = image::load_from_memory(bytes).ok()?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut batas = image::Limits::default();
+    batas.max_image_width = Some(MAKS_DIMENSI_GAMBAR);
+    batas.max_image_height = Some(MAKS_DIMENSI_GAMBAR);
+    batas.max_alloc = Some(MAKS_ALOKASI_GAMBAR);
+    reader.limits(batas);
+    let img = reader.decode().ok()?;
     let kecil = img.thumbnail(24, 24).to_rgb8();
     let px = kecil.pixels().map(|p| [p[0], p[1], p[2]]);
     rgb_dominan(px).map(|[r, g, b]| tinta_dari_rgb(r, g, b))
@@ -181,6 +194,13 @@ pub fn tinta_dari_bytes(bytes: &[u8]) -> Option<Tinta> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tinta_dari_bytes_menolak_data_korup() {
+        assert!(tinta_dari_bytes(b"bukan gambar sama sekali").is_none());
+        assert!(tinta_dari_bytes(&[0u8; 64]).is_none());
+        assert!(tinta_dari_bytes(&[]).is_none());
+    }
 
     fn aman(t: Tinta) {
         assert!(

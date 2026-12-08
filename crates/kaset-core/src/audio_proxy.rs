@@ -670,13 +670,23 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
 
                 let mut written_this_req: u64 = 0;
                 let mut stream_err = false;
+                // Server membalas 200 penuh untuk permintaan offset > 0:
+                // buang `offset` byte pertama agar tidak menulis byte 0 ke posisi offset.
+                let mut sisa_buang = if full_unranged { offset } else { 0 };
                 loop {
                     match tokio::time::timeout(IDLE_READ_TIMEOUT, resp.chunk()).await {
                         Ok(Ok(Some(bytes))) => {
                             if bytes.is_empty() {
                                 continue;
                             }
-                            let slice = if full_unranged {
+                            let slice = if sisa_buang > 0 {
+                                let (sisa, tersisa) = potong_awalan(&bytes, sisa_buang);
+                                sisa_buang = tersisa;
+                                if sisa.is_empty() {
+                                    continue;
+                                }
+                                sisa
+                            } else if full_unranged {
                                 &bytes[..]
                             } else {
                                 let sisa = (expected_len - written_this_req) as usize;
@@ -1126,9 +1136,36 @@ fn alasan_frasa(kode: u16) -> &'static str {
     }
 }
 
+/// Buang `sisa_buang` byte pertama dari chunk (server 200 penuh saat offset > 0).
+/// Mengembalikan potongan yang boleh ditulis dan sisa byte yang masih harus dibuang.
+fn potong_awalan(bytes: &[u8], sisa_buang: u64) -> (&[u8], u64) {
+    let buang = (sisa_buang as usize).min(bytes.len());
+    (&bytes[buang..], sisa_buang - buang as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn potong_awalan_membuang_prefix_dan_meneruskan_sisa() {
+        let (sisa, buang) = potong_awalan(b"abcdef", 2);
+        assert_eq!(sisa, b"cdef");
+        assert_eq!(buang, 0);
+
+        let (sisa, buang) = potong_awalan(b"ab", 5);
+        assert!(sisa.is_empty());
+        assert_eq!(buang, 3);
+
+        let (sisa, buang) = potong_awalan(b"abcdef", 0);
+        assert_eq!(sisa, b"abcdef");
+        assert_eq!(buang, 0);
+
+        // Offset tepat di akhir file: semua byte dibuang, tidak ada yang ditulis.
+        let (sisa, buang) = potong_awalan(b"abcdef", 6);
+        assert!(sisa.is_empty());
+        assert_eq!(buang, 0);
+    }
 
     #[test]
     fn parse_request_line_ambil_metode_dan_path() {

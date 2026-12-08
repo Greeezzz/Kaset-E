@@ -8,7 +8,7 @@
 //! menulis file. Render hanya membaca `CoverCache::path`. Pengunduhan terjadi
 //! di background (`prefetch`), hasilnya dipoll loop UI 250 ms lewat `drain`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -34,6 +34,8 @@ fn ticks_on() -> bool {
 }
 
 const MAX_INFLIGHT: usize = 4;
+/// Batas entri cache cover/ambient agar sesi berjam-jam tidak tumbuh tanpa batas.
+const MAX_ENTRI_NAMA: usize = 512;
 const MAX_BYTES: usize = 5 * 1024 * 1024;
 const TANGGA: &[&str] = &["maxresdefault", "sddefault", "hqdefault", "mqdefault"];
 
@@ -48,6 +50,8 @@ pub struct CoverCache {
     pending: HashSet<String>,
     thumbs: HashSet<String>,
     failed: HashSet<String>,
+    /// Urutan sisip untuk eviksi FIFO saat cache melewati `MAX_ENTRI_NAMA`.
+    urutan: VecDeque<String>,
     done: Arc<Mutex<Vec<HasilCover>>>,
 }
 
@@ -66,7 +70,27 @@ impl CoverCache {
             pending: HashSet::new(),
             thumbs: HashSet::new(),
             failed: HashSet::new(),
+            urutan: VecDeque::new(),
             done: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    /// Catat urutan sisip dan buang entri tertua bila cache melewati batas.
+    /// Entri yang dibuang aman: cover tetap ada di disk dan dimuat ulang saat prefetch.
+    fn catat_urutan(&mut self, id: &str) {
+        if !self.urutan.iter().any(|x| x == id) {
+            self.urutan.push_back(id.to_string());
+        }
+        while self.urutan.len() > MAX_ENTRI_NAMA {
+            let Some(lama) = self.urutan.pop_front() else {
+                break;
+            };
+            self.paths.remove(&lama);
+            self.thumb_paths.remove(&lama);
+            self.ambient.remove(&lama);
+            self.failed.remove(&lama);
+            self.thumbs.remove(&lama);
+            self.pending.remove(&lama);
         }
     }
 
@@ -106,6 +130,7 @@ impl CoverCache {
             }
             if let Some(existing) = cover_file(&dir, id) {
                 self.paths.insert(id.clone(), existing.clone());
+                self.catat_urutan(id);
                 // Migrasi cache lama: kecilkan cover > 480 px dan buat thumb 96 px.
                 let thumb = existing.with_file_name(thumb_file_name(id));
                 if thumb.is_file() {
@@ -162,10 +187,12 @@ impl CoverCache {
                         }
                         self.thumb_paths.insert(id.clone(), thumb);
                     }
-                    self.paths.insert(id, p);
+                    self.paths.insert(id.clone(), p);
+                    self.catat_urutan(&id);
                 }
                 None => {
-                    self.failed.insert(id);
+                    self.failed.insert(id.clone());
+                    self.catat_urutan(&id);
                 }
             }
         }

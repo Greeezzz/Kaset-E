@@ -54,6 +54,9 @@ private data class PrefetchedStream(val stream: AndroidStream, val savedAtMs: Lo
 /** Jeda wajib sebelum prefetch boleh menembak (debounce anti bot-check). */
 private const val PREFETCH_JEDA_MS = 8_000L
 
+/** Umur maksimal hasil resolve yang boleh dipakai ulang (URL googlevideo). */
+private const val PREFETCH_TTL_MS = 5 * 60_000L
+
 /** Key extras MediaMetadata: daftar URL cover cadangan untuk BitmapLoader. */
 private const val KUNCI_COVER_FALLBACK = "kaset_cover_fallbacks"
 
@@ -90,6 +93,12 @@ class KasetMediaService : MediaSessionService() {
     private var sedangTransisi = false
     /** videoId yang sudah di-enqueue ke ExoPlayer sebagai lagu berikutnya. */
     private var antreanBerikutnyaVideoId: String? = null
+    /** Indeks antrean yang diharapkan untuk item ter-enqueue (anti duplikat id). */
+    private var antreanBerikutnyaIndex: Int? = null
+    /** Batas waktu URL item ter-enqueue; lewat ini item dibuang saat resume. */
+    private var antreanBerikutnyaKedaluwarsaMs = 0L
+    /** Naik tiap `playCurrent`; job lama yang batal tidak boleh melepas proteksi baru. */
+    private var generasiTransisi = 0L
     /**
      * WakeLock transisi: dipegang selama resolve + prepare lagu berikutnya.
      * ExoPlayer melepas wake internalnya di STATE_ENDED, jadi tanpa lock ini CPU
@@ -409,6 +418,7 @@ class KasetMediaService : MediaSessionService() {
         }
         val mulai = (currentIndex + 1).coerceIn(0, queue.size)
         val posisi = if (diDepan) mulai else (mulai + priorityCount).coerceAtMost(queue.size)
+        bersihkanAntreanTerjadwal()
         val daftar = queue.toMutableList()
         daftar.add(posisi, track)
         queue = daftar
@@ -434,6 +444,7 @@ class KasetMediaService : MediaSessionService() {
     /** Kosongkan Antrean Spesial; playback & antrean biasa tidak tersentuh. */
     private fun clearPriorityQueue() {
         if (priorityCount <= 0) return
+        bersihkanAntreanTerjadwal()
         val mulai = (currentIndex + 1).coerceAtLeast(0)
         val sampai = (mulai + priorityCount).coerceAtMost(queue.size)
         val dihapus = if (mulai < sampai) queue.subList(mulai, sampai).toList() else emptyList()
@@ -465,9 +476,12 @@ class KasetMediaService : MediaSessionService() {
         // Lagu baru: prefetch menunggu 8 detik, job prefetch lama dibatalkan.
         if (!isRetry) resetPrefetchWindow()
         if (!isRetry) retried = false
+        val gen = ++generasiTransisi
         pegangTransisiLock()
         sedangTransisi = true
         antreanBerikutnyaVideoId = null
+        antreanBerikutnyaIndex = null
+        antreanBerikutnyaKedaluwarsaMs = 0L
 
         PlaybackStateHolder.edit {
             it.copy(
@@ -553,8 +567,12 @@ class KasetMediaService : MediaSessionService() {
                 runCatching { catatRiwayat(track) }
                 runCatching { simpanAntrean() }
             } finally {
-                sedangTransisi = false
-                lepasTransisiLock()
+                // Job lama yang dibatalkan tidak boleh mematikan proteksi
+                // foreground/wakelock milik job yang lebih baru.
+                if (gen == generasiTransisi) {
+                    sedangTransisi = false
+                    lepasTransisiLock()
+                }
             }
         }
     }
@@ -620,17 +638,27 @@ class KasetMediaService : MediaSessionService() {
         val berikut = queue.getOrNull(nextIndex) ?: return
         if (berikut.videoId == queue.getOrNull(currentIndex)?.videoId) return
         // Jangan salin dari map prefetch (nanti dipakai ulang saat transisi).
-        val stream = prefetch[berikut.videoId]?.stream ?: return
-        if (stream.expiresAtMs in 1..System.currentTimeMillis()) return
+        val stream = streamPrefetchSegar(berikut.videoId) ?: return
 
         val source = runCatching { buatSumberMedia(berikut, stream) }.getOrNull() ?: return
         val ok = runCatching { player.addMediaSource(source) }.isSuccess
-        if (ok) antreanBerikutnyaVideoId = berikut.videoId
+        if (ok) {
+            antreanBerikutnyaVideoId = berikut.videoId
+            antreanBerikutnyaIndex = nextIndex
+            val kedaluwarsaUrl = stream.expiresAtMs.takeIf { it > 0 }
+                ?: Long.MAX_VALUE
+            antreanBerikutnyaKedaluwarsaMs = minOf(
+                kedaluwarsaUrl,
+                System.currentTimeMillis() + PREFETCH_TTL_MS,
+            )
+        }
     }
 
     /** Buang semua media yang dijadwalkan di belakang item aktif. */
     private fun bersihkanAntreanTerjadwal() {
         antreanBerikutnyaVideoId = null
+        antreanBerikutnyaIndex = null
+        antreanBerikutnyaKedaluwarsaMs = 0L
         while (player.mediaItemCount > player.currentMediaItemIndex + 1 && player.mediaItemCount > 0) {
             player.removeMediaItem(player.mediaItemCount - 1)
         }
@@ -708,6 +736,7 @@ class KasetMediaService : MediaSessionService() {
 
     private fun removeQueueItem(index: Int) {
         if (index !in queue.indices) return
+        bersihkanAntreanTerjadwal()
         val daftar = queue.toMutableList()
         val dihapus = daftar[index]
         val sedangDiputar = index == currentIndex
@@ -749,6 +778,7 @@ class KasetMediaService : MediaSessionService() {
 
     private fun moveQueueItem(from: Int, to: Int) {
         if (from !in queue.indices || to !in queue.indices || from == to) return
+        bersihkanAntreanTerjadwal()
         val daftar = queue.toMutableList()
         daftar.add(to, daftar.removeAt(from))
         queue = daftar
@@ -846,6 +876,7 @@ class KasetMediaService : MediaSessionService() {
         }
         val sesudahBaru = if (mode == "acak") sesudah.shuffled() else sesudah
 
+        bersihkanAntreanTerjadwal()
         queue = builtList(sebelum, aktif, spesial, sesudahBaru)
         priorityCount = spesial.size
         currentIndex = when {
@@ -921,13 +952,34 @@ class KasetMediaService : MediaSessionService() {
         prefetchSiapPadaMs = Long.MAX_VALUE
     }
 
+    /** Satu aturan TTL untuk prefetch & pre-queue. */
+    private fun streamMasihSegar(stream: AndroidStream, savedAtMs: Long): Boolean {
+        val now = System.currentTimeMillis()
+        if (stream.expiresAtMs in 1..now) return false
+        return now - savedAtMs <= PREFETCH_TTL_MS
+    }
+
     /** Ambil URL yang sudah disiapkan; buang kalau kedaluwarsa atau terlalu tua. */
     private fun ambilPrefetch(videoId: String): AndroidStream? {
         val p = prefetch.remove(videoId) ?: return null
-        val now = System.currentTimeMillis()
-        if (p.stream.expiresAtMs in 1..now) return null
-        if (now - p.savedAtMs > 10 * 60_000L) return null
-        return p.stream
+        return if (streamMasihSegar(p.stream, p.savedAtMs)) p.stream else null
+    }
+
+    /** Stream prefetch yang masih segar tanpa menghapusnya dari map. */
+    private fun streamPrefetchSegar(videoId: String): AndroidStream? {
+        val p = prefetch[videoId] ?: return null
+        return if (streamMasihSegar(p.stream, p.savedAtMs)) p.stream else null
+    }
+
+    /**
+     * Saat resume: buang item ke-2 yang URL-nya sudah lewat TTL agar transisi
+     * berikutnya tidak menabrak 403 dan retry memutar lagu yang salah.
+     */
+    private fun bersihkanAntreanTerjadwalKedaluwarsa() {
+        if (antreanBerikutnyaVideoId == null) return
+        if (antreanBerikutnyaKedaluwarsaMs in 1..System.currentTimeMillis()) {
+            bersihkanAntreanTerjadwal()
+        }
     }
 
     /**
@@ -987,10 +1039,17 @@ class KasetMediaService : MediaSessionService() {
             return
         }
         val status = PlaybackStateHolder.state.value.status
-        // Habis lagu / timer sleep: ExoPlayer di STATE_ENDED, `play()` mentah
-        // tidak memutar apa pun. Mulai ulang lagu dari awal lewat jalur resolve.
-        if (player.playbackState == Player.STATE_ENDED || status == "sleep" || status == "ended") {
+        // Habis lagu: ExoPlayer di STATE_ENDED, `play()` mentah tidak memutar
+        // apa pun. Mulai ulang lagu dari awal lewat jalur resolve.
+        if (player.playbackState == Player.STATE_ENDED || status == "ended") {
             playCurrent(0L)
+            return
+        }
+        // Timer tidur durasi hanya mem-pause di tengah lagu: lanjutkan dari
+        // posisi terakhir, jangan mulai dari 0.
+        if (status == "sleep") {
+            PlaybackStateHolder.edit { it.copy(status = "playing") }
+            player.play()
             return
         }
         // Error / player IDLE: `play()` tidak akan berbunyi; resolve ulang.
@@ -1014,7 +1073,14 @@ class KasetMediaService : MediaSessionService() {
             flushListen(minMs = 1_000L, resetTrack = true)
 
             val id = mediaItem?.mediaId
-            val idx = queue.indexOfFirst { it.videoId == id }
+            // Indeks yang kita antrekan lebih akurat daripada indexOfFirst
+            // saat ada videoId duplikat di antrean.
+            val diharapkan = antreanBerikutnyaIndex
+            val idx = when {
+                diharapkan != null && id != null &&
+                    queue.getOrNull(diharapkan)?.videoId == id -> diharapkan
+                else -> queue.indexOfFirst { it.videoId == id }
+            }
             if (idx >= 0) {
                 val lompat = idx - currentIndex
                 currentIndex = idx
@@ -1056,6 +1122,8 @@ class KasetMediaService : MediaSessionService() {
                 runCatching { player.removeMediaItem(0) }
             }
             antreanBerikutnyaVideoId = null
+            antreanBerikutnyaIndex = null
+            antreanBerikutnyaKedaluwarsaMs = 0L
             syncQueueState()
         }
 
@@ -1065,9 +1133,13 @@ class KasetMediaService : MediaSessionService() {
                 flushListen(minMs = 1_000L)
                 // Pause/stop: batalkan prefetch yang menunggu atau sedang jalan.
                 cancelPrefetch()
-            } else if (prefetchSiapPadaMs == Long.MAX_VALUE) {
-                // Play lagi setelah pause: beri jendela debounce baru.
-                resetPrefetchWindow()
+            } else {
+                // Resume setelah pause lama: URL item ter-enqueue bisa mati.
+                bersihkanAntreanTerjadwalKedaluwarsa()
+                if (prefetchSiapPadaMs == Long.MAX_VALUE) {
+                    // Play lagi setelah pause: beri jendela debounce baru.
+                    resetPrefetchWindow()
+                }
             }
         }
 
@@ -1098,6 +1170,14 @@ class KasetMediaService : MediaSessionService() {
             // URL InnerTube bisa kadaluarsa (403). Resolve ulang sekali, lalu menyerah.
             if (!retried && queue.isNotEmpty()) {
                 retried = true
+                // Transisi sudah pindah item walau prepare-nya gagal: ikuti
+                // mediaId yang gagal supaya retry tidak mengulang lagu lama.
+                val gagalId = player.currentMediaItem?.mediaId
+                val idxGagal = queue.indexOfFirst { it.videoId == gagalId }
+                if (idxGagal >= 0 && idxGagal != currentIndex) {
+                    currentIndex = idxGagal
+                    syncQueueState()
+                }
                 val pos = player.currentPosition.coerceAtLeast(0L)
                 PlaybackStateHolder.edit { it.copy(status = "retry", isBuffering = true) }
                 playCurrent(pos, isRetry = true)
@@ -1214,10 +1294,10 @@ class KasetMediaService : MediaSessionService() {
                         .build(),
                 )
             }.getOrNull() as? SuccessResult ?: return null
+            // JANGAN recycle bitmap sumber: `toBitmap()` bisa mengembalikan
+            // instance milik memory cache Coil yang masih dipakai Compose.
             val sumber = result.drawable.toBitmap()
-            val kotak = buatArtworkKotak(sumber, 512)
-            if (kotak !== sumber) sumber.recycle()
-            return kotak
+            return buatArtworkKotak(sumber, 512)
         }
 
         /** Jalankan di IO lalu selesaikan future; cancel ikut membatalkan future. */
