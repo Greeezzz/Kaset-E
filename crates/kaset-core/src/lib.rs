@@ -37,6 +37,7 @@ pub mod i18n;
 pub mod import;
 pub mod lyrics;
 pub mod models;
+pub mod offline;
 pub mod paths;
 pub mod pembaruan;
 pub mod pembaruan_rilis;

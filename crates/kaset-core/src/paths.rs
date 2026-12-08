@@ -25,6 +25,11 @@ pub fn covers_dir() -> Option<PathBuf> {
     data_dir().map(|d| d.join("covers"))
 }
 
+/// Folder audio offline: `<data_dir>/downloads`.
+pub fn downloads_dir() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("downloads"))
+}
+
 /// Folder cover playlist kustom (upload): `<data_dir>/playlist_covers`.
 pub fn playlist_covers_dir() -> Option<PathBuf> {
     data_dir().map(|d| d.join("playlist_covers"))

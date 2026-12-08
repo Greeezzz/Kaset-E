@@ -9,9 +9,10 @@
 //! di `Dispatchers.IO`; jembatan ini punya runtime tokio sendiri untuk
 //! menyelesaikan future `kaset-core`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -86,6 +87,29 @@ pub struct AndroidStream {
     pub bitrate_kbps: Option<i64>,
 }
 
+/// Satu lagu yang tersedia offline (Phase 4B-1).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OfflineTrackInfo {
+    pub video_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration_secs: i64,
+    pub cover_url: String,
+    /// Path absolut file audio di disk.
+    pub file_path: String,
+    pub mime_type: String,
+    pub file_size_bytes: i64,
+    pub downloaded_at: i64,
+}
+
+/// Ringkasan pemakaian penyimpanan offline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct OfflineStorageStats {
+    pub track_count: i64,
+    pub total_bytes: i64,
+}
+
 /// Ringkasan playlist untuk daftar di UI.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AndroidPlaylist {
@@ -150,6 +174,130 @@ pub struct AndroidQueue {
 
 fn cover_url(video_id: &str) -> String {
     format!("https://i.ytimg.com/vi/{video_id}/hqdefault.jpg")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn jalankan_unduhan(
+    state: &AppState,
+    resolver_dyn: &Arc<dyn StreamResolver>,
+    runtime: &tokio::runtime::Runtime,
+    id: &str,
+    title: &str,
+    artist: &str,
+    album: &str,
+    duration_secs: i64,
+    cover_url: &str,
+    dir: &std::path::Path,
+    token: &Arc<AtomicBool>,
+) -> Result<OfflineTrackInfo, FfiError> {
+    let resolver = Arc::clone(resolver_dyn);
+    let id_resolve = id.to_string();
+    let stream = runtime
+        .block_on(async move {
+            match tokio::time::timeout(
+                Duration::from_secs(25),
+                resolver.resolve(&id_resolve, Quality::High),
+            )
+            .await
+            {
+                Ok(hasil) => hasil,
+                Err(_) => Err(AppError::stream("resolve stream timeout (25 dtk)", true)),
+            }
+        })
+        .map_err(FfiError::from)?;
+
+    if token.load(Ordering::Relaxed) {
+        return Err(FfiError::baru("unduhan dibatalkan"));
+    }
+
+    let client = kaset_core::http_client::new_client()
+        .map_err(|e| FfiError::baru(format!("gagal membuat HTTP client: {e}")))?;
+    let (nama, ukuran) = runtime
+        .block_on(kaset_core::offline::unduh_lagu_offline(
+            &client,
+            &stream,
+            id,
+            dir,
+            token.as_ref(),
+            &|_, _| {},
+        ))
+        .map_err(FfiError::from)?;
+
+    if token.load(Ordering::Relaxed) {
+        let _ = std::fs::remove_file(dir.join(&nama));
+        return Err(FfiError::baru("unduhan dibatalkan"));
+    }
+
+    kaset_core::offline::catat_unduhan(
+        &state.db,
+        id,
+        title,
+        artist,
+        album,
+        duration_secs.max(0),
+        cover_url,
+        &nama,
+        &stream.mime,
+        ukuran,
+    )
+    .map_err(FfiError::from)?;
+
+    simpan_lirik_offline_best_effort(state, runtime, id, title, artist, duration_secs);
+
+    let row = kaset_core::db::offline::ambil_unduhan_offline(&state.db, id)
+        .map_err(FfiError::from)?
+        .ok_or_else(|| FfiError::baru("baris unduhan hilang setelah disimpan"))?;
+    Ok(peta_offline(&row, dir))
+}
+
+fn simpan_lirik_offline_best_effort(
+    state: &AppState,
+    runtime: &tokio::runtime::Runtime,
+    id: &str,
+    title: &str,
+    artist: &str,
+    durasi: i64,
+) {
+    match kaset_core::db::lyrics::get_lyrics(&state.db, id) {
+        Ok(Some(_)) => return,
+        Ok(None) => {}
+        Err(e) => {
+            tracing::warn!(error = %e, "cek cache lirik gagal (offline)");
+            return;
+        }
+    }
+    let durasi = (durasi > 0).then_some(durasi as f64);
+    let (judul, artis) = (title.to_string(), artist.to_string());
+    let hasil = runtime.block_on(async move { lrclib::fetch_lrclib(&judul, &artis, durasi).await });
+    match hasil {
+        Ok(Some(teks)) => {
+            if let Err(e) =
+                kaset_core::db::lyrics::set_lyrics_text(&state.db, id, &teks, "lrclib", None)
+            {
+                tracing::warn!(error = %e, "gagal menyimpan lirik offline");
+            }
+        }
+        Ok(None) => {}
+        Err(e) => tracing::debug!(error = %e, "lirik offline tidak tersedia"),
+    }
+}
+
+fn peta_offline(
+    row: &kaset_core::db::offline::OfflineDownload,
+    dir: &std::path::Path,
+) -> OfflineTrackInfo {
+    OfflineTrackInfo {
+        video_id: row.video_id.clone(),
+        title: row.title.clone(),
+        artist: row.artist.clone(),
+        album: row.album.clone(),
+        duration_secs: row.duration_secs,
+        cover_url: row.cover_url.clone(),
+        file_path: dir.join(&row.file_name).to_string_lossy().to_string(),
+        mime_type: row.mime_type.clone(),
+        file_size_bytes: row.file_size_bytes,
+        downloaded_at: row.downloaded_at,
+    }
 }
 
 fn peta_track(t: &Track) -> AndroidTrack {
@@ -252,6 +400,8 @@ pub struct KasetCoreHandle {
     state: Arc<AppState>,
     resolver: Arc<dyn StreamResolver>,
     runtime: tokio::runtime::Runtime,
+    /// Token pembatalan unduhan offline per `video_id`.
+    batal_unduhan: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 #[uniffi::export]
@@ -288,6 +438,7 @@ impl KasetCoreHandle {
             state: Arc::new(state),
             resolver,
             runtime,
+            batal_unduhan: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -500,6 +651,135 @@ impl KasetCoreHandle {
         }
 
         Ok(Some(peta_lirik(id, &teks, "lrclib", 0)))
+    }
+
+    // ------------------------------------------------------ offline 4B-1
+
+    /// Unduh audio asli ke storage lokal. Blokir: panggil dari `Dispatchers.IO`.
+    /// Pembatalan lewat [`Self::batal_unduh_offline`] dari thread lain.
+    pub fn unduh_lagu_offline(
+        &self,
+        video_id: String,
+        title: String,
+        artist: String,
+        album: String,
+        duration_secs: i64,
+        cover_url: String,
+    ) -> Result<OfflineTrackInfo, FfiError> {
+        let id = video_id.trim().to_string();
+        if !kaset_core::offline::video_id_aman(&id) {
+            return Err(FfiError::baru("video_id tidak valid untuk unduhan"));
+        }
+        let dir = kaset_core::paths::downloads_dir()
+            .ok_or_else(|| FfiError::baru("folder data belum di-set"))?;
+
+        let token = Arc::new(AtomicBool::new(false));
+        {
+            let mut map = self
+                .batal_unduhan
+                .lock()
+                .map_err(|_| FfiError::baru("registry pembatalan terkunci"))?;
+            map.insert(id.clone(), Arc::clone(&token));
+        }
+
+        let hasil = jalankan_unduhan(
+            &self.state,
+            &self.resolver,
+            &self.runtime,
+            &id,
+            &title,
+            &artist,
+            &album,
+            duration_secs,
+            &cover_url,
+            &dir,
+            &token,
+        );
+
+        if let Ok(mut map) = self.batal_unduhan.lock() {
+            map.remove(&id);
+        }
+        hasil
+    }
+
+    /// Tandai unduhan berjalan untuk dibatalkan. `true` = token ditemukan.
+    pub fn batal_unduh_offline(&self, video_id: String) -> bool {
+        match self.batal_unduhan.lock() {
+            Ok(map) => map
+                .get(video_id.trim())
+                .map(|t| {
+                    t.store(true, Ordering::Relaxed);
+                    true
+                })
+                .unwrap_or(false),
+            Err(_) => false,
+        }
+    }
+
+    /// Local-first: file fisik + baris DB valid, atau `None` (self-healing).
+    pub fn cek_file_offline(&self, video_id: String) -> Option<OfflineTrackInfo> {
+        let id = video_id.trim();
+        let dir = kaset_core::paths::downloads_dir()?;
+        let file = kaset_core::offline::resolusi_file_offline(&self.state.db, &dir, id)?;
+        let row = kaset_core::db::offline::ambil_unduhan_offline(&self.state.db, id).ok()??;
+        let mut info = peta_offline(&row, &dir);
+        info.file_path = file.path.to_string_lossy().to_string();
+        info.file_size_bytes = file.file_size_bytes as i64;
+        Some(info)
+    }
+
+    pub fn daftar_unduhan_offline(&self) -> Vec<OfflineTrackInfo> {
+        let Some(dir) = kaset_core::paths::downloads_dir() else {
+            return Vec::new();
+        };
+        kaset_core::offline::daftar_unduhan(&self.state.db)
+            .map(|rows| rows.iter().map(|r| peta_offline(r, &dir)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn daftar_id_unduhan_offline(&self) -> Vec<String> {
+        kaset_core::db::offline::daftar_id_unduhan_offline(&self.state.db).unwrap_or_default()
+    }
+
+    /// Hapus file + baris. Diam bila file sudah hilang.
+    pub fn hapus_unduhan_offline(&self, video_id: String) -> Result<(), FfiError> {
+        let id = video_id.trim().to_string();
+        if id.is_empty() {
+            return Err(FfiError::baru("video_id kosong"));
+        }
+        let dir = kaset_core::paths::downloads_dir()
+            .ok_or_else(|| FfiError::baru("folder data belum di-set"))?;
+        if let Ok(map) = self.batal_unduhan.lock() {
+            if let Some(t) = map.get(&id) {
+                t.store(true, Ordering::Relaxed);
+            }
+        }
+        kaset_core::offline::hapus_unduhan(&self.state.db, &dir, &id).map_err(FfiError::from)
+    }
+
+    pub fn hapus_semua_unduhan_offline(&self) -> Result<i64, FfiError> {
+        let dir = kaset_core::paths::downloads_dir()
+            .ok_or_else(|| FfiError::baru("folder data belum di-set"))?;
+        kaset_core::offline::hapus_semua_unduhan(&self.state.db, &dir)
+            .map(|n| n as i64)
+            .map_err(FfiError::from)
+    }
+
+    pub fn statistik_unduhan_offline(&self) -> OfflineStorageStats {
+        let (track_count, total_bytes) =
+            kaset_core::db::offline::statistik_unduhan_offline(&self.state.db).unwrap_or((0, 0));
+        OfflineStorageStats {
+            track_count,
+            total_bytes,
+        }
+    }
+
+    /// Sapu `.part` yatim saat startup. Mengembalikan jumlah file dihapus.
+    pub fn bersihkan_part_unduhan_offline(&self) -> i64 {
+        let Some(dir) = kaset_core::paths::downloads_dir() else {
+            return 0;
+        };
+        kaset_core::offline::bersihkan_file_part_yatim(&dir) as i64
     }
 
     // ------------------------------------------------------------ pustaka A3
