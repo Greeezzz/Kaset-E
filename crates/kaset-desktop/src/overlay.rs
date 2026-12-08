@@ -203,8 +203,9 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
         pos: Some(p),
     } = active
     {
+        let status = root.status_offline_track(&track.video_id);
         return menu_layer(
-            render_track_menu(track, *playlist_id, cx),
+            render_track_menu(track, *playlist_id, status, cx),
             *p,
             window,
             cx,
@@ -216,7 +217,12 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
         Overlay::PlaylistMenu { id, name, .. } => render_playlist_menu(*id, name, cx),
         Overlay::TrackMenu {
             track, playlist_id, ..
-        } => render_track_menu(track, *playlist_id, cx),
+        } => render_track_menu(
+            track,
+            *playlist_id,
+            root.status_offline_track(&track.video_id),
+            cx,
+        ),
         Overlay::Picker {
             track,
             new_name,
@@ -306,6 +312,7 @@ fn render_playlist_menu(id: i64, name: &str, cx: &mut Context<Root>) -> Stateful
 fn render_track_menu(
     track: &TrackRow,
     playlist_id: Option<i64>,
+    status: crate::offline_manager::StatusTrack,
     cx: &mut Context<Root>,
 ) -> Stateful<Div> {
     let t1 = track.clone();
@@ -329,6 +336,25 @@ fn render_track_menu(
                     }),
                 ),
             );
+
+    let t_offline = track.clone();
+    c = match status {
+        crate::offline_manager::StatusTrack::Mengunduh => {
+            c.child(menu_item("tm-unduh", "BATALKAN UNDUHAN", false).on_click(
+                cx.listener(move |this, _, _window, cx| this.batal_unduh_track(&t_offline, cx)),
+            ))
+        }
+        crate::offline_manager::StatusTrack::Tersimpan => {
+            c.child(menu_item("tm-unduh", "HAPUS UNDUHAN", true).on_click(
+                cx.listener(move |this, _, _window, cx| this.hapus_unduhan_track(&t_offline, cx)),
+            ))
+        }
+        crate::offline_manager::StatusTrack::Belum => {
+            c.child(menu_item("tm-unduh", "UNDUH OFFLINE", false).on_click(
+                cx.listener(move |this, _, _window, cx| this.unduh_track(&t_offline, cx)),
+            ))
+        }
+    };
 
     if let Some(pid) = playlist_id {
         let t4 = track.clone();

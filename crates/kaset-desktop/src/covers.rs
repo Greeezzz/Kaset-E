@@ -643,3 +643,17 @@ pub fn mosaic(size: f32, video_ids: &[String], label: &str, cache: &CoverCache) 
     }
     placeholder(size, label)
 }
+
+/// Pastikan cover permanen ada di `covers_dir` (dipakai unduhan offline).
+///
+/// Best-effort: error jaringan/format hanya menghasilkan `false`; render tetap
+/// memakai placeholder sampai percobaan berikutnya.
+pub async fn pastikan_cover(video_id: &str) -> bool {
+    let Some(dir) = kaset_core::paths::covers_dir() else {
+        return false;
+    };
+    if cover_file(&dir, video_id).is_some() {
+        return true;
+    }
+    unduh(&dir, video_id).await.is_some()
+}

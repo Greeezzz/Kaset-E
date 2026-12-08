@@ -252,6 +252,24 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         page = page.child(update_card(root, cx));
     }
 
+    // ---- PENYIMPANAN OFFLINE
+    page = page.child(group_label(
+        "PENYIMPANAN OFFLINE",
+        "Lagu unduhan diputar langsung dari disk — tanpa internet",
+    ));
+    page =
+        page.child(ui::surface_card().gap_0().p_0().child(pref_row(
+            &format!(
+                "{} LAGU · {}",
+                root.offline_snap_ref().jumlah(),
+                crate::offline_manager::format_ukuran(root.offline_snap_ref().total_bytes)
+            ),
+            "Hapus semua menghapus file audio + baris database sekaligus.",
+            ui::ghost("set-offline-clear", "HAPUS SEMUA UNDUHAN").on_click(
+                cx.listener(|this, _, _window, cx| this.hapus_semua_unduhan_konfirmasi(cx)),
+            ),
+        )));
+
     // ---- DIAGNOSTIK
     page = page.child(group_label(
         "DIAGNOSTIK",

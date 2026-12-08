@@ -246,7 +246,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .text_color(theme::muted())
                                 .whitespace_nowrap()
                                 .overflow_hidden()
-                                .child(SharedString::from(trk.artist.clone())),
+                                .child(SharedString::from(root.label_artis(trk))),
                         ),
                 )
                 .child(
@@ -309,7 +309,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .text_color(theme::muted())
                                 .whitespace_nowrap()
                                 .overflow_hidden()
-                                .child(SharedString::from(trk.artist.clone())),
+                                .child(SharedString::from(root.label_artis(trk))),
                         ),
                 )
                 .child(
