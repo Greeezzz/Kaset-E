@@ -17,6 +17,10 @@ import app.kaset.mobile.kasetcore.AndroidProfileInfo
 import app.kaset.mobile.kasetcore.AndroidReleaseCheck
 import app.kaset.mobile.kasetcore.AndroidTrack
 import app.kaset.mobile.kasetcore.KasetCoreHandle
+import app.kaset.mobile.kasetcore.OfflineStorageStats
+import app.kaset.mobile.kasetcore.OfflineTrackInfo
+import coil.imageLoader
+import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -76,6 +80,52 @@ class KasetRepository(context: Context) {
 
     suspend fun removeFromPlaylist(id: String, videoId: String): Result<Boolean> =
         io { it.removeTrackFromPlaylist(id, videoId) }
+
+    // ---------------------------------------------------------- offline 4B-2
+
+    suspend fun offlineTracks(): List<OfflineTrackInfo> =
+        io { it.daftarUnduhanOffline() }.getOrElse { emptyList() }
+
+    suspend fun offlineIds(): List<String> =
+        io { it.daftarIdUnduhanOffline() }.getOrElse { emptyList() }
+
+    suspend fun offlineStats(): OfflineStorageStats =
+        io { it.statistikUnduhanOffline() }
+            .getOrElse { OfflineStorageStats(trackCount = 0L, totalBytes = 0L) }
+
+    suspend fun cekOffline(videoId: String): OfflineTrackInfo? =
+        io { it.cekFileOffline(videoId) }.getOrNull()
+
+    suspend fun unduhOffline(track: AndroidTrack): Result<OfflineTrackInfo> = io {
+        it.unduhLaguOffline(
+            videoId = track.videoId,
+            title = track.title,
+            artist = track.artist,
+            album = track.album.orEmpty(),
+            durationSecs = (track.durationMs ?: 0L) / 1000L,
+            coverUrl = track.coverUrl,
+        )
+    }
+
+    suspend fun batalUnduh(videoId: String): Boolean =
+        io { it.batalUnduhOffline(videoId) }.getOrElse { false }
+
+    suspend fun hapusUnduhan(videoId: String): Result<Unit> =
+        io { it.hapusUnduhanOffline(videoId) }
+
+    suspend fun hapusSemuaUnduhan(): Long =
+        io { it.hapusSemuaUnduhanOffline() }.getOrElse { 0L }
+
+    /** Best-effort: cover disk-cache siap sebelum mode pesawat. */
+    fun preloadCover(url: String?) {
+        val mentah = url.orEmpty()
+        if (mentah.isBlank()) return
+        val req = ImageRequest.Builder(appContext)
+            .data(mentah)
+            .size(544)
+            .build()
+        appContext.imageLoader.enqueue(req)
+    }
 
     suspend fun lyrics(track: AndroidTrack): AndroidLyrics? = io {
         it.getOrFetchLyrics(

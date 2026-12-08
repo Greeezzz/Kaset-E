@@ -215,6 +215,8 @@ fun SearchScreen(
                                 index = i,
                                 track = t,
                                 aktif = state.videoId == t.videoId,
+                                offline = t.videoId in model.offline.offlineIds,
+                                mengunduh = t.videoId in model.offline.downloadingIds || t.videoId in model.offline.queuedDownloadIds,
                                 onClick = {
                                     model.cariDanSimpan(model.query)
                                     model.putar(model.hasilCari, i)
@@ -280,6 +282,7 @@ fun SearchScreen(
 
     val menu = menuTrack
     if (menu != null) {
+        val (statusOffline, aksiUnduh, aksiBatal) = model.offline.pasangMenu(menu)
         TrackMenuSheet(
             track = menu,
             liked = model.likedIds.contains(menu.videoId),
@@ -288,6 +291,10 @@ fun SearchScreen(
             onQueue = { model.tambahKeAntrean(menu) },
             onPlaylist = { pilihUntuk = menu },
             onLike = { model.toggleSuka(menu) },
+            offlineStatus = statusOffline,
+            onUnduh = aksiUnduh,
+            onBatalUnduh = aksiBatal,
+            onHapusUnduhan = aksiBatal,
             onRelated = { onOpenRelated(menu) },
         )
     }

@@ -282,6 +282,9 @@ fun HomeScreen(
                             aktif = state.videoId == t.videoId,
                             isPlaying = state.isPlaying,
                             onClick = { model.putar(model.saranHome, i) },
+                                offline = t.videoId in model.offline.offlineIds,
+                                mengunduh = t.videoId in model.offline.downloadingIds || t.videoId in model.offline.queuedDownloadIds,
+
                             modifier = Modifier.fillMaxWidth(),
                             aksi = {
                                 Box(Modifier.graphicsLayer { scaleX = heartScale.value; scaleY = heartScale.value }) {
@@ -369,6 +372,9 @@ fun HomeScreen(
                         aktif = state.videoId == t.videoId,
                         isPlaying = state.isPlaying,
                         onClick = { model.putar(model.likedTracks, i) },
+                                offline = t.videoId in model.offline.offlineIds,
+                                mengunduh = t.videoId in model.offline.downloadingIds || t.videoId in model.offline.queuedDownloadIds,
+
                     )
                 }
             }
@@ -378,6 +384,7 @@ fun HomeScreen(
 
     val menu = menuTrack
     if (menu != null) {
+        val (statusOffline, aksiUnduh, aksiBatal) = model.offline.pasangMenu(menu)
         TrackMenuSheet(
             track = menu,
             liked = model.likedIds.contains(menu.videoId),
@@ -386,6 +393,10 @@ fun HomeScreen(
             onQueue = { model.tambahKeAntrean(menu) },
             onPlaylist = { pilihUntuk = menu },
             onLike = { model.toggleSuka(menu) },
+            offlineStatus = statusOffline,
+            onUnduh = aksiUnduh,
+            onBatalUnduh = aksiBatal,
+            onHapusUnduhan = aksiBatal,
             onRelated = { onOpenRelated(menu) },
         )
     }

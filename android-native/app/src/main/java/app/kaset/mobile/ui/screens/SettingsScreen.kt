@@ -102,6 +102,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
     var namaDialog by remember { mutableStateOf(false) }
     var namaBaru by remember { mutableStateOf("") }
     var diagTerbuka by remember { mutableStateOf(false) }
+    var hapusOfflineBuka by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { model.muatDiagnostik() }
 
@@ -460,7 +461,25 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
 
         Spacer(Modifier.height(22.dp))
-        SysHead(I18n.t("Pembaruan", "PEMBARUAN"), nomor = "05", meta = "GITHUB · SHA-256")
+        SysHead(
+            I18n.p("Penyimpanan Offline", "OFFLINE STORAGE"),
+            nomor = "05",
+            meta = "${model.offline.stats.trackCount} LAGU · ${formatBytes(model.offline.stats.totalBytes)}",
+        )
+        Text(
+            "Lagu unduhan diputar langsung dari disk — tanpa jaringan, termasuk mode pesawat.",
+            style = Body12,
+            color = KasetInkMuted,
+        )
+        Spacer(Modifier.height(10.dp))
+        KasetButton(
+            I18n.p("HAPUS SEMUA UNDUHAN", "DELETE ALL DOWNLOADS"),
+            { hapusOfflineBuka = true },
+            kecil = true,
+            enabled = model.offline.stats.trackCount > 0,
+        )
+        Spacer(Modifier.height(22.dp))
+        SysHead(I18n.t("Pembaruan", "PEMBARUAN"), nomor = "06", meta = "GITHUB · SHA-256")
         Text(
             if (model.pembaruan?.available == true) {
                 "Versi ${model.pembaruan?.latestVersion} tersedia (sekarang ${model.versiApp}). " +
@@ -579,6 +598,22 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                 }) { Text("SIMPAN") }
             },
             dismissButton = { TextButton(onClick = { namaDialog = false }) { Text("BATAL") } },
+        )
+    }
+    if (hapusOfflineBuka) {
+        AlertDialog(
+            onDismissRequest = { hapusOfflineBuka = false },
+            title = { Text("Hapus semua unduhan?") },
+            text = {
+                Text("${model.offline.stats.trackCount} lagu (${formatBytes(model.offline.stats.totalBytes)}) akan dihapus dari penyimpanan.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    hapusOfflineBuka = false
+                    model.offline.hapusSemua()
+                }) { Text("HAPUS") }
+            },
+            dismissButton = { TextButton(onClick = { hapusOfflineBuka = false }) { Text("BATAL") } },
         )
     }
     if (otpBuka) OtpDialog(model) { otpBuka = false }

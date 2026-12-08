@@ -20,6 +20,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
@@ -31,6 +32,7 @@ import androidx.media3.session.SessionResult
 import app.kaset.mobile.kasetcore.AndroidStream
 import app.kaset.mobile.kasetcore.FfiException
 import app.kaset.mobile.kasetcore.KasetCoreHandle
+import app.kaset.mobile.kasetcore.OfflineTrackInfo
 import coil.ImageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
@@ -48,6 +50,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private data class PrefetchedStream(val stream: AndroidStream, val savedAtMs: Long)
 
@@ -99,6 +102,8 @@ class KasetMediaService : MediaSessionService() {
     private var antreanBerikutnyaKedaluwarsaMs = 0L
     /** Naik tiap `playCurrent`; job lama yang batal tidak boleh melepas proteksi baru. */
     private var generasiTransisi = 0L
+    /** Unduhan `.part` yatim cukup dibersihkan sekali per proses. */
+    private var partSudahDibersihkan = false
     /**
      * WakeLock transisi: dipegang selama resolve + prepare lagu berikutnya.
      * ExoPlayer melepas wake internalnya di STATE_ENDED, jadi tanpa lock ini CPU
@@ -208,6 +213,16 @@ class KasetMediaService : MediaSessionService() {
             super.onUpdateNotification(session, startInForegroundRequired || sedangTransisi)
         }.onFailure { e ->
             Log.w("KasetService", "onUpdateNotification gagal (foreground ditahan)", e)
+        }
+    }
+
+    /** Sapu sisa `.part` dari sesi yang terputus (sekali per proses). */
+    private fun bersihkanPartYatimSekali() {
+        if (partSudahDibersihkan) return
+        partSudahDibersihkan = true
+        scope.launch(Dispatchers.IO) {
+            val handle = coreHandle() ?: return@launch
+            runCatching { handle.bersihkanPartUnduhanOffline() }
         }
     }
 
@@ -471,6 +486,7 @@ class KasetMediaService : MediaSessionService() {
 
     private fun playCurrent(startPositionMs: Long = 0L, isRetry: Boolean = false) {
         if (!isRetry) flushListen(minMs = 1_000L, resetTrack = true)
+        bersihkanPartYatimSekali()
         val track = queue.getOrNull(currentIndex) ?: return
         resolveJob?.cancel()
         // Lagu baru: prefetch menunggu 8 detik, job prefetch lama dibatalkan.
@@ -504,26 +520,33 @@ class KasetMediaService : MediaSessionService() {
             try {
                 val handle = coreHandle()
                 var galat: String? = null
-                val stream = withContext(Dispatchers.IO) {
-                    ambilPrefetch(track.videoId)
-                        ?: runCatching { handle?.resolveStream(track.videoId) }
-                            .onFailure { galat = pesanError(it) }
-                            .getOrNull()
-                }
-                if (stream == null) {
-                    PlaybackStateHolder.edit {
-                        it.copy(
-                            status = "error",
-                            errorDetail = galat ?: "kaset-core tidak mengembalikan URL audio",
-                            isBuffering = false,
-                        )
+                // Local-first: file offline diputar tanpa satu pun request audio.
+                val lokal = withContext(Dispatchers.IO) { infoOffline(handle, track.videoId) }
+                var durasiStream: Long? = null
+                val source: MediaSource? = if (lokal != null) {
+                    runCatching { buatSumberMediaLokal(track, lokal) }.getOrNull()
+                } else {
+                    val stream = withContext(Dispatchers.IO) {
+                        ambilPrefetch(track.videoId)
+                            ?: runCatching { handle?.resolveStream(track.videoId) }
+                                .onFailure { galat = pesanError(it) }
+                                .getOrNull()
                     }
-                    return@launch
+                    if (stream == null) {
+                        PlaybackStateHolder.edit {
+                            it.copy(
+                                status = "error",
+                                errorDetail = galat ?: "kaset-core tidak mengembalikan URL audio",
+                                isBuffering = false,
+                            )
+                        }
+                        return@launch
+                    }
+                    durasiStream = stream.durationMs
+                    runCatching { buatSumberMedia(track, stream) }.getOrNull()
                 }
                 // Guard: user sudah pindah lagu saat resolve berjalan.
                 if (queue.getOrNull(currentIndex)?.videoId != track.videoId) return@launch
-
-                val source = runCatching { buatSumberMedia(track, stream) }.getOrNull()
                 if (source == null) {
                     PlaybackStateHolder.edit {
                         it.copy(
@@ -561,7 +584,7 @@ class KasetMediaService : MediaSessionService() {
                         status = if (dijedaTimer) "sleep" else "playing",
                         isBuffering = false,
                         isPlaying = !dijedaTimer,
-                        durationMs = stream.durationMs ?: track.durationMs,
+                        durationMs = durasiStream ?: track.durationMs,
                     )
                 }
                 runCatching { catatRiwayat(track) }
@@ -589,13 +612,10 @@ class KasetMediaService : MediaSessionService() {
         return hasil
     }
 
-    /** Bangun MediaSource terisolasi + metadata lengkap (termasuk fallback art). */
-    private fun buatSumberMedia(track: QueueTrack, stream: AndroidStream): MediaSource {
-        val dataSourceFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setDefaultRequestProperties(stream.headers)
+    /** Metadata lengkap + rantai fallback cover, dipakai sumber online & lokal. */
+    private fun metadataUntuk(track: QueueTrack): MediaMetadata {
         val fallback = kandidatCover(track.coverUrl)
-        val metadata = MediaMetadata.Builder()
+        return MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
             .setAlbumTitle(track.album)
@@ -608,13 +628,39 @@ class KasetMediaService : MediaSessionService() {
                 }
             }
             .build()
+    }
+
+    /** Bangun MediaSource terisolasi + metadata lengkap (termasuk fallback art). */
+    private fun buatSumberMedia(track: QueueTrack, stream: AndroidStream): MediaSource {
+        val dataSourceFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setDefaultRequestProperties(stream.headers)
         val item = MediaItem.Builder()
             .setMediaId(track.videoId)
             .setUri(stream.url)
             .setMimeType(stream.mimeType)
-            .setMediaMetadata(metadata)
+            .setMediaMetadata(metadataUntuk(track))
             .build()
         return ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(item)
+    }
+
+    /** MediaSource dari file unduhan lokal: 0 request jaringan. */
+    private fun buatSumberMediaLokal(track: QueueTrack, info: OfflineTrackInfo): MediaSource {
+        val item = MediaItem.Builder()
+            .setMediaId(track.videoId)
+            .setUri(Uri.fromFile(File(info.filePath)))
+            .setMimeType(info.mimeType)
+            .setMediaMetadata(metadataUntuk(track))
+            .build()
+        return ProgressiveMediaSource.Factory(DefaultDataSource.Factory(this))
+            .createMediaSource(item)
+    }
+
+    /** Info offline yang benar-benar ada di disk, atau null. */
+    private fun infoOffline(handle: KasetCoreHandle?, videoId: String): OfflineTrackInfo? {
+        val info = runCatching { handle?.cekFileOffline(videoId) }.getOrNull() ?: return null
+        val file = File(info.filePath)
+        return info.takeIf { file.exists() && file.length() > 0L }
     }
 
     /**
@@ -1006,11 +1052,16 @@ class KasetMediaService : MediaSessionService() {
             else -> return
         }
         val berikut = queue.getOrNull(nextIndex) ?: return
-        if (prefetch.containsKey(berikut.videoId) || lastPrefetchId == berikut.videoId) return
-        lastPrefetchId = berikut.videoId
-
         prefetchJob = scope.launch {
             val handle = coreHandle() ?: return@launch
+            // Unduhan lokal: tidak perlu resolve/prefetch jaringan sama sekali.
+            val lokal = withContext(Dispatchers.IO) { infoOffline(handle, berikut.videoId) }
+            if (lokal != null) {
+                antrekanMediaLokal(berikut, nextIndex, lokal)
+                return@launch
+            }
+            if (prefetch.containsKey(berikut.videoId) || lastPrefetchId == berikut.videoId) return@launch
+            lastPrefetchId = berikut.videoId
             val hasil = withContext(Dispatchers.IO) {
                 runCatching { handle.resolveStream(berikut.videoId) }.getOrNull()
             } ?: return@launch
@@ -1022,6 +1073,27 @@ class KasetMediaService : MediaSessionService() {
                 prefetch.remove(tertua)
             }
         }
+    }
+
+    /**
+     * Pre-queue gapless dari file lokal. Deadline `Long.MAX_VALUE`: file disk
+     * tidak pernah kedaluwarsa seperti URL googlevideo.
+     */
+    private fun antrekanMediaLokal(
+        track: QueueTrack,
+        index: Int,
+        info: OfflineTrackInfo,
+    ): Boolean {
+        if (sleepEndOfTrack || repeatMode == "one") return false
+        if (player.mediaItemCount > 1 || antreanBerikutnyaVideoId != null) return false
+        val source = runCatching { buatSumberMediaLokal(track, info) }.getOrNull() ?: return false
+        val ok = runCatching { player.addMediaSource(source) }.isSuccess
+        if (ok) {
+            antreanBerikutnyaVideoId = track.videoId
+            antreanBerikutnyaIndex = index
+            antreanBerikutnyaKedaluwarsaMs = Long.MAX_VALUE
+        }
+        return ok
     }
 
     /** Pesan asli dari UniFFI/ExoPlayer, dipotong agar muat di UI. */

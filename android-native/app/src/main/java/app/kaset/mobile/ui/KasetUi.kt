@@ -572,6 +572,8 @@ fun TrackRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isPlaying: Boolean = false,
+    offline: Boolean = false,
+    mengunduh: Boolean = false,
     aksi: (@Composable () -> Unit)? = null,
 ) {
     val rowShape = RoundedCornerShape(12.dp)
@@ -627,6 +629,19 @@ fun TrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        if (offline || mengunduh) {
+            Spacer(Modifier.width(6.dp))
+            if (offline) {
+                Icon(
+                    KasetIcons.Download,
+                    contentDescription = "Tersimpan offline",
+                    tint = KasetAccent,
+                    modifier = Modifier.width(13.dp).height(13.dp),
+                )
+            } else {
+                LoadingDot()
+            }
         }
         val durasi = track.durationMs
         if (durasi != null && durasi > 0) {
