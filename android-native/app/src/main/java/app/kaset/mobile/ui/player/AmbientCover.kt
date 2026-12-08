@@ -2,6 +2,7 @@ package app.kaset.mobile.ui.player
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,7 +52,15 @@ internal object TintaCover {
     }
 
     fun dominan(bitmap: Bitmap): Color {
-        val kecil = Bitmap.createScaledBitmap(bitmap, 24, 24, true)
+        // Bitmap HARDWARE dari memory cache Coil tidak bisa dibaca getPixels.
+        val lunak = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            bitmap.config == Bitmap.Config.HARDWARE
+        ) {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return KasetLirikBg
+        } else {
+            bitmap
+        }
+        val kecil = Bitmap.createScaledBitmap(lunak, 24, 24, true)
         var hr = 0f
         var hi = 0f
         var berat = 0f
