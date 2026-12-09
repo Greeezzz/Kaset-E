@@ -79,6 +79,14 @@ class KasetAppModel(
         private set
     var sibukSync by mutableStateOf(false)
         private set
+    var isSyncingYouTubeLiked by mutableStateOf(false)
+        private set
+    var youtubeLikedMusicOnly by mutableStateOf(true)
+        private set
+    var youtubeLikedStatus by mutableStateOf<String?>(null)
+        private set
+    var youtubeLikedError by mutableStateOf<String?>(null)
+        private set
     /** Pesan sukses singkat (impor/sync/login). */
     var pesanAksi by mutableStateOf<String?>(null)
         private set
@@ -106,6 +114,9 @@ class KasetAppModel(
         private set
 
     private var callbackTerakhir: String? = null
+
+    private var pendingYouTubeLikedSync = false
+    private var youtubeLikedReauthAttempted = false
 
     private var cariJob: Job? = null
     private var saranJob: Job? = null
@@ -563,19 +574,120 @@ class KasetAppModel(
     fun prosesCallback(url: String) {
         if (url == callbackTerakhir) return
         callbackTerakhir = url
+        val lanjutSyncYt = pendingYouTubeLikedSync
+        pendingYouTubeLikedSync = false
         scope.launch {
             sibukAuth = true
+            if (lanjutSyncYt) {
+                isSyncingYouTubeLiked = true
+                youtubeLikedError = null
+                youtubeLikedStatus = "Menyelesaikan izin Google…"
+            }
             galatAksi = null
             repo.handleOauthCallback(url)
                 .onSuccess { status ->
                     auth = status
                     pesanAksi = "Masuk sebagai ${status.email ?: status.name ?: "akun Google"}"
                     muatPustaka()
-                    sinkron(manual = false)
+                    if (lanjutSyncYt) {
+                        youtubeLikedReauthAttempted = true
+                        if (repo.hasValidYoutubeToken()) {
+                            jalankanSyncYoutubeLikedInternal("kaset://auth/callback") { }
+                        } else {
+                            isSyncingYouTubeLiked = false
+                            youtubeLikedStatus = null
+                            val msg = "Google tidak mengembalikan token YouTube. Pastikan izin YouTube dicentang."
+                            youtubeLikedError = msg
+                            galatAksi = msg
+                        }
+                    } else {
+                        sinkron(manual = false)
+                    }
                 }
-                .onFailure { galatAksi = pesanError(it) }
+                .onFailure { err ->
+                    val msg = pesanError(err)
+                    galatAksi = msg
+                    if (lanjutSyncYt) {
+                        isSyncingYouTubeLiked = false
+                        youtubeLikedStatus = null
+                        youtubeLikedError = msg
+                    }
+                }
             sibukAuth = false
         }
+    }
+
+    fun toggleYoutubeLikedMusicOnly() {
+        youtubeLikedMusicOnly = !youtubeLikedMusicOnly
+    }
+
+    fun mulaiSyncYoutubeLiked(
+        redirectUri: String = "kaset://auth/callback",
+        bukaBrowser: (String) -> Unit,
+    ) {
+        if (isSyncingYouTubeLiked || sibukAuth) return
+        scope.launch {
+            isSyncingYouTubeLiked = true
+            youtubeLikedReauthAttempted = false
+            youtubeLikedError = null
+            youtubeLikedStatus = null
+
+            if (repo.hasValidYoutubeToken()) {
+                jalankanSyncYoutubeLikedInternal(redirectUri, bukaBrowser)
+            } else {
+                luncurkanOauthYoutubeLiked(redirectUri, bukaBrowser)
+            }
+        }
+    }
+
+    private suspend fun luncurkanOauthYoutubeLiked(
+        redirectUri: String,
+        bukaBrowser: (String) -> Unit,
+    ) {
+        pendingYouTubeLikedSync = true
+        repo.oauthUrlYoutubeLiked(redirectUri)
+            .onSuccess { url ->
+                youtubeLikedStatus = "Menunggu izin Google YouTube di browser…"
+                isSyncingYouTubeLiked = false
+                bukaBrowser(url)
+            }
+            .onFailure { err ->
+                pendingYouTubeLikedSync = false
+                isSyncingYouTubeLiked = false
+                youtubeLikedStatus = null
+                val msg = pesanError(err)
+                youtubeLikedError = msg
+                galatAksi = msg
+            }
+    }
+
+    private suspend fun jalankanSyncYoutubeLikedInternal(
+        redirectUri: String,
+        bukaBrowser: (String) -> Unit,
+    ) {
+        youtubeLikedStatus = "Menarik daftar YouTube Liked…"
+        repo.syncYoutubeLiked(youtubeLikedMusicOnly)
+            .onSuccess { r ->
+                isSyncingYouTubeLiked = false
+                youtubeLikedError = null
+                playlists = repo.playlists()
+                val ringkas = "+${r.added} lagu baru (${r.alreadyPresent} sudah ada, ${r.skippedFiltered} dilewati)"
+                youtubeLikedStatus = ringkas
+                laporPesan("YouTube Liked: $ringkas")
+                if (auth?.loggedIn == true) sinkron(manual = false)
+            }
+            .onFailure { err ->
+                if (repo.isNeedsReauth(err) && !youtubeLikedReauthAttempted) {
+                    youtubeLikedReauthAttempted = true
+                    luncurkanOauthYoutubeLiked(redirectUri, bukaBrowser)
+                } else {
+                    isSyncingYouTubeLiked = false
+                    youtubeLikedStatus = null
+                    val msg = pesanError(err)
+                    youtubeLikedError = msg
+                    galatAksi = msg
+                }
+            }
     }
 
     fun sinkron(manual: Boolean = true) {
@@ -652,6 +764,10 @@ class KasetAppModel(
         scope.launch {
             repo.signOut()
             auth = repo.authStatus().getOrNull()
+            pendingYouTubeLikedSync = false
+            isSyncingYouTubeLiked = false
+            youtubeLikedStatus = null
+            youtubeLikedError = null
             pesanAksi = "Keluar dari akun Google"
         }
     }

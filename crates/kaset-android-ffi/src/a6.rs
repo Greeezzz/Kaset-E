@@ -173,17 +173,8 @@ impl KasetCoreHandle {
             .runtime
             .block_on(auth.verifikasi_otp(email.trim(), token.trim()))
             .map_err(|e| FfiError::baru(e.to_string()))?;
-        let sesi = Sesi {
-            access_token: s.access_token,
-            refresh_token: s.refresh_token,
-            expires_at: s.expires_at,
-            user_id: s.user_id,
-            email: s.email,
-            name: s.name,
-            avatar_url: s.avatar_url,
-        };
-        simpan_sesi(&sesi)?;
-        Ok(status_auth(Some(&sesi), &self.state.db))
+        simpan_sesi(&s)?;
+        Ok(status_auth(Some(&s), &self.state.db))
     }
 
     // --------------------------------------------------- Bio & cover A6

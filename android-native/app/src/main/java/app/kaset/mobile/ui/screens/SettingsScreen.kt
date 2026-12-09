@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -404,6 +405,62 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                     kecil = true,
                     enabled = !model.sibukAuth,
                 )
+            }
+        }
+
+        if (auth?.supabaseConfigured == true) {
+            Spacer(Modifier.height(12.dp))
+            PanelBox(Modifier.fillMaxWidth()) {
+                Column {
+                    Text(
+                        "YOUTUBE LIKED SYNC",
+                        style = Mono10.copy(fontWeight = FontWeight.Bold),
+                        color = KasetAccent,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Tarik lagu yang Anda Like di YouTube ke playlist khusus \"YouTube Liked\". " +
+                            "Matikan filter jika ingin menyertakan lagu indie yang tidak berkategori Musik di YouTube.",
+                        style = Body12,
+                        color = KasetInkMuted,
+                    )
+                    ToggleBaris(
+                        "Hanya kategori Musik",
+                        model.youtubeLikedMusicOnly,
+                    ) { model.toggleYoutubeLikedMusicOnly() }
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        KasetButton(
+                            if (model.isSyncingYouTubeLiked) "MENYINKRONKAN…" else "SYNC YOUTUBE LIKED",
+                            {
+                                model.mulaiSyncYoutubeLiked("kaset://auth/callback") { url ->
+                                    bukaOAuth(context, url)
+                                }
+                            },
+                            kecil = true,
+                            aksen = true,
+                            enabled = !model.isSyncingYouTubeLiked && !model.sibukAuth,
+                        )
+                        if (model.isSyncingYouTubeLiked) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = KasetAccent,
+                            )
+                        }
+                    }
+                    model.youtubeLikedStatus?.let { st ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(st, style = Mono10, color = KasetOk)
+                    }
+                    model.youtubeLikedError?.let { err ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(err, style = Mono10, color = KasetDanger)
+                    }
+                }
             }
         }
 
