@@ -201,25 +201,83 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     // ---- DATA & BACKUP
     page = page.child(group_label(
         "DATA & BACKUP",
-        "Cadangan favorit dan seluruh playlist",
+        "Cadangan favorit, playlist, & sinkronisasi YouTube Liked",
     ));
     page = page.child(
-        ui::surface_card().gap_0().p_0().child(pref_row(
-            "BACKUP JSON",
-            "Ekspor seluruh library, impor kembali dari berkas .json.",
-            div()
-                .flex()
-                .flex_row()
-                .gap_2()
-                .child(
-                    ui::ghost("set-export", "EKSPOR BACKUP (.JSON)")
-                        .on_click(cx.listener(|this, _, _window, cx| this.ekspor_backup(cx))),
+        ui::surface_card()
+            .gap_0()
+            .p_0()
+            .child(pref_row(
+                "BACKUP JSON",
+                "Ekspor seluruh library, impor kembali dari berkas .json.",
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        ui::ghost("set-export", "EKSPOR BACKUP (.JSON)")
+                            .on_click(cx.listener(|this, _, _window, cx| this.ekspor_backup(cx))),
+                    )
+                    .child(
+                        ui::ghost("set-import", "IMPOR BACKUP (.JSON)")
+                            .on_click(cx.listener(|this, _, _window, cx| this.impor_backup(cx))),
+                    ),
+            ))
+            .child(ui::card_rule())
+            .child(pref_row(
+                "YOUTUBE LIKED SYNC",
+                "Tarik video yang Anda Like di YouTube ke playlist khusus \"YouTube Liked\".",
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        ui::toggle(
+                            "set-yt-liked-music",
+                            "HANYA KATEGORI MUSIK",
+                            root.yt_liked_music_only,
+                        )
+                        .on_click(cx.listener(|this, _, _window, cx| {
+                            this.toggle_yt_liked_music_only(cx)
+                        })),
+                    )
+                    .child(
+                        ui::primary(
+                            "set-yt-liked-sync",
+                            if root.yt_liked_syncing {
+                                "MENYINKRONKAN…"
+                            } else {
+                                "SYNC YOUTUBE LIKED"
+                            },
+                        )
+                        .on_click(cx.listener(|this, _, _window, cx| {
+                            this.mulai_sync_youtube_liked(cx)
+                        })),
+                    ),
+            ))
+            .when_some(root.yt_liked_status.as_ref(), |el, st| {
+                el.child(ui::card_rule()).child(
+                    div()
+                        .px_4()
+                        .py_2()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::accent_text())
+                        .child(SharedString::from(st.clone())),
                 )
-                .child(
-                    ui::ghost("set-import", "IMPOR BACKUP (.JSON)")
-                        .on_click(cx.listener(|this, _, _window, cx| this.impor_backup(cx))),
-                ),
-        )),
+            })
+            .when_some(root.yt_liked_error.as_ref(), |el, err| {
+                el.child(ui::card_rule()).child(
+                    div()
+                        .px_4()
+                        .py_2()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::danger())
+                        .child(SharedString::from(err.clone())),
+                )
+            }),
     );
 
     // ---- PEMBARUAN
@@ -481,6 +539,10 @@ fn diag_line(key: &str, value: String) -> Div {
 pub fn siapkan(root: &mut Root, cx: &mut Context<Root>) {
     root.settings_diag = Some(hitung_diag(root));
     cx.notify();
+}
+
+pub(crate) fn hitung_diag_pub(root: &Root) -> Diag {
+    hitung_diag(root)
 }
 
 fn hitung_diag(root: &Root) -> Diag {

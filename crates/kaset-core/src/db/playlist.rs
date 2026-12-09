@@ -719,6 +719,143 @@ pub fn impor_lagu(
     })
 }
 
+/// Ringkasan hasil re-sync playlist sumber eksternal (mis. `youtube:LL`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YouTubeLikedSyncReport {
+    pub playlist_id: i64,
+    pub total_scanned: usize,
+    pub added: usize,
+    pub already_present: usize,
+    pub skipped_filtered: usize,
+    pub synced_at: i64,
+}
+
+/// Cari atau buat playlist berdasarkan `source_id` (`youtube:LL`), upsert lagu,
+/// dan tambahkan lagu baru secara aditif tanpa menduplikasi atau menghidupkan
+/// paksa lagu yang sudah dihapus pengguna (`deleted_at IS NOT NULL`).
+pub fn sync_source_playlist(
+    db: &crate::db::Db,
+    source_id: &str,
+    default_name: &str,
+    tracks: &[Track],
+    total_scanned: usize,
+    skipped_filtered_fetch: usize,
+) -> AppResult<YouTubeLikedSyncReport> {
+    if !tracks.is_empty() {
+        crate::db::ensure_tracks(db, tracks)?;
+    }
+
+    let source_id = source_id.trim();
+    if source_id.is_empty() {
+        return Err(AppError::invalid("source_id playlist kosong"));
+    }
+    let nama: String = default_name.trim().chars().take(80).collect();
+    let nama = if nama.is_empty() {
+        "YouTube Liked".to_string()
+    } else {
+        nama
+    };
+
+    db.with(|c| {
+        let tx = c.unchecked_transaction()?;
+        let now = now_ms();
+
+        let existing_pid: Option<i64> = {
+            let mut stmt = tx.prepare(
+                "SELECT id FROM playlists
+                 WHERE source_id = ?1 AND deleted_at IS NULL
+                 ORDER BY id ASC LIMIT 1",
+            )?;
+            let mut rows = stmt.query([source_id])?;
+            rows.next()?.map(|r| r.get(0)).transpose()?
+        };
+
+        let (pid, created) = match existing_pid {
+            Some(id) => (id, false),
+            None => {
+                let pl_uuid = uuid::Uuid::new_v4().to_string();
+                tx.execute(
+                    "INSERT INTO playlists
+                        (name, created_at, updated_at, uuid, source_id, last_synced_at)
+                     VALUES (?1, ?2, ?2, ?3, ?4, ?2)",
+                    params![nama, now, pl_uuid, source_id],
+                )?;
+                (tx.last_insert_rowid(), true)
+            }
+        };
+
+        let mut existing: std::collections::HashMap<String, Option<i64>> =
+            std::collections::HashMap::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT video_id, deleted_at FROM playlist_tracks WHERE playlist_id = ?1",
+            )?;
+            let rows = stmt.query_map([pid], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))
+            })?;
+            for row in rows {
+                let (vid, del) = row?;
+                existing.insert(vid, del);
+            }
+        }
+
+        let mut next_pos: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks
+             WHERE playlist_id = ?1 AND deleted_at IS NULL",
+            [pid],
+            |r| r.get(0),
+        )?;
+
+        let mut added = 0usize;
+        let mut already_present = 0usize;
+        let mut skipped_filtered = skipped_filtered_fetch;
+
+        {
+            let mut ins = tx.prepare(
+                "INSERT INTO playlist_tracks
+                    (playlist_id, video_id, position, added_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?4)",
+            )?;
+            for t in tracks {
+                match existing.get(&t.video_id) {
+                    Some(None) => {
+                        already_present += 1;
+                    }
+                    Some(Some(_)) => {
+                        skipped_filtered += 1;
+                    }
+                    None => {
+                        ins.execute(params![pid, t.video_id, next_pos, now])?;
+                        existing.insert(t.video_id.clone(), None);
+                        next_pos += 1;
+                        added += 1;
+                    }
+                }
+            }
+        }
+
+        if !created {
+            tx.execute(
+                "UPDATE playlists
+                 SET last_synced_at = ?1,
+                     updated_at = CASE WHEN ?2 THEN ?1 ELSE updated_at END
+                 WHERE id = ?3",
+                params![now, added > 0, pid],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(YouTubeLikedSyncReport {
+            playlist_id: pid,
+            total_scanned,
+            added,
+            already_present,
+            skipped_filtered,
+            synced_at: now,
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1055,5 +1192,44 @@ mod tests {
             impor_lagu(&db, None, "x", &[]),
             Err(AppError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn sync_source_playlist_idempoten_dan_aman_terhadap_tombstone() {
+        let db = Db::open_in_memory().unwrap();
+        let lagu_1 = vec![track("a", "Lagu A"), track("b", "Lagu B")];
+
+        let r1 = sync_source_playlist(&db, "youtube:LL", "YouTube Liked", &lagu_1, 3, 1).unwrap();
+        assert_eq!(r1.added, 2);
+        assert_eq!(r1.already_present, 0);
+        assert_eq!(r1.skipped_filtered, 1);
+
+        let pl = get(&db, r1.playlist_id).unwrap();
+        assert_eq!(pl.name, "YouTube Liked");
+        assert_eq!(pl.track_count, 2);
+
+        // Hapus lagu "a" di lokal (tombstone deleted_at IS NOT NULL).
+        assert!(remove_track(&db, pl.id, "a").unwrap());
+
+        // Sync kedua membawa "a" (yang ditombstone), "b" (sudah ada), dan "c" (baru).
+        let lagu_2 = vec![
+            track("a", "Lagu A"),
+            track("b", "Lagu B"),
+            track("c", "Lagu C"),
+        ];
+        let r2 = sync_source_playlist(&db, "youtube:LL", "YouTube Liked", &lagu_2, 4, 1).unwrap();
+        assert_eq!(r2.playlist_id, pl.id, "harus memakai playlist yang sama");
+        assert_eq!(r2.added, 1, "hanya 'c' yang baru ditambahkan");
+        assert_eq!(r2.already_present, 1, "'b' sudah ada");
+        assert_eq!(
+            r2.skipped_filtered, 2,
+            "1 filtered + 1 tombstone 'a' tidak dihidupkan paksa & tidak error PK"
+        );
+
+        let isi = tracks(&db, pl.id).unwrap();
+        assert_eq!(
+            isi.iter().map(|t| t.video_id.as_str()).collect::<Vec<_>>(),
+            vec!["b", "c"]
+        );
     }
 }

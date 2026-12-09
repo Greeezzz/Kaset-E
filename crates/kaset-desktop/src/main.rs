@@ -603,6 +603,12 @@ struct Root {
     listen_last: Instant,
     import: Option<import_dialog::ImportJob>,
     import_focus: FocusHandle,
+    pub yt_liked_syncing: bool,
+    pub yt_liked_music_only: bool,
+    pub yt_liked_status: Option<String>,
+    pub yt_liked_error: Option<String>,
+    pub yt_liked_rx: Option<std::sync::mpsc::Receiver<auth_sync::AuthEvent>>,
+    pub yt_liked_reauth_attempted: bool,
     shuffle_pintar: bool,
     saran_ids: HashSet<String>,
     sleep_deadline: Option<Instant>,
@@ -1320,6 +1326,12 @@ impl Root {
             suggest_mark: String::new(),
             import: None,
             import_focus: cx.focus_handle(),
+            yt_liked_syncing: false,
+            yt_liked_music_only: true,
+            yt_liked_status: None,
+            yt_liked_error: None,
+            yt_liked_rx: None,
+            yt_liked_reauth_attempted: false,
             shuffle_pintar,
             saran_ids: HashSet::new(),
             sleep_deadline: None,
@@ -2416,6 +2428,64 @@ impl Root {
                             .child("BATAL"),
                     ),
             )
+            .when(self.form_mode == SidebarForm::ImportYt, |el| {
+                let busy = self.yt_liked_syncing;
+                el.child(
+                    div()
+                        .pt_1()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            div()
+                                .id("sidebar-yt-liked-sync")
+                                .cursor_pointer()
+                                .flex_1()
+                                .py_1()
+                                .px_2()
+                                .text_xs()
+                                .font_family(theme::font_mono())
+                                .text_center()
+                                .border_1()
+                                .border_color(theme::accent())
+                                .text_color(theme::accent_text())
+                                .hover(|s| s.bg(theme::panel_2()))
+                                .on_click(cx.listener(|this, _, _w, cx| {
+                                    this.mulai_sync_youtube_liked(cx);
+                                }))
+                                .child(if busy {
+                                    "MENYINKRONKAN LIKED…"
+                                } else {
+                                    "SYNC YOUTUBE LIKED"
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id("sidebar-yt-liked-music-only")
+                                .cursor_pointer()
+                                .px_2()
+                                .py_1()
+                                .text_xs()
+                                .font_family(theme::font_mono())
+                                .border_1()
+                                .border_color(if self.yt_liked_music_only {
+                                    theme::accent()
+                                } else {
+                                    theme::line()
+                                })
+                                .text_color(if self.yt_liked_music_only {
+                                    theme::accent_text()
+                                } else {
+                                    theme::muted()
+                                })
+                                .on_click(cx.listener(|this, _, _w, cx| {
+                                    this.toggle_yt_liked_music_only(cx);
+                                }))
+                                .child("MUSIK"),
+                        ),
+                )
+            })
     }
     /// Satu-satunya pintu masuk perubahan tampilan utama.
     ///
