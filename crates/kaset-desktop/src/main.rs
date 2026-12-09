@@ -58,6 +58,27 @@ use crate::audio::{AudioEngine, AudioSnapshot, PlaybackStatus};
 use crate::overlay::{EditField, Overlay};
 use crate::queue_panel::PanelTab;
 
+const SIDEBAR_DEFAULT_WIDTH: f32 = 244.0;
+const SIDEBAR_MIN_WIDTH: f32 = 200.0;
+const SIDEBAR_MAX_WIDTH: f32 = 420.0;
+const SETTING_SIDEBAR_WIDTH: &str = "ui.sidebar_width";
+
+fn clamp_sidebar_width(w: f32) -> f32 {
+    if !w.is_finite() {
+        SIDEBAR_DEFAULT_WIDTH
+    } else {
+        w.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)
+    }
+}
+
+fn parse_sidebar_width(raw: &str) -> Option<f32> {
+    raw.trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .map(clamp_sidebar_width)
+}
+
 #[derive(Clone)]
 struct PlaylistRow {
     id: i64,
@@ -72,6 +93,8 @@ struct PlaylistRow {
     first_video: Option<String>,
     /// Maksimal 4 cover berbeda, dihitung sekali saat playlist dimuat.
     cover_ids: Vec<String>,
+    /// Sumber eksternal lokal (mis. `"youtube:LL"`).
+    source_id: Option<String>,
 }
 
 /// Satu-satunya sumber kebenaran navigasi area utama.
@@ -335,6 +358,7 @@ fn muat_playlist(state: &AppState) -> LoadResult {
                         description: p.description,
                         cover_path: p.cover_path,
                         cover_mode: p.cover_mode,
+                        source_id: p.source_id,
                     }
                 })
                 .collect();
@@ -523,6 +547,10 @@ struct Root {
     lyrics_open: bool,
     /// Drag volume aktif (dipantau handler root).
     vol_drag: bool,
+    /// Lebar sidebar kiri (px), di-persist di SQLite settings (`ui.sidebar_width`).
+    sidebar_width: f32,
+    sidebar_resizing: bool,
+    sidebar_handle_hover: bool,
     /// Rekomendasi Home (cache sesi).
     home_recs: Vec<TrackRow>,
     home_recs_loading: bool,
@@ -1133,6 +1161,12 @@ impl Root {
             .flatten()
             .map(|v| !matches!(v.trim(), "0" | "false" | "off"))
             .unwrap_or(true);
+        let sidebar_width_awal = db::get_setting(&state.db, SETTING_SIDEBAR_WIDTH)
+            .ok()
+            .flatten()
+            .as_deref()
+            .and_then(parse_sidebar_width)
+            .unwrap_or(SIDEBAR_DEFAULT_WIDTH);
         let rpc = discord_rpc::DiscordRpc::mulai(
             std::env::var("KASET_DISCORD_CLIENT_ID")
                 .unwrap_or_else(|_| discord_rpc::DEFAULT_CLIENT_ID.to_string()),
@@ -1274,6 +1308,9 @@ impl Root {
             create_menu: false,
             lyrics_open: false,
             vol_drag: false,
+            sidebar_width: sidebar_width_awal,
+            sidebar_resizing: false,
+            sidebar_handle_hover: false,
             home_recs: Vec::new(),
             home_recs_loading: false,
             home_recs_gen: Arc::new(AtomicU64::new(0)),
@@ -2048,6 +2085,17 @@ impl Root {
                             .py_1()
                             .rounded(px(10.0))
                             .hover(|s| s.bg(theme::panel_2()))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener({
+                                    let menu_row = trk.clone();
+                                    move |this, ev: &gpui::MouseDownEvent, _window, cx| {
+                                        let pos =
+                                            (f32::from(ev.position.x), f32::from(ev.position.y));
+                                        this.open_track_menu_at(&menu_row, None, pos, cx);
+                                    }
+                                }),
+                            )
                             .child(covers::art(36.0, &trk.video_id, &trk.title, &self.covers))
                             .child(
                                 div()
@@ -2311,6 +2359,8 @@ impl Root {
             .flex_col()
             .gap_1()
             .w_full()
+            .min_w(px(0.0))
+            .overflow_hidden()
             .child(
                 div()
                     .id("sidebar-form-input")
@@ -3626,6 +3676,20 @@ impl Root {
             // Migrasi dari kunci lama (sebelum Tahap 8E).
             self.sort_recent = v == "1";
         }
+        if let Ok(Some(raw)) = db::get_setting(&self.state.db, SETTING_SIDEBAR_WIDTH) {
+            if let Some(w) = parse_sidebar_width(&raw) {
+                self.sidebar_width = w;
+            }
+        }
+    }
+
+    fn simpan_sidebar_width(&self) {
+        let clamped = clamp_sidebar_width(self.sidebar_width);
+        let _ = db::set_setting(
+            &self.state.db,
+            SETTING_SIDEBAR_WIDTH,
+            &format!("{clamped:.1}"),
+        );
     }
 
     fn simpan_preferensi_koleksi(&self) {
@@ -3949,16 +4013,19 @@ impl Root {
             return div().w(px(0.0)).h_full();
         }
         let mut panel = div()
-            .w(px(244.0))
+            .w(px(self.sidebar_width))
+            .flex_shrink_0()
+            .min_w(px(0.0))
             .h_full()
+            .overflow_hidden()
             .flex()
             .flex_col()
-            .bg(theme::panel())
-            .border_r_1()
-            .border_color(theme::line());
+            .bg(theme::panel());
 
         panel = panel.child(
             div()
+                .w_full()
+                .min_w(px(0.0))
                 .px_3()
                 .pt_3()
                 .pb_2()
@@ -3967,12 +4034,19 @@ impl Root {
                 .gap_2()
                 .child(
                     div()
+                        .w_full()
+                        .min_w(px(0.0))
                         .flex()
                         .flex_row()
                         .items_center()
                         .justify_between()
+                        .gap_2()
                         .child(
                             div()
+                                .min_w(px(0.0))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
                                 .text_xs()
                                 .font_family(theme::font_mono())
                                 .text_color(theme::accent_text())
@@ -4126,11 +4200,15 @@ impl Root {
                 .id("nav-favorites")
                 .cursor_pointer()
                 .mx_2()
+                .min_w(px(0.0))
+                .overflow_hidden()
                 .px_3()
                 .py_2()
                 .flex()
                 .flex_row()
+                .items_center()
                 .justify_between()
+                .gap_2()
                 .border_l(px(3.0))
                 .border_color(if fav_active {
                     theme::accent()
@@ -4144,6 +4222,11 @@ impl Root {
                 }))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .text_sm()
                         .font_family(theme::font_body())
                         .text_color(theme::ink())
@@ -4151,6 +4234,7 @@ impl Root {
                 )
                 .child(
                     div()
+                        .flex_none()
                         .text_xs()
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
@@ -4253,6 +4337,7 @@ impl Root {
                         let is_source = self.playing_source == Some(pl.id);
                         let source_playing =
                             is_source && matches!(self.audio_snap.status, PlaybackStatus::Playing);
+                        let is_yt_liked = pl.source_id.as_deref() == Some("youtube:LL");
                         let pl_clone = pl.clone();
                         let pl_menu = pl.clone();
                         let pl_menu2 = pl.clone();
@@ -4266,18 +4351,28 @@ impl Root {
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .rounded(px(10.0))
+                                .rounded(px(8.0))
+                                .border_1()
+                                .border_color(if is_selected {
+                                    theme::line_strong()
+                                } else {
+                                    gpui::transparent_black()
+                                })
                                 .when(is_selected, |el| el.bg(theme::panel_2()))
-                                .when(!is_selected, |el| el.hover(|s| s.bg(theme::panel_2())))
+                                .when(!is_selected, |el| {
+                                    el.hover(|s| {
+                                        s.bg(theme::panel_2()).border_color(theme::line())
+                                    })
+                                })
                                 .when(is_selected || source_playing, |el| {
                                     el.child(
                                         div()
                                             .absolute()
                                             .left(px(0.0))
-                                            .top(px(8.0))
-                                            .bottom(px(8.0))
-                                            .w(px(2.5))
-                                            .rounded(px(3.0))
+                                            .top(px(7.0))
+                                            .bottom(px(7.0))
+                                            .w(px(3.0))
+                                            .rounded(px(2.0))
                                             .bg(theme::accent()),
                                     )
                                 })
@@ -4299,36 +4394,71 @@ impl Root {
                                         .cursor_pointer()
                                         .flex_1()
                                         .min_w(px(0.0))
-                                        .px_3()
-                                        .py_3()
+                                        .pl_3()
+                                        .pr_1p5()
+                                        .py_2()
                                         .flex()
                                         .flex_row()
                                         .items_center()
-                                        .justify_between()
-                                        .gap_2()
+                                        .gap_2p5()
                                         .on_click(cx.listener(move |this, _, _window, cx| {
                                             this.select_playlist(pl_clone.clone(), cx);
                                         }))
-                                        .child(covers::playlist_cover(
-                                            42.0,
-                                            pl.id,
-                                            &pl.name,
-                                            pl.cover_path.as_deref(),
-                                            &pl.cover_ids,
-                                            &pl.cover_mode,
-                                            &self.covers,
-                                        ))
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .rounded(px(4.0))
+                                                .overflow_hidden()
+                                                .border_1()
+                                                .border_color(theme::line())
+                                                .child(covers::playlist_cover(
+                                                    38.0,
+                                                    pl.id,
+                                                    &pl.name,
+                                                    pl.cover_path.as_deref(),
+                                                    &pl.cover_ids,
+                                                    &pl.cover_mode,
+                                                    &self.covers,
+                                                )),
+                                        )
                                         .child(
                                             div()
                                                 .flex_1()
                                                 .min_w(px(0.0))
                                                 .overflow_hidden()
                                                 .whitespace_nowrap()
-                                                .text_base()
+                                                .text_ellipsis()
+                                                .text_sm()
                                                 .font_family(theme::font_body())
-                                                .text_color(theme::ink())
+                                                .font_weight(if is_selected {
+                                                    gpui::FontWeight::SEMIBOLD
+                                                } else {
+                                                    gpui::FontWeight::NORMAL
+                                                })
+                                                .text_color(if is_selected {
+                                                    theme::ink()
+                                                } else {
+                                                    theme::ink()
+                                                })
                                                 .child(SharedString::from(pl.name.clone())),
                                         )
+                                        .when(is_yt_liked, |el| {
+                                            el.child(
+                                                div()
+                                                    .flex_none()
+                                                    .px_1()
+                                                    .py(px(1.0))
+                                                    .rounded(px(3.0))
+                                                    .bg(theme::accent_soft())
+                                                    .border_1()
+                                                    .border_color(theme::line_strong())
+                                                    .text_size(px(9.0))
+                                                    .font_family(theme::font_mono())
+                                                    .font_weight(gpui::FontWeight::BOLD)
+                                                    .text_color(theme::accent_text())
+                                                    .child("YT"),
+                                            )
+                                        })
                                         .when(is_source, |el| {
                                             el.child(anim::equalizer_bars(
                                                 self.anim_phase,
@@ -4338,7 +4468,14 @@ impl Root {
                                         })
                                         .child(
                                             div()
-                                                .text_xs()
+                                                .flex_none()
+                                                .px_1p5()
+                                                .py(px(1.0))
+                                                .rounded(px(4.0))
+                                                .bg(theme::bg())
+                                                .border_1()
+                                                .border_color(theme::line())
+                                                .text_size(px(10.5))
                                                 .font_family(theme::font_mono())
                                                 .text_color(if is_selected || is_source {
                                                     theme::accent_text()
@@ -4355,12 +4492,18 @@ impl Root {
                                     div()
                                         .id(SharedString::from(format!("pl-menu-{}", pl.id)))
                                         .cursor_pointer()
-                                        .px_2()
-                                        .py_2()
-                                        .text_sm()
+                                        .flex_none()
+                                        .w(px(22.0))
+                                        .h(px(24.0))
+                                        .mr_1()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(4.0))
+                                        .text_xs()
                                         .font_family(theme::font_mono())
-                                        .text_color(theme::muted())
-                                        .hover(|s| s.text_color(theme::ink()))
+                                        .text_color(theme::dim())
+                                        .hover(|s| s.bg(theme::panel_3()).text_color(theme::ink()))
                                         .on_click(cx.listener(
                                             move |this, ev: &gpui::ClickEvent, _window, cx| {
                                                 let pos = match ev {
@@ -4562,17 +4705,19 @@ impl Root {
                     }),
             );
 
-        if let Some(desc) = subtitle {
-            if !desc.trim().is_empty() {
-                head = head.child(
-                    div()
-                        .w_full()
-                        .pt_2()
-                        .text_sm()
-                        .font_family(theme::font_body())
-                        .text_color(theme::muted())
-                        .child(SharedString::from(desc)),
-                );
+        if !self.view.is_playlist() {
+            if let Some(desc) = subtitle {
+                if !desc.trim().is_empty() {
+                    head = head.child(
+                        div()
+                            .w_full()
+                            .pt_2()
+                            .text_sm()
+                            .font_family(theme::font_body())
+                            .text_color(theme::muted())
+                            .child(SharedString::from(desc)),
+                    );
+                }
             }
         }
 
@@ -4981,10 +5126,18 @@ impl Root {
                         || this.offline_snap.queued_ids.contains(&trk.video_id);
                     let trk_fav = trk.clone();
                     let trk_menu = trk.clone();
+                    let trk_rmenu = trk.clone();
 
                     items.push(
                         div()
                             .id(SharedString::from(format!("trk-{idx}-{}", trk.video_id)))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _window, cx| {
+                                    let pos = (f32::from(ev.position.x), f32::from(ev.position.y));
+                                    this.open_track_menu_at(&trk_rmenu, playlist_id, pos, cx);
+                                }),
+                            )
                             .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
                                 let berubah = if *hovered {
                                     this.hover_track = Some(hover_vid.clone());
@@ -6448,18 +6601,32 @@ impl Render for Root {
             )
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _w, cx| {
                 if ev.pressed_button != Some(MouseButton::Left) {
-                    let any_active = this.pl_scroll_model.aktif()
+                    let was_resizing = this.sidebar_resizing;
+                    let any_active = was_resizing
+                        || this.pl_scroll_model.aktif()
                         || this.queue_scroll_model.aktif()
                         || this.lirik_scroll_model.aktif()
                         || this.lirik_fs_scroll_model.aktif();
+                    this.sidebar_resizing = false;
                     this.pl_scroll_model.lepas();
                     this.queue_scroll_model.lepas();
                     this.lirik_scroll_model.lepas();
                     this.lirik_fs_scroll_model.lepas();
+                    if was_resizing {
+                        this.simpan_sidebar_width();
+                    }
                     if any_active {
                         cx.notify();
                         return;
                     }
+                }
+                if this.sidebar_resizing {
+                    let baru = clamp_sidebar_width(f32::from(ev.position.x));
+                    if (baru - this.sidebar_width).abs() > 0.25 {
+                        this.sidebar_width = baru;
+                        cx.notify();
+                    }
+                    return;
                 }
                 if this.pl_scroll_model.aktif() {
                     this.pl_scroll_model
@@ -6488,6 +6655,10 @@ impl Render for Root {
                 MouseButton::Left,
                 cx.listener(|this, _, _w, cx| {
                     this.vol_drag = false;
+                    if this.sidebar_resizing {
+                        this.sidebar_resizing = false;
+                        this.simpan_sidebar_width();
+                    }
                     this.pl_scroll_model.lepas();
                     this.queue_scroll_model.lepas();
                     this.lirik_scroll_model.lepas();
@@ -6500,6 +6671,10 @@ impl Render for Root {
                 MouseButton::Left,
                 cx.listener(|this, _, _w, cx| {
                     this.vol_drag = false;
+                    if this.sidebar_resizing {
+                        this.sidebar_resizing = false;
+                        this.simpan_sidebar_width();
+                    }
                     this.pl_scroll_model.lepas();
                     this.queue_scroll_model.lepas();
                     this.lirik_scroll_model.lepas();
@@ -6530,6 +6705,51 @@ impl Render for Root {
                         div().into_any_element()
                     } else {
                         self.render_sidebar(window, cx).into_any_element()
+                    })
+                    .child(if self.lyrics_open {
+                        div().into_any_element()
+                    } else {
+                        let menyala = self.sidebar_resizing || self.sidebar_handle_hover;
+                        div()
+                            .id("sidebar-resize-handle")
+                            .w(px(6.0))
+                            .h_full()
+                            .flex_shrink_0()
+                            .cursor_col_resize()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_hover(cx.listener(|this, hovered: &bool, _w, cx| {
+                                if this.sidebar_handle_hover != *hovered {
+                                    this.sidebar_handle_hover = *hovered;
+                                    cx.notify();
+                                }
+                            }))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, ev: &gpui::MouseDownEvent, _w, cx| {
+                                    cx.stop_propagation();
+                                    if ev.click_count >= 2 {
+                                        this.sidebar_width = SIDEBAR_DEFAULT_WIDTH;
+                                        this.sidebar_resizing = false;
+                                        this.simpan_sidebar_width();
+                                    } else {
+                                        this.sidebar_resizing = true;
+                                    }
+                                    cx.notify();
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .w(px(if menyala { 2.0 } else { 1.0 }))
+                                    .h_full()
+                                    .bg(if menyala {
+                                        theme::accent()
+                                    } else {
+                                        theme::line()
+                                    }),
+                            )
+                            .into_any_element()
                     })
                     .child(
                         div()
@@ -7152,6 +7372,21 @@ mod tests_preferensi {
         assert_eq!(parse_sidebar_sort("az"), Some(false));
         assert_eq!(parse_sidebar_sort("lama"), None);
         assert_eq!(parse_sidebar_sort(""), None);
+    }
+
+    #[test]
+    fn sidebar_width_diclamp_dan_diparse_aman() {
+        assert_eq!(clamp_sidebar_width(244.0), 244.0);
+        assert_eq!(clamp_sidebar_width(120.0), SIDEBAR_MIN_WIDTH);
+        assert_eq!(clamp_sidebar_width(900.0), SIDEBAR_MAX_WIDTH);
+        assert_eq!(clamp_sidebar_width(f32::NAN), SIDEBAR_DEFAULT_WIDTH);
+        assert_eq!(clamp_sidebar_width(f32::INFINITY), SIDEBAR_DEFAULT_WIDTH);
+
+        assert_eq!(parse_sidebar_width("310.5"), Some(310.5));
+        assert_eq!(parse_sidebar_width(" 150 "), Some(SIDEBAR_MIN_WIDTH));
+        assert_eq!(parse_sidebar_width("500"), Some(SIDEBAR_MAX_WIDTH));
+        assert_eq!(parse_sidebar_width("abc"), None);
+        assert_eq!(parse_sidebar_width("NaN"), None);
     }
 }
 

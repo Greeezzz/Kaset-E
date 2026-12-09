@@ -540,6 +540,94 @@ pub fn playlist_cover(
     }
 }
 
+/// Cover playlist responsif untuk kartu grid: mengisi lebar container
+/// tanpa fixed width yang menyebabkan overflow saat window diperkecil.
+pub fn playlist_cover_fill(
+    playlist_id: i64,
+    name: &str,
+    custom_file: Option<&str>,
+    video_ids: &[String],
+    mode: &str,
+    cache: &CoverCache,
+) -> Div {
+    let custom_path = custom_file.and_then(|f| {
+        let dir = kaset_core::paths::playlist_covers_dir()?;
+        let path = dir.join(f);
+        path.is_file().then_some(path)
+    });
+    let frame = || {
+        div()
+            .relative()
+            .w_full()
+            .min_w(px(0.0))
+            .h(px(152.0))
+            .overflow_hidden()
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(theme::line())
+            .bg(theme::panel_2())
+    };
+    let norm = kaset_core::cover_gen::normalisasi_mode(mode);
+    if norm == "generative" {
+        let spec = generate(Some(playlist_id), name);
+        return frame()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(hex_warna(&spec.bg))
+            .child(generative(152.0, &spec));
+    }
+    if let Some(path) = custom_path {
+        return frame().child(
+            gpui::img(path)
+                .w_full()
+                .h_full()
+                .object_fit(gpui::ObjectFit::Cover),
+        );
+    }
+
+    let mut unik: Vec<&String> = Vec::new();
+    let mut sudah = HashSet::new();
+    for id in video_ids {
+        if sudah.insert(id.as_str()) && cache.path(id).is_some() {
+            unik.push(id);
+        }
+    }
+
+    if unik.len() >= 4 {
+        let mut grid = frame().flex().flex_col();
+        for row in 0..2 {
+            let mut line = div().flex_1().w_full().min_h(px(0.0)).flex().flex_row();
+            for col in 0..2 {
+                let idx = row * 2 + col;
+                line = line.child(
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .child(art_fill(unik[idx], name, cache)),
+                );
+            }
+            grid = grid.child(line);
+        }
+        return grid;
+    }
+
+    if let Some(first) = unik.first() {
+        return frame().child(art_fill(first, name, cache));
+    }
+
+    frame()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(theme::muted())
+        .font_family(theme::font_display())
+        .text_size(px(34.0))
+        .child(SharedString::from(inisial(name)))
+}
+
 /// Cover yang mengisi penuh wadah (w_full/h_full), tanpa ukuran tetap.
 pub fn art_fill(video_id: &str, label: &str, cache: &CoverCache) -> Div {
     match cache.path(video_id) {

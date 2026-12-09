@@ -38,6 +38,8 @@ pub struct Playlist {
     pub cover_mode: String,
     /// Nama file relatif di `<data_dir>/playlist_covers/`, bukan path absolut.
     pub cover_path: Option<String>,
+    /// Sumber eksternal lokal (mis. `"youtube:LL"`), tidak dikirim ke cloud.
+    pub source_id: Option<String>,
 }
 
 pub fn create(db: &crate::db::Db, name: &str) -> AppResult<Playlist> {
@@ -61,6 +63,7 @@ pub fn create(db: &crate::db::Db, name: &str) -> AppResult<Playlist> {
             description: None,
             cover_mode: "auto".to_string(),
             cover_path: None,
+            source_id: None,
         })
     })
 }
@@ -131,6 +134,7 @@ pub fn create_with_uuid(
             description: desc,
             cover_mode: "auto".to_string(),
             cover_path: None,
+            source_id: None,
         })
     })
 }
@@ -282,7 +286,7 @@ pub fn get(db: &crate::db::Db, id: i64) -> AppResult<Playlist> {
                 "SELECT p.id, p.name, p.created_at, p.updated_at,
                         (SELECT COUNT(*) FROM playlist_tracks pt
                          WHERE pt.playlist_id = p.id AND pt.deleted_at IS NULL),
-                        p.description, p.cover_mode, p.cover_path, p.uuid
+                        p.description, p.cover_mode, p.cover_path, p.uuid, p.source_id
                  FROM playlists p WHERE p.id = ?1 AND p.deleted_at IS NULL",
             )?;
             let mut rows = stmt.query([id])?;
@@ -298,6 +302,7 @@ pub fn get(db: &crate::db::Db, id: i64) -> AppResult<Playlist> {
                     cover_mode: r.get(6)?,
                     cover_path: r.get(7)?,
                     uuid: r.get(8)?,
+                    source_id: r.get(9)?,
                 },
                 None => return Err(AppError::NotFound(format!("playlist {id} tidak ada"))),
             }
@@ -313,7 +318,7 @@ pub fn list(db: &crate::db::Db) -> AppResult<Vec<Playlist>> {
             "SELECT p.id, p.name, p.created_at, p.updated_at,
                     (SELECT COUNT(*) FROM playlist_tracks pt
                      WHERE pt.playlist_id = p.id AND pt.deleted_at IS NULL),
-                    p.description, p.cover_mode, p.cover_path, p.uuid
+                    p.description, p.cover_mode, p.cover_path, p.uuid, p.source_id
              FROM playlists p WHERE p.deleted_at IS NULL
              ORDER BY p.updated_at DESC, p.id DESC",
         )?;
@@ -329,6 +334,7 @@ pub fn list(db: &crate::db::Db) -> AppResult<Vec<Playlist>> {
                 cover_mode: r.get(6)?,
                 cover_path: r.get(7)?,
                 uuid: r.get(8)?,
+                source_id: r.get(9)?,
             })
         })?;
         let mut out = Vec::new();
@@ -768,6 +774,35 @@ pub fn sync_source_playlist(
             )?;
             let mut rows = stmt.query([source_id])?;
             rows.next()?.map(|r| r.get(0)).transpose()?
+        };
+
+        let existing_pid = match existing_pid {
+            Some(id) => Some(id),
+            None => {
+                // Adopsi playlist hasil cloud sync lintas perangkat: di perangkat penerima,
+                // kolom lokal `source_id` bernilai NULL meski namanya sudah "YouTube Liked".
+                let adopted: Option<i64> = {
+                    let mut stmt = tx.prepare(
+                        "SELECT p.id FROM playlists p
+                         WHERE p.deleted_at IS NULL
+                           AND LOWER(TRIM(p.name)) = LOWER(TRIM(?1))
+                         ORDER BY (
+                             SELECT COUNT(*) FROM playlist_tracks pt
+                             WHERE pt.playlist_id = p.id AND pt.deleted_at IS NULL
+                         ) DESC, p.id ASC
+                         LIMIT 1",
+                    )?;
+                    let mut rows = stmt.query([&nama])?;
+                    rows.next()?.map(|r| r.get(0)).transpose()?
+                };
+                if let Some(id) = adopted {
+                    tx.execute(
+                        "UPDATE playlists SET source_id = ?1 WHERE id = ?2",
+                        params![source_id, id],
+                    )?;
+                }
+                adopted
+            }
         };
 
         let (pid, created) = match existing_pid {
@@ -1231,5 +1266,29 @@ mod tests {
             isi.iter().map(|t| t.video_id.as_str()).collect::<Vec<_>>(),
             vec!["b", "c"]
         );
+    }
+
+    #[test]
+    fn sync_source_playlist_mengadopsi_playlist_cloud_bernama_sama() {
+        let db = Db::open_in_memory().unwrap();
+        // Simulasikan playlist "YouTube Liked" yang masuk lewat Supabase sync dari
+        // perangkat lain: punya `uuid` dan isi lagu, tetapi `source_id` masih NULL.
+        let pulled = create_with_uuid(&db, "YouTube Liked", "remote-yt-ll-uuid", None).unwrap();
+        assert!(pulled.source_id.is_none());
+        add_track(&db, pulled.id, &track("a", "Lagu A")).unwrap();
+
+        let lagu = vec![track("a", "Lagu A"), track("b", "Lagu B")];
+        let report = sync_source_playlist(&db, "youtube:LL", "YouTube Liked", &lagu, 2, 0).unwrap();
+
+        assert_eq!(
+            report.playlist_id, pulled.id,
+            "wajib memakai ulang playlist hasil cloud"
+        );
+        assert_eq!(report.added, 1);
+        assert_eq!(report.already_present, 1);
+        assert_eq!(list(&db).unwrap().len(), 1, "tidak boleh membuat playlist kedua");
+
+        let adopted = get(&db, pulled.id).unwrap();
+        assert_eq!(adopted.source_id.as_deref(), Some("youtube:LL"));
     }
 }

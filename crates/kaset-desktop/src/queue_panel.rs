@@ -222,6 +222,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                 let is_active = active == Some(pos);
                 let is_saran = saran.contains(&trk.video_id);
                 let trk_del = trk.clone();
+                let trk_menu = trk.clone();
                 let drag = QueueDrag {
                     from: pos,
                     title: trk.title.clone(),
@@ -232,6 +233,13 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                 rows.push(
                     div()
                         .id(SharedString::from(format!("q-{pos}")))
+                        .on_mouse_down(
+                            gpui::MouseButton::Right,
+                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _w, cx| {
+                                let pos = (f32::from(ev.position.x), f32::from(ev.position.y));
+                                this.open_track_menu_at(&trk_menu, None, pos, cx);
+                            }),
+                        )
                         .w_full()
                         .h(px(50.0))
                         .mx_1()

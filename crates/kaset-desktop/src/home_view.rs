@@ -106,14 +106,13 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     }
     urut.truncate(3);
 
-    let mut kartu = div().flex().flex_row().gap_3();
+    let mut kartu = div().w_full().min_w(px(0.0)).flex().flex_row().gap_3();
     for pl in urut {
         let pc = pl.clone();
         let pp = pl.clone();
         let ids = cover_ids_playlist(root, &pl);
         let nama_cover = pl.name.clone();
-        let cover = covers::playlist_cover(
-            170.0,
+        let cover = covers::playlist_cover_fill(
             pl.id,
             &nama_cover,
             pl.cover_path.as_deref(),
@@ -126,10 +125,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .id(SharedString::from(format!("home-pl-{}", pl.id)))
                 .flex_1()
                 .min_w(px(0.0))
+                .overflow_hidden()
                 .flex()
                 .flex_col()
                 .gap_2p5()
-                .p_3p5()
+                .p_3()
                 .rounded(px(14.0))
                 .bg(theme::panel())
                 .border_1()
@@ -140,6 +140,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .child(cover)
                 .child(
                     div()
+                        .w_full()
+                        .min_w(px(0.0))
                         .flex()
                         .flex_row()
                         .items_center()
@@ -147,17 +149,21 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .gap_2()
                         .child(
                             div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .overflow_hidden()
                                 .flex()
                                 .flex_col()
-                                .min_w(px(0.0))
                                 .child(
                                     div()
+                                        .w_full()
                                         .text_sm()
                                         .font_family(theme::font_body())
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme::ink())
                                         .whitespace_nowrap()
                                         .overflow_hidden()
+                                        .text_ellipsis()
                                         .child(SharedString::from(pl.name.clone())),
                                 )
                                 .child(
@@ -165,6 +171,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .text_xs()
                                         .font_family(theme::font_mono())
                                         .text_color(theme::dim())
+                                        .whitespace_nowrap()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
                                         .child(SharedString::from(format!(
                                             "{} TRACKS",
                                             pl.track_count
