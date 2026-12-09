@@ -277,6 +277,29 @@ impl AppState {
     pub fn covers_dir(&self) -> std::path::PathBuf {
         self.data_dir.join("covers")
     }
+
+    /// Tarik playlist Liked YouTube (`LL`) memakai `provider_token` Google OAuth
+    /// lalu sinkronkan secara aditif ke playlist lokal `"YouTube Liked"`.
+    pub async fn sync_youtube_liked(
+        &self,
+        provider_token: &str,
+        music_only: bool,
+    ) -> Result<
+        crate::db::playlist::YouTubeLikedSyncReport,
+        crate::import::youtube_liked::YouTubeLikedError,
+    > {
+        let fetched =
+            crate::import::youtube_liked::fetch_youtube_liked(provider_token, music_only).await?;
+        crate::db::playlist::sync_source_playlist(
+            &self.db,
+            crate::import::youtube_liked::YOUTUBE_LIKED_SOURCE_ID,
+            "YouTube Liked",
+            &fetched.tracks,
+            fetched.total_scanned,
+            fetched.skipped_filtered,
+        )
+        .map_err(|e| crate::import::youtube_liked::YouTubeLikedError::Api(e.to_string()))
+    }
 }
 
 #[cfg(not(target_os = "android"))]

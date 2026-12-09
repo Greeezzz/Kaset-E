@@ -51,6 +51,10 @@ pub struct Session {
     pub email: Option<String>,
     pub name: String,
     pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub provider_token: Option<String>,
+    #[serde(default)]
+    pub provider_token_expires_at: Option<i64>,
 }
 
 impl Session {
@@ -59,6 +63,62 @@ impl Session {
     pub fn kedaluwarsa(&self) -> bool {
         self.expires_at <= sekarang_ms() / 1000 + 60
     }
+
+    /// Kembalikan `provider_token` Google jika ada, tidak kosong, dan belum
+    /// mendekati kedaluwarsa (margin 60 detik).
+    pub fn valid_provider_token(&self) -> Option<&str> {
+        let tok = self
+            .provider_token
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?;
+        let masih_valid = self
+            .provider_token_expires_at
+            .map(|exp| exp > sekarang_ms() / 1000 + 60)
+            .unwrap_or(true);
+        masih_valid.then_some(tok)
+    }
+
+    /// Pertahankan `provider_token` dari sesi sebelumnya saat `refresh_token`
+    /// Supabase tidak mengembalikan token provider baru (selama belum kedaluwarsa);
+    /// bersihkan bila sudah kedaluwarsa.
+    pub fn merge_provider_token_from(&mut self, prev: &Session) {
+        if self.provider_token.is_none() && prev.valid_provider_token().is_some() {
+            self.provider_token = prev.provider_token.clone();
+            self.provider_token_expires_at = prev.provider_token_expires_at;
+        }
+        if self.valid_provider_token().is_none() {
+            self.provider_token = None;
+            self.provider_token_expires_at = None;
+        }
+    }
+}
+
+/// Bangun URL otorisasi Google OAuth PKCE lewat Supabase GoTrue.
+/// Catatan: parameter GoTrue bernama `scopes` (bukan `scope`).
+pub fn build_google_oauth_url(
+    supabase_url: &str,
+    redirect_to: &str,
+    code_challenge: &str,
+    scopes: Option<&str>,
+    prompt_consent: bool,
+) -> String {
+    let base = format!("{}/auth/v1/authorize", supabase_url.trim_end_matches('/'));
+    let mut params: Vec<(&str, &str)> = vec![
+        ("provider", "google"),
+        ("redirect_to", redirect_to),
+        ("code_challenge", code_challenge),
+        ("code_challenge_method", "s256"),
+    ];
+    if let Some(sc) = scopes.map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(("scopes", sc));
+    }
+    if prompt_consent {
+        params.push(("prompt", "consent"));
+    }
+    reqwest::Url::parse_with_params(&base, &params)
+        .map(|u| u.to_string())
+        .unwrap_or(base)
 }
 
 pub fn sekarang_ms() -> i64 {
@@ -118,6 +178,8 @@ pub fn parse_session_payload(text: &str) -> Result<Session, AuthError> {
         access_token: String,
         refresh_token: String,
         expires_in: i64,
+        #[serde(default)]
+        provider_token: Option<String>,
         user: User,
     }
 
@@ -135,14 +197,22 @@ pub fn parse_session_payload(text: &str) -> Result<Session, AuthError> {
         .or(meta.name)
         .or_else(|| r.user.email.clone())
         .unwrap_or_else(|| "Pengguna Kaset".into());
+    let now_sec = sekarang_ms() / 1000;
+    let provider_token = r
+        .provider_token
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let provider_token_expires_at = provider_token.as_ref().map(|_| now_sec + 3300);
     Ok(Session {
         access_token: r.access_token,
         refresh_token: r.refresh_token,
-        expires_at: sekarang_ms() / 1000 + r.expires_in,
+        expires_at: now_sec + r.expires_in,
         user_id: r.user.id,
         email: r.user.email,
         name,
         avatar_url: meta.avatar_url,
+        provider_token,
+        provider_token_expires_at,
     })
 }
 
@@ -359,6 +429,74 @@ mod tests {
         assert!(!s.kedaluwarsa());
         s.expires_at = sekarang_ms() / 1000 + 30;
         assert!(s.kedaluwarsa());
+    }
+
+    #[test]
+    fn session_lama_tanpa_provider_token_tetap_kompatibel_dan_valid_check() {
+        let legacy_json = r#"{
+            "access_token":"at","refresh_token":"rt","expires_at":9999999999,
+            "user_id":"u1","email":"chelo@kaset.id","name":"Chelo","avatar_url":null
+        }"#;
+        let legacy: Session = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(legacy.provider_token, None);
+        assert_eq!(legacy.provider_token_expires_at, None);
+        assert_eq!(legacy.valid_provider_token(), None);
+
+        let pkce_json = r#"{
+            "access_token":"at","refresh_token":"rt","expires_in":3600,
+            "provider_token":"ya29.test-google-token",
+            "user":{"id":"u1","email":"chelo@kaset.id","user_metadata":{"full_name":"Chelo"}}
+        }"#;
+        let mut s = parse_session_payload(pkce_json).unwrap();
+        assert_eq!(s.valid_provider_token(), Some("ya29.test-google-token"));
+        assert!(s.provider_token_expires_at.unwrap() > sekarang_ms() / 1000 + 3000);
+
+        // Merge mempertahankan provider_token valid bila refresh tidak mengirimnya
+        let mut refreshed = parse_session_payload(
+            r#"{"access_token":"at2","refresh_token":"rt2","expires_in":3600,"user":{"id":"u1"}}"#,
+        )
+        .unwrap();
+        assert_eq!(refreshed.valid_provider_token(), None);
+        refreshed.merge_provider_token_from(&s);
+        assert_eq!(
+            refreshed.valid_provider_token(),
+            Some("ya29.test-google-token")
+        );
+
+        // Bila sudah lewat batas, dianggap invalid dan dibersihkan saat merge
+        s.provider_token_expires_at = Some(sekarang_ms() / 1000 + 30);
+        assert_eq!(s.valid_provider_token(), None);
+        let mut refreshed2 = parse_session_payload(
+            r#"{"access_token":"at3","refresh_token":"rt3","expires_in":3600,"user":{"id":"u1"}}"#,
+        )
+        .unwrap();
+        refreshed2.merge_provider_token_from(&s);
+        assert_eq!(refreshed2.provider_token, None);
+    }
+
+    #[test]
+    fn build_google_oauth_url_memasang_scopes_dan_consent() {
+        let plain = build_google_oauth_url(
+            "https://example.supabase.co",
+            "http://127.0.0.1:3000/callback",
+            "chal123",
+            None,
+            false,
+        );
+        assert!(plain.contains("provider=google"));
+        assert!(plain.contains("code_challenge=chal123"));
+        assert!(!plain.contains("scopes="));
+        assert!(!plain.contains("prompt=consent"));
+
+        let yt = build_google_oauth_url(
+            "https://example.supabase.co",
+            "http://127.0.0.1:3000/callback",
+            "chal123",
+            Some("https://www.googleapis.com/auth/youtube.readonly"),
+            true,
+        );
+        assert!(yt.contains("scopes=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fyoutube.readonly"));
+        assert!(yt.contains("prompt=consent"));
     }
 
     /// Server HTTP mini: baca header request, catat, balas `status`, tutup.

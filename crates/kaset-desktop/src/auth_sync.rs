@@ -101,10 +101,14 @@ impl AuthState {
 #[derive(Debug)]
 pub enum AuthEvent {
     Login(Box<Session>),
+    LoginYoutube(Box<Session>),
     Synced {
         session: Box<Session>,
         laporan: Laporan,
     },
+    YoutubeLikedSynced(kaset_core::db::playlist::YouTubeLikedSyncReport),
+    YoutubeLikedNeedsReauth(String),
+    YoutubeLikedGagal(String),
     Gagal(String),
     /// Kode OTP berhasil diminta; UI pindah ke langkah verifikasi.
     OtpTerkirim,
@@ -199,27 +203,50 @@ fn nonce_acak() -> Result<String, String> {
 
 /// Mulai login Google lewat Supabase PKCE. Loopback server berjalan maksimal 5 menit.
 pub fn mulai_login(tx: Sender<AuthEvent>) -> Result<(), String> {
+    mulai_login_opsi(tx, None, false, false)
+}
+
+/// Mulai login Google lewat Supabase PKCE dengan opsi scope & prompt tambahan
+/// (mis. `youtube.readonly` + `prompt=consent` untuk YouTube Liked Sync).
+pub fn mulai_login_opsi(
+    tx: Sender<AuthEvent>,
+    scopes: Option<String>,
+    prompt_consent: bool,
+    untuk_yt_liked: bool,
+) -> Result<(), String> {
     let (verifier, challenge) = pkce()?;
     let nonce = nonce_acak()?;
     let listener = TcpListener::bind("127.0.0.1:3000")
         .map_err(|e| format!("port 3000 tidak bisa dipakai: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
 
-    let auth_url = format!(
-        "{SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to={}&code_challenge={challenge}&code_challenge_method=s256",
-        url::form_urlencoded::byte_serialize(CALLBACK_URL.as_bytes()).collect::<String>()
+    let auth_url = core_auth::build_google_oauth_url(
+        SUPABASE_URL,
+        CALLBACK_URL,
+        &challenge,
+        scopes.as_deref(),
+        prompt_consent,
     );
+
+    let kirim_gagal = move |tx: &Sender<AuthEvent>, msg: String| {
+        let ev = if untuk_yt_liked {
+            AuthEvent::YoutubeLikedGagal(msg)
+        } else {
+            AuthEvent::Gagal(msg)
+        };
+        let _ = tx.send(ev);
+    };
 
     std::thread::spawn(move || {
         if let Err(e) = buka_browser(&auth_url) {
-            let _ = tx.send(AuthEvent::Gagal(format!("gagal membuka browser: {e}")));
+            kirim_gagal(&tx, format!("gagal membuka browser: {e}"));
             return;
         }
 
         let code = match tunggu_code(listener, &nonce) {
             Ok(c) => c,
             Err(e) => {
-                let _ = tx.send(AuthEvent::Gagal(e));
+                kirim_gagal(&tx, e);
                 return;
             }
         };
@@ -230,7 +257,7 @@ pub fn mulai_login(tx: Sender<AuthEvent>) -> Result<(), String> {
         {
             Ok(rt) => rt,
             Err(e) => {
-                let _ = tx.send(AuthEvent::Gagal(e.to_string()));
+                kirim_gagal(&tx, e.to_string());
                 return;
             }
         };
@@ -241,10 +268,15 @@ pub fn mulai_login(tx: Sender<AuthEvent>) -> Result<(), String> {
                 if let Some(url) = session.avatar_url.clone() {
                     let _ = rt.block_on(unduh_avatar(&url));
                 }
-                let _ = tx.send(AuthEvent::Login(Box::new(session)));
+                let ev = if untuk_yt_liked {
+                    AuthEvent::LoginYoutube(Box::new(session))
+                } else {
+                    AuthEvent::Login(Box::new(session))
+                };
+                let _ = tx.send(ev);
             }
             Err(e) => {
-                let _ = tx.send(AuthEvent::Gagal(e));
+                kirim_gagal(&tx, e);
             }
         }
     });
@@ -417,7 +449,8 @@ async fn segarkan(session: &mut Session) -> Result<(), String> {
     if !status.is_success() {
         return Err(format!("refresh {status}: {text}"));
     }
-    let baru = parse_session(&text)?;
+    let mut baru = parse_session(&text)?;
+    baru.merge_provider_token_from(session);
     *session = baru;
     simpan_session(session)?;
     Ok(())
@@ -551,6 +584,38 @@ pub fn mulai_sync(db: Arc<Db>, session: Session, tx: Sender<AuthEvent>) {
             }
             Err(e) => {
                 let _ = tx.send(AuthEvent::Gagal(e));
+            }
+        }
+    });
+}
+
+/// Tarik playlist YouTube Liked (`LL`) di thread worker agar tidak memblokir UI.
+pub fn mulai_sync_yt_liked_task(
+    state: Arc<kaset_core::state::AppState>,
+    provider_token: String,
+    music_only: bool,
+    tx: Sender<AuthEvent>,
+) {
+    std::thread::spawn(move || {
+        let rt = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => rt,
+            Err(e) => {
+                let _ = tx.send(AuthEvent::YoutubeLikedGagal(e.to_string()));
+                return;
+            }
+        };
+        match rt.block_on(state.sync_youtube_liked(&provider_token, music_only)) {
+            Ok(report) => {
+                let _ = tx.send(AuthEvent::YoutubeLikedSynced(report));
+            }
+            Err(kaset_core::import::youtube_liked::YouTubeLikedError::NeedsReauth(msg)) => {
+                let _ = tx.send(AuthEvent::YoutubeLikedNeedsReauth(msg));
+            }
+            Err(e) => {
+                let _ = tx.send(AuthEvent::YoutubeLikedGagal(e.to_string()));
             }
         }
     });
@@ -1470,8 +1535,152 @@ impl Root {
         cx.notify();
     }
 
+    pub fn toggle_yt_liked_music_only(&mut self, cx: &mut gpui::Context<Self>) {
+        self.yt_liked_music_only = !self.yt_liked_music_only;
+        cx.notify();
+    }
+
+    pub fn mulai_sync_youtube_liked(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.yt_liked_syncing {
+            return;
+        }
+        self.yt_liked_reauth_attempted = false;
+        self.yt_liked_error = None;
+        if let Some(tok) = self
+            .auth
+            .session
+            .as_ref()
+            .and_then(|s| s.valid_provider_token())
+            .map(str::to_string)
+        {
+            self.jalankan_sync_youtube_liked(tok, cx);
+        } else {
+            self.mulai_oauth_youtube_liked(cx);
+        }
+    }
+
+    fn mulai_oauth_youtube_liked(&mut self, cx: &mut gpui::Context<Self>) {
+        let (tx, rx) = mpsc::channel();
+        self.yt_liked_rx = Some(rx);
+        self.yt_liked_syncing = true;
+        self.yt_liked_error = None;
+        self.yt_liked_status = Some("Menunggu izin Google (YouTube) di browser…".into());
+        self.profile_menu = false;
+        if let Err(e) = mulai_login_opsi(
+            tx,
+            Some(kaset_core::import::youtube_liked::YOUTUBE_READONLY_SCOPE.to_string()),
+            true,
+            true,
+        ) {
+            self.yt_liked_syncing = false;
+            self.yt_liked_status = None;
+            self.yt_liked_error = Some(e.clone());
+            self.show_toast(
+                format!("Otorisasi YouTube gagal: {e}"),
+                crate::ToastKind::Danger,
+            );
+        }
+        cx.notify();
+    }
+
+    fn jalankan_sync_youtube_liked(&mut self, token: String, cx: &mut gpui::Context<Self>) {
+        let (tx, rx) = mpsc::channel();
+        self.yt_liked_rx = Some(rx);
+        self.yt_liked_syncing = true;
+        self.yt_liked_error = None;
+        self.yt_liked_status = Some("Menarik daftar YouTube Liked…".into());
+        mulai_sync_yt_liked_task(Arc::clone(&self.state), token, self.yt_liked_music_only, tx);
+        cx.notify();
+    }
+
+    fn poll_yt_liked(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        let Some(rx) = self.yt_liked_rx.take() else {
+            return false;
+        };
+        let mut berubah = false;
+        let mut lagi = true;
+        while let Ok(ev) = rx.try_recv() {
+            berubah = true;
+            match ev {
+                AuthEvent::LoginYoutube(s) => {
+                    let tok = s.valid_provider_token().map(str::to_string);
+                    self.auth.session = Some(*s);
+                    self.auth.error = None;
+                    self.otp = None;
+                    self.profile_menu = false;
+                    if let Some(tok) = tok {
+                        self.jalankan_sync_youtube_liked(tok, cx);
+                        return true;
+                    } else {
+                        self.yt_liked_syncing = false;
+                        self.yt_liked_status = None;
+                        let msg = "Google tidak mengembalikan provider_token YouTube. Centang akses YouTube saat login.".to_string();
+                        self.yt_liked_error = Some(msg.clone());
+                        self.show_toast(msg, crate::ToastKind::Danger);
+                        lagi = false;
+                    }
+                }
+                AuthEvent::YoutubeLikedSynced(report) => {
+                    self.yt_liked_syncing = false;
+                    self.yt_liked_error = None;
+                    let ringkasan = format!(
+                        "+{} lagu baru ditambahkan ({} sudah ada, {} dilewati)",
+                        report.added, report.already_present, report.skipped_filtered
+                    );
+                    self.yt_liked_status = Some(ringkasan.clone());
+                    let load = crate::muat_playlist(&self.state);
+                    self.load.playlists = load.playlists;
+                    self.saved_dirty = true;
+                    self.refresh_saved_ids();
+                    self.settings_diag = Some(crate::settings_view::hitung_diag_pub(self));
+                    self.form_mode = crate::SidebarForm::None;
+                    self.form_input.clear();
+                    self.set_view(crate::ActiveView::Playlist(report.playlist_id), cx);
+                    self.show_toast(
+                        format!("YouTube Liked: {ringkasan}"),
+                        crate::ToastKind::Ok,
+                    );
+                    if self.auth.session.is_some() {
+                        self.sinkron_sekarang(cx);
+                    }
+                    lagi = false;
+                }
+                AuthEvent::YoutubeLikedNeedsReauth(msg) => {
+                    if !self.yt_liked_reauth_attempted {
+                        self.yt_liked_reauth_attempted = true;
+                        self.mulai_oauth_youtube_liked(cx);
+                        return true;
+                    } else {
+                        self.yt_liked_syncing = false;
+                        self.yt_liked_status = None;
+                        let pesan = format!("Izin YouTube diperlukan: {msg}");
+                        self.yt_liked_error = Some(pesan.clone());
+                        self.show_toast(pesan, crate::ToastKind::Danger);
+                        lagi = false;
+                    }
+                }
+                AuthEvent::YoutubeLikedGagal(e) => {
+                    self.yt_liked_syncing = false;
+                    self.yt_liked_status = None;
+                    self.yt_liked_error = Some(e.clone());
+                    self.show_toast(
+                        format!("Sync YouTube Liked gagal: {e}"),
+                        crate::ToastKind::Danger,
+                    );
+                    lagi = false;
+                }
+                _ => {}
+            }
+        }
+        if lagi && self.yt_liked_rx.is_none() {
+            self.yt_liked_rx = Some(rx);
+        }
+        berubah
+    }
+
     /// Dipanggil timer 250 ms; tidak menambah timer baru.
     pub fn poll_auth(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        let yt_berubah = self.poll_yt_liked(cx);
         let ada_berubah = self.poll_hapus_riwayat_cloud(cx);
         if !self.auth_boot {
             self.auth_boot = true;
@@ -1481,7 +1690,7 @@ impl Root {
             }
         }
         let Some(rx) = self.auth_rx.take() else {
-            return ada_berubah;
+            return yt_berubah || ada_berubah;
         };
         let mut berubah = false;
         let mut lagi = true;
@@ -1541,12 +1750,13 @@ impl Root {
                     self.auth.error = Some(e);
                     lagi = false;
                 }
+                _ => {}
             }
         }
         if lagi {
             self.auth_rx = Some(rx);
         }
-        ada_berubah || berubah
+        yt_berubah || ada_berubah || berubah
     }
 
     /// Cek hasil hapus riwayat cloud tanpa menahan timer.
