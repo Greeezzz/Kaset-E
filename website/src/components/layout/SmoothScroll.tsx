@@ -4,43 +4,71 @@ import { useEffect } from "react";
 import Lenis from "lenis";
 
 /**
- * Smooth scroll global dengan Lenis.
+ * Smooth scroll desktop dengan Lenis.
  *
- * Dimatikan total saat `prefers-reduced-motion: reduce` atau saat pengguna
- * mengubah preferensi di tengah sesi — bukan hanya diperlambat. Anchor `#id`
- * ditangani Lenis sendiri lewat `anchors: true`, jadi tautan navigasi tetap
- * bekerja tanpa JavaScript tambahan.
+ * Dimatikan pada `prefers-reduced-motion: reduce` dan perangkat sentuh
+ * (`pointer: coarse`), serta otomatis dijeda saat tab tidak aktif agar tidak
+ * membakar siklus CPU/GPU saat idle.
  */
 export function SmoothScroll() {
   useEffect(() => {
-    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
-    if (query.matches) return;
+    const reduceQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const coarseQuery = window.matchMedia("(pointer: coarse)");
+    if (reduceQuery.matches || coarseQuery.matches) return;
 
     const lenis = new Lenis({
-      duration: 1.05,
+      duration: 1.0,
       easing: (t: number) => 1 - Math.pow(1 - t, 3),
       smoothWheel: true,
       anchors: { offset: -56 },
     });
 
     let frame = 0;
+    let active = !document.hidden;
+
     const raf = (time: number) => {
+      if (!active) {
+        frame = 0;
+        return;
+      }
       lenis.raf(time);
       frame = requestAnimationFrame(raf);
     };
-    frame = requestAnimationFrame(raf);
 
-    const onChange = (event: MediaQueryListEvent) => {
-      if (event.matches) {
+    const start = () => {
+      if (frame === 0 && active) {
+        frame = requestAnimationFrame(raf);
+      }
+    };
+
+    const stop = () => {
+      if (frame !== 0) {
         cancelAnimationFrame(frame);
+        frame = 0;
+      }
+    };
+
+    const onVisibility = () => {
+      active = !document.hidden;
+      if (active) start();
+      else stop();
+    };
+
+    const onReduceChange = (event: MediaQueryListEvent) => {
+      if (event.matches) {
+        stop();
         lenis.destroy();
       }
     };
-    query.addEventListener("change", onChange);
+
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    reduceQuery.addEventListener("change", onReduceChange);
 
     return () => {
-      query.removeEventListener("change", onChange);
-      cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", onVisibility);
+      reduceQuery.removeEventListener("change", onReduceChange);
+      stop();
       lenis.destroy();
     };
   }, []);

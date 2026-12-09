@@ -44,14 +44,14 @@ const plexMono = localFont({
   preload: true,
 });
 
-/** URL kanonik diambil dari lingkungan deploy, dengan fallback lokal. */
+/** URL kanonik diambil dari lingkungan deploy, dengan fallback domain produksi. */
 const SITE_URL = process.env.VERCEL_PROJECT_PRODUCTION_URL
   ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-  : "http://localhost:3000";
+  : "https://kaset.cheloarchive.my.id";
 
 const TITLE = "Kaset — Own the Signal. Kill the Noise.";
 const DESCRIPTION =
-  "A personal, ad-free music player built with Rust, Tauri 2, and local SQLite. Search tracks, command your queue with precision, and keep every byte of listening history strictly on your machine.";
+  "A personal, ad-free music player built with pure Rust (kaset-core), native GPUI Desktop (Windows x64), Kotlin Jetpack Compose Android, local SQLite, instant sidx sparse seek, and optional Supabase + YouTube Liked sync.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -66,9 +66,10 @@ export const metadata: Metadata = {
   keywords: [
     "Kaset",
     "local music player",
-    "Tauri 2",
-    "Rust music player",
+    "Rust GPUI",
+    "Jetpack Compose Android",
     "SQLite music library",
+    "YouTube Liked sync",
     "open source music player",
     "desktop music player",
     "Android music player",

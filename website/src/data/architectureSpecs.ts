@@ -1,68 +1,67 @@
 import type { FeatureSpec } from "@/types/kaset";
 
 /**
- * Enam kartu arsitektur Act III. Isinya harus benar terhadap kode yang ada di
- * `src/` dan `src-tauri/` — tidak ada klaim fitur yang belum dibangun.
+ * Enam kartu arsitektur Act III untuk Kaset v1.0.0.
  */
 export const ARCHITECTURE_SPECS: readonly FeatureSpec[] = [
   {
     code: "01",
-    systemTag: "SYS // SHELL",
-    title: "TAURI 2 + RUST CORE",
+    systemTag: "SYS // NATIVE",
+    title: "RUST CORE + NATIVE UI",
     summary:
-      "Native OS integration without Electron's Chromium tax. Cold start measured in milliseconds, modest resident memory, and Rust's ownership model guarding the audio and database paths.",
+      "One shared Rust domain engine (kaset-core) driving a GPU-accelerated GPUI desktop binary on Windows x64 and Kotlin Jetpack Compose + Media3 on Android via UniFFI.",
     metricLabel: "RUNTIME",
-    metricValue: "NATIVE BIN",
-    highlights: ["WebView2 shell", "Rust commands", "No bundled browser"],
+    metricValue: "ZERO WEBVIEW",
+    highlights: ["GPUI Desktop", "Compose + Media3", "UniFFI bridge"],
   },
   {
     code: "02",
-    systemTag: "SYS // DATA",
-    title: "BUNDLED SQLITE LIBRARY",
+    systemTag: "SYS // STREAM",
+    title: "SLIDING-WINDOW + SIDX SEEK",
     summary:
-      "Playlists, favorites, queue state, settings, and listening history live in one local SQLite file through rusqlite. Copy it, back it up, or delete it whenever you want.",
-    metricLabel: "STORAGE",
-    metricValue: "100% LOCAL",
-    highlights: ["rusqlite", "Versioned migrations", "Portable file"],
+      "Paged ~3-minute read-ahead streaming starts audio in ~1–2 seconds with 256 KiB chunks, while instant fMP4 sidx sparse seeking jumps anywhere without full download.",
+    metricLabel: "STARTUP",
+    metricValue: "1–2 SEC COLD",
+    highlights: ["Paged 256 KiB window", "O(1) sidx sparse seek", "InnerTube primary"],
   },
   {
     code: "03",
-    systemTag: "SYS // STREAM",
-    title: "AUTO-MANAGED RESOLVER",
+    systemTag: "SYS // SEARCH",
+    title: "INDIE & UNDERRATED SEARCH",
     summary:
-      "The stream resolver is fetched on first launch into the app data folder instead of being bundled in the repository, with exponential backoff and a circuit breaker when sources misbehave.",
-    metricLabel: "RECOVERY",
-    metricValue: "SELF-HEALING",
-    highlights: ["Fetched at runtime", "Backoff + breaker", "Nothing in repo"],
+      "Parallel YouTube Music Songs + Videos resolution paired with a smart YouTube regular search fallback and relevance tiering so underground tracks never get buried.",
+    metricLabel: "COVERAGE",
+    metricValue: "SONGS + YT",
+    highlights: ["Parallel YT Music", "Smart YT fallback", "Relevance tiering"],
   },
   {
     code: "04",
-    systemTag: "SYS // ART",
-    title: "OFFLINE COVER CACHE",
+    systemTag: "SYS // SYNC",
+    title: "YOUTUBE LIKED & CLOUD SYNC",
     summary:
-      "Cover art is cached in quality tiers with LRU eviction in SQLite. When a network image is missing, a deterministic geometric placeholder keeps the grid readable offline.",
-    metricLabel: "ARTWORK",
-    metricValue: "OFFLINE-READY",
-    highlights: ["Tiered cache", "LRU eviction", "Geometric fallback"],
+      "One-click Google OAuth (read-only youtube.readonly) imports your Liked playlist with an optional Music-only filter, synced cleanly across Desktop & Android via Supabase RLS.",
+    metricLabel: "CROSS-DEVICE",
+    metricValue: "OAUTH + RLS",
+    highlights: ["youtube.readonly", "Music filter toggle", "Cross-device adopt"],
   },
   {
     code: "05",
-    systemTag: "SYS // QUEUE",
-    title: "ABSOLUTE QUEUE CONTROL",
+    systemTag: "SYS // OFFLINE",
+    title: "LOCAL SQLITE + OFFLINE MODE",
     summary:
-      "Drag to reorder, swipe to remove, and the queue survives restarts. Shuffle has a transparent SMART mode that tags what it suggests instead of silently deciding for you.",
-    metricLabel: "ORDERING",
-    metricValue: "ZERO LOCK-IN",
-    highlights: ["Drag & drop", "Persistent state", "[SUGGESTED] tags"],
+      "Bundled rusqlite library keeps playlists, queue state, listening telemetry, and downloaded offline audio strictly under your ownership with tiered artwork caching.",
+    metricLabel: "STORAGE",
+    metricValue: "OFFLINE-FIRST",
+    highlights: ["rusqlite DB", "Full offline audio", "Tiered cover cache"],
   },
   {
     code: "06",
-    systemTag: "SYS // INPUT",
-    title: "KEYBOARD-FIRST TACTICS",
+    systemTag: "SYS // TACTICS",
+    title: "POLISHED DESKTOP WORKFLOW",
     summary:
-      "The whole desktop flow works without the mouse: transport, seeking, instant search, and queue toggling are all bound to keys and documented in the interface itself.",
+      "Resizable left sidebar with persisted width, compact right-click track & playlist context menus, playlist cover/bio editor, synced lyrics, and full keyboard control.",
     metricLabel: "CONTROL",
-    metricValue: "6 HOTKEYS",
-    highlights: ["Space transport", "Ctrl+K search", "Ctrl+Q queue"],
+    metricValue: "RIGHT-CLICK + KEYS",
+    highlights: ["Resizable sidebar", "Compact menus", "6 global hotkeys"],
   },
 ];

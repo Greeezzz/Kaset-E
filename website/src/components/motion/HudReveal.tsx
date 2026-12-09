@@ -5,12 +5,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DURATION, EASE_TACTICAL, REVEAL_OFFSET } from "@/lib/motionTokens";
 
 /**
- * Reveal HUD anti-nyangkut:
- * - Memakai IntersectionObserver (threshold 0.01) + fallback posisi viewport
- *   lewat rAF & scroll agar panel tinggi (ControlDeck, Telemetry) tidak pernah
- *   terjebak di opacity 0.
- * - Transisi wipe clip-path dijalankan langsung lewat CSS compositor, lalu
- *   clip-path dilepas setelah selesai agar efek hover & focus ring tidak terpotong.
+ * Reveal HUD ringan berbasis `IntersectionObserver`:
+ * - Tidak memasang listener `scroll` per-komponen pada `window`.
+ * - Hanya menganimasikan `opacity` dan `transform: translate3d` (composited GPU,
+ *   tanpa `clip-path` yang memaksa repaint tiap frame).
  */
 export function HudReveal({
   children,
@@ -36,28 +34,16 @@ export function HudReveal({
     if (!el) return;
 
     let active = true;
-
     const reveal = () => {
-      if (!active) return;
-      setRevealed(true);
-    };
-
-    const checkInViewport = () => {
-      if (!active) return false;
-      const rect = el.getBoundingClientRect();
-      if (rect.top <= window.innerHeight + 60 && rect.bottom >= -60) {
-        reveal();
-        return true;
-      }
-      if (once && rect.bottom < 0) {
-        reveal();
-        return true;
-      }
-      return false;
+      if (active) setRevealed(true);
     };
 
     const rafId = requestAnimationFrame(() => {
-      checkInViewport();
+      if (!active) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.top <= window.innerHeight + 60) {
+        reveal();
+      }
     });
 
     let observer: IntersectionObserver | null = null;
@@ -77,20 +63,19 @@ export function HudReveal({
         { threshold: 0.01, rootMargin: "40px 0px 40px 0px" },
       );
       observer.observe(el);
+    } else {
+      const id = requestAnimationFrame(reveal);
+      return () => {
+        active = false;
+        cancelAnimationFrame(rafId);
+        cancelAnimationFrame(id);
+      };
     }
-
-    const onScroll = () => {
-      if (checkInViewport() && once) {
-        window.removeEventListener("scroll", onScroll);
-      }
-    };
-    window.addEventListener("scroll", onScroll, { passive: true });
 
     return () => {
       active = false;
       cancelAnimationFrame(rafId);
       observer?.disconnect();
-      window.removeEventListener("scroll", onScroll);
     };
   }, [once, reduce]);
 
@@ -105,7 +90,7 @@ export function HudReveal({
       onTransitionEnd={(event) => {
         if (
           event.target === event.currentTarget &&
-          event.propertyName === "clip-path" &&
+          event.propertyName === "transform" &&
           revealed
         ) {
           setSettled(true);
@@ -119,16 +104,11 @@ export function HudReveal({
           : revealed
             ? "translate3d(0, 0, 0)"
             : `translate3d(0, ${REVEAL_OFFSET}px, 0)`,
-        clipPath: settled
-          ? undefined
-          : revealed
-            ? "inset(0% 0% 0% 0%)"
-            : "inset(0% 100% 0% 0%)",
-        transitionProperty: "opacity, transform, clip-path",
+        transitionProperty: "opacity, transform",
         transitionDuration: `${Math.round((DURATION.hud + 0.14) * 1000)}ms`,
         transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
         transitionDelay: `${Math.round(delay * 1000)}ms`,
-        willChange: settled ? "auto" : "opacity, transform, clip-path",
+        willChange: settled ? "auto" : "opacity, transform",
       }}
     >
       {children}

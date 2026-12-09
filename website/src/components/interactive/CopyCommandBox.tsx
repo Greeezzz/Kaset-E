@@ -5,15 +5,16 @@ import { cn } from "@/lib/cn";
 
 const TABS = [
   {
-    id: "mock",
-    label: "UI MOCK ONLY",
-    command: "git clone https://github.com/Greeezzz/Kaset-E.git\ncd Kaset-E && npm install && npm run dev",
+    id: "desktop",
+    label: "WINDOWS GPUI",
+    command:
+      "git clone https://github.com/Greeezzz/Kaset-E.git\ncd Kaset-E\ncargo run --release -p kaset-desktop",
   },
   {
-    id: "tauri",
-    label: "FULL TAURI BUILD",
+    id: "web",
+    label: "LANDING SITE",
     command:
-      "git clone https://github.com/Greeezzz/Kaset-E.git\ncd Kaset-E && npm install\nnpm run tauri build",
+      "git clone https://github.com/Greeezzz/Kaset-E.git\ncd Kaset-E/website && npm install && npm run dev",
   },
 ] as const;
 
@@ -24,7 +25,7 @@ const TABS = [
  * pengguna diberi tahu lewat status yang sama sekali tidak mengklaim sukses.
  */
 export function CopyCommandBox() {
-  const [activeTab, setActiveTab] = useState<(typeof TABS)[number]["id"]>("mock");
+  const [activeTab, setActiveTab] = useState<(typeof TABS)[number]["id"]>("desktop");
   const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<number | null>(null);
 
@@ -84,7 +85,7 @@ export function CopyCommandBox() {
           ? "COMMAND COPIED TO CLIPBOARD"
           : status === "failed"
             ? "CLIPBOARD BLOCKED — SELECT THE TEXT MANUALLY"
-            : "REQUIRES NODE 20+ · RUST TOOLCHAIN FOR THE DESKTOP BUILD"}
+            : "REQUIRES RUST STABLE + MSVC (WINDOWS) · ANDROID BUILDS VIA GITHUB ACTIONS"}
       </p>
     </div>
   );

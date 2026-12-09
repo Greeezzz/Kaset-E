@@ -207,7 +207,7 @@ export function Act4TelemetryRoadmap() {
                         className="hidden lg:inline-block"
                         style={{ writingMode: "vertical-rl" }}
                       >
-                        「カセット」 · PHASE 0 · KASET
+                        「カセット」 · v1.0.0 · KASET
                       </span>
                     </p>
 

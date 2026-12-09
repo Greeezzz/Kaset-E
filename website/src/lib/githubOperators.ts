@@ -31,7 +31,8 @@ const OPERATOR_SEEDS: readonly OperatorSeed[] = [
     username: "Greeezzz",
     fallbackName: "Chelo",
     role: "CREATOR // CORE ARCH",
-    fallbackBio: "Rust core, Tauri shell, local SQLite caching, and systems-level playback tooling.",
+    fallbackBio:
+      "Rust core, native GPUI desktop, local SQLite caching, and systems-level playback tooling.",
     artUrl: "/operators/chelo.jpg",
     artClassName: "object-[center_18%] scale-[1.18] group-hover:scale-[1.23]",
   },
@@ -49,7 +50,8 @@ const OPERATOR_SEEDS: readonly OperatorSeed[] = [
     username: "kabayy-sys",
     fallbackName: "raebn",
     role: "CONTRIBUTOR // SECURITY",
-    fallbackBio: "Security auditing, Tauri permission hardening, and local-first threat review.",
+    fallbackBio:
+      "Security auditing, OAuth PKCE & RLS hardening, and local-first threat review.",
     artUrl: "/operators/raebn.jpg",
     artClassName: "object-[center_22%] scale-[1.12] group-hover:scale-[1.17]",
   },

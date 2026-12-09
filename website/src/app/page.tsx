@@ -12,7 +12,7 @@ import { fetchCoreOperators } from "@/lib/githubOperators";
 export const metadata: Metadata = {
   title: "Own the Signal. Kill the Noise.",
   description:
-    "Tauri 2, Rust, and SQLite in one local-first music terminal. Try the live control deck, inspect the architecture, and build from source.",
+    "Kaset v1.0.0: pure Rust kaset-core, native GPUI Desktop (Windows x64), Kotlin Compose Android, sliding-window streaming, indie search fallback, and local SQLite with optional cloud sync.",
 };
 
 const REPO_URL = "https://github.com/Greeezzz/Kaset-E";
@@ -30,8 +30,9 @@ export default async function HomePage() {
     applicationCategory: "MultimediaApplication",
     operatingSystem: "Windows, Android",
     description:
-      "Personal, ad-free music player built with Rust, Tauri 2, and local SQLite. Fully local library, queue, and listening history.",
-    url: REPO_URL,
+      "Personal, ad-free music player powered by Rust (kaset-core), native GPUI Desktop, and Kotlin Jetpack Compose Android via UniFFI. Local SQLite library, sliding-window sparse seek, and optional YouTube Liked & Supabase sync.",
+    url: "https://kaset.cheloarchive.my.id",
+    downloadUrl: `${REPO_URL}/releases`,
     license: "https://opensource.org/license/mit",
     isAccessibleForFree: true,
     offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },

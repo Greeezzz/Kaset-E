@@ -7,32 +7,44 @@ export interface RoadmapPhase {
 }
 
 /**
- * Status pembangunan apa adanya. Act IV menampilkan ini tanpa membumbui:
- * Kaset masih di fase fondasi, dan situs tidak boleh menjanjikan lebih.
+ * Status rilis & pengembangan Kaset v1.0.0.
  */
 export const ROADMAP_PHASES: readonly RoadmapPhase[] = [
   {
-    code: "PHASE 0",
-    label: "FOUNDATION",
+    code: "v1.0.0",
+    label: "NATIVE RELEASE",
     state: "ACTIVE",
     summary:
-      "Interface architecture, the Endfield design tokens, and the SQLite schema are in place. The browser mock runs without Rust.",
-    items: ["HUD shell & themes", "Design tokens", "SQLite schema", "Mock browser mode"],
+      "Pure Rust core powering native GPUI Windows desktop (Inno Setup + portable) and signed Android arm64-v8a builds.",
+    items: [
+      "GPUI Windows & Compose Android",
+      "Sliding-window + sidx seek",
+      "Indie & YouTube search fallback",
+      "YouTube Liked & Supabase sync",
+    ],
   },
   {
-    code: "PHASE 1",
-    label: "PLAYBACK",
+    code: "v1.1.0",
+    label: "DESKTOP & MOBILE PARITY",
     state: "NEXT",
     summary:
-      "Live audio playback, the resolver bootstrap, and signed Windows installers.",
-    items: ["Audio pipeline", "Resolver bootstrap", "Windows .exe / .msi"],
+      "Broader desktop packaging, automated release checksums, and smoother cross-device queue handoff.",
+    items: [
+      "Windows SmartScreen polish",
+      "Unified desktop + APK releases",
+      "Expanded audio codec coverage",
+    ],
   },
   {
-    code: "PHASE 2",
-    label: "MOBILE & INTELLIGENCE",
+    code: "v1.2+",
+    label: "OPEN ECOSYSTEM",
     state: "PLANNED",
     summary:
-      "Android packaging, local listening telemetry, SMART shuffle, and playlist import.",
-    items: ["Android .apk", "Local telemetry", "SMART shuffle", "Playlist import"],
+      "Linux & macOS GPUI targets, richer offline library tools, and verified public Google OAuth quota.",
+    items: [
+      "Linux & macOS GPUI targets",
+      "Verified OAuth consent screen",
+      "Smart mix & library tools",
+    ],
   },
 ];
