@@ -563,6 +563,31 @@ async fn panggil(
     serde_json::from_str(&text).map_err(|e| format!("respons cloud tidak valid: {e}"))
 }
 
+const SYNC_PAGE_SIZE: usize = 500;
+const SYNC_MAX_PAGES: usize = 50;
+
+async fn panggil_semua<T: serde::de::DeserializeOwned>(
+    client: &reqwest::Client,
+    path: &str,
+    token: &str,
+) -> Result<Vec<T>, String> {
+    let mut semua = Vec::new();
+    let sep = if path.contains('?') { '&' } else { '?' };
+    for page in 0..SYNC_MAX_PAGES {
+        let offset = page * SYNC_PAGE_SIZE;
+        let paged = format!("{path}{sep}limit={SYNC_PAGE_SIZE}&offset={offset}");
+        let v = panggil(client, reqwest::Method::GET, &paged, token, None, None).await?;
+        let batch: Vec<T> = serde_json::from_value(v)
+            .map_err(|e| format!("respons halaman sync tidak valid: {e}"))?;
+        let count = batch.len();
+        semua.extend(batch);
+        if count < SYNC_PAGE_SIZE {
+            break;
+        }
+    }
+    Ok(semua)
+}
+
 pub fn mulai_sync(db: Arc<Db>, session: Session, tx: Sender<AuthEvent>) {
     std::thread::spawn(move || {
         let rt = match tokio::runtime::Builder::new_current_thread()
@@ -645,10 +670,15 @@ pub fn mulai_hapus_riwayat_cloud(session: Session, tx: Sender<Result<(), String>
 #[derive(Debug, Clone, Deserialize)]
 struct CloudPlaylist {
     client_uuid: String,
+    #[serde(default)]
     name: String,
+    #[serde(default)]
     description: Option<String>,
+    #[serde(default)]
     cover_mode: Option<String>,
+    #[serde(default)]
     updated_at: String,
+    #[serde(default)]
     deleted_at: Option<String>,
 }
 
@@ -656,23 +686,36 @@ struct CloudPlaylist {
 struct CloudTrack {
     playlist_client_uuid: String,
     video_id: String,
+    #[serde(default)]
     title: String,
+    #[serde(default)]
     artist: String,
+    #[serde(default)]
     album: Option<String>,
+    #[serde(default)]
     duration_ms: Option<i64>,
+    #[serde(default)]
     position: Option<i64>,
+    #[serde(default)]
     updated_at: String,
+    #[serde(default)]
     deleted_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 struct CloudFavorite {
     video_id: String,
+    #[serde(default)]
     title: String,
+    #[serde(default)]
     artist: String,
+    #[serde(default)]
     album: Option<String>,
+    #[serde(default)]
     duration_ms: Option<i64>,
+    #[serde(default)]
     updated_at: String,
+    #[serde(default)]
     deleted_at: Option<String>,
 }
 
@@ -1226,19 +1269,16 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
     let batas = sekarang_ms() - UMUR_TOMBSTONE_MS;
 
     // 1. Tarik tombstone cloud lebih dulu agar push tidak menghidupkan kembali.
-    if let Ok(v) = panggil(
+    match panggil_semua::<CloudPlaylist>(
         &client,
-        reqwest::Method::GET,
         &format!(
-            "cloud_playlists?user_id=eq.{uid}&deleted_at=not.is.null&select=client_uuid,name,description,cover_mode,updated_at,deleted_at"
+            "cloud_playlists?user_id=eq.{uid}&deleted_at=not.is.null&select=client_uuid,name,description,cover_mode,updated_at,deleted_at&order=client_uuid.asc"
         ),
         &token,
-        None,
-        None,
     )
     .await
     {
-        if let Ok(rows) = serde_json::from_value::<Vec<CloudPlaylist>>(v) {
+        Ok(rows) => {
             for r in rows {
                 if let Some(del) = &r.deleted_at {
                     let del_ms = iso_ke_ms(del);
@@ -1251,23 +1291,25 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
                 }
             }
         }
+        Err(e) => lap.peringatan.push(format!("tombstone playlist: {e}")),
     }
 
     // 2. Playlist hidup: pull last-write-wins, lalu push yang lokal lebih baru.
-    let cloud_playlists = panggil(
+    let cloud_playlists = match panggil_semua::<CloudPlaylist>(
         &client,
-        reqwest::Method::GET,
         &format!(
-            "cloud_playlists?user_id=eq.{uid}&deleted_at=is.null&select=client_uuid,name,description,cover_mode,updated_at,deleted_at"
+            "cloud_playlists?user_id=eq.{uid}&deleted_at=is.null&select=client_uuid,name,description,cover_mode,updated_at,deleted_at&order=client_uuid.asc"
         ),
         &token,
-        None,
-        None,
     )
     .await
-    .ok()
-    .and_then(|v| serde_json::from_value::<Vec<CloudPlaylist>>(v).ok())
-    .unwrap_or_default();
+    {
+        Ok(rows) => rows,
+        Err(e) => {
+            lap.peringatan.push(format!("tarik playlist: {e}"));
+            Vec::new()
+        }
+    };
 
     // Merge lewat primitif core: tombstone lokal yang lebih baru menang, dan
     // baris cloud yang lebih baru menghidupkan baris lama (bukan duplikat).
@@ -1291,20 +1333,21 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
     }
 
     // 3. Track playlist.
-    let cloud_tracks = panggil(
+    let cloud_tracks = match panggil_semua::<CloudTrack>(
         &client,
-        reqwest::Method::GET,
         &format!(
-            "cloud_playlist_tracks?user_id=eq.{uid}&select=playlist_client_uuid,video_id,title,artist,album,duration_ms,position,updated_at,deleted_at"
+            "cloud_playlist_tracks?user_id=eq.{uid}&select=playlist_client_uuid,video_id,title,artist,album,duration_ms,position,updated_at,deleted_at&order=playlist_client_uuid.asc,video_id.asc"
         ),
         &token,
-        None,
-        None,
     )
     .await
-    .ok()
-    .and_then(|v| serde_json::from_value::<Vec<CloudTrack>>(v).ok())
-    .unwrap_or_default();
+    {
+        Ok(rows) => rows,
+        Err(e) => {
+            lap.peringatan.push(format!("tarik track playlist: {e}"));
+            Vec::new()
+        }
+    };
 
     terapkan_track_cloud(db, &cloud_tracks);
 
@@ -1326,20 +1369,21 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
     }
 
     // 4. Favorit.
-    let cloud_fav = panggil(
+    let cloud_fav = match panggil_semua::<CloudFavorite>(
         &client,
-        reqwest::Method::GET,
         &format!(
-            "cloud_favorites?user_id=eq.{uid}&select=video_id,title,artist,album,duration_ms,updated_at,deleted_at"
+            "cloud_favorites?user_id=eq.{uid}&select=video_id,title,artist,album,duration_ms,updated_at,deleted_at&order=video_id.asc"
         ),
         &token,
-        None,
-        None,
     )
     .await
-    .ok()
-    .and_then(|v| serde_json::from_value::<Vec<CloudFavorite>>(v).ok())
-    .unwrap_or_default();
+    {
+        Ok(rows) => rows,
+        Err(e) => {
+            lap.peringatan.push(format!("tarik favorit: {e}"));
+            Vec::new()
+        }
+    };
 
     lap.favorit += terapkan_favorit_cloud(db, &cloud_fav);
 

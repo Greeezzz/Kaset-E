@@ -99,6 +99,7 @@ pub fn card() -> Stateful<Div> {
         .border_1()
         .border_color(theme::line_strong())
         .shadow_lg()
+        .overflow_hidden()
         .on_mouse_down(MouseButton::Left, |_, _, cx| {
             // Klik di dalam kartu tidak boleh menutup overlay.
             cx.stop_propagation();
@@ -107,19 +108,20 @@ pub fn card() -> Stateful<Div> {
         .on_click(|_, _, cx| cx.stop_propagation())
 }
 
+const CONTEXT_MENU_WIDTH: f32 = 216.0;
+
 /// Lapisan menu ter-anchor di koordinat klik, dengan clamping ke viewport.
 fn menu_layer(
     konten: Stateful<Div>,
     pos: (f32, f32),
+    tinggi: f32,
     window: &Window,
     cx: &mut Context<Root>,
     enabled: bool,
 ) -> Stateful<Div> {
-    const LEBAR: f32 = 236.0;
-    const TINGGI: f32 = 190.0;
     let vp = window.viewport_size();
-    let max_x = (f32::from(vp.width) - LEBAR - 8.0).max(8.0);
-    let max_y = (f32::from(vp.height) - TINGGI - 8.0).max(8.0);
+    let max_x = (f32::from(vp.width) - CONTEXT_MENU_WIDTH - 8.0).max(8.0);
+    let max_y = (f32::from(vp.height) - tinggi - 8.0).max(8.0);
     let x = pos.0.min(max_x).max(8.0);
     let y = pos.1.min(max_y).max(8.0);
 
@@ -131,6 +133,13 @@ fn menu_layer(
         .size_full()
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|this, _, _w, cx| {
+                cx.stop_propagation();
+                this.close_overlay(cx);
+            }),
+        )
         .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|this, _, _w, cx| {
             cx.stop_propagation();
@@ -141,16 +150,19 @@ fn menu_layer(
                 .absolute()
                 .left(px(x))
                 .top(px(y))
-                .w(px(LEBAR))
+                .w(px(CONTEXT_MENU_WIDTH))
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
+                .on_mouse_down(MouseButton::Right, |_, _, cx| {
                     cx.stop_propagation();
                 })
                 .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     konten
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .w(px(LEBAR)),
+                        .w(px(CONTEXT_MENU_WIDTH)),
                 ),
             SharedString::from("menu-in"),
             enabled,
@@ -159,14 +171,73 @@ fn menu_layer(
         ))
 }
 
-/// Satu baris aksi di menu. `danger` memakai warna bahaya.
-pub fn menu_item(id: impl Into<SharedString>, label: &str, danger: bool) -> Stateful<Div> {
+fn context_menu_card(id: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w(px(CONTEXT_MENU_WIDTH))
+        .flex()
+        .flex_col()
+        .py_1()
+        .rounded(px(6.0))
+        .bg(theme::panel())
+        .border_1()
+        .border_color(theme::line_strong())
+        .shadow_lg()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
+}
+
+fn context_header(category: &str, target: &str) -> Div {
+    div()
+        .px_3()
+        .pt_1p5()
+        .pb_1p5()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(
+            div()
+                .text_size(px(9.5))
+                .font_family(theme::font_mono())
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(theme::accent_text())
+                .child(SharedString::from(category.to_string())),
+        )
+        .child(
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .text_xs()
+                .font_family(theme::font_body())
+                .text_color(theme::muted())
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(SharedString::from(target.to_string())),
+        )
+}
+
+/// Satu baris aksi ringkas di context menu. `danger` memakai warna bahaya.
+pub fn menu_item(
+    id: impl Into<SharedString>,
+    icon_name: &str,
+    label: &str,
+    danger: bool,
+) -> Stateful<Div> {
     div()
         .id(id.into())
         .cursor_pointer()
-        .px_3()
-        .py_2()
-        .text_sm()
+        .mx_1()
+        .px_2()
+        .py(px(7.0))
+        .rounded(px(4.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .text_size(px(12.5))
         .font_family(theme::font_body())
         .text_color(if danger {
             theme::danger()
@@ -174,7 +245,24 @@ pub fn menu_item(id: impl Into<SharedString>, label: &str, danger: bool) -> Stat
             theme::ink()
         })
         .hover(|s| s.bg(theme::panel_2()))
-        .child(SharedString::from(label.to_string()))
+        .child(crate::assets::icon(
+            icon_name,
+            13.0,
+            if danger {
+                theme::danger()
+            } else {
+                theme::muted()
+            },
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(SharedString::from(label.to_string())),
+        )
 }
 
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<Div> {
@@ -192,6 +280,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
         return menu_layer(
             render_playlist_menu(*id, name, cx),
             *p,
+            126.0,
             window,
             cx,
             root.animations_enabled,
@@ -204,9 +293,11 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
     } = active
     {
         let status = root.status_offline_track(&track.video_id);
+        let tinggi = if playlist_id.is_some() { 232.0 } else { 196.0 };
         return menu_layer(
             render_track_menu(track, *playlist_id, status, cx),
             *p,
+            tinggi,
             window,
             cx,
             root.animations_enabled,
@@ -290,21 +381,24 @@ fn header(title: &str, hint: &str) -> Div {
 }
 
 fn render_playlist_menu(id: i64, name: &str, cx: &mut Context<Root>) -> Stateful<Div> {
-    card()
-        .child(header("PLAYLIST // AKSI", name))
+    context_menu_card("playlist-context-menu")
+        .child(context_header("PLAYLIST // AKSI", name))
         .child(ui::divider())
-        .child(menu_item("menu-edit", "EDIT DETAIL", false).on_click(
-            cx.listener(move |this, _, window, cx| this.open_edit_playlist(id, window, cx)),
-        ))
         .child(
-            menu_item("menu-delete", "HAPUS PLAYLIST", true).on_click(
-                cx.listener(move |this, _, _window, cx| this.open_confirm_delete(id, cx)),
-            ),
+            div()
+                .pt_1()
+                .flex()
+                .flex_col()
+                .child(
+                    menu_item("menu-edit", "settings", "Edit Detail", false).on_click(
+                        cx.listener(move |this, _, window, cx| this.open_edit_playlist(id, window, cx)),
+                    ),
+                ),
         )
+        .child(div().my_1().child(ui::divider()))
         .child(
-            div().pt_2().child(
-                ui::ghost("menu-close", "TUTUP")
-                    .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
+            menu_item("menu-delete", "close", "Hapus Playlist", true).on_click(
+                cx.listener(move |this, _, _window, cx| this.open_confirm_delete(id, cx)),
             ),
         )
 }
@@ -319,58 +413,71 @@ fn render_track_menu(
     let t2 = track.clone();
     let t3 = track.clone();
     let title = track.title.clone();
-    let mut c =
-        card()
-            .child(header("LAGU // AKSI", &title))
-            .child(ui::divider())
-            .child(menu_item("tm-next", "PUTAR BERIKUTNYA", false).on_click(
-                cx.listener(move |this, _, _window, cx| this.enqueue_next(t1.clone(), cx)),
-            ))
-            .child(menu_item("tm-add", "TAMBAH KE ANTREAN", false).on_click(
-                cx.listener(move |this, _, _window, cx| this.enqueue_track(t2.clone(), cx)),
-            ))
-            .child(
-                menu_item("tm-picker", "TAMBAH KE PLAYLIST…", false).on_click(
-                    cx.listener(move |this, _, window, cx| {
-                        this.open_picker(t3.clone(), window, cx)
-                    }),
+    let mut c = context_menu_card("track-context-menu")
+        .child(context_header("LAGU // AKSI", &title))
+        .child(ui::divider())
+        .child(
+            div()
+                .pt_1()
+                .flex()
+                .flex_col()
+                .child(
+                    menu_item("tm-next", "play", "Putar Berikutnya", false).on_click(
+                        cx.listener(move |this, _, _window, cx| this.enqueue_next(t1.clone(), cx)),
+                    ),
+                )
+                .child(
+                    menu_item("tm-add", "queue", "Tambah ke Antrean", false).on_click(
+                        cx.listener(move |this, _, _window, cx| this.enqueue_track(t2.clone(), cx)),
+                    ),
+                )
+                .child(
+                    menu_item("tm-picker", "plus", "Tambah ke Playlist…", false).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.open_picker(t3.clone(), window, cx)
+                        }),
+                    ),
                 ),
-            );
+        );
 
     let t_offline = track.clone();
-    c = match status {
+    match status {
         crate::offline_manager::StatusTrack::Mengunduh => {
-            c.child(menu_item("tm-unduh", "BATALKAN UNDUHAN", false).on_click(
-                cx.listener(move |this, _, _window, cx| this.batal_unduh_track(&t_offline, cx)),
-            ))
+            c = c.child(
+                menu_item("tm-unduh", "close", "Batalkan Unduhan", false).on_click(
+                    cx.listener(move |this, _, _window, cx| this.batal_unduh_track(&t_offline, cx)),
+                ),
+            );
         }
         crate::offline_manager::StatusTrack::Tersimpan => {
-            c.child(menu_item("tm-unduh", "HAPUS UNDUHAN", true).on_click(
-                cx.listener(move |this, _, _window, cx| this.hapus_unduhan_track(&t_offline, cx)),
-            ))
+            c = c.child(div().my_1().child(ui::divider())).child(
+                menu_item("tm-unduh", "close", "Hapus Unduhan", true).on_click(
+                    cx.listener(move |this, _, _window, cx| this.hapus_unduhan_track(&t_offline, cx)),
+                ),
+            );
         }
         crate::offline_manager::StatusTrack::Belum => {
-            c.child(menu_item("tm-unduh", "UNDUH OFFLINE", false).on_click(
-                cx.listener(move |this, _, _window, cx| this.unduh_track(&t_offline, cx)),
-            ))
+            c = c.child(
+                menu_item("tm-unduh", "download", "Unduh Offline", false).on_click(
+                    cx.listener(move |this, _, _window, cx| this.unduh_track(&t_offline, cx)),
+                ),
+            );
         }
-    };
+    }
 
     if let Some(pid) = playlist_id {
         let t4 = track.clone();
+        if !matches!(status, crate::offline_manager::StatusTrack::Tersimpan) {
+            c = c.child(div().my_1().child(ui::divider()));
+        }
         c = c.child(
-            menu_item("tm-remove", "HAPUS DARI PLAYLIST", true).on_click(cx.listener(
+            menu_item("tm-remove", "close", "Hapus dari Playlist", true).on_click(cx.listener(
                 move |this, _, _window, cx| this.remove_track_from_playlist(pid, &t4, cx),
             )),
         );
     }
 
-    c.child(
-        div().pt_2().child(
-            ui::ghost("tm-close", "TUTUP")
-                .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
-        ),
-    )
+    c
 }
 
 fn render_picker(
@@ -634,13 +741,20 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
         .child(header("EDIT PLAYLIST", "Nama wajib, bio opsional"))
         .child(ui::divider())
         .child(
-            ui::label("NAMA PLAYLIST").child(
-                div()
-                    .text_xs()
-                    .font_family(theme::font_mono())
-                    .text_color(theme::dim())
-                    .child(SharedString::from(format!("{}/60", name.chars().count()))),
-            ),
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(ui::label("NAMA PLAYLIST"))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::dim())
+                        .child(SharedString::from(format!("{}/60", name.chars().count()))),
+                ),
         )
         .child(input_box(
             "edit-name",
@@ -654,13 +768,20 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
             |this, ev, window, cx| this.edit_key(EditField::Name, ev, window, cx),
         ))
         .child(
-            ui::label("BIO / DESKRIPSI").child(
-                div()
-                    .text_xs()
-                    .font_family(theme::font_mono())
-                    .text_color(theme::dim())
-                    .child(SharedString::from(format!("{}/180", desc.chars().count()))),
-            ),
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(ui::label("BIO / DESKRIPSI"))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .text_color(theme::dim())
+                        .child(SharedString::from(format!("{}/180", desc.chars().count()))),
+                ),
         )
         .child(input_box(
             "edit-desc",
@@ -677,8 +798,10 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
         .child(ui::label("COVER PLAYLIST"))
         .child(
             div()
+                .w_full()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .gap_2()
                 .child(mode_chip(
                     "edit-mode-auto",
@@ -707,18 +830,31 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
         )
         .child(
             div()
+                .w_full()
                 .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(ui::ghost("edit-cover-pick", "PILIH COVER").on_click(
-                    cx.listener(move |this, _, _window, cx| this.pick_playlist_cover(id, cx)),
-                ))
-                .child(ui::ghost("edit-cover-clear", "HAPUS COVER").on_click(
-                    cx.listener(move |this, _, _window, cx| this.hapus_cover_playlist(id, cx)),
-                ))
+                .flex_col()
+                .gap_1p5()
                 .child(
                     div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(ui::ghost("edit-cover-pick", "PILIH COVER").on_click(
+                            cx.listener(move |this, _, _window, cx| {
+                                this.pick_playlist_cover(id, cx)
+                            }),
+                        ))
+                        .child(ui::ghost("edit-cover-clear", "HAPUS COVER").on_click(
+                            cx.listener(move |this, _, _window, cx| {
+                                this.hapus_cover_playlist(id, cx)
+                            }),
+                        )),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .min_w(px(0.0))
                         .text_xs()
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
@@ -729,6 +865,7 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
             div()
                 .flex()
                 .flex_row()
+                .items_center()
                 .gap_2()
                 .pt_2()
                 .child(ui::cta("edit-save", "SIMPAN").on_click(
@@ -736,6 +873,14 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
                 ))
                 .child(
                     ui::ghost("edit-cancel", "BATAL")
+                        .flex_none()
+                        .h(px(36.0))
+                        .px_4()
+                        .py_0()
+                        .rounded(px(3.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
                 ),
         )

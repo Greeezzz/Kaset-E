@@ -124,8 +124,17 @@ pub fn apply_playlist(
 
     match playlist::id_by_uuid(db, uuid)? {
         Some(id) => {
-            let lokal = playlist::get(db, id)?;
-            if lokal.updated_at >= updated_at {
+            // Query `updated_at` langsung tanpa `playlist::get` karena baris yang
+            // sudah di-soft-delete (`deleted_at IS NOT NULL`) tetap harus bisa
+            // dihidupkan lagi jika snapshot cloud lebih baru.
+            let lokal_updated_at: i64 = db.with(|c| {
+                Ok(c.query_row(
+                    "SELECT updated_at FROM playlists WHERE id = ?1",
+                    [id],
+                    |r| r.get(0),
+                )?)
+            })?;
+            if lokal_updated_at >= updated_at {
                 return Ok(false);
             }
             db.with(|c| {
@@ -521,5 +530,56 @@ mod tests {
         assert_eq!(last_sync(&db).unwrap(), 0);
         set_last_sync(&db, 1_700_000_000_000).unwrap();
         assert_eq!(last_sync(&db).unwrap(), 1_700_000_000_000);
+    }
+
+    #[test]
+    fn pull_playlist_baru_dari_remote_beserta_lagu() {
+        let db = db();
+        assert!(playlist::list(&db).unwrap().is_empty());
+
+        // Simulasikan playlist baru dibuat di Android dan ditarik ke Desktop.
+        assert!(apply_playlist(&db, "android-uuid-1", "Mix HP", Some("Dari Android"), "auto", 5_000).unwrap());
+        assert!(apply_track(
+            &db,
+            &BarisTrackSync {
+                playlist_uuid: "android-uuid-1",
+                video_id: "vid-hp-1",
+                title: "Lagu HP",
+                artist: "Artis HP",
+                album: None,
+                duration_ms: 180_000,
+                position: 0,
+                updated_at: 5_001,
+            },
+        )
+        .unwrap());
+
+        let daftar = playlist::list(&db).unwrap();
+        assert_eq!(daftar.len(), 1);
+        assert_eq!(daftar[0].name, "Mix HP");
+        assert_eq!(daftar[0].uuid.as_deref(), Some("android-uuid-1"));
+        assert_eq!(daftar[0].track_count, 1);
+
+        let isi = playlist::tracks(&db, daftar[0].id).unwrap();
+        assert_eq!(isi.len(), 1);
+        assert_eq!(isi[0].video_id, "vid-hp-1");
+    }
+
+    #[test]
+    fn apply_playlist_menghidupkan_tombstone_jika_cloud_lebih_baru() {
+        let db = db();
+        apply_playlist(&db, "u-revive", "Awal", None, "auto", 1_000).unwrap();
+        playlist::soft_delete_by_uuid(&db, "u-revive").unwrap();
+        assert!(playlist::list(&db).unwrap().is_empty());
+
+        // Snapshot cloud lebih lama dari waktu hapus → diabaikan.
+        assert!(!apply_playlist(&db, "u-revive", "Lama", None, "auto", 500).unwrap());
+        assert!(playlist::list(&db).unwrap().is_empty());
+
+        // Snapshot cloud lebih baru dari tombstone → dihidupkan kembali.
+        assert!(apply_playlist(&db, "u-revive", "Hidup Lagi", None, "auto", i64::MAX).unwrap());
+        let daftar = playlist::list(&db).unwrap();
+        assert_eq!(daftar.len(), 1);
+        assert_eq!(daftar[0].name, "Hidup Lagi");
     }
 }

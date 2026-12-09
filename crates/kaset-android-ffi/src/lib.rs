@@ -2512,6 +2512,7 @@ mod tests {
             description: None,
             cover_mode: "auto".to_string(),
             cover_path: None,
+            source_id: None,
         };
         let hasil = peta_playlist(&pl);
         assert_eq!(hasil.cover_urls.len(), 4, "mosaik maksimal 2x2");
