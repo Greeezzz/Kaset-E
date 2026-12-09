@@ -1,7 +1,7 @@
-name: Release Desktop
+name: Release (Windows + Android)
 
 # Hanya tag `v*` yang memicu rilis. `workflow_dispatch` dipakai untuk menguji
-# alur tanpa membuat tag baru; isi `tag` dengan tag yang rilisnya sudah ada.
+# alur atau melampirkan ulang aset pada tag yang sudah ada.
 on:
   push:
     tags:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag rilis yang sudah ada (mis. v0.2.0)"
+        description: "Tag rilis (mis. v1.0.0)"
         required: true
         type: string
 
@@ -17,148 +17,251 @@ permissions:
   contents: read
 
 jobs:
-  desktop:
-    name: Build desktop (${{ matrix.platform }})
-    runs-on: ${{ matrix.platform }}
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: ubuntu-22.04
-          - platform: windows-latest
-          - platform: macos-latest
-
+  build-windows:
+    name: Build Windows (GPUI + Inno Setup)
+    runs-on: windows-latest
     env:
-      # Pada push tag nilainya sama dengan GITHUB_REF_NAME; pada dispatch kita
-      # memakai tag yang diinput supaya tidak menebak nama branch.
       RILIS_TAG: ${{ inputs.tag || github.ref_name }}
 
     steps:
       - name: Checkout repository
-        # v4 (SHA tetap; tag mayor bisa bergerak, SHA tidak)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          # Tanpa `ref`, `workflow_dispatch` membangun HEAD branch yang
-          # dipilih saat menekan Run, bukan tag yang diisikan — artefak dari
-          # commit lain bisa terunggah ke rilis tag itu.
           ref: ${{ inputs.tag || github.ref }}
 
-      - name: Samakan versi dengan tag rilis
-        shell: bash
-        run: |
-          set -euo pipefail
-          VERSI="${RILIS_TAG#v}"
-          VERSI="$VERSI" node -e '
-            const fs = require("fs");
-            const v = process.env.VERSI;
-            const conf = "src-tauri/tauri.conf.json";
-            const j = JSON.parse(fs.readFileSync(conf, "utf8"));
-            j.version = v;
-            fs.writeFileSync(conf, JSON.stringify(j, null, 2) + "\n");
-            // CARGO_PKG_VERSION `kaset` dibaca updater; samakan dengan tag.
-            const toml = "src-tauri/Cargo.toml";
-            const t = fs.readFileSync(toml, "utf8").replace(
-              /^version = "[^"]*"/m,
-              `version = "${v}"`,
-            );
-            fs.writeFileSync(toml, t);
-          '
-
-      - name: Setup Node.js 22
-        # v4
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22
-          cache: npm
-
       - name: Setup Rust Toolchain
-        # stable
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
 
       - name: Cache Rust Dependencies
-        # v2
-        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: src-tauri -> target
+          key: windows-desktop-release
 
-      - name: Install Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+      - name: Ekstrak versi rilis
+        shell: pwsh
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
-            librsvg2-dev patchelf libasound2-dev
+          $ver = $env:RILIS_TAG -replace '^v', ''
+          "VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Install Frontend Dependencies
-        # --ignore-scripts: postinstall paket pihak ketiga tidak dijalankan.
-        run: npm ci --ignore-scripts
-
-      - name: Build and draft release
-        # v0
-        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5
+      - name: Build kaset-desktop (release)
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ env.RILIS_TAG }}
-          releaseName: "Kaset ${{ env.RILIS_TAG }}"
-          releaseDraft: true
-          prerelease: false
+          KASET_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          KASET_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: cargo build --release -p kaset-desktop
 
-      - name: Generate checksums
-        shell: bash
+      - name: Compile Inno Setup Installer & Kemas Portabel
+        shell: pwsh
         run: |
-          set -euo pipefail
-          BUNDLE_DIR="src-tauri/target/release/bundle"
-          if [ ! -d "$BUNDLE_DIR" ]; then
-            echo "::error ::Direktori bundle tidak ditemukan: $BUNDLE_DIR"
+          $ErrorActionPreference = "Stop"
+          $ver = $env:VER
+          $exe = "target\release\kaset-desktop.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Binary release tidak ditemukan: $exe"
+          }
+
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $defaultIscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $defaultIscc) {
+              $iscc = $defaultIscc
+            } else {
+              throw "Inno Setup 6 (ISCC.exe) tidak ditemukan."
+            }
+          }
+
+          & $iscc "/DMyAppVersion=$ver" "/DMyAppExePath=..\..\target\release\kaset-desktop.exe" "packaging\windows\kaset.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $setup = "packaging\windows\dist\Kaset-Setup-$ver-x64.exe"
+          if (-not (Test-Path $setup)) {
+            throw "Installer tidak ditemukan: $setup"
+          }
+
+          New-Item -ItemType Directory -Force -Path release-windows | Out-Null
+          Copy-Item $setup "release-windows\Kaset-Setup-$ver-x64.exe"
+          Compress-Archive -Path $exe -DestinationPath "release-windows\Kaset-Portable-$ver-x64.zip" -Force
+          Get-ChildItem release-windows
+
+      - name: Upload Windows Release Artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-windows
+          path: release-windows/
+          if-no-files-found: error
+          retention-days: 7
+
+  build-android:
+    name: Build Android Native (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      RILIS_TAG: ${{ inputs.tag || github.ref_name }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Setup Java 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install NDK 27, platform 35, build-tools
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+
+      - name: Setup Rust (target Android)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: android-native-arm64
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build Rust FFI (.so)
+        env:
+          KASET_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          KASET_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          cargo ndk -t arm64-v8a -o android-native/app/src/main/jniLibs \
+            build -p kaset-android-ffi --release
+          ls -lh android-native/app/src/main/jniLibs/arm64-v8a/
+
+      - name: Generate Kotlin bindings (UniFFI)
+        run: |
+          cargo run -p kaset-android-ffi --bin uniffi-bindgen -- \
+            generate src:kaset-android-ffi \
+            --language kotlin \
+            --out-dir android-native/app/src/main/java \
+            --no-format
+          test -f android-native/app/src/main/java/app/kaset/mobile/kasetcore/kaset_android_ffi.kt
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Prepare Release Keystore (fail-fast)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error ::GitHub Secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, dan ANDROID_KEY_ALIAS wajib diisi untuk build release!"
             exit 1
           fi
+          KEYSTORE_FILE="${{ runner.temp }}/kaset-release.jks"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+          test -s "$KEYSTORE_FILE"
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
 
-          cd "$BUNDLE_DIR"
-          # Nama berkas harus `<installer>.sha256` supaya updater menemukannya.
-          # `sha256sum` tidak ada di macOS, jadi pakai `shasum -a 256` di sana.
-          # Ditulis sebagai if/else (bukan variabel perintah) agar tidak
-          # bergantung pada pemecahan kata.
-          #
-          # Isi checksum WAJIB nama berkas dasar, bukan path hasil `find`
-          # (`./nsis/Kaset.exe`). `parse_sha256sum` di Rust mencocokkan nama
-          # persis dengan nama aset yang diunggah; awalan path membuat setiap
-          # verifikasi gagal. Karena itu `cd` ke folder installer dulu.
-          find . -type f \( -name "*.msi" -o -name "*.exe" -o -name "*.dmg" \
-            -o -name "*.AppImage" -o -name "*.deb" \) -print0 |
-            while IFS= read -r -d '' installer; do
-              folder=$(dirname "$installer")
-              nama=$(basename "$installer")
-              (
-                cd "$folder"
-                if command -v sha256sum >/dev/null 2>&1; then
-                  sha256sum "$nama" > "$nama.sha256"
-                else
-                  shasum -a 256 "$nama" > "$nama.sha256"
-                fi
-              )
-              cat "$folder/$nama.sha256"
-            done
-
-      - name: Upload checksums
-        shell: bash
+      - name: Build release APK
+        working-directory: android-native
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Cleanup Release Keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/kaset-release.jks"
+
+      - name: Kemas APK Rilis
         run: |
           set -euo pipefail
-          cd src-tauri/target/release/bundle
+          VER="${RILIS_TAG#v}"
+          APK="android-native/app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+          mkdir -p release-android
+          cp "$APK" "release-android/Kaset-${VER}-arm64.apk"
+          ls -lh release-android/
 
-          if [ -z "$(find . -type f -name '*.sha256' -print -quit)" ]; then
-            echo "::error ::Tidak ada berkas checksum yang dihasilkan."
-            exit 1
+      - name: Upload Android Release Artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-android
+          path: release-android/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RILIS_TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+
+    steps:
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: release-assets
+
+      - name: Download Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android
+          path: release-assets
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          VER="${RILIS_TAG#v}"
+          cd release-assets
+          sha256sum \
+            "Kaset-Setup-${VER}-x64.exe" \
+            "Kaset-Portable-${VER}-x64.zip" \
+            "Kaset-${VER}-arm64.apk" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        run: |
+          set -euo pipefail
+          VER="${RILIS_TAG#v}"
+          cat > release-notes.md <<EOF
+          ### Unduhan & Instalasi
+
+          - **Windows (x64 Installer):** \`Kaset-Setup-${VER}-x64.exe\` (instalasi per-user tanpa izin Admin).
+            - Jika muncul peringatan **Windows SmartScreen**, klik **More info → Run anyway** (binary belum memiliki sertifikat code-signing berbayar).
+          - **Windows (x64 Portabel):** \`Kaset-Portable-${VER}-x64.zip\` (ekstrak dan jalankan \`kaset-desktop.exe\`).
+          - **Android (arm64-v8a):** \`Kaset-${VER}-arm64.apk\` (aktifkan izin *Install unknown apps* di pengaturan perangkat).
+          - **Verifikasi Integritas:** Cek checksum seluruh berkas di \`SHA256SUMS.txt\`.
+          EOF
+
+          ASSETS=(
+            "release-assets/Kaset-Setup-${VER}-x64.exe"
+            "release-assets/Kaset-Portable-${VER}-x64.zip"
+            "release-assets/Kaset-${VER}-arm64.apk"
+            "release-assets/SHA256SUMS.txt"
+          )
+
+          if gh release view "$RILIS_TAG" >/dev/null 2>&1; then
+            gh release upload "$RILIS_TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$RILIS_TAG" "${ASSETS[@]}" \
+              --title "Kaset $RILIS_TAG" \
+              --notes-file release-notes.md \
+              --generate-notes
           fi
-
-          find . -type f -name "*.sha256" -print0 |
-            while IFS= read -r -d '' checksum; do
-              # Tiga job matrix menulis ke rilis draft yang sama, jadi `--clobber`
-              # diperlukan bila langkah ini terulang.
-              gh release upload "$RILIS_TAG" "$checksum" --clobber
-            done

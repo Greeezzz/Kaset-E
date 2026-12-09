@@ -115,20 +115,27 @@ pub fn url_rilis_sah(url: &str) -> bool {
             .starts_with(&format!("/{REPO_OWNER}/{REPO_NAME}/releases/"))
 }
 
-/// Pilih installer yang cocok: `*-setup.exe` → msi untuk Windows, APK
-/// (non-unsigned) untuk Android.
+/// Pilih installer yang cocok: installer `.exe` (`*-setup.exe` atau `*-setup-*.exe`,
+/// bukan portabel) → `.msi` untuk Windows, APK (non-unsigned) untuk Android.
 ///
-/// `.exe` polos sengaja tidak dipakai sebagai fallback: di halaman rilis bisa
-/// ada biner lain (portable, helper, update sig) yang bukan installer dan akan
-/// gagal atau berbahaya kalau dibuka.
+/// `.exe` polos tanpa kata `setup` sengaja tidak dipakai sebagai fallback:
+/// di halaman rilis bisa ada biner lain (portable, helper, update sig) yang
+/// bukan installer.
 pub fn pilih_aset(assets: &[AsetRilis], platform: Platform) -> Option<AsetRilis> {
     let cocok = |a: &&AsetRilis, akhiran: &str| {
         a.name.to_ascii_lowercase().ends_with(akhiran) && url_aset_sah(&a.browser_download_url)
+    };
+    let cocok_setup_exe = |a: &&AsetRilis| {
+        let lower = a.name.to_ascii_lowercase();
+        (lower.ends_with("-setup.exe")
+            || (lower.contains("setup") && lower.ends_with(".exe") && !lower.contains("portable")))
+            && url_aset_sah(&a.browser_download_url)
     };
     match platform {
         Platform::Windows => assets
             .iter()
             .find(|a| cocok(a, "-setup.exe"))
+            .or_else(|| assets.iter().find(|a| cocok_setup_exe(a)))
             .or_else(|| assets.iter().find(|a| cocok(a, ".msi")))
             .cloned(),
         Platform::Android => assets
@@ -313,6 +320,18 @@ mod tests {
         assert_eq!(
             pilih_aset(&ada_msi, Platform::Windows).unwrap().name,
             "Kaset_1.2.3_x64_en-US.msi"
+        );
+
+        let inno_x64 = vec![
+            aset("Kaset-Portable-1.0.0-x64.zip"),
+            aset("Kaset-Setup-1.0.0-x64.exe"),
+            aset("SHA256SUMS.txt"),
+        ];
+        let win = pilih_aset(&inno_x64, Platform::Windows).unwrap();
+        assert_eq!(win.name, "Kaset-Setup-1.0.0-x64.exe");
+        assert_eq!(
+            pilih_checksum(&inno_x64, &win.name).unwrap().name,
+            "SHA256SUMS.txt"
         );
     }
 
