@@ -1243,23 +1243,18 @@ pub struct AndroidImportResult {
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct Sesi {
-    access_token: String,
-    refresh_token: String,
-    /// Epoch detik (bukan milidetik) — sama dengan `auth.json` desktop.
-    expires_at: i64,
-    user_id: String,
-    email: Option<String>,
-    name: String,
-    avatar_url: Option<String>,
+/// Ringkasan hasil sync playlist YouTube Liked (`youtube:LL`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiYouTubeLikedSyncReport {
+    pub playlist_id: i64,
+    pub total_scanned: u32,
+    pub added: u32,
+    pub already_present: u32,
+    pub skipped_filtered: u32,
+    pub synced_at: i64,
 }
 
-impl Sesi {
-    fn kedaluwarsa(&self) -> bool {
-        self.expires_at <= sekarang_ms() / 1000 + 60
-    }
-}
+type Sesi = kaset_core::auth::Session;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct PkceTersimpan {
@@ -1418,47 +1413,32 @@ fn baca_callback(url: &str) -> Result<Callback, String> {
 }
 
 fn parse_session(text: &str) -> Result<Sesi, String> {
-    #[derive(Deserialize)]
-    struct User {
-        id: String,
-        email: Option<String>,
-        user_metadata: Option<Meta>,
-    }
-    #[derive(Deserialize)]
-    struct Meta {
-        avatar_url: Option<String>,
-        full_name: Option<String>,
-        name: Option<String>,
-    }
-    #[derive(Deserialize)]
-    struct Resp {
-        access_token: String,
-        refresh_token: String,
-        expires_in: i64,
-        user: User,
-    }
+    kaset_core::auth::parse_session_payload(text).map_err(|e| e.to_string())
+}
 
-    let r: Resp =
-        serde_json::from_str(text).map_err(|e| format!("respons auth tidak valid: {e}"))?;
-    let meta = r.user.user_metadata.unwrap_or(Meta {
-        avatar_url: None,
-        full_name: None,
-        name: None,
-    });
-    let name = meta
-        .full_name
-        .or(meta.name)
-        .or_else(|| r.user.email.clone())
-        .unwrap_or_else(|| "Pengguna Kaset".into());
-    Ok(Sesi {
-        access_token: r.access_token,
-        refresh_token: r.refresh_token,
-        expires_at: sekarang_ms() / 1000 + r.expires_in,
-        user_id: r.user.id,
-        email: r.user.email,
-        name,
-        avatar_url: meta.avatar_url,
-    })
+fn buat_url_oauth_google(
+    redirect_uri: &str,
+    scopes: Option<&str>,
+    prompt_consent: bool,
+) -> Result<String, FfiError> {
+    let (base, _) = supabase().ok_or_else(|| {
+        FfiError::baru(
+            "Supabase belum dikonfigurasi pada build ini (KASET_SUPABASE_URL/ANON_KEY)",
+        )
+    })?;
+    let redir = redirect_uri.trim();
+    if redir.is_empty() {
+        return Err(FfiError::baru("redirect_uri kosong"));
+    }
+    let (verifier, challenge) = pkce()?;
+    simpan_pkce(&verifier)?;
+    Ok(kaset_core::auth::build_google_oauth_url(
+        &base,
+        redir,
+        &challenge,
+        scopes,
+        prompt_consent,
+    ))
 }
 
 async fn tukar_code(
@@ -1554,7 +1534,9 @@ async fn segarkan(
     if !status.is_success() {
         return Err(format!("refresh {status}: {text}"));
     }
-    *sesi = parse_session(&text)?;
+    let mut baru = parse_session(&text)?;
+    baru.merge_provider_token_from(sesi);
+    *sesi = baru;
     let _ = simpan_sesi(sesi);
     Ok(())
 }
@@ -2190,21 +2172,59 @@ impl KasetCoreHandle {
     /// URL OAuth Google (Supabase PKCE). Verifier disimpan di folder data
     /// supaya callback tetap bisa ditukar walau proses sempat dibekukan.
     pub fn build_google_oauth_url(&self, redirect_uri: String) -> Result<String, FfiError> {
-        let (base, _) = supabase().ok_or_else(|| {
-            FfiError::baru(
-                "Supabase belum dikonfigurasi pada build ini (KASET_SUPABASE_URL/ANON_KEY)",
-            )
+        buat_url_oauth_google(&redirect_uri, None, false)
+    }
+
+    /// URL OAuth Google dengan scope `youtube.readonly` + `prompt=consent`
+    /// untuk menarik playlist YouTube Liked (`LL`).
+    pub fn build_google_oauth_url_youtube_liked(
+        &self,
+        redirect_uri: String,
+    ) -> Result<String, FfiError> {
+        buat_url_oauth_google(
+            &redirect_uri,
+            Some(kaset_core::import::youtube_liked::YOUTUBE_READONLY_SCOPE),
+            true,
+        )
+    }
+
+    /// Cek apakah sesi lokal memiliki `provider_token` Google yang masih valid.
+    pub fn has_valid_youtube_token(&self) -> bool {
+        muat_sesi()
+            .and_then(|s| s.valid_provider_token().map(|_| ()))
+            .is_some()
+    }
+
+    /// Tarik playlist YouTube Liked (`LL`) ke playlist lokal `"YouTube Liked"`.
+    /// Mengembalikan error berawalan `NEEDS_REAUTH:` bila token hilang/kedaluwarsa
+    /// atau scope Google tidak mencukupi.
+    pub fn sync_youtube_liked(
+        &self,
+        music_only: bool,
+    ) -> Result<FfiYouTubeLikedSyncReport, FfiError> {
+        let sesi = muat_sesi().ok_or_else(|| {
+            FfiError::baru("NEEDS_REAUTH: masuk dengan akun Google terlebih dahulu")
         })?;
-        let redir = redirect_uri.trim();
-        if redir.is_empty() {
-            return Err(FfiError::baru("redirect_uri kosong"));
+        let token = sesi.valid_provider_token().ok_or_else(|| {
+            FfiError::baru("NEEDS_REAUTH: token OAuth YouTube tidak ada atau kedaluwarsa")
+        })?;
+        match self
+            .runtime
+            .block_on(self.state.sync_youtube_liked(token, music_only))
+        {
+            Ok(r) => Ok(FfiYouTubeLikedSyncReport {
+                playlist_id: r.playlist_id,
+                total_scanned: r.total_scanned as u32,
+                added: r.added as u32,
+                already_present: r.already_present as u32,
+                skipped_filtered: r.skipped_filtered as u32,
+                synced_at: r.synced_at,
+            }),
+            Err(kaset_core::import::youtube_liked::YouTubeLikedError::NeedsReauth(msg)) => {
+                Err(FfiError::baru(format!("NEEDS_REAUTH: {msg}")))
+            }
+            Err(e) => Err(FfiError::baru(e.to_string())),
         }
-        let (verifier, challenge) = pkce()?;
-        simpan_pkce(&verifier)?;
-        let enc = url::form_urlencoded::byte_serialize(redir.as_bytes()).collect::<String>();
-        Ok(format!(
-            "{base}/auth/v1/authorize?provider=google&redirect_to={enc}&code_challenge={challenge}&code_challenge_method=s256"
-        ))
     }
 
     /// Proses deep link `kaset://auth/callback?code=…` atau `#access_token=…`.
@@ -2931,10 +2951,43 @@ mod tests {
             .record_listen_delta(track, 35_000, now - 35_000)
             .expect("record listen delta");
         let stats = handle
-            .get_listening_stats("all".into(), 420)
+            .get_listening_stats("all".into())
             .expect("get listening stats");
         assert_eq!(stats.total_ms, 35_000);
-        assert_eq!(stats.total_plays, 1);
-        assert_eq!(stats.unique_tracks, 1);
+        assert_eq!(stats.total_putaran, 1);
+        assert_eq!(stats.lagu_unik, 1);
+    }
+
+    #[test]
+    fn parse_session_ffi_menjaga_provider_token_dan_merge() {
+        let pkce_json = r#"{
+            "access_token":"at","refresh_token":"rt","expires_in":3600,
+            "provider_token":"ya29.ffi-token",
+            "user":{"id":"u1","email":"chelo@kaset.id","user_metadata":{"full_name":"Chelo"}}
+        }"#;
+        let sesi = parse_session(pkce_json).expect("parse session");
+        assert_eq!(sesi.valid_provider_token(), Some("ya29.ffi-token"));
+
+        let refresh_json = r#"{
+            "access_token":"at2","refresh_token":"rt2","expires_in":3600,
+            "user":{"id":"u1","email":"chelo@kaset.id"}
+        }"#;
+        let mut refreshed = parse_session(refresh_json).expect("parse refresh");
+        refreshed.merge_provider_token_from(&sesi);
+        assert_eq!(refreshed.valid_provider_token(), Some("ya29.ffi-token"));
+    }
+
+    #[test]
+    fn youtube_liked_tanpa_sesi_mengembalikan_needs_reauth() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle =
+            KasetCoreHandle::init(dir.path().to_string_lossy().to_string()).expect("init handle");
+        let _ = handle.sign_out();
+        assert!(!handle.has_valid_youtube_token());
+
+        let err = handle
+            .sync_youtube_liked(true)
+            .expect_err("harus NEEDS_REAUTH tanpa sesi");
+        assert!(err.to_string().contains("NEEDS_REAUTH:"), "{err:?}");
     }
 }

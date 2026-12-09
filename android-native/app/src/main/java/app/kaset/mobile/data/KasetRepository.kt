@@ -16,6 +16,7 @@ import app.kaset.mobile.kasetcore.AndroidListeningStats
 import app.kaset.mobile.kasetcore.AndroidProfileInfo
 import app.kaset.mobile.kasetcore.AndroidReleaseCheck
 import app.kaset.mobile.kasetcore.AndroidTrack
+import app.kaset.mobile.kasetcore.FfiYouTubeLikedSyncReport
 import app.kaset.mobile.kasetcore.KasetCoreHandle
 import app.kaset.mobile.kasetcore.OfflineStorageStats
 import app.kaset.mobile.kasetcore.OfflineTrackInfo
@@ -219,6 +220,22 @@ class KasetRepository(context: Context) {
     suspend fun oauthUrl(redirectUri: String): Result<String> =
         io { it.buildGoogleOauthUrl(redirectUri) }
 
+    suspend fun oauthUrlYoutubeLiked(redirectUri: String): Result<String> =
+        io { it.buildGoogleOauthUrlYoutubeLiked(redirectUri) }
+
+    suspend fun hasValidYoutubeToken(): Boolean =
+        io { it.hasValidYoutubeToken() }.getOrElse { false }
+
+    suspend fun syncYoutubeLiked(musicOnly: Boolean): Result<FfiYouTubeLikedSyncReport> =
+        io { it.syncYoutubeLiked(musicOnly) }
+
+    fun isNeedsReauth(t: Throwable): Boolean {
+        val mentah = (t as? app.kaset.mobile.kasetcore.FfiException.Core)?.detail
+            ?: t.message
+            ?: return false
+        return mentah.trim().startsWith("NEEDS_REAUTH:")
+    }
+
     suspend fun handleOauthCallback(url: String): Result<AndroidAuthStatus> =
         io { it.handleOauthCallback(url) }
 
@@ -389,6 +406,11 @@ class KasetRepository(context: Context) {
         val mentah = (t as? app.kaset.mobile.kasetcore.FfiException.Core)?.detail
             ?: t.message
             ?: "gagal memuat data"
-        return mentah.removePrefix("detail=").take(140)
+        return mentah
+            .removePrefix("detail=")
+            .trim()
+            .removePrefix("NEEDS_REAUTH:")
+            .trim()
+            .take(140)
     }
 }

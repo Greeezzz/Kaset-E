@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.kaset.mobile.data.bacaTeks
+import app.kaset.mobile.data.bukaOAuth
 import app.kaset.mobile.kasetcore.AndroidImportCandidate
 import app.kaset.mobile.kasetcore.AndroidImportMatchRow
 import app.kaset.mobile.ui.theme.KasetAccent
@@ -206,6 +209,81 @@ fun ImportSheet(model: KasetAppModel, onTutup: () -> Unit) {
                     aksen = true,
                     enabled = !sibukTautan && url.isNotBlank(),
                 )
+                if (model.auth?.supabaseConfigured != false) {
+                    Spacer(Modifier.height(16.dp))
+                    Divider()
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "YOUTUBE LIKED SYNC",
+                        style = Mono10.copy(fontWeight = FontWeight.Bold),
+                        color = KasetAccent,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Tarik video YouTube yang Anda Like ke playlist \"YouTube Liked\" tanpa menyalin tautan.",
+                        style = Body12,
+                        color = KasetInkMuted,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(KasetPanel2)
+                            .border(1.dp, if (model.youtubeLikedMusicOnly) KasetAccent else KasetLine)
+                            .clickable(enabled = !model.isSyncingYouTubeLiked) {
+                                model.toggleYoutubeLikedMusicOnly()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (model.youtubeLikedMusicOnly) "[x]" else "[ ]",
+                            style = Mono10,
+                            color = if (model.youtubeLikedMusicOnly) KasetAccent else KasetInkMuted,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Hanya kategori Musik", style = Body12, color = KasetInk)
+                            Text(
+                                "Matikan untuk menyertakan lagu indie non-Musik.",
+                                style = Mono10,
+                                color = KasetInkMuted,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        KasetButton(
+                            if (model.isSyncingYouTubeLiked) "MENYINKRONKAN…" else "SYNC YOUTUBE LIKED",
+                            {
+                                model.mulaiSyncYoutubeLiked("kaset://auth/callback") { authUrl ->
+                                    bukaOAuth(context, authUrl)
+                                }
+                            },
+                            kecil = true,
+                            aksen = true,
+                            enabled = !model.isSyncingYouTubeLiked && !model.sibukAuth,
+                        )
+                        if (model.isSyncingYouTubeLiked) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = KasetAccent,
+                            )
+                        }
+                    }
+                    model.youtubeLikedStatus?.let { st ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(st, style = Mono10, color = KasetOk)
+                    }
+                    model.youtubeLikedError?.let { err ->
+                        Spacer(Modifier.height(8.dp))
+                        ErrorBanner(err)
+                    }
+                }
             } else {
                 when (tahap) {
                     "PARSE", "RINGKASAN" -> {
