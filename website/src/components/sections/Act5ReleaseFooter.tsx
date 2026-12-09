@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { BandWrapper } from "@/components/layout/BandWrapper";
 import { ChamferPanel } from "@/components/ui/ChamferPanel";
 import { CornerBrackets } from "@/components/ui/CornerBrackets";
@@ -34,6 +35,13 @@ const BADGE_CLASS: Record<ReleaseTarget["status"], string> = {
   SOURCE: "bg-accent text-accent-ink",
   UPCOMING: "border border-line-strong text-ink-muted",
 };
+
+function installHint(id: ReleaseTarget["id"]): string {
+  if (id === "windows-exe") return "SMARTSCREEN: MORE INFO → RUN ANYWAY";
+  if (id === "windows-portable") return "EXTRACT & RUN KASET-DESKTOP.EXE";
+  if (id === "android-apk") return "ENABLE INSTALL UNKNOWN APPS";
+  return "MIT LICENSE";
+}
 
 function ReleaseCard({
   target,
@@ -123,7 +131,7 @@ function ReleaseCard({
               MIT LICENSE ↗
             </a>
           ) : (
-            <span className="mono-label text-ink-muted">SIGNED BUILD REQUIRED</span>
+            <span className="mono-label text-ink-muted">{installHint(target.id)}</span>
           )}
         </div>
       </ChamferPanel>
@@ -179,7 +187,18 @@ export function Act5ReleaseFooter({
             ))}
           </div>
 
-          <p className="mono-label mt-6 text-ink-muted">
+          <div className="mt-6 border border-line bg-panel px-4 py-3">
+            <p className="mono-label text-ink">INSTALLATION & VERIFICATION NOTES</p>
+            <p className="mt-1.5 font-sans text-[12.5px] leading-[1.6] text-ink-muted">
+              Windows binaries are unsigned open-source builds: if Defender SmartScreen prompts,
+              click <span className="font-medium text-ink">More info → Run anyway</span>. On
+              Android, enable <span className="font-medium text-ink">Install unknown apps</span>{" "}
+              for your browser or file manager. All release assets include{" "}
+              <span className="font-mono text-[11px] text-ink">SHA256SUMS.txt</span>.
+            </p>
+          </div>
+
+          <p className="mono-label mt-4 text-ink-muted">
             BINARY STATUS SYNCED FROM GITHUB RELEASES · CACHED FOR 30 MINUTES
           </p>
         </div>
@@ -204,11 +223,30 @@ export function Act5ReleaseFooter({
             <HudReveal>
               <p className="mono-label text-ink">KASET // PERSONAL AUDIO TERMINAL</p>
               <p className="mt-3 max-w-[44ch] font-sans text-[13.5px] leading-[1.65] text-ink-muted">
-                A local-first player for people who curate their own library. Rust core, Tauri
-                shell, SQLite on disk, no account layer.
+                A local-first player for people who curate their own library. Pure Rust core,
+                native GPUI desktop & Kotlin Compose Android, SQLite on disk, optional Supabase
+                sync.
               </p>
 
               <ul className="mono-label mt-5 space-y-1 text-ink-muted">
+                <li>
+                  <Link
+                    href="/privacy"
+                    data-reticle="lock"
+                    className="inline-flex min-h-11 items-center underline decoration-1 underline-offset-4 transition-colors hover:text-ink"
+                  >
+                    PRIVACY POLICY →
+                  </Link>
+                </li>
+                <li>
+                  <Link
+                    href="/terms"
+                    data-reticle="lock"
+                    className="inline-flex min-h-11 items-center underline decoration-1 underline-offset-4 transition-colors hover:text-ink"
+                  >
+                    TERMS OF SERVICE →
+                  </Link>
+                </li>
                 <li>
                   <a
                     href={LICENSE_URL}
@@ -285,11 +323,17 @@ export function Act5ReleaseFooter({
 
           <div className="relative mx-auto flex max-w-[1440px] flex-col items-start gap-y-2 border-t border-line px-4 py-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-6 sm:gap-y-1 sm:px-6">
             <p className="mono-label text-ink-muted">
-              © {new Date().getFullYear()} KASET · BUILT IN PUBLIC · PHASE 0
+              © {new Date().getFullYear()} KASET · v1.0.0 · OPEN SOURCE (MIT)
             </p>
-            <p className="mono-label min-w-0 text-ink-muted">
-              NO ANALYTICS · NO COOKIES · SELF-HOSTED FONTS
-            </p>
+            <div className="mono-label flex flex-wrap items-center gap-x-4 gap-y-1 text-ink-muted">
+              <Link href="/privacy" className="underline decoration-1 underline-offset-4 hover:text-ink">
+                PRIVACY
+              </Link>
+              <Link href="/terms" className="underline decoration-1 underline-offset-4 hover:text-ink">
+                TERMS
+              </Link>
+              <span>NO ANALYTICS · NO COOKIES · SELF-HOSTED FONTS</span>
+            </div>
           </div>
         </footer>
       </div>

@@ -161,15 +161,6 @@ function KasetModel({
     const cloned = scene.clone(true);
     detachMaterials(cloned);
     applyMaterialPatches(cloned);
-    // Flat printed parts must not receive their own shadow: a shadow-acne
-    // crease across the yellow label is the classic symptom.
-    const FLAT_PARTS = new Set(["label", "strip", "backing", "glass"]);
-    cloned.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-      const flat = FLAT_PARTS.has(object.name);
-      object.castShadow = !flat;
-      object.receiveShadow = !flat;
-    });
 
     // The export is authored at 100 mm wide; normalise to 1.0 so the camera,
     // lights and contact shadow below keep their original framing.
@@ -339,9 +330,24 @@ export function KasetDeck3D({ className }: { readonly className?: string }) {
   const [fast, setFast] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [inView, setInView] = useState(true);
+  const [compactGpu, setCompactGpu] = useState(false);
 
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const coarse = window.matchMedia("(pointer: coarse)");
+    const narrow = window.matchMedia("(max-width: 767px)");
+    const update = () => setCompactGpu(coarse.matches || narrow.matches);
+    update();
+    coarse.addEventListener("change", update);
+    narrow.addEventListener("change", update);
+    return () => {
+      coarse.removeEventListener("change", update);
+      narrow.removeEventListener("change", update);
+    };
+  }, []);
 
   // Stop the render loop when the deck scrolls away: no GPU work, no reel spin.
   useEffect(() => {
@@ -350,7 +356,7 @@ export function KasetDeck3D({ className }: { readonly className?: string }) {
 
     const observer = new IntersectionObserver(
       (entries) => setInView(entries[0]?.isIntersecting ?? true),
-      { rootMargin: "200px 0px" },
+      { rootMargin: "150px 0px" },
     );
     observer.observe(element);
     return () => observer.disconnect();
@@ -399,29 +405,18 @@ export function KasetDeck3D({ className }: { readonly className?: string }) {
         <div className="relative h-[380px] w-full sm:h-[440px] lg:h-[520px]">
           <Canvas
             flat
-            shadows
-            dpr={[1, 1.5]}
-            frameloop={inView ? "always" : "never"}
-            gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
+            dpr={compactGpu || reduceMotion ? 1 : [1, 1.5]}
+            frameloop={!inView ? "never" : playing && !reduceMotion ? "always" : "demand"}
+            gl={{
+              antialias: !compactGpu,
+              alpha: true,
+              powerPreference: "high-performance",
+            }}
             camera={{ position: [0, 0, 1.75], fov: 34, near: 0.1, far: 20 }}
             className="!absolute inset-0"
           >
             <ambientLight intensity={0.55} />
-            <directionalLight
-              position={[1.6, 1.9, 2.2]}
-              intensity={1.15}
-              castShadow
-              shadow-mapSize-width={1024}
-              shadow-mapSize-height={1024}
-              shadow-camera-near={0.5}
-              shadow-camera-far={8}
-              shadow-camera-left={-1.1}
-              shadow-camera-right={1.1}
-              shadow-camera-top={1.1}
-              shadow-camera-bottom={-1.1}
-              shadow-bias={-0.0004}
-              shadow-normalBias={0.02}
-            />
+            <directionalLight position={[1.6, 1.9, 2.2]} intensity={1.15} />
             {/* Cool fill from the front-right keeps the charcoal readable. */}
             <pointLight position={[-1.7, 0.4, 1.5]} intensity={1.6} color="#cfe2ff" />
             {/* Warm rim separates the shell from the panel behind it. */}
@@ -508,5 +503,3 @@ export function KasetDeck3D({ className }: { readonly className?: string }) {
     </div>
   );
 }
-
-useGLTF.preload(MODEL_URL);

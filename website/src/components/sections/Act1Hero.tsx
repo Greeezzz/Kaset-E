@@ -85,7 +85,7 @@ export function Act1Hero() {
           <OrbitalTextPath
             pathId="orbit-hero-b"
             path="M -40 470 C 420 600, 1040 300, 1500 560"
-            text="TAURI 2 SHELL · RUST CORE · SQLITE BUNDLED · DESKTOP & ANDROID ·"
+            text="RUST CORE · GPUI DESKTOP · COMPOSE ANDROID · SLIDING-WINDOW STREAM ·"
           />
         </div>
 
@@ -210,11 +210,11 @@ export function Act1Hero() {
             initial={reduce ? false : { opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: DURATION.hud + 0.14, ease: EASE_TACTICAL, delay: 0.24 }}
-            className="mt-6 max-w-[52ch] font-sans text-[15px] leading-[1.6] text-ink sm:text-[17px]"
+            className="mt-6 max-w-[54ch] font-sans text-[15px] leading-[1.6] text-ink sm:text-[17px]"
           >
-            A personal, ad-free music player built with Rust, Tauri 2, and local SQLite. Search
-            tracks, command your queue with precision, and keep every byte of listening history
-            strictly on your machine.
+            A personal, ad-free music terminal built with pure Rust, native GPUI Desktop, and
+            Kotlin Jetpack Compose Android. Instant sliding-window playback, deep indie search,
+            one-click YouTube Liked sync, and local SQLite you control.
           </motion.p>
 
           <motion.div
@@ -248,10 +248,10 @@ export function Act1Hero() {
           </motion.div>
 
           <motion.div
-            initial={reduce ? false : { clipPath: "inset(0 100% 0 0)" }}
-            animate={{ clipPath: "inset(0 0% 0 0)" }}
+            initial={reduce ? false : { scaleX: 0 }}
+            animate={{ scaleX: 1 }}
             transition={{ duration: DURATION.hero + 0.18, ease: EASE_TACTICAL, delay: 0.42 }}
-            className="mt-12 max-w-[420px]"
+            className="mt-12 max-w-[420px] origin-left"
           >
             <HazardStrip height={4} />
           </motion.div>
@@ -260,10 +260,10 @@ export function Act1Hero() {
         {/* Catatan tepi bawah */}
         <div className="relative mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 sm:px-6">
           <p className="mono-label text-ink-muted">
-            00 / STATUS: PHASE 0 FOUNDATION · OPEN SOURCE (MIT)
+            01 / STATUS: v1.0.0 NATIVE RELEASE · OPEN SOURCE (MIT)
           </p>
           <p className="mono-label text-ink-muted">
-            TARGET ARTIFACTS: .EXE · .MSI · .APK (UPCOMING)
+            TARGET ARTIFACTS: SETUP .EXE · PORTABLE .ZIP · ANDROID .APK
           </p>
         </div>
       </div>

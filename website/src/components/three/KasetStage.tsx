@@ -1,14 +1,14 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 
 /**
- * Client-only shell for the WebGL deck.
+ * Client-only lazy shell for the WebGL deck.
  *
- * `ssr: false` keeps Next's static build off the WebGL path entirely — the
- * canvas only exists once the browser hydrates. The skeleton below matches the
- * deck's exact frame so nothing shifts when the canvas takes over.
+ * `ssr: false` keeps static build off WebGL, and the IntersectionObserver defers
+ * downloading Three.js + the 657 KB GLB until the user approaches `#hardware`.
  */
 const KasetDeck3D = dynamic(
   () =>
@@ -34,7 +34,6 @@ function DeckSkeleton() {
 
         <div className="relative h-[380px] w-full sm:h-[440px] lg:h-[520px]">
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-grid-paper opacity-60" />
-          {/* Cassette silhouette placeholder, breathing until the GLB lands. */}
           <div className="absolute inset-0 grid place-items-center">
             <div className="kaset-star-breathe h-24 w-40 border border-line bg-panel sm:h-32 sm:w-52" />
           </div>
@@ -57,9 +56,32 @@ function DeckSkeleton() {
 }
 
 export function KasetStage({ className }: { readonly className?: string }) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [shouldMount, setShouldMount] = useState(false);
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      const id = requestAnimationFrame(() => setShouldMount(true));
+      return () => cancelAnimationFrame(id);
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setShouldMount(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "300px 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   return (
-    <div className={cn("relative", className)}>
-      <KasetDeck3D />
+    <div ref={hostRef} className={cn("relative", className)}>
+      {shouldMount ? <KasetDeck3D /> : <DeckSkeleton />}
     </div>
   );
 }

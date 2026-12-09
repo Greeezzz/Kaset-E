@@ -26,23 +26,27 @@ interface RawRelease {
 
 const FORMAT_LABEL: Record<PlatformArtifactKind, string> = {
   "windows-exe": ".EXE",
-  "windows-msi": ".MSI",
+  "windows-portable": ".ZIP",
   "android-apk": ".APK",
   source: "GIT",
 };
 
 const PLATFORM_LABEL: Record<PlatformArtifactKind, string> = {
   "windows-exe": "WINDOWS INSTALLER",
-  "windows-msi": "WINDOWS ENTERPRISE",
+  "windows-portable": "WINDOWS PORTABLE",
   "android-apk": "ANDROID MOBILE",
   source: "BUILD FROM SOURCE",
 };
 
 const PLANNED_NOTES: Record<PlatformArtifactKind, string> = {
-  "windows-exe": "NSIS installer for Windows 10/11 (x64). Native Tauri WebView2 shell.",
-  "windows-msi": "Standard Microsoft Installer package for clean system-wide deployment.",
-  "android-apk": "Touch-optimized mobile terminal with mini-player and local SQLite cache.",
-  source: "Run the browser UI mock immediately without Rust, or compile the full Tauri binary.",
+  "windows-exe":
+    "Per-user Inno Setup installer for Windows 10/11 (x64) — native Rust + GPUI without Admin UAC.",
+  "windows-portable":
+    "Zero-install archive containing kaset-desktop.exe. Extract anywhere and launch immediately.",
+  "android-apk":
+    "Signed arm64-v8a Android APK built with Kotlin Jetpack Compose, Media3/ExoPlayer, and kaset-core UniFFI.",
+  source:
+    "Compile the native GPUI Desktop app with Cargo or trigger the GitHub Actions Android pipeline.",
 };
 
 function formatBytes(bytes: number): string {
@@ -64,12 +68,12 @@ function safeUrl(url: string): string | null {
   }
 }
 
-function findAsset(
+function findAssetMatching(
   assets: readonly RawAsset[],
-  suffix: string,
+  predicate: (lowerName: string) => boolean,
 ): { url: string; size: string } | null {
   for (const asset of assets) {
-    if (!asset.name.toLowerCase().endsWith(suffix)) continue;
+    if (!predicate(asset.name.toLowerCase())) continue;
     const url = safeUrl(asset.browser_download_url);
     if (!url) continue;
     return { url, size: formatBytes(asset.size) };
@@ -78,9 +82,7 @@ function findAsset(
 }
 
 /**
- * Fallback Phase 0: belum ada rilis yang dipublikasikan.
- * `.exe` / `.msi` / `.apk` tetap tampil (dengan status jujur "UPCOMING"),
- * sedangkan jalur build dari sumber langsung aktif.
+ * Fallback sebelum rilis publik pertama diterbitkan di GitHub Releases.
  */
 export function phaseZeroRelease(): GitHubReleaseSummary {
   const base: ReleaseTarget[] = [
@@ -91,18 +93,18 @@ export function phaseZeroRelease(): GitHubReleaseSummary {
       formatBadge: FORMAT_LABEL["windows-exe"],
       status: "UPCOMING",
       downloadUrl: null,
-      fileSizeLabel: "PLANNED // PHASE 1–2",
+      fileSizeLabel: "WIN x64 // SETUP",
       notes: PLANNED_NOTES["windows-exe"],
     },
     {
-      id: "windows-msi",
+      id: "windows-portable",
       index: "02",
-      platform: PLATFORM_LABEL["windows-msi"],
-      formatBadge: FORMAT_LABEL["windows-msi"],
+      platform: PLATFORM_LABEL["windows-portable"],
+      formatBadge: FORMAT_LABEL["windows-portable"],
       status: "UPCOMING",
       downloadUrl: null,
-      fileSizeLabel: "PLANNED // PHASE 1–2",
-      notes: PLANNED_NOTES["windows-msi"],
+      fileSizeLabel: "WIN x64 // PORTABLE",
+      notes: PLANNED_NOTES["windows-portable"],
     },
     {
       id: "android-apk",
@@ -111,7 +113,7 @@ export function phaseZeroRelease(): GitHubReleaseSummary {
       formatBadge: FORMAT_LABEL["android-apk"],
       status: "UPCOMING",
       downloadUrl: null,
-      fileSizeLabel: "PLANNED // PHASE 2",
+      fileSizeLabel: "ANDROID // ARM64-V8A",
       notes: PLANNED_NOTES["android-apk"],
     },
     {
@@ -128,7 +130,7 @@ export function phaseZeroRelease(): GitHubReleaseSummary {
 
   return {
     hasPublishedRelease: false,
-    tagName: "v0.0-PHASE-0",
+    tagName: "v1.0.0-PENDING",
     publishedAt: null,
     releasePageUrl: RELEASES_PAGE,
     targets: base,
@@ -136,10 +138,11 @@ export function phaseZeroRelease(): GitHubReleaseSummary {
 }
 
 /**
- * Ambil rilis terbaru dari GitHub Releases.
+ * Ambil rilis terbaru dari GitHub Releases (`Kaset-Setup-*-x64.exe`,
+ * `Kaset-Portable-*-x64.zip`, `Kaset-*-arm64.apk`).
  *
- * Tidak pernah melempar: kegagalan jaringan, rate limit, atau repo tanpa rilis
- * semuanya jatuh ke `phaseZeroRelease()` supaya halaman tetap bisa dirender.
+ * Tidak pernah melempar: kegagalan jaringan atau repo tanpa rilis
+ * jatuh ke fallback aman supaya halaman tetap bisa dirender.
  */
 export async function fetchLatestKasetRelease(): Promise<GitHubReleaseSummary> {
   try {
@@ -156,9 +159,35 @@ export async function fetchLatestKasetRelease(): Promise<GitHubReleaseSummary> {
     const raw = (await response.json()) as RawRelease;
     const assets = Array.isArray(raw.assets) ? raw.assets : [];
 
-    const exe = findAsset(assets, ".exe");
-    const msi = findAsset(assets, ".msi");
-    const apk = findAsset(assets, ".apk");
+    const exe =
+      findAssetMatching(
+        assets,
+        (n) => n.startsWith("kaset-setup-") && n.endsWith(".exe"),
+      ) ??
+      findAssetMatching(
+        assets,
+        (n) => n.includes("setup") && n.endsWith(".exe") && !n.includes("portable"),
+      ) ??
+      findAssetMatching(assets, (n) => n.endsWith(".exe"));
+
+    const portable =
+      findAssetMatching(
+        assets,
+        (n) => n.startsWith("kaset-portable-") && n.endsWith(".zip"),
+      ) ??
+      findAssetMatching(assets, (n) => n.endsWith(".zip")) ??
+      findAssetMatching(assets, (n) => n.endsWith(".msi"));
+
+    const apk =
+      findAssetMatching(
+        assets,
+        (n) => n.startsWith("kaset-") && n.endsWith("-arm64.apk"),
+      ) ??
+      findAssetMatching(
+        assets,
+        (n) => n.endsWith(".apk") && !n.includes("unsigned"),
+      ) ??
+      findAssetMatching(assets, (n) => n.endsWith(".apk"));
 
     const fallback = phaseZeroRelease();
     const targets: ReleaseTarget[] = fallback.targets.map((target) => {
@@ -170,12 +199,12 @@ export async function fetchLatestKasetRelease(): Promise<GitHubReleaseSummary> {
           fileSizeLabel: exe.size,
         };
       }
-      if (target.id === "windows-msi" && msi) {
+      if (target.id === "windows-portable" && portable) {
         return {
           ...target,
           status: "AVAILABLE",
-          downloadUrl: msi.url,
-          fileSizeLabel: msi.size,
+          downloadUrl: portable.url,
+          fileSizeLabel: portable.size,
         };
       }
       if (target.id === "android-apk" && apk) {
@@ -191,7 +220,7 @@ export async function fetchLatestKasetRelease(): Promise<GitHubReleaseSummary> {
 
     return {
       hasPublishedRelease: true,
-      tagName: raw.tag_name || "v0.0-PHASE-0",
+      tagName: raw.tag_name || "v1.0.0",
       publishedAt: raw.published_at ?? null,
       releasePageUrl: safeUrl(raw.html_url) ?? RELEASES_PAGE,
       targets,

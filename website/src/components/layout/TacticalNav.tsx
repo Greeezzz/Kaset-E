@@ -1,6 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/cn";
 import { DURATION, EASE_TACTICAL } from "@/lib/motionTokens";
@@ -99,8 +100,8 @@ export function TacticalNav() {
         className="fixed inset-x-0 top-0 z-50 h-14 border-b border-line bg-bg transition-colors duration-200"
       >
         <div className="mx-auto flex h-full max-w-[1440px] items-center gap-3 px-4 sm:gap-4 sm:px-6">
-          <a
-            href="#signal"
+          <Link
+            href="/#signal"
             data-reticle="lock"
             onClick={() => {
               setMenuOpen(false);
@@ -114,9 +115,9 @@ export function TacticalNav() {
               Kaset
             </span>
             <span className="mono-label hidden border border-line px-1.5 py-1 text-ink-muted sm:inline-block">
-              PHASE 0 // MIT
+              v1.0.0 // MIT
             </span>
-          </a>
+          </Link>
 
           <nav aria-label="Section index" className="ml-auto hidden lg:block">
             <ul className="flex items-center gap-1">
@@ -124,8 +125,8 @@ export function TacticalNav() {
                 const isActive = active === item.id;
                 return (
                   <li key={item.id}>
-                    <a
-                      href={`#${item.id}`}
+                    <Link
+                      href={`/#${item.id}`}
                       data-reticle="lock"
                       onClick={() => playTick()}
                       aria-current={isActive ? "true" : undefined}
@@ -143,7 +144,7 @@ export function TacticalNav() {
                         aria-hidden="true"
                         className={cn("ml-1 h-3 w-[3px]", isActive ? "bg-accent" : "bg-transparent")}
                       />
-                    </a>
+                    </Link>
                   </li>
                 );
               })}
@@ -177,8 +178,8 @@ export function TacticalNav() {
               GITHUB <span aria-hidden="true">↗</span>
             </a>
 
-            <a
-              href="#release"
+            <Link
+              href="/#release"
               data-reticle="lock"
               onClick={() => {
                 setMenuOpen(false);
@@ -187,7 +188,7 @@ export function TacticalNav() {
               className="mono-label chamfer-sm inline-flex min-h-11 items-center bg-accent px-3 font-medium text-accent-ink transition-colors duration-[120ms] hover:bg-[#ffe600]/90 sm:px-4"
             >
               GET KASET
-            </a>
+            </Link>
 
             {/* Tombol drawer khusus mobile/tablet (< lg) */}
             <button
@@ -220,7 +221,7 @@ export function TacticalNav() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: DURATION.micro, ease: EASE_TACTICAL }}
-              className="fixed inset-0 top-14 z-40 bg-[#0F1011]/65 backdrop-blur-[2px] lg:hidden"
+              className="fixed inset-0 top-14 z-40 bg-[#0F1011]/85 lg:hidden"
             />
 
             <motion.div
@@ -239,8 +240,8 @@ export function TacticalNav() {
                     const isActive = active === item.id;
                     return (
                       <li key={item.id}>
-                        <a
-                          href={`#${item.id}`}
+                        <Link
+                          href={`/#${item.id}`}
                           onClick={() => {
                             setMenuOpen(false);
                             playTick();
@@ -260,7 +261,7 @@ export function TacticalNav() {
                           <span aria-hidden="true" className="text-ink-muted">
                             →
                           </span>
-                        </a>
+                        </Link>
                       </li>
                     );
                   })}

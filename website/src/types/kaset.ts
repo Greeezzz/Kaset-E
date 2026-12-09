@@ -37,7 +37,7 @@ export interface FeatureSpec {
 
 export type PlatformArtifactKind =
   | "windows-exe"
-  | "windows-msi"
+  | "windows-portable"
   | "android-apk"
   | "source";
 
