@@ -82,11 +82,15 @@ impl Root {
         st.notice = Some("Mengirim kode…".into());
         let (tx, rx) = mpsc::channel();
         self.auth_rx = Some(rx);
+        let gen = auth_sync::auth_gen_sekarang();
         std::thread::spawn(move || {
             let hasil = blok(async move {
                 let klien = SupabaseAuth::kaset().map_err(|e| e.to_string())?;
                 klien.kirim_otp(&email).await.map_err(|e| e.to_string())
             });
+            if !auth_sync::auth_gen_aktif(gen) {
+                return;
+            }
             match hasil {
                 Ok(()) => {
                     let _ = tx.send(AuthEvent::OtpTerkirim);
@@ -122,6 +126,7 @@ impl Root {
         st.notice = Some("Memverifikasi kode…".into());
         let (tx, rx) = mpsc::channel();
         self.auth_rx = Some(rx);
+        let gen = auth_sync::auth_gen_sekarang();
         std::thread::spawn(move || {
             let hasil = blok(async move {
                 let klien = SupabaseAuth::kaset().map_err(|e| e.to_string())?;
@@ -130,10 +135,16 @@ impl Root {
                     .await
                     .map_err(|e| e.to_string())
             });
+            if !auth_sync::auth_gen_aktif(gen) {
+                return;
+            }
             match hasil {
                 Ok(sesi) => {
                     // Skema sama dengan Google: refresh_session & sync_now
                     // langsung memakai file ini tanpa cabang khusus.
+                    if !auth_sync::auth_gen_aktif(gen) {
+                        return;
+                    }
                     if let Err(e) = auth_sync::simpan_session(&sesi) {
                         let _ = tx.send(AuthEvent::OtpGagal(e));
                         return;

@@ -158,7 +158,8 @@ pub struct OfflineManager {
     state: Arc<AppState>,
     inner: Arc<Mutex<OfflineSnapshot>>,
     versi: Arc<AtomicU64>,
-    batal: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    batal: Arc<Mutex<HashMap<String, (u64, Arc<AtomicBool>)>>>,
+    next_gen: Arc<AtomicU64>,
     sem: Arc<Semaphore>,
     dir: PathBuf,
 }
@@ -172,6 +173,7 @@ impl OfflineManager {
             inner: Arc::new(Mutex::new(OfflineSnapshot::default())),
             versi: Arc::new(AtomicU64::new(0)),
             batal: Arc::new(Mutex::new(HashMap::new())),
+            next_gen: Arc::new(AtomicU64::new(0)),
             sem: Arc::new(Semaphore::new(MAKS_PARALEL)),
             dir,
         };
@@ -188,9 +190,17 @@ impl OfflineManager {
             inner: Arc::clone(&self.inner),
             versi: Arc::clone(&self.versi),
             batal: Arc::clone(&self.batal),
+            next_gen: Arc::clone(&self.next_gen),
             sem: Arc::clone(&self.sem),
             dir: self.dir.clone(),
         }
+    }
+
+    fn masih_aktif(&self, video_id: &str, gen: u64) -> bool {
+        self.batal
+            .lock()
+            .map(|b| b.get(video_id).is_some_and(|(g, _)| *g == gen))
+            .unwrap_or(false)
     }
 
     pub fn versi(&self) -> u64 {
@@ -247,8 +257,9 @@ impl OfflineManager {
             g.queued_ids.insert(id.clone());
         }
         let flag = Arc::new(AtomicBool::new(false));
+        let gen = self.next_gen.fetch_add(1, Ordering::SeqCst) + 1;
         if let Ok(mut b) = self.batal.lock() {
-            b.insert(id.clone(), Arc::clone(&flag));
+            b.insert(id.clone(), (gen, Arc::clone(&flag)));
         }
         self.bump();
 
@@ -256,6 +267,9 @@ impl OfflineManager {
         let runtime = Arc::clone(&this.rt);
         runtime.spawn(async move {
             let permit = Arc::clone(&this.sem).acquire_owned().await;
+            if !this.masih_aktif(&item.video_id, gen) {
+                return;
+            }
             if let Ok(mut g) = this.inner.lock() {
                 g.queued_ids.remove(&item.video_id);
                 if !flag.load(Ordering::SeqCst) {
@@ -264,24 +278,34 @@ impl OfflineManager {
             }
             this.bump();
             let hasil = match permit {
-                Ok(_p) => this.proses(&item, &flag).await,
+                Ok(_p) if !flag.load(Ordering::SeqCst) => this.proses(&item, &flag).await,
+                Ok(_p) => Err("dibatalkan".to_string()),
                 Err(_) => Err("antrean unduhan ditutup".to_string()),
             };
-            // Jaminan cleanup: semua jalur keluar.
-            if let Ok(mut g) = this.inner.lock() {
-                g.queued_ids.remove(&item.video_id);
-                g.downloading_ids.remove(&item.video_id);
-                if hasil.is_err() {
-                    g.failed_ids.insert(item.video_id.clone());
+            // Jaminan cleanup hanya untuk generasi unduhan yang masih aktif.
+            let aktif = if let Ok(mut b) = this.batal.lock() {
+                if b.get(&item.video_id).is_some_and(|(g, _)| *g == gen) {
+                    b.remove(&item.video_id);
+                    true
+                } else {
+                    false
                 }
-            }
-            if let Ok(mut b) = this.batal.lock() {
-                b.remove(&item.video_id);
-            }
-            if hasil.is_ok() {
-                this.muat_ulang();
             } else {
-                this.bump();
+                false
+            };
+            if aktif {
+                if let Ok(mut g) = this.inner.lock() {
+                    g.queued_ids.remove(&item.video_id);
+                    g.downloading_ids.remove(&item.video_id);
+                    if hasil.is_err() && !flag.load(Ordering::SeqCst) {
+                        g.failed_ids.insert(item.video_id.clone());
+                    }
+                }
+                if hasil.is_ok() {
+                    this.muat_ulang();
+                } else {
+                    this.bump();
+                }
             }
         });
     }
@@ -335,13 +359,14 @@ impl OfflineManager {
     }
 
     pub fn batal(&self, video_id: &str) {
-        if let Ok(b) = self.batal.lock() {
-            if let Some(f) = b.get(video_id) {
+        if let Ok(mut b) = self.batal.lock() {
+            if let Some((_, f)) = b.remove(video_id) {
                 f.store(true, Ordering::SeqCst);
             }
         }
         if let Ok(mut g) = self.inner.lock() {
             g.queued_ids.remove(video_id);
+            g.downloading_ids.remove(video_id);
         }
         self.bump();
     }
@@ -373,16 +398,17 @@ impl OfflineManager {
     }
 
     pub fn hapus_semua(&self) {
-        for f in self
+        for (_, f) in self
             .batal
             .lock()
-            .map(|b| b.values().cloned().collect::<Vec<_>>())
+            .map(|mut b| b.drain().map(|(_, v)| v).collect::<Vec<_>>())
             .unwrap_or_default()
         {
             f.store(true, Ordering::SeqCst);
         }
         if let Ok(mut g) = self.inner.lock() {
             g.queued_ids.clear();
+            g.downloading_ids.clear();
             g.failed_ids.clear();
         }
         let this = self.clone_shallow();

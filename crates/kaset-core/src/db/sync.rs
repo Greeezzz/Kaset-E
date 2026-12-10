@@ -189,19 +189,24 @@ pub fn apply_track(db: &Db, baris: &BarisTrackSync<'_>) -> AppResult<bool> {
         return Ok(false);
     };
 
-    let lokal: Option<(Option<i64>, i64)> = db.with(|c| {
+    let lokal: Option<(Option<i64>, i64, i64)> = db.with(|c| {
         let mut stmt = c.prepare(
-            "SELECT deleted_at, updated_at FROM playlist_tracks
+            "SELECT deleted_at, updated_at, position FROM playlist_tracks
              WHERE playlist_id = ?1 AND video_id = ?2",
         )?;
         let mut rows = stmt.query(params![pl_id, baris.video_id])?;
-        Ok(rows
-            .next()?
-            .map(|r| (r.get(0).unwrap_or(None), r.get(1).unwrap_or(0))))
+        Ok(rows.next()?.map(|r| {
+            (
+                r.get(0).unwrap_or(None),
+                r.get(1).unwrap_or(0),
+                r.get(2).unwrap_or(0),
+            )
+        }))
     })?;
 
-    if let Some((None, up)) = lokal {
-        if up >= baris.updated_at {
+    if let Some((local_deleted_at, up, _)) = lokal {
+        let local_ts = local_deleted_at.map_or(up, |del| up.max(del));
+        if local_ts >= baris.updated_at {
             return Ok(false);
         }
     }
@@ -216,13 +221,27 @@ pub fn apply_track(db: &Db, baris: &BarisTrackSync<'_>) -> AppResult<bool> {
     };
     crate::db::ensure_track(db, &track)?;
 
-    if lokal.is_some() {
+    if let Some((_, _, local_pos)) = lokal {
         db.with(|c| {
-            c.execute(
-                "UPDATE playlist_tracks SET deleted_at = NULL, updated_at = ?1
-                 WHERE playlist_id = ?2 AND video_id = ?3",
-                params![baris.updated_at, pl_id, baris.video_id],
-            )?;
+            if local_pos < 0 {
+                let next_pos: i64 = c.query_row(
+                    "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks
+                     WHERE playlist_id = ?1 AND deleted_at IS NULL AND position >= 0",
+                    [pl_id],
+                    |r| r.get(0),
+                )?;
+                c.execute(
+                    "UPDATE playlist_tracks SET deleted_at = NULL, updated_at = ?1, position = ?2
+                     WHERE playlist_id = ?3 AND video_id = ?4",
+                    params![baris.updated_at, next_pos, pl_id, baris.video_id],
+                )?;
+            } else {
+                c.execute(
+                    "UPDATE playlist_tracks SET deleted_at = NULL, updated_at = ?1
+                     WHERE playlist_id = ?2 AND video_id = ?3",
+                    params![baris.updated_at, pl_id, baris.video_id],
+                )?;
+            }
             Ok(())
         })?;
         return Ok(true);
@@ -404,8 +423,8 @@ mod tests {
         playlist::remove_track(&db, id, "vid-1").unwrap();
         assert!(playlist::tracks(&db, id).unwrap().is_empty());
 
-        // Baris hidup lagi, bukan duplikat.
-        assert!(apply_track(
+        // Snapshot cloud lebih lama dari tombstone lokal: tidak boleh menghidupkan.
+        assert!(!apply_track(
             &db,
             &BarisTrackSync {
                 playlist_uuid: "u-2",
@@ -419,8 +438,27 @@ mod tests {
             },
         )
         .unwrap());
+        assert!(playlist::tracks(&db, id).unwrap().is_empty());
+
+        // Baris hidup lagi saat cloud lebih baru, bukan duplikat, dengan position >= 0.
+        assert!(apply_track(
+            &db,
+            &BarisTrackSync {
+                playlist_uuid: "u-2",
+                video_id: "vid-1",
+                title: "Judul",
+                artist: "Artis",
+                album: None,
+                duration_ms: 120_000,
+                position: -1,
+                updated_at: i64::MAX,
+            },
+        )
+        .unwrap());
         assert_eq!(playlist::tracks(&db, id).unwrap().len(), 1);
-        assert_eq!(sync_tracks_count(&db), 1);
+        let synced = tracks(&db).unwrap();
+        assert_eq!(synced.len(), 1);
+        assert!(synced[0].position >= 0, "position harus non-negatif setelah pulih");
     }
 
     fn sync_tracks_count(db: &Db) -> usize {

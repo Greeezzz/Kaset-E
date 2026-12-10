@@ -56,6 +56,7 @@ pub struct StreamBuffer {
     pub kode_gagal: AtomicU16,
     pub notify: Arc<Notify>,
     pub downloader_aktif: AtomicBool,
+    pub generasi: AtomicU64,
 }
 
 impl StreamBuffer {
@@ -69,10 +70,12 @@ impl StreamBuffer {
             kode_gagal: AtomicU16::new(0),
             notify: Arc::new(Notify::new()),
             downloader_aktif: AtomicBool::new(false),
+            generasi: AtomicU64::new(0),
         }
     }
 
     pub fn bersihkan(&self) {
+        self.generasi.fetch_add(1, Ordering::AcqRel);
         let mut d = self.data.write();
         d.clear();
         d.shrink_to_fit();
@@ -81,6 +84,7 @@ impl StreamBuffer {
         *self.gagal.write() = None;
         self.kode_gagal.store(0, Ordering::Relaxed);
         self.downloader_aktif.store(false, Ordering::Relaxed);
+        self.notify.notify_waiters();
     }
 }
 
@@ -430,14 +434,14 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
     let (target_start, target_end, resp_status) = if let Some((s, e_opt)) =
         range.as_deref().and_then(parse_range_header)
     {
-        if s >= total_len {
+        let end = e_opt.map(|e| e.min(total_len - 1)).unwrap_or(total_len - 1);
+        if s >= total_len || end < s {
             let r = format!(
                 "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total_len}\r\nContent-Length: 0\r\nAccess-Control-Allow-Origin: *\r\nCross-Origin-Resource-Policy: cross-origin\r\nConnection: close\r\n\r\n"
             );
             stream.write_all(r.as_bytes()).await?;
             return stream.flush().await;
         }
-        let end = e_opt.map(|e| e.min(total_len - 1)).unwrap_or(total_len - 1);
         (s, end, 206u16)
     } else {
         (0u64, total_len - 1, 200u16)
@@ -484,14 +488,18 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
 
     let mut cursor = target_start;
     while cursor <= target_end {
-        let tersedia = buf.data.read().len() as u64;
+        let maybe_slice = {
+            let data = buf.data.read();
+            let tersedia = data.len() as u64;
+            if cursor < tersedia {
+                let chunk_end = (cursor + 65536).min(target_end + 1).min(tersedia);
+                Some((data[cursor as usize..chunk_end as usize].to_vec(), chunk_end))
+            } else {
+                None
+            }
+        };
 
-        if cursor < tersedia {
-            let chunk_end = (cursor + 65536).min(target_end + 1).min(tersedia);
-            let slice = {
-                let data = buf.data.read();
-                data[cursor as usize..chunk_end as usize].to_vec()
-            };
+        if let Some((slice, chunk_end)) = maybe_slice {
             if stream.write_all(&slice).await.is_err() {
                 tracing::debug!(cursor, "klien menutup koneksi saat streaming buffer");
                 return Ok(());
@@ -538,6 +546,7 @@ fn pastikan_mengunduh(proxy: Arc<Proxy>, entri: Arc<Entri>) {
 /// lalu 1 MB per potongan sampai 100% selesai).
 async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
     let buf = &entri.buffer;
+    let gen = buf.generasi.load(Ordering::Acquire);
     let mut known_total = ekstrak_clen(&entri.url).unwrap_or(0);
     if known_total > MAKS_BUFFER_BYTES {
         lapor_gagal_downloader(
@@ -557,6 +566,9 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
     let mut pipeline_dicoba = false;
 
     loop {
+        if buf.generasi.load(Ordering::Acquire) != gen {
+            return;
+        }
         if known_total > 0 && offset >= known_total {
             buf.selesai.store(true, Ordering::Release);
             buf.notify.notify_waiters();
@@ -574,8 +586,11 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
         // kalau server mengabaikan `Range`.
         if !pipeline_dicoba && known_total > 0 && offset > 0 {
             pipeline_dicoba = true;
-            match unduh_sisa_pipeline(&proxy, &entri, buf, offset, known_total).await {
+            match unduh_sisa_pipeline(&proxy, &entri, buf, offset, known_total, gen).await {
                 HasilPipeline::Selesai(total) => {
+                    if buf.generasi.load(Ordering::Acquire) != gen {
+                        return;
+                    }
                     buf.selesai.store(true, Ordering::Release);
                     buf.notify.notify_waiters();
                     tracing::debug!(
@@ -708,6 +723,9 @@ async fn jalankan_downloader(proxy: Arc<Proxy>, entri: Arc<Entri>) {
                             }
                             {
                                 let mut data = buf.data.write();
+                                if buf.generasi.load(Ordering::Acquire) != gen {
+                                    return;
+                                }
                                 data.extend_from_slice(slice);
                             }
                             let n = slice.len() as u64;
@@ -801,6 +819,7 @@ async fn unduh_sisa_pipeline(
     buf: &StreamBuffer,
     mulai: u64,
     total: u64,
+    gen: u64,
 ) -> HasilPipeline {
     let rentang = crate::unduh::rentang_byte(total, mulai, crate::unduh::CHUNK_UNDUH);
     let mut posisi = mulai;
@@ -808,6 +827,9 @@ async fn unduh_sisa_pipeline(
     let mut percobaan_gagal: u32 = 0;
 
     while idx < rentang.len() {
+        if buf.generasi.load(Ordering::Acquire) != gen {
+            return HasilPipeline::Selesai(posisi);
+        }
         let batch: Vec<(u64, u64)> =
             rentang[idx..(idx + crate::unduh::MAKS_PARALEL).min(rentang.len())].to_vec();
         let mut hasil: Vec<Result<Vec<u8>, (u16, String)>> = Vec::with_capacity(batch.len());
@@ -851,6 +873,9 @@ async fn unduh_sisa_pipeline(
             }
             {
                 let mut data = buf.data.write();
+                if buf.generasi.load(Ordering::Acquire) != gen {
+                    return HasilPipeline::Selesai(posisi);
+                }
                 data.extend_from_slice(&bytes);
             }
             posisi += bytes.len() as u64;
@@ -1020,21 +1045,25 @@ fn parse_content_range_total(cr: &str) -> Option<u64> {
 }
 
 /// Mengurai header Range HTTP, misal "bytes=0-", "bytes=524288-", "bytes=0-1024".
+/// Menolak suffix range ("bytes=-N") dan rentang terbalik ("bytes=10-5").
 fn parse_range_header(header: &str) -> Option<(u64, Option<u64>)> {
     let s = header.trim();
     let s = s.strip_prefix("bytes=")?;
     let (start_str, end_str) = s.split_once('-')?;
     let start_str = start_str.trim();
     let end_str = end_str.trim();
-    let start: u64 = if start_str.is_empty() {
-        0
-    } else {
-        start_str.parse().ok()?
-    };
+    if start_str.is_empty() {
+        return None;
+    }
+    let start: u64 = start_str.parse().ok()?;
     let end: Option<u64> = if end_str.is_empty() {
         None
     } else {
-        Some(end_str.parse().ok()?)
+        let e: u64 = end_str.parse().ok()?;
+        if start > e {
+            return None;
+        }
+        Some(e)
     };
     Some((start, end))
 }
@@ -1253,6 +1282,9 @@ mod tests {
         assert_eq!(parse_range_header("bytes=524288-"), Some((524288, None)));
         assert_eq!(parse_range_header("bytes=0-1023"), Some((0, Some(1023))));
         assert_eq!(parse_range_header("bytes=10-20"), Some((10, Some(20))));
+        assert_eq!(parse_range_header("bytes=20-10"), None);
+        assert_eq!(parse_range_header("bytes=-500"), None);
+        assert_eq!(parse_range_header("bytes=-"), None);
         assert_eq!(parse_range_header("invalid"), None);
     }
 

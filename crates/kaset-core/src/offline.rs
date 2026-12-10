@@ -194,6 +194,7 @@ async fn unduh_ke_part(
             let u = url.to_string();
             let ua = user_agent.map(str::to_string);
             let p = Arc::clone(&progres_bersama);
+            let expected_len = (end - start + 1) as usize;
             handles.push(tokio::spawn(async move {
                 let mut req = c
                     .get(&u)
@@ -215,19 +216,43 @@ async fn unduh_ke_part(
                     .bytes()
                     .await
                     .map_err(|e| AppError::stream(format!("chunk terputus: {e}"), false))?;
+                if body.len() != expected_len {
+                    return Err(AppError::stream(
+                        format!(
+                            "chunk tidak lengkap: dapat {} dari {} byte",
+                            body.len(),
+                            expected_len
+                        ),
+                        false,
+                    ));
+                }
                 p.fetch_add(body.len() as u64, Ordering::Relaxed);
                 Ok::<_, AppError>((start, body))
             }));
         }
 
         // Tulis berurutan supaya offset file selalu valid.
-        for h in handles.drain(..) {
+        let mut iter = handles.drain(..);
+        while let Some(h) = iter.next() {
             if batal.load(Ordering::Relaxed) {
+                h.abort();
+                for sisa_h in iter {
+                    sisa_h.abort();
+                }
                 return Err(batal_err());
             }
-            let (start, body) = h
+            let hasil = h
                 .await
-                .map_err(|e| AppError::stream(format!("worker chunk mati: {e}"), false))??;
+                .map_err(|e| AppError::stream(format!("worker chunk mati: {e}"), false))?;
+            let (start, body) = match hasil {
+                Ok(v) => v,
+                Err(e) => {
+                    for sisa_h in iter {
+                        sisa_h.abort();
+                    }
+                    return Err(e);
+                }
+            };
             file.seek(SeekFrom::Start(start))
                 .await
                 .map_err(|e| AppError::stream(format!("seek gagal: {e}"), false))?;

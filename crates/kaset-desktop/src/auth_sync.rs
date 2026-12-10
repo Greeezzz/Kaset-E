@@ -10,6 +10,7 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -25,6 +26,22 @@ use crate::{appdata, Root};
 
 const CALLBACK_URL: &str = "http://127.0.0.1:3000/callback";
 const UMUR_TOMBSTONE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Generasi sesi untuk membatalkan task login/OTP/sync lama saat logout.
+static AUTH_GEN: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn auth_gen_sekarang() -> u64 {
+    AUTH_GEN.load(Ordering::SeqCst)
+}
+
+pub(crate) fn auth_gen_aktif(gen: u64) -> bool {
+    AUTH_GEN.load(Ordering::SeqCst) == gen
+}
+
+fn http_client() -> Result<reqwest::Client, String> {
+    kaset_core::http_client::new_client_with_timeout(HTTP_TIMEOUT).map_err(|e| e.to_string())
+}
 
 fn sekarang_ms() -> i64 {
     SystemTime::now()
@@ -237,16 +254,21 @@ pub fn mulai_login_opsi(
         let _ = tx.send(ev);
     };
 
+    let gen = auth_gen_sekarang();
     std::thread::spawn(move || {
         if let Err(e) = buka_browser(&auth_url) {
-            kirim_gagal(&tx, format!("gagal membuka browser: {e}"));
+            if auth_gen_aktif(gen) {
+                kirim_gagal(&tx, format!("gagal membuka browser: {e}"));
+            }
             return;
         }
 
-        let code = match tunggu_code(listener, &nonce) {
+        let code = match tunggu_code(listener, &nonce, gen) {
             Ok(c) => c,
             Err(e) => {
-                kirim_gagal(&tx, e);
+                if auth_gen_aktif(gen) {
+                    kirim_gagal(&tx, e);
+                }
                 return;
             }
         };
@@ -257,16 +279,27 @@ pub fn mulai_login_opsi(
         {
             Ok(rt) => rt,
             Err(e) => {
-                kirim_gagal(&tx, e.to_string());
+                if auth_gen_aktif(gen) {
+                    kirim_gagal(&tx, e.to_string());
+                }
                 return;
             }
         };
         let hasil = rt.block_on(tukar_code(&code, &verifier));
+        if !auth_gen_aktif(gen) {
+            return;
+        }
         match hasil {
             Ok(session) => {
+                if !auth_gen_aktif(gen) {
+                    return;
+                }
                 let _ = simpan_session(&session);
                 if let Some(url) = session.avatar_url.clone() {
                     let _ = rt.block_on(unduh_avatar(&url));
+                }
+                if !auth_gen_aktif(gen) {
+                    return;
                 }
                 let ev = if untuk_yt_liked {
                     AuthEvent::LoginYoutube(Box::new(session))
@@ -276,7 +309,9 @@ pub fn mulai_login_opsi(
                 let _ = tx.send(ev);
             }
             Err(e) => {
-                kirim_gagal(&tx, e);
+                if auth_gen_aktif(gen) {
+                    kirim_gagal(&tx, e);
+                }
             }
         }
     });
@@ -356,11 +391,17 @@ fn kirim_balasan(stream: &mut std::net::TcpStream, isi: &str) {
     let _ = stream.flush();
 }
 
-fn tunggu_code(listener: TcpListener, nonce: &str) -> Result<String, String> {
+fn tunggu_code(listener: TcpListener, nonce: &str, gen: u64) -> Result<String, String> {
     let mulai = Instant::now();
     while mulai.elapsed() < Duration::from_secs(300) {
+        if !auth_gen_aktif(gen) {
+            return Err("login dibatalkan".into());
+        }
         match listener.accept() {
             Ok((mut stream, _)) => {
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
                 let mut buf = [0u8; MAKS_PERMINTAAN];
                 let n = stream.read(&mut buf).unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]);
@@ -409,7 +450,7 @@ fn tunggu_code(listener: TcpListener, nonce: &str) -> Result<String, String> {
 }
 
 async fn tukar_code(code: &str, verifier: &str) -> Result<Session, String> {
-    let client = reqwest::Client::new();
+    let client = http_client()?;
     let body = serde_json::json!({ "auth_code": code, "code_verifier": verifier });
     let resp = client
         .post(format!("{SUPABASE_URL}/auth/v1/token?grant_type=pkce"))
@@ -430,11 +471,11 @@ fn parse_session(text: &str) -> Result<Session, String> {
     core_auth::parse_session_payload(text).map_err(|e| e.to_string())
 }
 
-async fn segarkan(session: &mut Session) -> Result<(), String> {
+async fn segarkan(session: &mut Session, gen: u64) -> Result<(), String> {
     if !session.kedaluwarsa() {
         return Ok(());
     }
-    let client = reqwest::Client::new();
+    let client = http_client()?;
     let resp = client
         .post(format!(
             "{SUPABASE_URL}/auth/v1/token?grant_type=refresh_token"
@@ -452,6 +493,9 @@ async fn segarkan(session: &mut Session) -> Result<(), String> {
     let mut baru = parse_session(&text)?;
     baru.merge_provider_token_from(session);
     *session = baru;
+    if !auth_gen_aktif(gen) {
+        return Err("sesi sudah keluar".into());
+    }
     simpan_session(session)?;
     Ok(())
 }
@@ -589,6 +633,7 @@ async fn panggil_semua<T: serde::de::DeserializeOwned>(
 }
 
 pub fn mulai_sync(db: Arc<Db>, session: Session, tx: Sender<AuthEvent>) {
+    let gen = auth_gen_sekarang();
     std::thread::spawn(move || {
         let rt = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -596,19 +641,25 @@ pub fn mulai_sync(db: Arc<Db>, session: Session, tx: Sender<AuthEvent>) {
         {
             Ok(rt) => rt,
             Err(e) => {
-                let _ = tx.send(AuthEvent::Gagal(e.to_string()));
+                if auth_gen_aktif(gen) {
+                    let _ = tx.send(AuthEvent::Gagal(e.to_string()));
+                }
                 return;
             }
         };
-        match rt.block_on(sync_penuh(&db, session)) {
+        match rt.block_on(sync_penuh(&db, session, gen)) {
             Ok((session, laporan)) => {
-                let _ = tx.send(AuthEvent::Synced {
-                    session: Box::new(session),
-                    laporan,
-                });
+                if auth_gen_aktif(gen) {
+                    let _ = tx.send(AuthEvent::Synced {
+                        session: Box::new(session),
+                        laporan,
+                    });
+                }
             }
             Err(e) => {
-                let _ = tx.send(AuthEvent::Gagal(e));
+                if auth_gen_aktif(gen) {
+                    let _ = tx.send(AuthEvent::Gagal(e));
+                }
             }
         }
     });
@@ -621,6 +672,7 @@ pub fn mulai_sync_yt_liked_task(
     music_only: bool,
     tx: Sender<AuthEvent>,
 ) {
+    let gen = auth_gen_sekarang();
     std::thread::spawn(move || {
         let rt = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -628,11 +680,17 @@ pub fn mulai_sync_yt_liked_task(
         {
             Ok(rt) => rt,
             Err(e) => {
-                let _ = tx.send(AuthEvent::YoutubeLikedGagal(e.to_string()));
+                if auth_gen_aktif(gen) {
+                    let _ = tx.send(AuthEvent::YoutubeLikedGagal(e.to_string()));
+                }
                 return;
             }
         };
-        match rt.block_on(state.sync_youtube_liked(&provider_token, music_only)) {
+        let hasil = rt.block_on(state.sync_youtube_liked(&provider_token, music_only));
+        if !auth_gen_aktif(gen) {
+            return;
+        }
+        match hasil {
             Ok(report) => {
                 let _ = tx.send(AuthEvent::YoutubeLikedSynced(report));
             }
@@ -650,18 +708,20 @@ pub fn mulai_sync_yt_liked_task(
 ///
 /// Tidak memakai `auth_rx` supaya hasil sync yang sedang berjalan tidak
 /// tercampur atau hilang saat tombol hapus ditekan.
-pub fn mulai_hapus_riwayat_cloud(session: Session, tx: Sender<Result<(), String>>) {
+pub fn mulai_hapus_riwayat_cloud(mut session: Session, tx: Sender<Result<(), String>>) {
+    let gen = auth_gen_sekarang();
     std::thread::spawn(move || {
         let hasil = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| e.to_string())
             .and_then(|rt| {
-                rt.block_on(core_auth::hapus_riwayat_cloud(
-                    &session.access_token,
-                    &session.user_id,
-                ))
-                .map_err(|e| e.to_string())
+                rt.block_on(async move {
+                    segarkan(&mut session, gen).await?;
+                    core_auth::hapus_riwayat_cloud(&session.access_token, &session.user_id)
+                        .await
+                        .map_err(|e| e.to_string())
+                })
             });
         let _ = tx.send(hasil);
     });
@@ -864,12 +924,27 @@ fn terapkan_playlist_cloud(db: &Db, rows: &[CloudPlaylist]) -> usize {
     berubah
 }
 
-/// Terapkan track cloud: tombstone di-hard-delete, baris hidup lewat LWW core.
+/// Terapkan track cloud: tombstone di-hard-delete bila lebih baru/sama, baris hidup lewat LWW core.
 fn terapkan_track_cloud(db: &Db, rows: &[CloudTrack]) -> usize {
     let mut berubah = 0;
     for ct in rows {
-        if ct.deleted_at.is_some() {
-            let _ = db::sync::hapus_permanen_track(db, &ct.playlist_client_uuid, &ct.video_id);
+        if let Some(del) = &ct.deleted_at {
+            let del_ms = iso_ke_ms(del);
+            if let Ok(Some(pl_id)) = db::playlist::id_by_uuid(db, ct.playlist_client_uuid.trim()) {
+                let lokal_up: Option<i64> = raw(db, |c| {
+                    let mut stmt = c.prepare(
+                        "SELECT updated_at FROM playlist_tracks WHERE playlist_id = ?1 AND video_id = ?2",
+                    )?;
+                    let mut rows = stmt.query(rusqlite::params![pl_id, &ct.video_id])?;
+                    Ok(rows.next()?.map(|r| r.get(0).unwrap_or(0)))
+                })
+                .ok()
+                .flatten();
+                if lokal_up.map(|up| up <= del_ms).unwrap_or(true) {
+                    let _ =
+                        db::sync::hapus_permanen_track(db, &ct.playlist_client_uuid, &ct.video_id);
+                }
+            }
             continue;
         }
         let baris = db::sync::BarisTrackSync {
@@ -889,12 +964,22 @@ fn terapkan_track_cloud(db: &Db, rows: &[CloudTrack]) -> usize {
     berubah
 }
 
-/// Terapkan favorit cloud: tombstone di-hard-delete, baris hidup lewat LWW core.
+/// Terapkan favorit cloud: tombstone di-hard-delete bila lebih baru/sama, baris hidup lewat LWW core.
 fn terapkan_favorit_cloud(db: &Db, rows: &[CloudFavorite]) -> usize {
     let mut berubah = 0;
     for cf in rows {
-        if cf.deleted_at.is_some() {
-            let _ = db::sync::hapus_permanen_favorit(db, &cf.video_id);
+        if let Some(del) = &cf.deleted_at {
+            let del_ms = iso_ke_ms(del);
+            let lokal_up: Option<i64> = raw(db, |c| {
+                let mut stmt = c.prepare("SELECT updated_at FROM favorites WHERE video_id = ?1")?;
+                let mut rows = stmt.query([&cf.video_id])?;
+                Ok(rows.next()?.map(|r| r.get(0).unwrap_or(0)))
+            })
+            .ok()
+            .flatten();
+            if lokal_up.map(|up| up <= del_ms).unwrap_or(true) {
+                let _ = db::sync::hapus_permanen_favorit(db, &cf.video_id);
+            }
             continue;
         }
         let diterapkan = db::sync::apply_favorite(
@@ -1260,15 +1345,16 @@ async fn sinkron_profil_dan_preferensi(
     }
 }
 
-async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan), String> {
-    segarkan(&mut session).await?;
-    let client = reqwest::Client::new();
+async fn sync_penuh(db: &Db, mut session: Session, gen: u64) -> Result<(Session, Laporan), String> {
+    segarkan(&mut session, gen).await?;
+    let client = http_client()?;
     let token = session.access_token.clone();
     let uid = session.user_id.clone();
     let mut lap = Laporan::default();
     let batas = sekarang_ms() - UMUR_TOMBSTONE_MS;
 
     // 1. Tarik tombstone cloud lebih dulu agar push tidak menghidupkan kembali.
+    let mut pull_pl_ok = true;
     match panggil_semua::<CloudPlaylist>(
         &client,
         &format!(
@@ -1291,11 +1377,14 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
                 }
             }
         }
-        Err(e) => lap.peringatan.push(format!("tombstone playlist: {e}")),
+        Err(e) => {
+            pull_pl_ok = false;
+            lap.peringatan.push(format!("tombstone playlist: {e}"));
+        }
     }
 
     // 2. Playlist hidup: pull last-write-wins, lalu push yang lokal lebih baru.
-    let cloud_playlists = match panggil_semua::<CloudPlaylist>(
+    match panggil_semua::<CloudPlaylist>(
         &client,
         &format!(
             "cloud_playlists?user_id=eq.{uid}&deleted_at=is.null&select=client_uuid,name,description,cover_mode,updated_at,deleted_at&order=client_uuid.asc"
@@ -1304,36 +1393,37 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
     )
     .await
     {
-        Ok(rows) => rows,
+        Ok(cloud_playlists) => {
+            // Merge lewat primitif core: tombstone lokal yang lebih baru menang, dan
+            // baris cloud yang lebih baru menghidupkan baris lama (bukan duplikat).
+            lap.playlist += terapkan_playlist_cloud(db, &cloud_playlists);
+
+            // Push hanya jika fase pull berhasil agar tidak menimpa data cloud yang lebih baru.
+            if pull_pl_ok {
+                let push_pl = susun_push_playlist(db, &uid, batas);
+                if !push_pl.is_empty() {
+                    if let Err(e) = panggil(
+                        &client,
+                        reqwest::Method::POST,
+                        "cloud_playlists?on_conflict=user_id,client_uuid",
+                        &token,
+                        Some(serde_json::Value::Array(push_pl)),
+                        Some("resolution=merge-duplicates,return=minimal"),
+                    )
+                    .await
+                    {
+                        lap.peringatan.push(format!("playlist: {e}"));
+                    }
+                }
+            }
+        }
         Err(e) => {
             lap.peringatan.push(format!("tarik playlist: {e}"));
-            Vec::new()
-        }
-    };
-
-    // Merge lewat primitif core: tombstone lokal yang lebih baru menang, dan
-    // baris cloud yang lebih baru menghidupkan baris lama (bukan duplikat).
-    lap.playlist += terapkan_playlist_cloud(db, &cloud_playlists);
-
-    // Push dibaca ulang dari DB setelah merge, bukan dari snapshot sebelum merge.
-    let push_pl = susun_push_playlist(db, &uid, batas);
-    if !push_pl.is_empty() {
-        if let Err(e) = panggil(
-            &client,
-            reqwest::Method::POST,
-            "cloud_playlists?on_conflict=user_id,client_uuid",
-            &token,
-            Some(serde_json::Value::Array(push_pl)),
-            Some("resolution=merge-duplicates,return=minimal"),
-        )
-        .await
-        {
-            lap.peringatan.push(format!("playlist: {e}"));
         }
     }
 
     // 3. Track playlist.
-    let cloud_tracks = match panggil_semua::<CloudTrack>(
+    match panggil_semua::<CloudTrack>(
         &client,
         &format!(
             "cloud_playlist_tracks?user_id=eq.{uid}&select=playlist_client_uuid,video_id,title,artist,album,duration_ms,position,updated_at,deleted_at&order=playlist_client_uuid.asc,video_id.asc"
@@ -1342,34 +1432,33 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
     )
     .await
     {
-        Ok(rows) => rows,
+        Ok(cloud_tracks) => {
+            terapkan_track_cloud(db, &cloud_tracks);
+
+            // Push dibaca ulang setelah merge (termasuk tombstone ≤ 30 hari).
+            let push_tr = susun_push_track(db, &uid, batas);
+            if !push_tr.is_empty() {
+                if let Err(e) = panggil(
+                    &client,
+                    reqwest::Method::POST,
+                    "cloud_playlist_tracks?on_conflict=user_id,playlist_client_uuid,video_id",
+                    &token,
+                    Some(serde_json::Value::Array(push_tr)),
+                    Some("resolution=merge-duplicates,return=minimal"),
+                )
+                .await
+                {
+                    lap.peringatan.push(format!("track playlist: {e}"));
+                }
+            }
+        }
         Err(e) => {
             lap.peringatan.push(format!("tarik track playlist: {e}"));
-            Vec::new()
-        }
-    };
-
-    terapkan_track_cloud(db, &cloud_tracks);
-
-    // Push dibaca ulang setelah merge (termasuk tombstone ≤ 30 hari).
-    let push_tr = susun_push_track(db, &uid, batas);
-    if !push_tr.is_empty() {
-        if let Err(e) = panggil(
-            &client,
-            reqwest::Method::POST,
-            "cloud_playlist_tracks?on_conflict=user_id,playlist_client_uuid,video_id",
-            &token,
-            Some(serde_json::Value::Array(push_tr)),
-            Some("resolution=merge-duplicates,return=minimal"),
-        )
-        .await
-        {
-            lap.peringatan.push(format!("track playlist: {e}"));
         }
     }
 
     // 4. Favorit.
-    let cloud_fav = match panggil_semua::<CloudFavorite>(
+    match panggil_semua::<CloudFavorite>(
         &client,
         &format!(
             "cloud_favorites?user_id=eq.{uid}&select=video_id,title,artist,album,duration_ms,updated_at,deleted_at&order=video_id.asc"
@@ -1378,29 +1467,28 @@ async fn sync_penuh(db: &Db, mut session: Session) -> Result<(Session, Laporan),
     )
     .await
     {
-        Ok(rows) => rows,
+        Ok(cloud_fav) => {
+            lap.favorit += terapkan_favorit_cloud(db, &cloud_fav);
+
+            // Push dibaca ulang setelah merge (termasuk tombstone ≤ 30 hari).
+            let push_fav = susun_push_favorit(db, &uid, batas);
+            if !push_fav.is_empty() {
+                if let Err(e) = panggil(
+                    &client,
+                    reqwest::Method::POST,
+                    "cloud_favorites?on_conflict=user_id,video_id",
+                    &token,
+                    Some(serde_json::Value::Array(push_fav)),
+                    Some("resolution=merge-duplicates,return=minimal"),
+                )
+                .await
+                {
+                    lap.peringatan.push(format!("favorit: {e}"));
+                }
+            }
+        }
         Err(e) => {
             lap.peringatan.push(format!("tarik favorit: {e}"));
-            Vec::new()
-        }
-    };
-
-    lap.favorit += terapkan_favorit_cloud(db, &cloud_fav);
-
-    // Push dibaca ulang setelah merge (termasuk tombstone ≤ 30 hari).
-    let push_fav = susun_push_favorit(db, &uid, batas);
-    if !push_fav.is_empty() {
-        if let Err(e) = panggil(
-            &client,
-            reqwest::Method::POST,
-            "cloud_favorites?on_conflict=user_id,video_id",
-            &token,
-            Some(serde_json::Value::Array(push_fav)),
-            Some("resolution=merge-duplicates,return=minimal"),
-        )
-        .await
-        {
-            lap.peringatan.push(format!("favorit: {e}"));
         }
     }
 
@@ -1571,10 +1659,16 @@ impl Root {
     }
 
     pub fn keluar_akun(&mut self, cx: &mut gpui::Context<Self>) {
+        AUTH_GEN.fetch_add(1, Ordering::SeqCst);
         keluar();
         self.sync_sched.batal();
         self.auth = AuthState::default();
         self.auth_rx = None;
+        self.yt_liked_rx = None;
+        self.yt_liked_syncing = false;
+        self.yt_liked_status = None;
+        self.yt_liked_error = None;
+        self.otp = None;
         self.profile_menu = false;
         cx.notify();
     }
@@ -1769,7 +1863,13 @@ impl Root {
                     }
                     lagi = false;
                 }
-                AuthEvent::Synced { session, laporan } => {
+                AuthEvent::Synced {
+                    mut session,
+                    laporan,
+                } => {
+                    if let Some(lama) = self.auth.session.as_ref() {
+                        session.merge_provider_token_from(lama);
+                    }
                     self.auth.session = Some(*session);
                     self.auth.syncing = false;
                     self.sync_sched.selesai(std::time::Instant::now());
