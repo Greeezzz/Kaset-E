@@ -935,6 +935,7 @@ impl Root {
             return;
         }
         self.lyrics_lang = lang.to_string();
+        gen_naik(&self.lyrics_gen);
         self.lyrics_trans_lines.clear();
         if self.lyrics_trans {
             self.muat_terjemahan(cx);
@@ -1041,6 +1042,7 @@ impl Root {
             cx.notify();
             return;
         }
+        gen_naik(&self.lyrics_gen);
         self.lyrics_search_open = false;
         self.apply_lyrics(LyricsState::Ready(parsed), cx);
         self.show_toast("Lirik manual diterapkan", crate::ToastKind::Ok);
@@ -1105,6 +1107,7 @@ impl Root {
             cx.notify();
             return;
         }
+        gen_naik(&self.lyrics_gen);
         self.apply_lyrics(LyricsState::Ready(parsed), cx);
         self.show_toast("Lirik diimpor", crate::ToastKind::Ok);
     }
@@ -1115,6 +1118,7 @@ impl Root {
         };
         match db_lyrics::delete_lyrics(&self.state.db, &track.video_id) {
             Ok(true) => {
+                gen_naik(&self.lyrics_gen);
                 self.apply_lyrics(LyricsState::Empty("Lirik dihapus.".into()), cx);
                 self.show_toast("Lirik dihapus", crate::ToastKind::Info);
             }

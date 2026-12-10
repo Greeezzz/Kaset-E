@@ -423,12 +423,18 @@ fn render_track_menu(
                 .flex_col()
                 .child(
                     menu_item("tm-next", "play", "Putar Berikutnya", false).on_click(
-                        cx.listener(move |this, _, _window, cx| this.enqueue_next(t1.clone(), cx)),
+                        cx.listener(move |this, _, _window, cx| {
+                            this.enqueue_next(t1.clone(), cx);
+                            this.close_overlay(cx);
+                        }),
                     ),
                 )
                 .child(
                     menu_item("tm-add", "queue", "Tambah ke Antrean", false).on_click(
-                        cx.listener(move |this, _, _window, cx| this.enqueue_track(t2.clone(), cx)),
+                        cx.listener(move |this, _, _window, cx| {
+                            this.enqueue_track(t2.clone(), cx);
+                            this.close_overlay(cx);
+                        }),
                     ),
                 )
                 .child(
@@ -445,21 +451,30 @@ fn render_track_menu(
         crate::offline_manager::StatusTrack::Mengunduh => {
             c = c.child(
                 menu_item("tm-unduh", "close", "Batalkan Unduhan", false).on_click(
-                    cx.listener(move |this, _, _window, cx| this.batal_unduh_track(&t_offline, cx)),
+                    cx.listener(move |this, _, _window, cx| {
+                        this.batal_unduh_track(&t_offline, cx);
+                        this.close_overlay(cx);
+                    }),
                 ),
             );
         }
         crate::offline_manager::StatusTrack::Tersimpan => {
             c = c.child(div().my_1().child(ui::divider())).child(
                 menu_item("tm-unduh", "close", "Hapus Unduhan", true).on_click(
-                    cx.listener(move |this, _, _window, cx| this.hapus_unduhan_track(&t_offline, cx)),
+                    cx.listener(move |this, _, _window, cx| {
+                        this.hapus_unduhan_track(&t_offline, cx);
+                        this.close_overlay(cx);
+                    }),
                 ),
             );
         }
         crate::offline_manager::StatusTrack::Belum => {
             c = c.child(
                 menu_item("tm-unduh", "download", "Unduh Offline", false).on_click(
-                    cx.listener(move |this, _, _window, cx| this.unduh_track(&t_offline, cx)),
+                    cx.listener(move |this, _, _window, cx| {
+                        this.unduh_track(&t_offline, cx);
+                        this.close_overlay(cx);
+                    }),
                 ),
             );
         }
@@ -472,7 +487,10 @@ fn render_track_menu(
         }
         c = c.child(
             menu_item("tm-remove", "close", "Hapus dari Playlist", true).on_click(cx.listener(
-                move |this, _, _window, cx| this.remove_track_from_playlist(pid, &t4, cx),
+                move |this, _, _window, cx| {
+                    this.remove_track_from_playlist(pid, &t4, cx);
+                    this.close_overlay(cx);
+                },
             )),
         );
     }

@@ -194,7 +194,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .cursor_pointer()
                                 .hover(|s| s.opacity(0.88))
                                 .on_click(cx.listener(move |this, _, _w, cx| {
-                                    this.play_playlist(pp.clone(), cx)
+                                    cx.stop_propagation();
+                                    this.play_playlist(pp.clone(), cx);
                                 }))
                                 .child(assets::icon("play", 14.0, theme::accent_ink())),
                         ),
@@ -340,7 +341,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .rounded_md()
                         .hover(|s| s.bg(theme::panel_2()))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_picker(t_add.clone(), window, cx)
+                            cx.stop_propagation();
+                            this.open_picker(t_add.clone(), window, cx);
                         }))
                         .child(assets::icon(
                             if root.saved_track_ids.contains(&trk.video_id) {

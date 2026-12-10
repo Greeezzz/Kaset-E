@@ -88,9 +88,8 @@ impl Drop for DiscordRpc {
         if let Some(tx) = self.tx.take() {
             let _ = tx.send(Perintah::Shutdown);
         }
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
-        }
+        // Jangan h.join() di UI thread agar aplikasi tidak hang saat pipe Discord macet.
+        let _ = self.handle.take();
     }
 }
 
@@ -116,6 +115,7 @@ fn worker(client_id: String, rx: Receiver<Perintah>) {
                 }
             }
             Ok(Perintah::Clear) => {
+                state = None;
                 // Hanya kirim clear sekali; tick 30 fps tidak boleh spam IPC.
                 if terkirim.is_some() {
                     kirim_clear(&mut conn);
@@ -419,7 +419,11 @@ impl Koneksi {
         let mut terakhir = None;
         for p in kandidat {
             match std::os::unix::net::UnixStream::connect(&p) {
-                Ok(s) => return Ok(Koneksi::Socket(s)),
+                Ok(s) => {
+                    let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
+                    let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
+                    return Ok(Koneksi::Socket(s));
+                }
                 Err(e) => terakhir = Some(e),
             }
         }

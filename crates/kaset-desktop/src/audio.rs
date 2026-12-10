@@ -57,7 +57,7 @@ enum AudioCmd {
         stream: Arc<PagedSparseBuffer>,
     },
     TogglePause,
-    Stop,
+    Stop(Option<u64>),
     SetVolume(f32),
     /// Seek absolut ke posisi milidetik.
     Seek(i64),
@@ -192,7 +192,28 @@ impl PagedSparseBuffer {
         if chunk.is_empty() {
             return;
         }
-        for slice in chunk.chunks(PAGE_SIZE) {
+        let mut rest = chunk;
+        {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.aborted {
+                return;
+            }
+            if st.seq_next_page > 0 {
+                let last_idx = st.seq_next_page - 1;
+                if let Some(last_page) = st.pages.get_mut(&last_idx) {
+                    if last_page.len() < PAGE_SIZE {
+                        let need = (PAGE_SIZE - last_page.len()).min(rest.len());
+                        last_page.extend_from_slice(&rest[..need]);
+                        rest = &rest[need..];
+                        if st.urgent_page == Some(last_idx) && is_page_complete(&st, last_idx) {
+                            st.urgent_page = None;
+                        }
+                        self.reader_cv.notify_all();
+                    }
+                }
+            }
+        }
+        for slice in rest.chunks(PAGE_SIZE) {
             let page_idx = {
                 let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if st.aborted {
@@ -273,6 +294,7 @@ impl PagedSparseBuffer {
     pub fn finish(&self) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.eof = true;
+        st.urgent_page = None;
         self.reader_cv.notify_all();
         self.downloader_notify.notify_waiters();
     }
@@ -1122,6 +1144,14 @@ impl AudioEngine {
                     match rx.recv_timeout(Duration::from_millis(120)) {
                         Ok(cmd) => match cmd {
                             AudioCmd::PlayStream { generation, stream } => {
+                                if state_bg
+                                    .lock()
+                                    .map(|s| s.generation != generation)
+                                    .unwrap_or(false)
+                                {
+                                    stream.abort();
+                                    continue;
+                                }
                                 if let Some(old) = sink.take() {
                                     old.stop();
                                 }
@@ -1141,13 +1171,22 @@ impl AudioEngine {
 
                                 match hasil {
                                     Ok(Ok(new_sink)) => {
-                                        sink = Some(new_sink);
-                                        if let Ok(mut s) = state_bg.lock() {
+                                        let aktif = if let Ok(mut s) = state_bg.lock() {
                                             if s.generation == generation {
                                                 s.status = PlaybackStatus::Playing;
                                                 s.position_ms = 0;
                                                 s.finished = false;
+                                                true
+                                            } else {
+                                                false
                                             }
+                                        } else {
+                                            false
+                                        };
+                                        if aktif {
+                                            sink = Some(new_sink);
+                                        } else {
+                                            new_sink.stop();
                                         }
                                     }
                                     Ok(Err(pesan)) => {
@@ -1180,6 +1219,13 @@ impl AudioEngine {
                                 }
                             }
                             AudioCmd::PlayBytes { generation, bytes } => {
+                                if state_bg
+                                    .lock()
+                                    .map(|s| s.generation != generation)
+                                    .unwrap_or(false)
+                                {
+                                    continue;
+                                }
                                 if let Some(old) = sink.take() {
                                     old.stop();
                                 }
@@ -1207,14 +1253,23 @@ impl AudioEngine {
 
                                 match hasil {
                                     Ok(Ok((new_sink, guard))) => {
-                                        sink = Some(new_sink);
-                                        _temp_guard = guard;
-                                        if let Ok(mut s) = state_bg.lock() {
+                                        let aktif = if let Ok(mut s) = state_bg.lock() {
                                             if s.generation == generation {
                                                 s.status = PlaybackStatus::Playing;
                                                 s.position_ms = 0;
                                                 s.finished = false;
+                                                true
+                                            } else {
+                                                false
                                             }
+                                        } else {
+                                            false
+                                        };
+                                        if aktif {
+                                            sink = Some(new_sink);
+                                            _temp_guard = guard;
+                                        } else {
+                                            new_sink.stop();
                                         }
                                     }
                                     Ok(Err(pesan)) => {
@@ -1261,15 +1316,17 @@ impl AudioEngine {
                                     }
                                 }
                             }
-                            AudioCmd::Stop => {
+                            AudioCmd::Stop(stop_gen) => {
                                 if let Some(old) = sink.take() {
                                     old.stop();
                                 }
                                 _temp_guard = None;
                                 if let Ok(mut s) = state_bg.lock() {
-                                    s.status = PlaybackStatus::Idle;
-                                    s.position_ms = 0;
-                                    s.finished = false;
+                                    if stop_gen.is_none_or(|g| s.generation == g) {
+                                        s.status = PlaybackStatus::Idle;
+                                        s.position_ms = 0;
+                                        s.finished = false;
+                                    }
                                 }
                             }
                             AudioCmd::SetVolume(v) => {
@@ -1349,14 +1406,18 @@ impl AudioEngine {
     }
 
     pub fn set_loading(&self, generation: u64) {
-        self.swap_active_stream(None);
-        let _ = self.tx.send(AudioCmd::Stop);
-        if let Ok(mut s) = self.state.lock() {
+        let prev_gen = if let Ok(mut s) = self.state.lock() {
+            let prev = s.generation;
             s.generation = generation;
             s.status = PlaybackStatus::Loading;
             s.position_ms = 0;
             s.finished = false;
-        }
+            Some(prev)
+        } else {
+            None
+        };
+        self.swap_active_stream(None);
+        let _ = self.tx.send(AudioCmd::Stop(prev_gen));
     }
 
     pub fn set_error(&self, generation: u64, message: String) {
@@ -1369,11 +1430,28 @@ impl AudioEngine {
     }
 
     pub fn play_bytes(&self, generation: u64, bytes: Vec<u8>) {
+        let cocok = self
+            .state
+            .lock()
+            .map(|s| s.generation == generation)
+            .unwrap_or(false);
+        if !cocok {
+            return;
+        }
         self.swap_active_stream(None);
         let _ = self.tx.send(AudioCmd::PlayBytes { generation, bytes });
     }
 
     pub fn play_stream(&self, generation: u64, stream: Arc<PagedSparseBuffer>) {
+        let cocok = self
+            .state
+            .lock()
+            .map(|s| s.generation == generation)
+            .unwrap_or(false);
+        if !cocok {
+            stream.abort();
+            return;
+        }
         self.swap_active_stream(Some(Arc::clone(&stream)));
         let _ = self.tx.send(AudioCmd::PlayStream { generation, stream });
     }
@@ -1402,8 +1480,9 @@ impl AudioEngine {
 
     /// Hentikan pemutaran (dipakai saat antrean habis).
     pub fn stop(&self) {
+        let gen = self.state.lock().map(|s| s.generation).ok();
         self.swap_active_stream(None);
-        let _ = self.tx.send(AudioCmd::Stop);
+        let _ = self.tx.send(AudioCmd::Stop(gen));
     }
 
     pub fn snapshot(&self) -> AudioSnapshot {

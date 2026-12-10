@@ -382,17 +382,31 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                     this.sinkron_sekarang(cx);
                 },
             )
+            .into_any_element()
         } else {
-            baris("pm-login", "user", "MASUK DENGAN GOOGLE", cx, |this, cx| {
-                this.mulai_login_google(cx);
-            })
-            .child(baris(
-                "pm-otp",
-                "mail",
-                "MASUK DENGAN EMAIL (KODE OTP)",
-                cx,
-                |this, cx| this.otp_buka(cx),
-            ))
+            div()
+                .flex()
+                .flex_col()
+                .child(baris(
+                    "pm-login",
+                    "user",
+                    "MASUK DENGAN GOOGLE",
+                    cx,
+                    |this, cx| {
+                        this.mulai_login_google(cx);
+                    },
+                ))
+                .child(baris(
+                    "pm-otp",
+                    "mail",
+                    "MASUK DENGAN EMAIL (KODE OTP)",
+                    cx,
+                    |this, cx| {
+                        cx.stop_propagation();
+                        this.otp_buka(cx);
+                    },
+                ))
+                .into_any_element()
         })
         .child(baris("pm-stats", "stats", "STATISTIK", cx, |this, cx| {
             this.profile_menu = false;

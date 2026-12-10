@@ -1393,6 +1393,7 @@ impl Root {
                 root.sort_recent = recent;
             }
         }
+        root.refresh_queue();
         root
     }
 
@@ -2608,9 +2609,6 @@ impl Root {
         match db::playlist::tracks(&self.state.db, pl.id) {
             Ok(items) => {
                 tracing::info!(playlist = %pl.name, count = items.len(), "lagu playlist dimuat");
-                // Sinkronkan antrean ke AppState (dipersist ke kaset.db) supaya
-                // PREV/NEXT/SHUFFLE/REPEAT bekerja di atas QueueManager.
-                self.state.with_queue(|q| q.replace(items.clone(), 0));
                 self.tracks = items.iter().map(TrackRow::from_track).collect();
                 self.tracks_rev += 1;
                 self.tracks_error = None;
@@ -2769,7 +2767,10 @@ impl Root {
         self.lyrics_state = lyrics::LyricsState::Idle;
         self.lyrics_active = None;
         self.lyrics_user_scrolled = false;
-        if self.panel_open && self.panel_tab == PanelTab::Lyrics {
+        if self.lyrics_open
+            || self.lyrics_fullscreen
+            || (self.panel_open && self.right_now_playing)
+        {
             self.muat_lirik(&track, cx);
         }
 
@@ -4978,6 +4979,7 @@ impl Root {
                                     this.root_focus.focus(window);
                                 }
                                 Aksi::Kirim => {
+                                    this.track_filter_open = false;
                                     this.root_focus.focus(window);
                                 }
                                 Aksi::Salin(t) | Aksi::Potong(t) => {
@@ -6485,6 +6487,7 @@ impl Render for Root {
                     return;
                 }
                 if ks.modifiers.control && ks.key == "k" {
+                    this.search_force_closed = false;
                     this.search_state = SearchState::Idle;
                     this.search_focus.focus(window);
                     cx.notify();
