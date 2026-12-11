@@ -20,8 +20,81 @@ const PLAYLIST_ITEMS_ENDPOINT: &str = "https://www.googleapis.com/youtube/v3/pla
 const VIDEOS_ENDPOINT: &str = "https://www.googleapis.com/youtube/v3/videos";
 const MAX_PAGES: usize = 40;
 const BATCH_SIZE: usize = 50;
+const MIN_MUSIC_DURATION_MS: u64 = 45_000;
+const MAX_MUSIC_DURATION_MS: u64 = 1_200_000;
 const MAX_DURATION_MS: u64 = 1_800_000;
 const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Kata kunci non-lagu (case-insensitive, word-boundary) yang ditolak pada
+/// channel non-resmi saat `music_only = true`.
+const NON_MUSIC_KEYWORDS: &[&str] = &[
+    "reaction",
+    "reacts",
+    "review",
+    "tutorial",
+    "lesson",
+    "interview",
+    "podcast",
+    "vlog",
+    "breakdown",
+    "behind the scenes",
+    "making of",
+    "teaser",
+    "trailer",
+    "unboxing",
+    "parody",
+    "fancam",
+];
+
+fn is_official_music_channel(channel: &str) -> bool {
+    let trimmed = channel.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.ends_with(" - topic") || lower.ends_with("vevo")
+}
+
+fn is_shorts_video(title: &str, description: Option<&str>, tags: &[String]) -> bool {
+    if title.to_ascii_lowercase().contains("#shorts") {
+        return true;
+    }
+    if let Some(desc) = description {
+        if desc.to_ascii_lowercase().contains("#shorts") {
+            return true;
+        }
+    }
+    tags.iter()
+        .any(|t| t.trim().eq_ignore_ascii_case("shorts"))
+}
+
+fn has_word_boundary_phrase(haystack_lower: &str, phrase: &str) -> bool {
+    let h = haystack_lower.as_bytes();
+    let p = phrase.as_bytes();
+    if p.is_empty() || h.len() < p.len() {
+        return false;
+    }
+    let is_word = |b: u8| b.is_ascii_alphanumeric();
+    let mut start = 0;
+    while let Some(pos) = haystack_lower[start..].find(phrase) {
+        let abs = start + pos;
+        let left_ok = abs == 0 || !is_word(h[abs - 1]);
+        let right_idx = abs + p.len();
+        let right_ok = right_idx == h.len() || !is_word(h[right_idx]);
+        if left_ok && right_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
+}
+
+fn has_non_music_keyword(title: &str) -> bool {
+    let lower = title.to_ascii_lowercase();
+    NON_MUSIC_KEYWORDS
+        .iter()
+        .any(|kw| has_word_boundary_phrase(&lower, kw))
+}
 
 #[derive(Debug, Error)]
 pub enum YouTubeLikedError {
@@ -275,6 +348,9 @@ pub fn parse_videos_batch(
     #[serde(rename_all = "camelCase")]
     struct Snippet {
         title: Option<String>,
+        description: Option<String>,
+        #[serde(default)]
+        tags: Vec<String>,
         channel_title: Option<String>,
         category_id: Option<String>,
         live_broadcast_content: Option<String>,
@@ -317,23 +393,10 @@ pub fn parse_videos_batch(
             continue;
         }
 
-        if music_only && snippet.category_id.as_deref().map(str::trim) != Some("10") {
-            skipped += 1;
-            continue;
-        }
-
         let duration_ms = item
             .content_details
             .and_then(|c| c.duration)
             .and_then(|d| parse_iso8601_duration_ms(&d));
-
-        match duration_ms {
-            Some(ms) if ms > 0 && ms <= MAX_DURATION_MS => {}
-            _ => {
-                skipped += 1;
-                continue;
-            }
-        }
 
         let title = snippet
             .title
@@ -346,6 +409,44 @@ pub fn parse_videos_batch(
         if unavailable_title(Some(&title)) {
             skipped += 1;
             continue;
+        }
+
+        let raw_channel = snippet.channel_title.as_deref().unwrap_or("");
+
+        if music_only {
+            // 1. Anti-Shorts & batas durasi (45 detik ..= 20 menit).
+            match duration_ms {
+                Some(ms) if (MIN_MUSIC_DURATION_MS..=MAX_MUSIC_DURATION_MS).contains(&ms) => {}
+                _ => {
+                    skipped += 1;
+                    continue;
+                }
+            }
+            if is_shorts_video(&title, snippet.description.as_deref(), &snippet.tags) {
+                skipped += 1;
+                continue;
+            }
+
+            // 2. Channel resmi (- Topic / VEVO) yang lolos durasi & bukan live langsung diizinkan.
+            if !is_official_music_channel(raw_channel) {
+                // 3. Channel lain: wajib categoryId == "10" dan bebas kata kunci non-lagu.
+                if snippet.category_id.as_deref().map(str::trim) != Some("10") {
+                    skipped += 1;
+                    continue;
+                }
+                if has_non_music_keyword(&title) {
+                    skipped += 1;
+                    continue;
+                }
+            }
+        } else {
+            match duration_ms {
+                Some(ms) if ms > 0 && ms <= MAX_DURATION_MS => {}
+                _ => {
+                    skipped += 1;
+                    continue;
+                }
+            }
         }
 
         let artist = snippet
@@ -612,5 +713,108 @@ mod tests {
             r#"{"error":{"errors":[{"reason":"quotaExceeded"}]}}"#
         ));
         assert!(!is_reauth_error(500, "internal error"));
+    }
+
+    #[test]
+    fn balanced_strict_lolos_dan_tolak() {
+        let json = r#"{
+            "items": [
+                {
+                    "id": "ok_indie_mv",
+                    "snippet": {
+                        "title": "Lagu Indie (Official Video)",
+                        "channelTitle": "Band Indie Lokal",
+                        "categoryId": "10",
+                        "liveBroadcastContent": "none"
+                    },
+                    "contentDetails": { "duration": "PT3M30S" }
+                },
+                {
+                    "id": "ok_topic",
+                    "snippet": {
+                        "title": "Behind The Scenes (Album Track)",
+                        "channelTitle": "Artis Resmi - Topic",
+                        "categoryId": "22",
+                        "liveBroadcastContent": "none"
+                    },
+                    "contentDetails": { "duration": "PT2M45S" }
+                },
+                {
+                    "id": "ok_cover",
+                    "snippet": {
+                        "title": "Acoustic Cover (Lyric Remix)",
+                        "channelTitle": "Penyanyi Cover",
+                        "categoryId": "10",
+                        "liveBroadcastContent": "none"
+                    },
+                    "contentDetails": { "duration": "PT3M10S" }
+                },
+                {
+                    "id": "ok_50s",
+                    "snippet": {
+                        "title": "Interlude Pendek",
+                        "channelTitle": "Musisi Indie",
+                        "categoryId": "10",
+                        "liveBroadcastContent": "none"
+                    },
+                    "contentDetails": { "duration": "PT50S" }
+                },
+                {
+                    "id": "no_short_30s",
+                    "snippet": {
+                        "title": "Cuplikan Cepat",
+                        "channelTitle": "Artis Resmi - Topic",
+                        "categoryId": "10",
+                        "liveBroadcastContent": "none"
+                    },
+                    "contentDetails": { "duration": "PT30S" }
+                },
+                {
+                    "id": "no_hashtag_shorts",
+                    "snippet": {
+                        "title": "Lagu Viral #Shorts",
+                        "channelTitle": "Musisi Indie",
+                        "categoryId": "10",
+                        "liveBroadcastContent": "none"
+                    },
+                    "contentDetails": { "duration": "PT55S" }
+                },
+                {
+                    "id": "no_reaction",
+                    "snippet": {
+                        "title": "Vocal Coach Reaction to Hit Song",
+                        "channelTitle": "Reactor Channel",
+                        "categoryId": "10",
+                        "liveBroadcastContent": "none"
+                    },
+                    "contentDetails": { "duration": "PT8M0S" }
+                },
+                {
+                    "id": "no_tutorial",
+                    "snippet": {
+                        "title": "Tutorial Gitar Fingerstyle Lengkap",
+                        "channelTitle": "Belajar Gitar",
+                        "categoryId": "10",
+                        "liveBroadcastContent": "none"
+                    },
+                    "contentDetails": { "duration": "PT10M0S" }
+                },
+                {
+                    "id": "no_podcast_25m",
+                    "snippet": {
+                        "title": "Obrolan Musik Episode 1",
+                        "channelTitle": "Podcast Musik",
+                        "categoryId": "10",
+                        "liveBroadcastContent": "none"
+                    },
+                    "contentDetails": { "duration": "PT25M0S" }
+                }
+            ]
+        }"#;
+
+        let (tracks, skipped) = parse_videos_batch(json, true).unwrap();
+        let ids: Vec<&str> = tracks.iter().map(|t| t.video_id.as_str()).collect();
+        assert_eq!(ids, vec!["ok_indie_mv", "ok_topic", "ok_cover", "ok_50s"]);
+        assert_eq!(skipped, 5);
     }
 }

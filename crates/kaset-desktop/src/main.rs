@@ -1180,6 +1180,11 @@ impl Root {
             .map(|v| v.into_iter().map(|t| t.video_id).collect())
             .unwrap_or_default();
         let home_recent = muat_recent(&state, 6);
+        let yt_liked_music_only = db::get_setting(&state.db, "yt_liked_music_only")
+            .ok()
+            .flatten()
+            .map(|v| v != "0")
+            .unwrap_or(true);
 
         let mut root = Self {
             rt,
@@ -1366,7 +1371,7 @@ impl Root {
             import: None,
             import_focus: cx.focus_handle(),
             yt_liked_syncing: false,
-            yt_liked_music_only: true,
+            yt_liked_music_only,
             yt_liked_status: None,
             yt_liked_error: None,
             yt_liked_rx: None,
@@ -2535,7 +2540,11 @@ impl Root {
                                 .on_click(cx.listener(|this, _, _w, cx| {
                                     this.toggle_yt_liked_music_only(cx);
                                 }))
-                                .child("MUSIK"),
+                                .child(if self.yt_liked_music_only {
+                                    "MUSIK: ON"
+                                } else {
+                                    "MUSIK: OFF"
+                                }),
                         ),
                 )
             })

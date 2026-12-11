@@ -1678,6 +1678,11 @@ impl Root {
 
     pub fn toggle_yt_liked_music_only(&mut self, cx: &mut gpui::Context<Self>) {
         self.yt_liked_music_only = !self.yt_liked_music_only;
+        let _ = db::set_setting(
+            &self.state.db,
+            "yt_liked_music_only",
+            if self.yt_liked_music_only { "1" } else { "0" },
+        );
         cx.notify();
     }
 

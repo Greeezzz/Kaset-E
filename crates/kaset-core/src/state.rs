@@ -290,13 +290,14 @@ impl AppState {
     > {
         let fetched =
             crate::import::youtube_liked::fetch_youtube_liked(provider_token, music_only).await?;
-        crate::db::playlist::sync_source_playlist(
+        crate::db::playlist::sync_source_playlist_with_prune(
             &self.db,
             crate::import::youtube_liked::YOUTUBE_LIKED_SOURCE_ID,
             "YouTube Liked",
             &fetched.tracks,
             fetched.total_scanned,
             fetched.skipped_filtered,
+            music_only,
         )
         .map_err(|e| crate::import::youtube_liked::YouTubeLikedError::Api(e.to_string()))
     }

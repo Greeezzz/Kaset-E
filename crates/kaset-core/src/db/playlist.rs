@@ -747,6 +747,30 @@ pub fn sync_source_playlist(
     total_scanned: usize,
     skipped_filtered_fetch: usize,
 ) -> AppResult<YouTubeLikedSyncReport> {
+    sync_source_playlist_with_prune(
+        db,
+        source_id,
+        default_name,
+        tracks,
+        total_scanned,
+        skipped_filtered_fetch,
+        false,
+    )
+}
+
+/// Sama seperti [`sync_source_playlist`], dengan opsi `prune_stale` untuk
+/// melakukan soft-delete (tombstone LWW) pada entri lama di playlist sumber
+/// (`source_id`) yang tidak lagi lolos filter. Tidak pernah menyentuh playlist
+/// manual milik pengguna.
+pub fn sync_source_playlist_with_prune(
+    db: &crate::db::Db,
+    source_id: &str,
+    default_name: &str,
+    tracks: &[Track],
+    total_scanned: usize,
+    skipped_filtered_fetch: usize,
+    prune_stale: bool,
+) -> AppResult<YouTubeLikedSyncReport> {
     if !tracks.is_empty() {
         crate::db::ensure_tracks(db, tracks)?;
     }
@@ -869,13 +893,32 @@ pub fn sync_source_playlist(
             }
         }
 
+        let mut pruned = 0usize;
+        if prune_stale {
+            let valid_ids: std::collections::HashSet<&str> =
+                tracks.iter().map(|t| t.video_id.as_str()).collect();
+            let mut del_stmt = tx.prepare(
+                "UPDATE playlist_tracks
+                 SET deleted_at = ?1, updated_at = ?1
+                 WHERE playlist_id = ?2 AND video_id = ?3 AND deleted_at IS NULL",
+            )?;
+            for (vid, del_at) in &existing {
+                if del_at.is_none() && !valid_ids.contains(vid.as_str()) {
+                    let changed = del_stmt.execute(params![now, pid, vid])?;
+                    if changed > 0 {
+                        pruned += 1;
+                    }
+                }
+            }
+        }
+
         if !created {
             tx.execute(
                 "UPDATE playlists
                  SET last_synced_at = ?1,
                      updated_at = CASE WHEN ?2 THEN ?1 ELSE updated_at END
                  WHERE id = ?3",
-                params![now, added > 0, pid],
+                params![now, added > 0 || pruned > 0, pid],
             )?;
         }
 
