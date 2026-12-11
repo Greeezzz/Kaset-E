@@ -136,10 +136,11 @@ pub fn list_favorites(db: &crate::db::Db) -> AppResult<Vec<Track>> {
 /// yang gagal resolve tidak boleh mengotori riwayat.
 pub fn record_play(db: &crate::db::Db, track: &Track) -> AppResult<()> {
     crate::db::ensure_track(db, track)?;
+    let played_at = crate::clock::trusted_now_ms(db);
     db.with(|c| {
         c.execute(
             "INSERT INTO history (video_id, played_at) VALUES (?1, ?2)",
-            params![track.video_id, now_ms()],
+            params![track.video_id, played_at],
         )?;
         Ok(())
     })

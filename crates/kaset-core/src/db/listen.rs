@@ -230,7 +230,7 @@ pub fn impor_event(db: &crate::db::Db, events: &[ListenEventSync]) -> AppResult<
     if events.is_empty() {
         return Ok(0);
     }
-    let now = sekarang_ms();
+    let now = crate::clock::trusted_now_ms(db);
     db.with(|c| {
         let tx = c.unchecked_transaction()?;
         let mut inserted = 0usize;
@@ -390,6 +390,11 @@ pub fn riwayat_untuk_shuffle(
 /// Waktu sekarang untuk pemanggil yang perlu `started_at`.
 pub fn sekarang_ms() -> i64 {
     now_ms()
+}
+
+/// Waktu tepercaya (kebal manipulasi jam OS) untuk `started_at`.
+pub fn sekarang_ms_terpercaya(db: &crate::db::Db) -> i64 {
+    crate::clock::trusted_now_ms(db)
 }
 
 #[cfg(test)]

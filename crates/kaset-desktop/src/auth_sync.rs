@@ -459,6 +459,7 @@ async fn tukar_code(code: &str, verifier: &str) -> Result<Session, String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    kaset_core::clock::sync_from_headers(resp.headers());
     let status = resp.status();
     let text = resp.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
@@ -485,6 +486,7 @@ async fn segarkan(session: &mut Session, gen: u64) -> Result<(), String> {
         .send()
         .await
         .map_err(|e| e.to_string())?;
+    kaset_core::clock::sync_from_headers(resp.headers());
     let status = resp.status();
     let text = resp.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
@@ -596,6 +598,7 @@ async fn panggil(
         req = req.json(&b);
     }
     let resp = req.send().await.map_err(|e| e.to_string())?;
+    kaset_core::clock::sync_from_headers(resp.headers());
     let status = resp.status();
     let text = resp.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {

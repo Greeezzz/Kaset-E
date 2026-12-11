@@ -321,7 +321,7 @@ fn flush_listen(root: &mut Root) {
         return;
     };
     let delta = root.listen_ms;
-    let mulai = db::now_ms() - delta;
+    let mulai = kaset_core::clock::trusted_now_ms(&root.state.db) - delta;
     if let Err(e) = db::listen::catat_delta(&root.state.db, &vid, delta, mulai) {
         tracing::warn!(error = %e, "gagal mencatat delta mendengar");
     }

@@ -607,8 +607,16 @@ impl KasetCoreHandle {
             return Ok(());
         }
         kaset_core::db::tracks::ensure_track(&self.state.db, &t).map_err(FfiError::from)?;
-        kaset_core::db::listen::catat_delta(&self.state.db, &t.video_id, delta_ms, started_at_ms)
-            .map_err(FfiError::from)
+        let trusted_started_at = kaset_core::clock::trusted_now_ms(&self.state.db)
+            .saturating_sub(delta_ms);
+        let _ = started_at_ms;
+        kaset_core::db::listen::catat_delta(
+            &self.state.db,
+            &t.video_id,
+            delta_ms,
+            trusted_started_at,
+        )
+        .map_err(FfiError::from)
     }
 
     /// Ambil lirik dari cache SQLite; kalau kosong, ambil dari LRCLIB lalu simpan.
@@ -1457,6 +1465,7 @@ async fn tukar_code(
         .send()
         .await
         .map_err(|e| format!("token: {e}"))?;
+    kaset_core::clock::sync_from_headers(resp.headers());
     let status = resp.status();
     let text = resp.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
@@ -1480,6 +1489,7 @@ async fn profil(
         .send()
         .await
         .map_err(|e| format!("profil: {e}"))?;
+    kaset_core::clock::sync_from_headers(resp.headers());
     let status = resp.status();
     let text = resp.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
@@ -1529,6 +1539,7 @@ async fn segarkan(
         .send()
         .await
         .map_err(|e| format!("refresh: {e}"))?;
+    kaset_core::clock::sync_from_headers(resp.headers());
     let status = resp.status();
     let text = resp.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
@@ -1621,6 +1632,7 @@ async fn panggil(
             .body(b.to_string());
     }
     let resp = req.send().await.map_err(|e| e.to_string())?;
+    kaset_core::clock::sync_from_headers(resp.headers());
     let status = resp.status();
     let text = resp.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {

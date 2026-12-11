@@ -18,7 +18,7 @@ pub fn muat(root: &mut Root) {
         &root.state.db,
         root.stats_range,
         ofset_lokal(),
-        kaset_core::db::now_ms(),
+        kaset_core::clock::trusted_now_ms(&root.state.db),
         8,
     ) {
         Ok(st) => {

@@ -209,7 +209,13 @@ impl KasetCoreHandle {
     pub fn get_listening_stats(&self, range: String) -> Result<AndroidListeningStats, FfiError> {
         let rentang = rentang_dari_str(&range);
         let ofset = chrono::Local::now().offset().local_minus_utc() / 60;
-        let st = stats::hitung(&self.state.db, rentang, ofset, kaset_core::db::now_ms(), 10)
+        let st = stats::hitung(
+            &self.state.db,
+            rentang,
+            ofset,
+            kaset_core::clock::trusted_now_ms(&self.state.db),
+            10,
+        )
             .map_err(FfiError::from)?;
         Ok(peta_statistik(rentang, st))
     }

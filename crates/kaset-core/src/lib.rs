@@ -29,6 +29,7 @@
 pub mod audio_proxy;
 pub mod auth;
 pub mod catalog;
+pub mod clock;
 pub mod cover_gen;
 pub mod db;
 pub mod error;

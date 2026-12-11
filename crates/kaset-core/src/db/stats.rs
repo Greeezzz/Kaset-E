@@ -35,6 +35,10 @@ const JEDA_SESI_MS: i64 = 30_000;
 /// durasi lagu kalau lagunya lebih pendek dari 60 detik.
 const AMBANG_PUTAR_MS: i64 = 30_000;
 
+/// Toleransi batas atas (5 menit) agar baris `listen_events` yang terlanjur
+/// bertanggal masa depan (akibat manipulasi jam OS) tidak ikut dihitung.
+const TOLERANSI_MASA_DEPAN_MS: i64 = 300_000;
+
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Rentang {
@@ -126,7 +130,8 @@ struct Sesi {
 
 /// CTE yang menggabungkan potongan menjadi sesi.
 ///
-/// `?1` = batas awal (epoch ms) atau `NULL` untuk semua, `?2` = jeda sesi.
+/// `?1` = batas awal (epoch ms) atau `NULL` untuk semua, `?2` = batas atas
+/// (epoch ms, toleransi masa depan), `?3` = jeda sesi.
 ///
 /// `LAG(...) OVER (PARTITION BY video_id ORDER BY started_at)` memberi akhir
 /// potongan sebelumnya untuk lagu yang sama; selisihnya menentukan potongan itu
@@ -137,13 +142,14 @@ WITH potongan AS (
            started_at + delta_ms AS berakhir
     FROM listen_events
     WHERE (?1 IS NULL OR started_at >= ?1)
+      AND started_at <= ?2
 ),
 bertanda AS (
     SELECT video_id, started_at, delta_ms,
            CASE
              WHEN LAG(berakhir) OVER (PARTITION BY video_id ORDER BY started_at) IS NULL
                THEN 1
-             WHEN started_at - LAG(berakhir) OVER (PARTITION BY video_id ORDER BY started_at) > ?2
+             WHEN started_at - LAG(berakhir) OVER (PARTITION BY video_id ORDER BY started_at) > ?3
                THEN 1
              ELSE 0
            END AS sesi_baru
@@ -163,10 +169,10 @@ GROUP BY video_id, sesi_id
 ";
 
 /// Ambil sesi dalam rentang, sudah digabung.
-fn ambil_sesi(db: &crate::db::Db, mulai: Option<i64>) -> AppResult<Vec<Sesi>> {
+fn ambil_sesi(db: &crate::db::Db, mulai: Option<i64>, batas_atas: i64) -> AppResult<Vec<Sesi>> {
     db.with(|c| {
         let mut stmt = c.prepare(SQL_SESI)?;
-        let rows = stmt.query_map(rusqlite::params![mulai, JEDA_SESI_MS], |r| {
+        let rows = stmt.query_map(rusqlite::params![mulai, batas_atas, JEDA_SESI_MS], |r| {
             Ok(Sesi {
                 video_id: r.get(0)?,
                 mulai: r.get(1)?,
@@ -223,11 +229,15 @@ pub fn hitung(
     limit: usize,
 ) -> AppResult<Statistik> {
     let mulai = rentang.mulai(sekarang_ms);
-    let sesi = ambil_sesi(db, mulai)?;
+    let batas_atas = sekarang_ms.saturating_add(TOLERANSI_MASA_DEPAN_MS);
+    let sesi = ambil_sesi(db, mulai, batas_atas)?;
     let event_rows: i64 = db.with(|c| {
-        let mut st =
-            c.prepare("SELECT COUNT(*) FROM listen_events WHERE (?1 IS NULL OR started_at >= ?1)")?;
-        Ok(st.query_row([mulai], |r| r.get(0))?)
+        let mut st = c.prepare(
+            "SELECT COUNT(*) FROM listen_events
+             WHERE (?1 IS NULL OR started_at >= ?1)
+               AND started_at <= ?2",
+        )?;
+        Ok(st.query_row(rusqlite::params![mulai, batas_atas], |r| r.get(0))?)
     })?;
 
     // Hanya sesi yang cukup panjang dihitung sebagai "putaran". Total waktu
@@ -462,5 +472,32 @@ mod tests {
     fn sipil_cocok_untuk_tanggal_yang_dikenal() {
         assert_eq!(sipil_dari_hari(0), (1970, 1, 1));
         assert_eq!(sipil_dari_hari(20_000), (2024, 10, 4));
+    }
+
+    #[test]
+    fn data_masa_depan_diabaikan_oleh_stats() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let track = crate::models::Track {
+            video_id: "vid1".into(),
+            title: "Lagu".into(),
+            artist: "Artis".into(),
+            album: None,
+            duration_ms: Some(180_000),
+            cover_key: crate::models::Track::cover_key_for("vid1"),
+        };
+        crate::db::ensure_track(&db, &track).unwrap();
+
+        let sekarang = 1_797_000_000_000_i64;
+        // Baris valid (sekarang - 10 detik) -> harus dihitung.
+        crate::db::listen::catat_delta(&db, "vid1", 40_000, sekarang - 10_000).unwrap();
+        // Baris sedikit di depan (+2 menit, dalam toleransi 5 menit) -> tetap dihitung.
+        crate::db::listen::catat_delta(&db, "vid1", 35_000, sekarang + 120_000).unwrap();
+        // Baris future-dated (+1 hari, di luar toleransi 5 menit) -> HARUS diabaikan.
+        crate::db::listen::catat_delta(&db, "vid1", 90_000, sekarang + 86_400_000).unwrap();
+
+        let st = hitung(&db, Rentang::Semua, 420, sekarang, 10).unwrap();
+        assert_eq!(st.total_ms, 75_000, "baris masa depan tidak boleh ikut dijumlahkan");
+        assert_eq!(st.event_rows, 2, "hanya 2 baris valid yang terhitung");
+        assert_eq!(st.per_hari.len(), 1, "heatmap tidak boleh memuat tanggal masa depan");
     }
 }
