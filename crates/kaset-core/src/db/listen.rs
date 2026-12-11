@@ -194,9 +194,14 @@ pub struct ListenEventSync {
     pub duration_ms: i64,
 }
 
-/// Ekspor peristiwa mendengar terbaru untuk dikirim ke cloud Supabase.
+/// Ekspor peristiwa mendengar untuk dikirim ke cloud Supabase.
+/// `limit == 0` mengekspor seluruh baris tanpa batas.
 pub fn ekspor_event(db: &crate::db::Db, limit: usize) -> AppResult<Vec<ListenEventSync>> {
-    let lim = limit.clamp(1, 2000) as i64;
+    let lim: i64 = if limit == 0 {
+        -1
+    } else {
+        limit.min(i64::MAX as usize) as i64
+    };
     db.with(|c| {
         let mut stmt = c.prepare(
             "SELECT le.video_id, le.started_at, le.delta_ms,
@@ -234,7 +239,7 @@ pub fn impor_event(db: &crate::db::Db, events: &[ListenEventSync]) -> AppResult<
     db.with(|c| {
         let tx = c.unchecked_transaction()?;
         let mut inserted = 0usize;
-        for ev in events.iter().take(2000) {
+        for ev in events.iter() {
             if ev.video_id.trim().is_empty() || ev.delta_ms <= 0 || ev.started_at <= 0 {
                 continue;
             }
@@ -604,5 +609,32 @@ mod tests {
         assert_eq!(keluar.len(), 1);
         assert_eq!(keluar[0].title, "Dari Desktop");
         assert_eq!(keluar[0].duration_ms, 200_000);
+    }
+
+    /// Ekspor dan impor harus mampu memproses >2.500 baris tanpa terpotong batas 2.000.
+    #[test]
+    fn ekspor_dan_impor_event_lebih_dari_2500_baris() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let total = 2_600usize;
+        let events: Vec<ListenEventSync> = (0..total)
+            .map(|i| ListenEventSync {
+                video_id: format!("vid_{}", i % 20),
+                started_at: 1_700_000_000_000 + (i as i64) * 5_000,
+                delta_ms: 5_000,
+                title: format!("Lagu {}", i % 20),
+                artist: "Artis Uji".into(),
+                album: None,
+                duration_ms: 180_000,
+            })
+            .collect();
+
+        let masuk = impor_event(&db, &events).unwrap();
+        assert_eq!(masuk, total, "seluruh 2.600 baris harus masuk tanpa terpotong");
+
+        let keluar = ekspor_event(&db, 0).unwrap();
+        assert_eq!(keluar.len(), total, "ekspor penuh harus mengembalikan seluruh 2.600 baris");
+
+        let keluar_besar = ekspor_event(&db, 3_000).unwrap();
+        assert_eq!(keluar_besar.len(), total);
     }
 }

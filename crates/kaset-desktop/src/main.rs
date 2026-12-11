@@ -324,6 +324,8 @@ fn flush_listen(root: &mut Root) {
     let mulai = kaset_core::clock::trusted_now_ms(&root.state.db) - delta;
     if let Err(e) = db::listen::catat_delta(&root.state.db, &vid, delta, mulai) {
         tracing::warn!(error = %e, "gagal mencatat delta mendengar");
+    } else {
+        root.jadwalkan_auto_sync();
     }
     root.listen_ms = 0;
 }
@@ -528,6 +530,8 @@ struct Root {
     prefetch_gen: Arc<AtomicU64>,
     /// Debounce + guard auto-sync Supabase (D1).
     sync_sched: kaset_core::sync_guard::SyncScheduler,
+    /// Waktu terakhir auto-pull saat jendela kembali aktif (cooldown 60 dtk).
+    last_focus_sync: Option<Instant>,
     /// Dialog login Email OTP 6 digit (D2).
     pub otp: Option<otp_dialog::OtpState>,
     /// Bahasa UI aktif (D3). Sumber tunggal: `kaset_core::i18n`.
@@ -1311,6 +1315,7 @@ impl Root {
             prefetch_siap_pada: None,
             prefetch_gen: Arc::new(AtomicU64::new(0)),
             sync_sched: kaset_core::sync_guard::SyncScheduler::default(),
+            last_focus_sync: None,
             search_force_closed: false,
             create_menu: false,
             lyrics_open: false,
@@ -1662,6 +1667,7 @@ impl Root {
     /// Ganti tema Terminal Malam <-> Terminal Kertas tanpa restart.
     fn toggle_theme(&mut self, cx: &mut Context<Self>) {
         self.set_theme(theme::toggle_mode(), cx);
+        self.jadwalkan_auto_sync();
         tracing::info!(?self.theme_mode, "tema diganti");
     }
 
@@ -6348,6 +6354,11 @@ impl Render for Root {
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let ks = &ev.keystroke;
 
+                if ks.key == "f11" || (ks.modifiers.alt && ks.key == "enter") {
+                    window.toggle_fullscreen();
+                    return;
+                }
+
                 if this.lyrics_fullscreen {
                     match ks.key.as_str() {
                         "escape" => {
@@ -6533,6 +6544,13 @@ impl Render for Root {
                     if this.form_mode != SidebarForm::None {
                         this.form_mode = SidebarForm::None;
                         this.form_input.clear();
+                    } else if !this.search_query.is_empty() {
+                        this.search_query.clear();
+                        this.search_state = SearchState::Idle;
+                        this.search_note = None;
+                    } else if window.is_fullscreen() {
+                        window.toggle_fullscreen();
+                        return;
                     } else {
                         this.search_query.clear();
                         this.search_state = SearchState::Idle;
@@ -7224,6 +7242,64 @@ fn pasang_icon_jendela(window: &Window) {
     }
 }
 
+/// Subclass Win32 WndProc untuk memperbaiki bug gpui 0.2.2 di Windows 10:
+/// gpui mencegat `WM_NCLBUTTONDOWN` untuk `HTMINBUTTON`/`HTMAXBUTTON`/`HTCLOSE`
+/// bahkan pada titlebar native (`hide_title_bar == false`), sehingga tombol
+/// minimize/maximize/close tidak merespons klik. Meneruskannya langsung ke
+/// `DefWindowProcW` mengembalikan perilaku tombol native Windows 10.
+#[cfg(target_os = "windows")]
+static ORIG_WNDPROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn wndproc_titlebar_fix(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: windows_sys::Win32::Foundation::WPARAM,
+    lparam: windows_sys::Win32::Foundation::LPARAM,
+) -> windows_sys::Win32::Foundation::LRESULT {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcW, DefWindowProcW, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, WM_NCLBUTTONDOWN,
+        WNDPROC,
+    };
+
+    if msg == WM_NCLBUTTONDOWN
+        && matches!(wparam as u32, HTMINBUTTON | HTMAXBUTTON | HTCLOSE)
+    {
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    }
+    let orig = ORIG_WNDPROC.load(Ordering::Relaxed);
+    if orig != 0 {
+        let proc_fn: WNDPROC = unsafe { std::mem::transmute(orig) };
+        unsafe { CallWindowProcW(proc_fn, hwnd, msg, wparam, lparam) }
+    } else {
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn pasang_hook_titlebar_win10(window: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, GWLP_WNDPROC};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(w) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = w.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+    let prev = unsafe {
+        SetWindowLongPtrW(
+            hwnd,
+            GWLP_WNDPROC,
+            wndproc_titlebar_fix as *const () as isize,
+        )
+    };
+    if prev != 0 {
+        ORIG_WNDPROC.store(prev, Ordering::Relaxed);
+    }
+}
+
 fn main() {
     // WAJIB paling awal: dua provider rustls (ring + aws-lc-rs) terkompilasi di
     // workspace ini, jadi rustls tak bisa menebak default dan panic di worker
@@ -7345,7 +7421,28 @@ fn main() {
                     window.set_window_title("Kaset");
                     #[cfg(target_os = "windows")]
                     pasang_icon_jendela(window);
+                    #[cfg(target_os = "windows")]
+                    pasang_hook_titlebar_win10(window);
                     cx.new(|cx| {
+                        // Auto-pull saat jendela kembali fokus (cooldown 60 dtk).
+                        cx.observe_window_activation(window, |this: &mut Root, window, cx| {
+                            if !window.is_window_active()
+                                || this.auth.session.is_none()
+                                || !this.auth_boot
+                            {
+                                return;
+                            }
+                            let now = Instant::now();
+                            let boleh = this
+                                .last_focus_sync
+                                .map(|t| now.saturating_duration_since(t) >= Duration::from_secs(60))
+                                .unwrap_or(true);
+                            if boleh {
+                                this.last_focus_sync = Some(now);
+                                this.sinkron_sekarang(cx);
+                            }
+                        })
+                        .detach();
                         Root::new(
                             Arc::clone(&rt),
                             Arc::clone(&state),

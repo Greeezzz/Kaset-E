@@ -483,7 +483,12 @@ class KasetAppModel(
     fun gantiNamaProfil(nama: String, selesai: (Result<Unit>) -> Unit = {}) {
         scope.launch {
             val r = repo.updateProfileName(nama)
-            if (r.isSuccess) muatProfil() else galatAksi = pesanError(r.exceptionOrNull()!!)
+            if (r.isSuccess) {
+                muatProfil()
+                jadwalkanSync()
+            } else {
+                galatAksi = pesanError(r.exceptionOrNull()!!)
+            }
             selesai(r)
         }
     }
@@ -491,7 +496,10 @@ class KasetAppModel(
     fun gantiAvatar(bytes: ByteArray, ext: String) {
         scope.launch {
             repo.setProfileAvatar(bytes, ext)
-                .onSuccess { muatProfil() }
+                .onSuccess {
+                    muatProfil()
+                    jadwalkanSync()
+                }
                 .onFailure { galatAksi = pesanError(it) }
         }
     }
@@ -499,7 +507,10 @@ class KasetAppModel(
     fun hapusAvatar() {
         scope.launch {
             repo.clearProfileAvatar()
-                .onSuccess { muatProfil() }
+                .onSuccess {
+                    muatProfil()
+                    jadwalkanSync()
+                }
                 .onFailure { galatAksi = pesanError(it) }
         }
     }
@@ -747,10 +758,26 @@ class KasetAppModel(
         }
     }
 
+    private var lastResumeSyncMs: Long = 0L
+
+    /**
+     * Auto-pull saat aplikasi kembali ke foreground (`ON_RESUME`) dengan
+     * cooldown minimal 60 detik agar tidak membanjiri server.
+     */
+    fun sinkronSaatResume() {
+        if (auth?.loggedIn != true) return
+        val now = System.currentTimeMillis()
+        if (now - lastResumeSyncMs < 60_000L) return
+        lastResumeSyncMs = now
+        sinkron(manual = false)
+    }
+
     /**
      * Mutasi lokal → auto-sync tertunda 4 dtk. Timer direset setiap mutasi
      * baru; tidak ada request kalau sesi belum login.
      */
+    fun jadwalkanSync() = jadwalkanAutoSync()
+
     private fun jadwalkanAutoSync() {
         if (auth?.loggedIn != true) return
         autoSyncJob?.cancel()

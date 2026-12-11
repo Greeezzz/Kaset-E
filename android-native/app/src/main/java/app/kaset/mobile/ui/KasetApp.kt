@@ -68,6 +68,18 @@ fun KasetApp() {
     val model = remember { KasetAppModel(KasetRepository(context), playback, scope, versi, prefs) }
     LaunchedEffect(Unit) { model.muatAwal() }
 
+    // Auto-pull saat aplikasi kembali ke foreground (cooldown 60 dtk).
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                model.sinkronSaatResume()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // Deep link `kaset://auth/callback` dari MainActivity (singleTask).
     LaunchedEffect(Unit) {
         AuthCallbackBus.callback.collect { url -> model.prosesCallback(url) }

@@ -2078,7 +2078,7 @@ async fn sinkron(
     // dan `resolution=ignore-duplicates`, sedangkan `impor_event` menolak
     // pasangan yang sudah ada. Aman dipanggil berulang tanpa menggandakan
     // angka durasi dengar.
-    if let Ok(events) = kaset_core::db::listen::ekspor_event(db, 2000) {
+    if let Ok(events) = kaset_core::db::listen::ekspor_event(db, 0) {
         let rows: Vec<_> = events
             .iter()
             .map(|e| {

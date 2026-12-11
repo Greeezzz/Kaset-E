@@ -1553,7 +1553,7 @@ async fn sync_penuh(db: &Db, mut session: Session, gen: u64) -> Result<(Session,
     // 6. Preferensi profil (last-write-wins) + statistik mendengar.
     sinkron_profil_dan_preferensi(db, &client, &uid, &token, &session, &mut lap).await;
 
-    if let Ok(events) = db::listen::ekspor_event(db, 2000) {
+    if let Ok(events) = db::listen::ekspor_event(db, 0) {
         let rows: Vec<_> = events
             .iter()
             .map(|e| {
@@ -1569,16 +1569,20 @@ async fn sync_penuh(db: &Db, mut session: Session, gen: u64) -> Result<(Session,
                 })
             })
             .collect();
-        if !rows.is_empty() {
-            let _ = panggil(
+        for batch in rows.chunks(500) {
+            if let Err(e) = panggil(
                 &client,
                 reqwest::Method::POST,
                 "cloud_listen_events?on_conflict=user_id,video_id,started_at",
                 &token,
-                Some(serde_json::Value::Array(rows)),
+                Some(serde_json::Value::Array(batch.to_vec())),
                 Some("resolution=ignore-duplicates,return=minimal"),
             )
-            .await;
+            .await
+            {
+                lap.peringatan.push(format!("dengar: {e}"));
+                break;
+            }
         }
     }
 
@@ -1592,19 +1596,16 @@ async fn sync_penuh(db: &Db, mut session: Session, gen: u64) -> Result<(Session,
         album: Option<String>,
         duration_ms: Option<i64>,
     }
-    if let Ok(v) = panggil(
+    match panggil_semua::<CloudListen>(
         &client,
-        reqwest::Method::GET,
         &format!(
-            "cloud_listen_events?user_id=eq.{uid}&select=video_id,started_at,delta_ms,title,artist,album,duration_ms&order=started_at.desc&limit=2000"
+            "cloud_listen_events?user_id=eq.{uid}&select=video_id,started_at,delta_ms,title,artist,album,duration_ms&order=started_at.desc"
         ),
         &token,
-        None,
-        None,
     )
     .await
     {
-        if let Ok(rows) = serde_json::from_value::<Vec<CloudListen>>(v) {
+        Ok(rows) => {
             let events: Vec<ListenEventSync> = rows
                 .into_iter()
                 .map(|e| ListenEventSync {
@@ -1619,6 +1620,7 @@ async fn sync_penuh(db: &Db, mut session: Session, gen: u64) -> Result<(Session,
                 .collect();
             let _ = db::listen::impor_event(db, &events);
         }
+        Err(e) => lap.peringatan.push(format!("tarik dengar: {e}")),
     }
 
     Ok((session, lap))
