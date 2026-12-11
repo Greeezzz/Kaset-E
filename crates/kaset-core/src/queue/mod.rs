@@ -20,6 +20,8 @@
 //! Karena `items` tidak pernah diacak, mematikan shuffle cukup mengembalikan
 //! `order` ke identitas — urutan asli tidak perlu disimpan terpisah.
 
+use std::collections::VecDeque;
+
 use serde::{Deserialize, Serialize};
 
 use crate::models::{QueueItem, RepeatMode, Track};
@@ -63,7 +65,16 @@ impl Rng {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueueManager {
-    /// Urutan asli (tampilan). Tidak pernah diubah oleh shuffle.
+    /// Antrean spesial persisten (Play Next / Add to Queue).
+    /// Tidak terhapus saat Context Queue diganti lewat `replace(...)`, dan
+    /// selalu diputar lebih dulu sebelum memajukan `cursor` di Context Queue.
+    #[serde(default)]
+    user_queue: VecDeque<QueueItem>,
+    /// Lagu yang sedang diputar apabila berasal dari `user_queue.pop_front()`.
+    /// `None` bila lagu aktif berasal dari Context Queue (`items[order[cursor]]`).
+    #[serde(default)]
+    current_user_item: Option<QueueItem>,
+    /// Urutan asli (tampilan) Context Queue. Tidak pernah diubah oleh shuffle.
     items: Vec<QueueItem>,
     /// Permutasi indeks ke `items` = urutan pemutaran.
     order: Vec<usize>,
@@ -97,6 +108,8 @@ impl Default for QueueManager {
 impl QueueManager {
     pub fn new(seed: u64) -> Self {
         Self {
+            user_queue: VecDeque::new(),
+            current_user_item: None,
             items: Vec::new(),
             order: Vec::new(),
             cursor: 0,
@@ -116,7 +129,17 @@ impl QueueManager {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
+        self.items.is_empty() && self.user_queue.is_empty() && self.current_user_item.is_none()
+    }
+
+    /// Daftar antrean spesial persisten (Play Next / Add to Queue).
+    pub fn user_queue(&self) -> &VecDeque<QueueItem> {
+        &self.user_queue
+    }
+
+    /// Jumlah lagu di antrean spesial.
+    pub fn user_queue_len(&self) -> usize {
+        self.user_queue.len()
     }
 
     pub fn shuffle_enabled(&self) -> bool {
@@ -134,6 +157,9 @@ impl QueueManager {
 
     /// Lagu yang sedang diputar.
     pub fn current(&self) -> Option<&QueueItem> {
+        if let Some(ref item) = self.current_user_item {
+            return Some(item);
+        }
         self.order.get(self.cursor).and_then(|&i| self.items.get(i))
     }
 
@@ -257,28 +283,76 @@ impl QueueManager {
         item_idx
     }
 
-    /// Sisipkan segera setelah lagu yang sedang diputar.
+    /// Sisipkan lagu ke depan `user_queue` (Play Next).
     ///
-    /// Kalau antrean kosong, perilakunya sama dengan `add`.
+    /// Masuk ke lapisan antrean spesial persisten — tidak akan terhapus saat
+    /// pengguna mengganti playlist/konteks lewat `replace(...)`.
     pub fn play_next(&mut self, track: Track) -> usize {
-        if self.items.is_empty() {
-            return self.add(track);
-        }
-
         let original_order = self.next_original_order();
-        self.items.push(QueueItem {
-            position: self.items.len() as i64,
+        self.user_queue.push_front(QueueItem {
+            position: 0,
             original_order,
             track,
             prioritas: true,
             prioritas_urut: original_order,
-            // Disisipkan SETELAH lagu aktif: ia justru lagu berikutnya.
             sudah_diputar: false,
         });
-        let item_idx = self.items.len() - 1;
-        let at = (self.cursor + 1).min(self.order.len());
-        self.order.insert(at, item_idx);
-        item_idx
+        self.reindex_user_queue();
+        0
+    }
+
+    /// Tambahkan lagu ke belakang `user_queue` (Add to Queue).
+    ///
+    /// Masuk ke lapisan antrean spesial persisten — tidak akan terhapus saat
+    /// pengguna mengganti playlist/konteks lewat `replace(...)`.
+    pub fn enqueue(&mut self, track: Track) -> usize {
+        let original_order = self.next_original_order();
+        self.user_queue.push_back(QueueItem {
+            position: self.user_queue.len() as i64,
+            original_order,
+            track,
+            prioritas: true,
+            prioritas_urut: original_order,
+            sudah_diputar: false,
+        });
+        self.reindex_user_queue();
+        self.user_queue.len().saturating_sub(1)
+    }
+
+    /// Hapus satu item dari `user_queue` pada indeks `idx`.
+    pub fn remove_user_queue(&mut self, idx: usize) -> bool {
+        if idx < self.user_queue.len() {
+            self.user_queue.remove(idx);
+            self.reindex_user_queue();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Kosongkan antrean spesial (`user_queue`) saja tanpa menyentuh Context Queue.
+    pub fn clear_user_queue(&mut self) {
+        self.user_queue.clear();
+    }
+
+    /// Bersihkan seluruh antrean: baik `user_queue` maupun Context Queue.
+    pub fn reset_queue(&mut self) {
+        self.user_queue.clear();
+        self.current_user_item = None;
+        self.items.clear();
+        self.order.clear();
+        self.cursor = 0;
+    }
+
+    /// Alias eksplisit untuk [`Self::reset_queue`].
+    pub fn clear_all(&mut self) {
+        self.reset_queue();
+    }
+
+    fn reindex_user_queue(&mut self) {
+        for (i, it) in self.user_queue.iter_mut().enumerate() {
+            it.position = i as i64;
+        }
     }
 
     fn next_original_order(&self) -> i64 {
@@ -344,19 +418,22 @@ impl QueueManager {
         true
     }
 
-    /// Kosongkan antrean.
+    /// Kosongkan seluruh antrean (spesial + konteks).
     pub fn clear(&mut self) {
-        self.items.clear();
-        self.order.clear();
-        self.cursor = 0;
+        self.reset_queue();
     }
 
-    /// Ganti seluruh antrean dengan daftar baru dan mulai dari `start_index`.
+    /// Ganti Context Queue dengan daftar baru dan mulai dari `start_index`.
+    ///
+    /// **TIDAK menghapus `user_queue`**: lagu yang pengguna masukkan lewat
+    /// *Play Next* / *Add to Queue* tetap dipertahankan dan diputar lebih dulu
+    /// saat `next()` / `advance()`.
     ///
     /// Kalau shuffle aktif, lagu yang dipilih (`start_index`) ditaruh di posisi
     /// pertama (`cursor = 0`) lalu sisanya diacak — jadi klik ganda baris #7
     /// selalu memutar baris #7 lebih dulu, bukan lagu acak lain.
     pub fn replace(&mut self, tracks: Vec<Track>, start_index: usize) {
+        self.current_user_item = None;
         self.items = tracks
             .into_iter()
             .enumerate()
@@ -389,6 +466,7 @@ impl QueueManager {
     /// Ajukan lagu pada posisi pemutaran `pos` sebagai lagu aktif.
     pub fn jump_to(&mut self, pos: usize) -> bool {
         if pos < self.order.len() {
+            self.current_user_item = None;
             self.cursor = pos;
             self.tandai_sampai_cursor();
             true
@@ -481,7 +559,10 @@ impl QueueManager {
 
     // ------------------------------------------------------- navigasi lagu
 
-    /// Lagi berikutnya, atau `None` kalau antrean sudah habis.
+    /// Lagu berikutnya, atau `None` kalau antrean sudah habis.
+    ///
+    /// Selalu memutar `user_queue.pop_front()` lebih dulu sebelum memajukan
+    /// `cursor` di Context Queue.
     ///
     /// Semantik repeat:
     /// - `One` tidak ditangani di sini — pemanggil yang mengulang lagu yang
@@ -489,6 +570,14 @@ impl QueueManager {
     /// - `All` membungkus ke awal setelah lagu terakhir.
     /// - `Off` berhenti di akhir.
     pub fn advance(&mut self) -> Option<&QueueItem> {
+        if let Some(mut next_user) = self.user_queue.pop_front() {
+            next_user.sudah_diputar = true;
+            self.reindex_user_queue();
+            self.current_user_item = Some(next_user);
+            return self.current_user_item.as_ref();
+        }
+        self.current_user_item = None;
+
         if self.order.is_empty() {
             return None;
         }
@@ -503,13 +592,24 @@ impl QueueManager {
         self.current()
     }
 
-    /// Lagi berikutnya TANPA memindahkan cursor — dipakai prefetch.
+    /// Alias untuk [`Self::advance`].
+    pub fn next(&mut self) -> Option<&QueueItem> {
+        self.advance()
+    }
+
+    /// Lagu berikutnya TANPA memindahkan cursor — dipakai prefetch.
     ///
     /// Semantiknya sama dengan [`QueueManager::advance`] ditambah aturan
     /// prefetch: `RepeatMode::One` mengulang lagu yang sama, jadi tidak ada
     /// URL baru untuk disiapkan dan hasilnya `None`.
     pub fn peek_next(&self) -> Option<&QueueItem> {
-        if self.order.is_empty() || self.repeat == RepeatMode::One {
+        if self.repeat == RepeatMode::One {
+            return None;
+        }
+        if let Some(front) = self.user_queue.front() {
+            return Some(front);
+        }
+        if self.order.is_empty() {
             return None;
         }
         let idx = if self.cursor + 1 < self.order.len() {
@@ -522,9 +622,13 @@ impl QueueManager {
         self.order.get(idx).and_then(|&i| self.items.get(i))
     }
 
-    /// Lagi sebelumnya. Tidak membungkus dari awal, sesuai kebiasaan player:
+    /// Lagu sebelumnya. Tidak membungkus dari awal, sesuai kebiasaan player:
     /// di lagu pertama, "previous" mengulang lagu aktif.
     pub fn retreat(&mut self) -> Option<&QueueItem> {
+        if self.current_user_item.is_some() {
+            self.current_user_item = None;
+            return self.current();
+        }
         if self.order.is_empty() {
             return None;
         }
@@ -533,6 +637,20 @@ impl QueueManager {
         }
         self.tandai_sampai_cursor();
         self.current()
+    }
+
+    /// Pulihkan antrean beserta `user_queue` dari database.
+    pub fn restore_with_user_queue(
+        items: Vec<QueueItem>,
+        user_queue: Vec<QueueItem>,
+        cursor: usize,
+        shuffle: bool,
+        repeat: RepeatMode,
+    ) -> Self {
+        let mut q = Self::restore(items, cursor, shuffle, repeat);
+        q.user_queue = user_queue.into_iter().collect();
+        q.reindex_user_queue();
+        q
     }
 
     /// Pulihkan antrean dari database (app dibuka lagi).
@@ -737,18 +855,56 @@ mod tests {
         q.add(track("a"));
         q.add(track("b"));
         q.add(track("c"));
-        // Sisipkan setelah 'a' (yang sedang diputar)
+        // Sisipkan ke depan user_queue; akan diputar sebelum 'b'.
         q.play_next(track("x"));
-        assert_eq!(ids(&q), vec!["a", "x", "b", "c"]);
         assert_eq!(q.current().unwrap().track.video_id, "a");
+        assert_eq!(q.user_queue().len(), 1);
+        assert_eq!(q.next().unwrap().track.video_id, "x");
+        assert_eq!(q.next().unwrap().track.video_id, "b");
     }
 
     #[test]
-    fn play_next_pada_antrean_kosong_sama_dengan_add() {
+    fn play_next_pada_antrean_kosong_masuk_user_queue() {
         let mut q = QueueManager::new(1);
         q.play_next(track("solo"));
-        assert_eq!(ids(&q), vec!["solo"]);
-        assert_eq!(q.current().unwrap().track.video_id, "solo");
+        assert_eq!(q.user_queue().len(), 1);
+        assert_eq!(q.next().unwrap().track.video_id, "solo");
+    }
+
+    #[test]
+    fn user_queue_persisten_saat_replace_dan_bisa_direset() {
+        let mut q = QueueManager::new(1);
+        q.replace(vec![track("p1"), track("p2")], 0);
+        assert_eq!(q.current().unwrap().track.video_id, "p1");
+
+        // Tambah 2 lagu ke user_queue: enqueue (belakang) lalu play_next (depan).
+        q.enqueue(track("u_back"));
+        q.play_next(track("u_front"));
+        assert_eq!(q.user_queue().len(), 2);
+
+        // Ganti playlist (Context Queue) lewat replace: user_queue HARUS tetap utuh!
+        q.replace(vec![track("n1"), track("n2"), track("n3")], 0);
+        assert_eq!(q.current().unwrap().track.video_id, "n1");
+        assert_eq!(q.user_queue().len(), 2);
+
+        // next() selalu memutar user_queue.pop_front() lebih dulu sebelum n2.
+        assert_eq!(q.next().unwrap().track.video_id, "u_front");
+        assert_eq!(q.next().unwrap().track.video_id, "u_back");
+        assert_eq!(q.next().unwrap().track.video_id, "n2");
+
+        // Uji clear_user_queue() hanya menghapus antrean spesial.
+        q.enqueue(track("u_extra"));
+        assert_eq!(q.user_queue().len(), 1);
+        q.clear_user_queue();
+        assert!(q.user_queue().is_empty());
+        assert_eq!(q.len(), 3, "Context Queue tidak ikut terhapus");
+
+        // Uji reset_queue() menghapus antrean spesial maupun konteks.
+        q.enqueue(track("u_extra2"));
+        q.reset_queue();
+        assert!(q.user_queue().is_empty());
+        assert!(q.is_empty());
+        assert_eq!(q.len(), 0);
     }
 
     /// Regresi: mengklik lagu baru saat antrean sudah berisi lagu lain harus

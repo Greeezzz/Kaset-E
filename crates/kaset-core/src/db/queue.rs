@@ -18,6 +18,7 @@ use crate::queue::QueueManager;
 const KEY_CURSOR: &str = "queue.cursor";
 const KEY_SHUFFLE: &str = "queue.shuffle";
 const KEY_REPEAT: &str = "queue.repeat";
+const KEY_USER_QUEUE: &str = "queue.user_queue";
 
 /// Simpan seluruh antrean. Selalu menimpa isi lama dalam satu transaksi supaya
 /// tidak ada keadaan setengah tersimpan kalau aplikasi mati di tengah.
@@ -60,6 +61,8 @@ pub fn save(db: &Db, queue: &QueueManager) -> AppResult<()> {
         if queue.shuffle_enabled() { "1" } else { "0" },
     )?;
     set_setting(db, KEY_REPEAT, repeat_to_str(queue.repeat()))?;
+    let uq_json = serde_json::to_string(queue.user_queue()).unwrap_or_else(|_| "[]".to_string());
+    set_setting(db, KEY_USER_QUEUE, &uq_json)?;
     Ok(())
 }
 
@@ -103,7 +106,11 @@ pub fn load(db: &Db) -> AppResult<Option<QueueManager>> {
         Ok(out)
     })?;
 
-    if items.is_empty() {
+    let user_queue: Vec<QueueItem> = get_setting(db, KEY_USER_QUEUE)?
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+
+    if items.is_empty() && user_queue.is_empty() {
         return Ok(None);
     }
 
@@ -116,7 +123,9 @@ pub fn load(db: &Db) -> AppResult<Option<QueueManager>> {
         .map(str_to_repeat)
         .unwrap_or(RepeatMode::Off);
 
-    Ok(Some(QueueManager::restore(items, cursor, shuffle, repeat)))
+    Ok(Some(QueueManager::restore_with_user_queue(
+        items, user_queue, cursor, shuffle, repeat,
+    )))
 }
 
 /// Hapus antrean tersimpan.
@@ -126,6 +135,7 @@ pub fn clear(db: &Db) -> AppResult<()> {
         Ok(())
     })?;
     set_setting(db, KEY_CURSOR, "0")?;
+    set_setting(db, KEY_USER_QUEUE, "[]")?;
     Ok(())
 }
 

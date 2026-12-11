@@ -99,6 +99,7 @@ pub fn render_panel(root: &Root, _window: &Window, cx: &mut Context<Root>) -> Di
 
 fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
     let count = root.queue_items.len();
+    let user_count = root.user_queue_items.len();
     let active = root.queue_active;
 
     let mut body = div()
@@ -110,6 +111,49 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
         .px_3()
         .py_3()
         .gap_2();
+
+    // Header aksi cepat: tombol RESET QUEUE selalu jelas saat ada antrean.
+    if count > 0 || user_count > 0 {
+        body = body.child(
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(9.5))
+                        .font_family(theme::font_mono())
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(theme::dim())
+                        .child(SharedString::from(format!(
+                            "ANTREAN ({} SPESIAL · {} KONTEKS)",
+                            user_count, count
+                        ))),
+                )
+                .child(
+                    div()
+                        .id("btn-reset-queue")
+                        .px_2()
+                        .py_1()
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(theme::line_strong())
+                        .bg(theme::panel())
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(theme::accent()).text_color(theme::accent_text()))
+                        .text_size(px(9.5))
+                        .font_family(theme::font_mono())
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(theme::muted())
+                        .child("RESET QUEUE")
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            this.queue_clear(cx);
+                        })),
+                ),
+        );
+    }
 
     // SEDANG DIPUTAR: kartu beraksen kiri.
     if let Some(trk) = &root.selected_track {
@@ -175,11 +219,123 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
         );
     }
 
-    if count == 0 {
+    if count == 0 && user_count == 0 {
         return body.child(ui::empty_state(
             "QUEUE KOSONG",
             "Putar playlist atau tambah lagu.",
         ));
+    }
+
+    // Seksi 1: ANTREAN SPESIAL (NEXT UP) — persisten saat ganti playlist/search.
+    if user_count > 0 {
+        let mut special_box = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .pb_2()
+            .border_b_1()
+            .border_color(theme::line())
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(9.5))
+                            .font_family(theme::font_mono())
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(theme::accent_text())
+                            .child(SharedString::from(format!(
+                                "ANTREAN SPESIAL (NEXT UP · {user_count})"
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .id("btn-clear-user-queue")
+                            .px_1p5()
+                            .py(px(2.0))
+                            .rounded(px(5.0))
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(theme::accent_text()))
+                            .text_size(px(9.0))
+                            .font_family(theme::font_mono())
+                            .text_color(theme::muted())
+                            .child("HAPUS SPESIAL")
+                            .on_click(cx.listener(|this, _, _w, cx| {
+                                this.queue_clear_user(cx);
+                            })),
+                    ),
+            );
+
+        for (idx, trk) in root.user_queue_items.iter().enumerate() {
+            let title = trk.title.clone();
+            let artist = root.label_artis(trk);
+            let cover = covers::art(34.0, &trk.video_id, &trk.title, &root.covers);
+            special_box = special_box.child(
+                div()
+                    .id(SharedString::from(format!("uq-{idx}")))
+                    .w_full()
+                    .h(px(46.0))
+                    .px_2()
+                    .rounded(px(8.0))
+                    .bg(theme::panel())
+                    .border_1()
+                    .border_color(theme::line())
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(cover)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .font_family(theme::font_body())
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(theme::ink())
+                                    .whitespace_nowrap()
+                                    .overflow_hidden()
+                                    .child(SharedString::from(title)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_family(theme::font_body())
+                                    .text_color(theme::muted())
+                                    .whitespace_nowrap()
+                                    .overflow_hidden()
+                                    .child(SharedString::from(artist)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("uq-del-{idx}")))
+                            .px_1p5()
+                            .py_1()
+                            .rounded(px(6.0))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme::line()).text_color(theme::ink()))
+                            .text_size(px(10.0))
+                            .font_family(theme::font_mono())
+                            .text_color(theme::muted())
+                            .child("×")
+                            .on_click(cx.listener(move |this, _, _w, cx| {
+                                this.queue_remove_user(idx, cx);
+                            })),
+                    ),
+            );
+        }
+
+        body = body.child(special_box);
     }
 
     let start = root.queue_active.map(|c| (c + 1).min(count)).unwrap_or(0);
@@ -401,19 +557,25 @@ impl Root {
         }
     }
 
-    /// Segarkan cermin antrean untuk panel (play order + posisi aktif).
+    /// Segarkan cermin antrean untuk panel (user_queue + play order + posisi aktif).
     pub(crate) fn refresh_queue(&mut self) {
-        let (items, active) = self.state.with_queue(|q| {
+        let (items, user_items, active) = self.state.with_queue(|q| {
             let order = q.play_order();
             let cursor = q.cursor();
             let rows: Vec<TrackRow> = order
                 .iter()
                 .map(|i| TrackRow::from_track(&i.track))
                 .collect();
+            let user_rows: Vec<TrackRow> = q
+                .user_queue()
+                .iter()
+                .map(|i| TrackRow::from_track(&i.track))
+                .collect();
             let active = if rows.is_empty() { None } else { Some(cursor) };
-            (rows, active)
+            (rows, user_rows, active)
         });
         self.queue_items = items;
+        self.user_queue_items = user_items;
         self.queue_active = active;
 
         // Badge [SARAN]: hanya saat smart shuffle; bobot dari core.
@@ -470,21 +632,39 @@ impl Root {
         }
     }
 
-    pub(crate) fn queue_clear(&mut self, cx: &mut Context<Self>) {
-        self.state.with_queue(|q| q.clear());
-        let _ = db::queue::clear(&self.state.db);
+    pub(crate) fn queue_remove_user(&mut self, idx: usize, cx: &mut Context<Self>) {
+        let ok = self.state.with_queue(|q| q.remove_user_queue(idx));
+        if ok {
+            self.simpan_queue();
+            self.refresh_queue();
+            self.show_toast("Lagu dihapus dari antrean spesial", crate::ToastKind::Info);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn queue_clear_user(&mut self, cx: &mut Context<Self>) {
+        self.state.with_queue(|q| q.clear_user_queue());
+        self.simpan_queue();
         self.refresh_queue();
-        self.show_toast("Antrean dibersihkan", crate::ToastKind::Info);
+        self.show_toast("Antrean spesial dibersihkan", crate::ToastKind::Info);
         cx.notify();
     }
 
-    /// Tambah ke akhir antrean (menu aksi).
+    pub(crate) fn queue_clear(&mut self, cx: &mut Context<Self>) {
+        self.state.with_queue(|q| q.reset_queue());
+        let _ = db::queue::clear(&self.state.db);
+        self.refresh_queue();
+        self.show_toast("Antrean direset", crate::ToastKind::Info);
+        cx.notify();
+    }
+
+    /// Tambah ke belakang antrean spesial (Add to Queue).
     pub(crate) fn enqueue_track(&mut self, trk: TrackRow, cx: &mut Context<Self>) {
         let t: Track = trk.to_track();
-        self.state.with_queue(|q| q.add(t));
+        self.state.with_queue(|q| q.enqueue(t));
         self.simpan_queue();
         self.refresh_queue();
-        self.show_toast("Ditambahkan ke antrean", crate::ToastKind::Ok);
+        self.show_toast("Ditambahkan ke antrean spesial", crate::ToastKind::Ok);
         cx.notify();
     }
 

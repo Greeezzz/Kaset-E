@@ -378,9 +378,18 @@ class KasetMediaService : MediaSessionService() {
         sleepEndOfTrack = false
         bersihkanAntreanTerjadwal()
         val sebelumnya = PlaybackStateHolder.state.value.videoId
+        // Pertahankan Antrean Spesial (Play Next / Add to Queue) saat mengganti
+        // Context Queue dari playlist/search.
+        val specialStart = (currentIndex + 1).coerceIn(0, queue.size)
+        val specialEnd = (specialStart + priorityCount).coerceIn(specialStart, queue.size)
+        val preservedSpecial = if (priorityCount > 0 && specialStart < specialEnd) {
+            queue.subList(specialStart, specialEnd).toList()
+        } else {
+            emptyList()
+        }
         queueAsli = tracks.toList()
-        priorityCount = 0
         if (tracks.isEmpty()) {
+            priorityCount = 0
             queue = emptyList()
             flushListen(minMs = 1_000L, resetTrack = true)
             resolveJob?.cancel()
@@ -394,7 +403,7 @@ class KasetMediaService : MediaSessionService() {
         // langsung diacak. `queueAsli` menyimpan urutan asli supaya mematikan
         // shuffle nanti memulihkan urutan playlist.
         val acak = shuffleMode != "off" && tracks.size > 1
-        queue = if (acak) {
+        val baseQueue = if (acak) {
             buildList {
                 add(tracks[mulai])
                 addAll(tracks.filterIndexed { i, _ -> i != mulai }.shuffled())
@@ -403,6 +412,16 @@ class KasetMediaService : MediaSessionService() {
             tracks
         }
         currentIndex = if (acak) 0 else mulai
+        if (preservedSpecial.isNotEmpty()) {
+            val merged = baseQueue.toMutableList()
+            val insertAt = (currentIndex + 1).coerceIn(0, merged.size)
+            merged.addAll(insertAt, preservedSpecial)
+            queue = merged
+            priorityCount = preservedSpecial.size
+        } else {
+            queue = baseQueue
+            priorityCount = 0
+        }
         syncQueueState()
         simpanAntrean()
         // Menambah lagu ke antrean tidak boleh memotong lagu yang sedang main.

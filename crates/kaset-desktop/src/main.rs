@@ -445,6 +445,7 @@ struct Root {
     /// tidak membaca SQLite tiap frame.
     home_recent: Vec<TrackRow>,
     queue_items: Vec<TrackRow>,
+    user_queue_items: Vec<TrackRow>,
     queue_active: Option<usize>,
     overlay: Option<Overlay>,
     // Tahap 5C: cover, dialog native, lirik pro, layar penuh.
@@ -1232,6 +1233,7 @@ impl Root {
             fav_ids,
             home_recent,
             queue_items: Vec::new(),
+            user_queue_items: Vec::new(),
             queue_active: None,
             overlay: None,
             covers: covers::CoverCache::new(),
