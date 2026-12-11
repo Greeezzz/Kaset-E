@@ -1654,6 +1654,8 @@ struct CloudPlaylist {
     #[serde(default)]
     cover_mode: Option<String>,
     #[serde(default)]
+    cover_url: Option<String>,
+    #[serde(default)]
     updated_at: String,
     #[serde(default)]
     deleted_at: Option<String>,
@@ -1741,7 +1743,7 @@ async fn sinkron(
     let uid = sesi.user_id.clone();
     let mut r = AndroidSyncResult::kosong();
     let batas = sekarang_ms() - UMUR_TOMBSTONE_MS;
-    let select_pl = "client_uuid,name,description,cover_mode,updated_at,deleted_at";
+    let select_pl = "client_uuid,name,description,cover_mode,cover_url,updated_at,deleted_at";
 
     // 1. Tombstone playlist dari cloud (berhalaman agar tidak terpotong batas 1000 PostgREST).
     if let Ok(rows) = panggil_semua::<CloudPlaylist>(
@@ -1797,6 +1799,69 @@ async fn sinkron(
         }
     }
 
+    // Unduh cover kustom dari cloud bila cover_mode == "custom" & cover_url berubah/file belum ada.
+    if let Some(cover_dir) = kaset_core::paths::playlist_covers_dir() {
+        for c in &cloud_pl {
+            if c.cover_mode.as_deref() != Some("custom") {
+                continue;
+            }
+            let Some(url) = c.cover_url.as_deref().filter(|s| s.starts_with("https://")) else {
+                continue;
+            };
+            let Ok(Some(id)) = playlist::id_by_uuid(db, &c.client_uuid) else {
+                continue;
+            };
+            let Ok(lokal) = playlist::get(db, id) else {
+                continue;
+            };
+            let file_ada = lokal
+                .cover_path
+                .as_deref()
+                .is_some_and(|f| cover_dir.join(f).is_file());
+            if lokal.cover_url.as_deref() == Some(url) && file_ada {
+                continue;
+            }
+            if let Ok(bytes) = kaset_core::playlist_cover::download_image_bytes(client, url).await {
+                let fname = kaset_core::playlist_cover::file_name_for(id);
+                if std::fs::create_dir_all(&cover_dir).is_ok()
+                    && std::fs::write(cover_dir.join(&fname), &bytes).is_ok()
+                {
+                    let _ = playlist::set_downloaded_cover(db, id, &fname, url);
+                }
+            }
+        }
+    }
+
+    // Upload cover kustom lokal yang belum punya `cover_url` ke Supabase Storage.
+    if let Some(cover_dir) = kaset_core::paths::playlist_covers_dir() {
+        for p in playlist::list(db).unwrap_or_default() {
+            if p.cover_mode != "custom" || p.cover_url.is_some() {
+                continue;
+            }
+            let (Some(uuid), Some(cpath)) = (p.uuid.as_deref(), p.cover_path.as_deref()) else {
+                continue;
+            };
+            let Ok(raw) = std::fs::read(cover_dir.join(cpath)) else {
+                continue;
+            };
+            let jpeg = kaset_core::playlist_cover::process(&raw).unwrap_or(raw);
+            let obj = format!("{uid}/playlists/{uuid}.jpg");
+            if let Ok(url) = kaset_core::playlist_cover::upload_user_media(
+                client,
+                base,
+                key,
+                &token,
+                &obj,
+                jpeg,
+                sekarang_ms(),
+            )
+            .await
+            {
+                let _ = playlist::set_cover_url(db, p.id, Some(&url));
+            }
+        }
+    }
+
     let mut push_pl = Vec::new();
     for p in playlist::list(db).unwrap_or_default() {
         let Some(uuid) = p.uuid.clone() else { continue };
@@ -1806,6 +1871,7 @@ async fn sinkron(
             "name": p.name,
             "description": p.description.clone().filter(|s| !s.is_empty()),
             "cover_mode": p.cover_mode,
+            "cover_url": p.cover_url,
             "updated_at": ms_ke_iso(p.updated_at),
             "deleted_at": null,
         }));
@@ -2138,6 +2204,133 @@ async fn sinkron(
         match kaset_core::db::listen::impor_event(db, &events) {
             Ok(n) => r.listen_pulled = n as u32,
             Err(e) => r.warnings.push(format!("dengar: {e}")),
+        }
+    }
+
+    // 7. Sinkronisasi avatar akun dua arah lewat Supabase Storage `user-media/{uid}/avatar.jpg`.
+    if let Some(data_dir) = kaset_core::paths::data_dir() {
+        let avatar_file = data_dir.join("profil_avatar.jpg");
+        let pending_upload = kaset_core::db::get_setting(db, "profil_avatar_pending_upload")
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("1");
+        let reset_google = kaset_core::db::get_setting(db, "profil_avatar_reset_google")
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("1");
+        let cached_url = kaset_core::db::get_setting(db, "profil_avatar_cached_url")
+            .ok()
+            .flatten();
+
+        if pending_upload && avatar_file.is_file() {
+            if let Ok(bytes) = std::fs::read(&avatar_file) {
+                let obj = format!("{uid}/avatar.jpg");
+                match kaset_core::playlist_cover::upload_user_media(
+                    client,
+                    base,
+                    key,
+                    &token,
+                    &obj,
+                    bytes,
+                    sekarang_ms(),
+                )
+                .await
+                {
+                    Ok(url) => {
+                        let body = serde_json::json!({
+                            "user_id": uid,
+                            "avatar_url": url,
+                            "updated_at": ms_ke_iso(sekarang_ms()),
+                        });
+                        if panggil(
+                            client,
+                            reqwest::Method::POST,
+                            base,
+                            key,
+                            "cloud_user_preferences?on_conflict=user_id",
+                            &token,
+                            Some(body),
+                            Some("resolution=merge-duplicates,return=minimal"),
+                        )
+                        .await
+                        .is_ok()
+                        {
+                            let _ = kaset_core::db::set_setting(
+                                db,
+                                "profil_avatar_pending_upload",
+                                "0",
+                            );
+                            let _ =
+                                kaset_core::db::set_setting(db, "profil_avatar_cached_url", &url);
+                        }
+                    }
+                    Err(e) => r.warnings.push(format!("avatar: {e}")),
+                }
+            }
+        } else if reset_google {
+            let _ = kaset_core::db::set_setting(db, "profil_avatar_reset_google", "0");
+            if let Some(ref google_url) = sesi.avatar_url {
+                let body = serde_json::json!({
+                    "user_id": uid,
+                    "avatar_url": google_url,
+                    "updated_at": ms_ke_iso(sekarang_ms()),
+                });
+                let _ = panggil(
+                    client,
+                    reqwest::Method::POST,
+                    base,
+                    key,
+                    "cloud_user_preferences?on_conflict=user_id",
+                    &token,
+                    Some(body),
+                    Some("resolution=merge-duplicates,return=minimal"),
+                )
+                .await;
+                let _ = kaset_core::db::set_setting(db, "profil_avatar_cached_url", google_url);
+            }
+        } else if let Ok(v) = panggil(
+            client,
+            reqwest::Method::GET,
+            base,
+            key,
+            &format!("cloud_user_preferences?user_id=eq.{uid}&select=avatar_url"),
+            &token,
+            None,
+            None,
+        )
+        .await
+        {
+            #[derive(Deserialize)]
+            struct CloudAvatarRow {
+                avatar_url: Option<String>,
+            }
+            if let Ok(mut rows) = serde_json::from_value::<Vec<CloudAvatarRow>>(v) {
+                if let Some(cloud_url) = rows
+                    .pop()
+                    .and_then(|row| row.avatar_url)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| s.starts_with("https://"))
+                {
+                    let perlu_unduh = cached_url.as_deref() != Some(cloud_url.as_str())
+                        || !avatar_file.is_file();
+                    if perlu_unduh {
+                        if let Ok(bytes) =
+                            kaset_core::playlist_cover::download_image_bytes(client, &cloud_url)
+                                .await
+                        {
+                            if std::fs::write(&avatar_file, &bytes).is_ok() {
+                                let _ = kaset_core::db::set_setting(
+                                    db,
+                                    "profil_avatar_cached_url",
+                                    &cloud_url,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

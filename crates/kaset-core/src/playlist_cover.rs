@@ -23,7 +23,70 @@ pub const COVER_SIZE: u32 = 512;
 /// Batas dimensi decode, mencegah "decompression bomb" (PNG kecil yang
 /// mengembang jadi gigabyte di memori).
 const MAX_DIMENSION: u32 = 8192;
-const JPEG_QUALITY: u8 = 86;
+const JPEG_QUALITY: u8 = 82;
+
+/// Bucket Supabase Storage untuk avatar akun dan cover playlist kustom.
+pub const STORAGE_BUCKET: &str = "user-media";
+
+/// Upload byte JPEG ke Supabase Storage (`user-media/{object_path}`) dengan
+/// `x-upsert: true`, lalu mengembalikan public URL cache-busted `?v={ts_ms}`.
+pub async fn upload_user_media(
+    client: &reqwest::Client,
+    supabase_url: &str,
+    anon_key: &str,
+    access_token: &str,
+    object_path: &str,
+    jpeg_bytes: Vec<u8>,
+    ts_ms: i64,
+) -> Result<String, String> {
+    let base = supabase_url.trim_end_matches('/');
+    let path = object_path.trim_start_matches('/');
+    let url = format!("{base}/storage/v1/object/{STORAGE_BUCKET}/{path}");
+    let resp = client
+        .post(&url)
+        .header("apikey", anon_key)
+        .header("Authorization", format!("Bearer {access_token}"))
+        .header("x-upsert", "true")
+        .header("Content-Type", "image/jpeg")
+        .body(jpeg_bytes)
+        .send()
+        .await
+        .map_err(|e| format!("gagal upload media: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("upload media HTTP {}: {}", status.as_u16(), body));
+    }
+    Ok(format!(
+        "{base}/storage/v1/object/public/{STORAGE_BUCKET}/{path}?v={ts_ms}"
+    ))
+}
+
+/// Unduh byte gambar dari URL HTTPS (maks. 2 MB) untuk avatar / cover playlist.
+pub async fn download_image_bytes(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<Vec<u8>, String> {
+    if !url.starts_with("https://") {
+        return Err("URL media harus https".into());
+    }
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("gagal unduh media: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("unduh media HTTP {}", resp.status().as_u16()));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("gagal baca body media: {e}"))?;
+    if bytes.is_empty() || bytes.len() > 2 * 1024 * 1024 {
+        return Err("ukuran media tidak valid".into());
+    }
+    Ok(bytes.to_vec())
+}
 
 /// Deteksi format dari magic bytes. Ekstensi nama file tidak dipercaya.
 pub fn detect_format(bytes: &[u8]) -> Option<ImageFormat> {

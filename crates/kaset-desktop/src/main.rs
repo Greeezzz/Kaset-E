@@ -5457,7 +5457,36 @@ impl Root {
                 }
                 _ => {}
             },
+            files::PickResult::Avatar(hasil) => match hasil {
+                Ok(jpeg_bytes) => {
+                    if let Err(e) = auth_sync::simpan_avatar_lokal(&jpeg_bytes) {
+                        self.show_toast(format!("Gagal simpan avatar: {e}"), ToastKind::Danger);
+                    } else {
+                        let _ = db::set_setting(&self.state.db, "profil_avatar_pending_upload", "1");
+                        let _ = db::set_setting(&self.state.db, "profil_avatar_reset_google", "0");
+                        self.jadwalkan_auto_sync();
+                        self.show_toast("Foto profil diperbarui", ToastKind::Ok);
+                    }
+                    cx.notify();
+                }
+                Err(err) => {
+                    if !err.is_empty() {
+                        self.show_toast(format!("Avatar gagal: {err}"), ToastKind::Danger);
+                        cx.notify();
+                    }
+                }
+            },
         }
+    }
+
+    /// Kembalikan foto profil ke foto bawaan akun Google.
+    fn reset_avatar_google(&mut self, cx: &mut Context<Self>) {
+        let _ = db::set_setting(&self.state.db, "profil_avatar_pending_upload", "0");
+        let _ = db::set_setting(&self.state.db, "profil_avatar_reset_google", "1");
+        let _ = db::set_setting(&self.state.db, "profil_avatar_cached_url", "");
+        self.jadwalkan_auto_sync();
+        self.show_toast("Foto profil direset ke Google", ToastKind::Info);
+        cx.notify();
     }
 
     /// Pasang cover kustom hasil dialog pada playlist.
@@ -5481,6 +5510,8 @@ impl Root {
             cx.notify();
             return;
         }
+        // Kosongkan cover_url lama agar sync berikutnya mengunggah cover baru ke Supabase Storage.
+        let _ = db::playlist::set_cover_url(&self.state.db, id, None);
         if let (Some(old), Some(dir)) = (lama, kaset_core::paths::playlist_covers_dir()) {
             if old != name {
                 kaset_core::playlist_cover::remove(&dir, &old);

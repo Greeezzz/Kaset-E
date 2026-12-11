@@ -30,6 +30,8 @@ pub enum PickResult {
         path: std::path::PathBuf,
         content: Result<String, String>,
     },
+    /// Foto profil kustom: sudah di-crop 1:1, resize 512px, dan encode JPEG.
+    Avatar(Result<Vec<u8>, String>),
 }
 
 pub type PickQueue = Arc<Mutex<Vec<PickResult>>>;
@@ -53,6 +55,25 @@ pub fn pick_csv(q: PickQueue) {
             .add_filter("Semua berkas", &["*"])
             .pick_file();
         push(&q, PickResult::Csv(path));
+    });
+}
+
+/// Dialog pilih foto profil kustom (PNG/JPG/WebP → crop 1:1 + JPEG 512px).
+pub fn pick_avatar(q: PickQueue) {
+    std::thread::spawn(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Pilih foto profil")
+            .add_filter("Gambar (PNG/JPG/WebP)", &["png", "jpg", "jpeg", "webp"])
+            .pick_file()
+        else {
+            return;
+        };
+        let res = std::fs::read(&path)
+            .map_err(|e| format!("gagal membaca berkas: {e}"))
+            .and_then(|raw| {
+                kaset_core::playlist_cover::process(&raw).map_err(|e| e.to_string())
+            });
+        push(&q, PickResult::Avatar(res));
     });
 }
 

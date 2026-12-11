@@ -70,6 +70,15 @@ fn avatar_path() -> Option<PathBuf> {
     appdata::data_dir().map(|d| d.join("avatar.img"))
 }
 
+/// Simpan byte JPEG foto profil kustom langsung ke `data_dir/avatar.img`.
+pub fn simpan_avatar_lokal(bytes: &[u8]) -> Result<(), String> {
+    let p = avatar_path().ok_or("folder data tidak tersedia")?;
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&p, bytes).map_err(|e| e.to_string())
+}
+
 /// Satu definisi sesi untuk desktop & Android (`crates/kaset-core/src/auth.rs`).
 pub type Session = core_auth::Session;
 
@@ -740,6 +749,8 @@ struct CloudPlaylist {
     #[serde(default)]
     cover_mode: Option<String>,
     #[serde(default)]
+    cover_url: Option<String>,
+    #[serde(default)]
     updated_at: String,
     #[serde(default)]
     deleted_at: Option<String>,
@@ -804,13 +815,14 @@ struct BarisPlaylist {
     name: String,
     description: Option<String>,
     cover_mode: String,
+    cover_url: Option<String>,
     updated_at: i64,
 }
 
 fn baris_playlist(db: &Db) -> Result<Vec<BarisPlaylist>, String> {
     raw(db, |c| {
         let mut stmt = c.prepare(
-            "SELECT uuid, name, COALESCE(description,''), COALESCE(cover_mode,'auto'), updated_at
+            "SELECT uuid, name, COALESCE(description,''), COALESCE(cover_mode,'auto'), cover_url, updated_at
              FROM playlists WHERE deleted_at IS NULL AND uuid IS NOT NULL",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -819,7 +831,8 @@ fn baris_playlist(db: &Db) -> Result<Vec<BarisPlaylist>, String> {
                 name: r.get(1)?,
                 description: Some(r.get(2)?),
                 cover_mode: r.get(3)?,
-                updated_at: r.get(4)?,
+                cover_url: r.get(4)?,
+                updated_at: r.get(5)?,
             })
         })?;
         let mut out = Vec::new();
@@ -1011,6 +1024,7 @@ fn susun_push_playlist(db: &Db, uid: &str, batas: i64) -> Vec<serde_json::Value>
                 "name": l.name,
                 "description": l.description.filter(|s| !s.is_empty()),
                 "cover_mode": l.cover_mode,
+                "cover_url": l.cover_url,
                 "updated_at": ms_ke_iso(l.updated_at),
                 "deleted_at": null,
             }));
@@ -1185,6 +1199,8 @@ struct CloudPreferensi {
     accent: Option<String>,
     lang: Option<String>,
     quality: Option<String>,
+    #[serde(default)]
+    avatar_url: Option<String>,
     updated_at: String,
 }
 
@@ -1238,7 +1254,7 @@ async fn sinkron_profil_dan_preferensi(
         client,
         reqwest::Method::GET,
         &format!(
-            "cloud_user_preferences?user_id=eq.{uid}&select=theme,accent,lang,quality,updated_at"
+            "cloud_user_preferences?user_id=eq.{uid}&select=theme,accent,lang,quality,avatar_url,updated_at"
         ),
         token,
         None,
@@ -1306,13 +1322,80 @@ async fn sinkron_profil_dan_preferensi(
         KeputusanPreferensi::Diam => {}
     }
 
+    // Sinkronisasi avatar akun dua arah lewat Supabase Storage `user-media/{uid}/avatar.jpg`.
+    let pending_upload = db::get_setting(db, "profil_avatar_pending_upload")
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("1");
+    let reset_google = db::get_setting(db, "profil_avatar_reset_google")
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("1");
+    let cached_url = db::get_setting(db, "profil_avatar_cached_url").ok().flatten();
+    let cloud_avatar = cloud
+        .as_ref()
+        .and_then(|c| c.avatar_url.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let mut target_avatar_push: Option<String> = None;
+
+    if pending_upload {
+        if let Some(p) = avatar_path().filter(|p| p.is_file()) {
+            if let Ok(bytes) = std::fs::read(&p) {
+                let obj = format!("{uid}/avatar.jpg");
+                match kaset_core::playlist_cover::upload_user_media(
+                    client,
+                    SUPABASE_URL,
+                    SUPABASE_ANON_KEY,
+                    token,
+                    &obj,
+                    bytes,
+                    sekarang_ms(),
+                )
+                .await
+                {
+                    Ok(url) => {
+                        let _ = db::set_setting(db, "profil_avatar_pending_upload", "0");
+                        let _ = db::set_setting(db, "profil_avatar_cached_url", &url);
+                        target_avatar_push = Some(url);
+                    }
+                    Err(e) => lap.peringatan.push(format!("upload avatar: {e}")),
+                }
+            }
+        }
+    } else if reset_google {
+        let _ = db::set_setting(db, "profil_avatar_reset_google", "0");
+        if let Some(google_url) = sesi.avatar_url.clone() {
+            let _ = unduh_avatar(&google_url).await;
+            let _ = db::set_setting(db, "profil_avatar_cached_url", &google_url);
+            target_avatar_push = Some(google_url);
+        }
+    } else if let Some(ref c_url) = cloud_avatar {
+        let perlu_unduh =
+            cached_url.as_deref() != Some(c_url.as_str()) || !avatar_path().is_some_and(|p| p.is_file());
+        if perlu_unduh {
+            if unduh_avatar(c_url).await.is_ok() {
+                let _ = db::set_setting(db, "profil_avatar_cached_url", c_url);
+                let _ = db::set_setting(db, "profil_avatar_terkirim", c_url);
+            }
+        }
+    } else if let Some(google_url) = sesi.avatar_url.clone() {
+        // Cloud belum punya avatar_url: kirim foto Google bawaan sekali.
+        target_avatar_push = Some(google_url);
+    }
+
     let nama_terkirim = db::get_setting(db, "profil_nama_terkirim").ok().flatten();
     let avatar_terkirim = db::get_setting(db, "profil_avatar_terkirim").ok().flatten();
+    let avatar_kirim = target_avatar_push.as_deref();
     if !profil_perlu_push(
         nama_terkirim.as_deref(),
         &sesi.name,
         avatar_terkirim.as_deref(),
-        sesi.avatar_url.as_deref(),
+        avatar_kirim,
     ) {
         return;
     }
@@ -1325,8 +1408,10 @@ async fn sinkron_profil_dan_preferensi(
     if nama_terkirim.as_deref() != Some(sesi.name.as_str()) {
         body["display_name"] = serde_json::json!(sesi.name);
     }
-    if sesi.avatar_url.is_some() && avatar_terkirim.as_deref() != sesi.avatar_url.as_deref() {
-        body["avatar_url"] = serde_json::json!(sesi.avatar_url);
+    if let Some(a) = avatar_kirim {
+        if avatar_terkirim.as_deref() != Some(a) {
+            body["avatar_url"] = serde_json::json!(a);
+        }
     }
     match panggil(
         client,
@@ -1340,7 +1425,7 @@ async fn sinkron_profil_dan_preferensi(
     {
         Ok(_) => {
             let _ = db::set_setting(db, "profil_nama_terkirim", &sesi.name);
-            if let Some(a) = &sesi.avatar_url {
+            if let Some(a) = avatar_kirim {
                 let _ = db::set_setting(db, "profil_avatar_terkirim", a);
             }
         }
@@ -1390,7 +1475,7 @@ async fn sync_penuh(db: &Db, mut session: Session, gen: u64) -> Result<(Session,
     match panggil_semua::<CloudPlaylist>(
         &client,
         &format!(
-            "cloud_playlists?user_id=eq.{uid}&deleted_at=is.null&select=client_uuid,name,description,cover_mode,updated_at,deleted_at&order=client_uuid.asc"
+            "cloud_playlists?user_id=eq.{uid}&deleted_at=is.null&select=client_uuid,name,description,cover_mode,cover_url,updated_at,deleted_at&order=client_uuid.asc"
         ),
         &token,
     )
@@ -1401,8 +1486,75 @@ async fn sync_penuh(db: &Db, mut session: Session, gen: u64) -> Result<(Session,
             // baris cloud yang lebih baru menghidupkan baris lama (bukan duplikat).
             lap.playlist += terapkan_playlist_cloud(db, &cloud_playlists);
 
+            // Unduh cover kustom dari cloud bila cover_mode == "custom" & cover_url berubah/file belum ada.
+            if let Some(cover_dir) = kaset_core::paths::playlist_covers_dir() {
+                for cp in &cloud_playlists {
+                    if cp.cover_mode.as_deref() != Some("custom") {
+                        continue;
+                    }
+                    let Some(url) = cp.cover_url.as_deref().filter(|s| s.starts_with("https://")) else {
+                        continue;
+                    };
+                    let Ok(Some(id)) = db::playlist::id_by_uuid(db, &cp.client_uuid) else {
+                        continue;
+                    };
+                    let Ok(lokal) = db::playlist::get(db, id) else {
+                        continue;
+                    };
+                    let file_ada = lokal
+                        .cover_path
+                        .as_deref()
+                        .is_some_and(|f| cover_dir.join(f).is_file());
+                    if lokal.cover_url.as_deref() == Some(url) && file_ada {
+                        continue;
+                    }
+                    if let Ok(bytes) = kaset_core::playlist_cover::download_image_bytes(&client, url).await {
+                        let fname = kaset_core::playlist_cover::file_name_for(id);
+                        if std::fs::create_dir_all(&cover_dir).is_ok()
+                            && std::fs::write(cover_dir.join(&fname), &bytes).is_ok()
+                        {
+                            let _ = db::playlist::set_downloaded_cover(db, id, &fname, url);
+                        }
+                    }
+                }
+            }
+
             // Push hanya jika fase pull berhasil agar tidak menimpa data cloud yang lebih baru.
             if pull_pl_ok {
+                // Upload cover kustom lokal yang belum punya `cover_url` ke Supabase Storage.
+                if let (Ok(semua), Some(cover_dir)) = (
+                    db::playlist::list(db),
+                    kaset_core::paths::playlist_covers_dir(),
+                ) {
+                    for pl in semua {
+                        if pl.cover_mode != "custom" || pl.cover_url.is_some() {
+                            continue;
+                        }
+                        let (Some(uuid), Some(cpath)) = (pl.uuid.as_deref(), pl.cover_path.as_deref()) else {
+                            continue;
+                        };
+                        let full = cover_dir.join(cpath);
+                        let Ok(raw) = std::fs::read(&full) else {
+                            continue;
+                        };
+                        let jpeg = kaset_core::playlist_cover::process(&raw).unwrap_or(raw);
+                        let obj = format!("{uid}/playlists/{uuid}.jpg");
+                        if let Ok(url) = kaset_core::playlist_cover::upload_user_media(
+                            &client,
+                            SUPABASE_URL,
+                            SUPABASE_ANON_KEY,
+                            &token,
+                            &obj,
+                            jpeg,
+                            sekarang_ms(),
+                        )
+                        .await
+                        {
+                            let _ = db::playlist::set_cover_url(db, pl.id, Some(&url));
+                        }
+                    }
+                }
+
                 let push_pl = susun_push_playlist(db, &uid, batas);
                 if !push_pl.is_empty() {
                     if let Err(e) = panggil(

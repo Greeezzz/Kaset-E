@@ -373,16 +373,40 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         .child(head)
         .child(ui::divider())
         .child(if masuk {
-            baris(
-                "pm-sync",
-                "history",
-                "SINKRONKAN SEKARANG",
-                cx,
-                |this, cx| {
-                    this.sinkron_sekarang(cx);
-                },
-            )
-            .into_any_element()
+            div()
+                .flex()
+                .flex_col()
+                .child(baris(
+                    "pm-sync",
+                    "history",
+                    "SINKRONKAN SEKARANG",
+                    cx,
+                    |this, cx| {
+                        this.sinkron_sekarang(cx);
+                    },
+                ))
+                .child(baris(
+                    "pm-avatar-pick",
+                    "user",
+                    "GANTI FOTO PROFIL",
+                    cx,
+                    |this, cx| {
+                        this.profile_menu = false;
+                        crate::files::pick_avatar(this.pick_queue.clone());
+                        cx.notify();
+                    },
+                ))
+                .child(baris(
+                    "pm-avatar-reset",
+                    "refresh",
+                    "RESET KE FOTO GOOGLE",
+                    cx,
+                    |this, cx| {
+                        this.profile_menu = false;
+                        this.reset_avatar_google(cx);
+                    },
+                ))
+                .into_any_element()
         } else {
             div()
                 .flex()

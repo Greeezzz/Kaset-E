@@ -324,6 +324,8 @@ impl KasetCoreHandle {
         let path = avatar_path(self);
         std::fs::write(&path, jpeg)
             .map_err(|e| FfiError::baru(format!("gagal menulis avatar: {e}")))?;
+        let _ = kaset_core::db::set_setting(&self.state.db, "profil_avatar_pending_upload", "1");
+        let _ = kaset_core::db::set_setting(&self.state.db, "profil_avatar_reset_google", "0");
         Ok(format!("file://{}", path.display()))
     }
 
@@ -334,6 +336,9 @@ impl KasetCoreHandle {
             std::fs::remove_file(&path)
                 .map_err(|e| FfiError::baru(format!("gagal menghapus avatar: {e}")))?;
         }
+        let _ = kaset_core::db::set_setting(&self.state.db, "profil_avatar_pending_upload", "0");
+        let _ = kaset_core::db::set_setting(&self.state.db, "profil_avatar_reset_google", "1");
+        let _ = kaset_core::db::set_setting(&self.state.db, "profil_avatar_cached_url", "");
         Ok(())
     }
 

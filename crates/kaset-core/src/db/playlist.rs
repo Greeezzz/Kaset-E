@@ -38,6 +38,8 @@ pub struct Playlist {
     pub cover_mode: String,
     /// Nama file relatif di `<data_dir>/playlist_covers/`, bukan path absolut.
     pub cover_path: Option<String>,
+    /// URL publik Supabase Storage untuk sinkronisasi cover kustom lintas perangkat.
+    pub cover_url: Option<String>,
     /// Sumber eksternal lokal (mis. `"youtube:LL"`), tidak dikirim ke cloud.
     pub source_id: Option<String>,
 }
@@ -63,6 +65,7 @@ pub fn create(db: &crate::db::Db, name: &str) -> AppResult<Playlist> {
             description: None,
             cover_mode: "auto".to_string(),
             cover_path: None,
+            cover_url: None,
             source_id: None,
         })
     })
@@ -134,6 +137,7 @@ pub fn create_with_uuid(
             description: desc,
             cover_mode: "auto".to_string(),
             cover_path: None,
+            cover_url: None,
             source_id: None,
         })
     })
@@ -279,6 +283,33 @@ fn cover_keys_for(c: &rusqlite::Connection, playlist_id: i64) -> rusqlite::Resul
     Ok(keys)
 }
 
+/// Simpan `cover_url` cloud tanpa mengubah `updated_at` (setelah upload/pull selesai).
+pub fn set_cover_url(db: &crate::db::Db, id: i64, cover_url: Option<&str>) -> AppResult<()> {
+    db.with(|c| {
+        c.execute(
+            "UPDATE playlists SET cover_url = ?1 WHERE id = ?2",
+            params![cover_url, id],
+        )?;
+        Ok(())
+    })
+}
+
+/// Simpan `cover_path` dan `cover_url` hasil unduhan pull cloud tanpa menaikkan `updated_at`.
+pub fn set_downloaded_cover(
+    db: &crate::db::Db,
+    id: i64,
+    cover_path: &str,
+    cover_url: &str,
+) -> AppResult<()> {
+    db.with(|c| {
+        c.execute(
+            "UPDATE playlists SET cover_path = ?1, cover_url = ?2 WHERE id = ?3",
+            params![cover_path, cover_url, id],
+        )?;
+        Ok(())
+    })
+}
+
 pub fn get(db: &crate::db::Db, id: i64) -> AppResult<Playlist> {
     db.with(|c| {
         let mut pl = {
@@ -286,7 +317,7 @@ pub fn get(db: &crate::db::Db, id: i64) -> AppResult<Playlist> {
                 "SELECT p.id, p.name, p.created_at, p.updated_at,
                         (SELECT COUNT(*) FROM playlist_tracks pt
                          WHERE pt.playlist_id = p.id AND pt.deleted_at IS NULL),
-                        p.description, p.cover_mode, p.cover_path, p.uuid, p.source_id
+                        p.description, p.cover_mode, p.cover_path, p.uuid, p.source_id, p.cover_url
                  FROM playlists p WHERE p.id = ?1 AND p.deleted_at IS NULL",
             )?;
             let mut rows = stmt.query([id])?;
@@ -303,6 +334,7 @@ pub fn get(db: &crate::db::Db, id: i64) -> AppResult<Playlist> {
                     cover_path: r.get(7)?,
                     uuid: r.get(8)?,
                     source_id: r.get(9)?,
+                    cover_url: r.get(10)?,
                 },
                 None => return Err(AppError::NotFound(format!("playlist {id} tidak ada"))),
             }
@@ -318,7 +350,7 @@ pub fn list(db: &crate::db::Db) -> AppResult<Vec<Playlist>> {
             "SELECT p.id, p.name, p.created_at, p.updated_at,
                     (SELECT COUNT(*) FROM playlist_tracks pt
                      WHERE pt.playlist_id = p.id AND pt.deleted_at IS NULL),
-                    p.description, p.cover_mode, p.cover_path, p.uuid, p.source_id
+                    p.description, p.cover_mode, p.cover_path, p.uuid, p.source_id, p.cover_url
              FROM playlists p WHERE p.deleted_at IS NULL
              ORDER BY p.updated_at DESC, p.id DESC",
         )?;
@@ -335,6 +367,7 @@ pub fn list(db: &crate::db::Db) -> AppResult<Vec<Playlist>> {
                 cover_path: r.get(7)?,
                 uuid: r.get(8)?,
                 source_id: r.get(9)?,
+                cover_url: r.get(10)?,
             })
         })?;
         let mut out = Vec::new();
