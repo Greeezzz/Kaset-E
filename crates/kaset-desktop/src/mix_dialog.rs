@@ -6,7 +6,8 @@ use gpui::{div, prelude::*, px, Context, Div, SharedString};
 use kaset_core::db;
 use kaset_core::models::Track;
 
-use crate::{theme, ui, ActiveView, Root, ToastKind};
+use crate::model::{ActiveView, ToastKind};
+use crate::{theme, ui, Root};
 
 /// Satu sumber yang bisa dicentang (Favorit atau satu playlist).
 pub struct Sumber {
@@ -128,7 +129,7 @@ pub fn buat(root: &mut Root, cx: &mut Context<Root>) {
     match db::playlist::create(&root.state.db, &nama) {
         Ok(pl) => match db::playlist::impor_lagu(&root.state.db, Some(pl.id), &nama, &lagu) {
             Ok(rep) => {
-                root.load = crate::muat_playlist(&root.state);
+                root.load = crate::model::muat_playlist(&root.state);
                 root.jadwalkan_auto_sync();
                 root.show_toast(
                     format!(

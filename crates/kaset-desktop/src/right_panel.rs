@@ -9,6 +9,7 @@ use gpui::{
 };
 
 use crate::audio::PlaybackStatus;
+use crate::model::format_duration;
 use crate::{anim, assets, covers, theme, ui, Root};
 
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
@@ -665,7 +666,7 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
                         .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
-                        .child(SharedString::from(crate::format_duration(trk.duration_ms))),
+                        .child(SharedString::from(format_duration(trk.duration_ms))),
                 ),
         );
     }

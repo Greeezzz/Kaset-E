@@ -11,9 +11,10 @@ use gpui::{div, prelude::*, px, Context, Div, SharedString};
 
 use kaset_core::db;
 
+use crate::model::ToastKind;
 use crate::theme;
 use crate::ui;
-use crate::{files, Root, ToastKind};
+use crate::{files, Root};
 
 /// Angka aktual dari database untuk seksi DIAGNOSTIK.
 #[derive(Clone, Default)]
@@ -690,7 +691,7 @@ impl Root {
         };
         match db::export::import_json(&self.state.db, &raw) {
             Ok(rep) => {
-                self.load = crate::muat_playlist(&self.state);
+                self.load = crate::model::muat_playlist(&self.state);
                 self.fav_ids = db::library::list_favorites(&self.state.db)
                     .map(|v| v.into_iter().map(|t| t.video_id).collect())
                     .unwrap_or_default();

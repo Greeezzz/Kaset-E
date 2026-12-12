@@ -37,7 +37,8 @@ use gpui::{
 };
 
 use crate::audio::PlaybackStatus;
-use crate::{anim, assets, covers, theme, Root, TrackRow};
+use crate::model::{format_duration, TrackRow};
+use crate::{anim, assets, covers, theme, Root};
 
 pub struct TrackList {
     root: WeakEntity<Root>,
@@ -406,6 +407,6 @@ fn baris_lagu(
                 .text_xs()
                 .font_family(theme::font_mono())
                 .text_color(theme::muted())
-                .child(SharedString::from(crate::format_duration(trk.duration_ms))),
+                .child(SharedString::from(format_duration(trk.duration_ms))),
         )
 }

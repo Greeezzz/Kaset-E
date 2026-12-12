@@ -1,0 +1,318 @@
+//! Kontrol transport: putar/jeda, berikutnya/sebelumnya, shuffle, repeat, seek, volume,
+//! dan event OS (tray/SMTC).
+
+use std::sync::atomic::Ordering;
+use std::time::Instant;
+
+use gpui::Context;
+
+use kaset_core::db;
+use kaset_core::models::RepeatMode;
+
+use crate::audio::PlaybackStatus;
+use crate::model::{PlaylistRow, ToastKind, TrackRow};
+use crate::{os_integration, Root};
+
+impl Root {
+    /// Mute menyimpan volume terakhir supaya `M` kedua memulihkannya.
+    pub(crate) fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        if self.audio_snap.volume > 0.001 {
+            self.mute_last = self.audio_snap.volume;
+            self.audio.set_volume(0.0);
+            self.show_toast("Audio di-mute", ToastKind::Info);
+        } else {
+            let v = if self.mute_last > 0.001 {
+                self.mute_last
+            } else {
+                0.8
+            };
+            self.audio.set_volume(v);
+            self.show_toast("Audio aktif kembali", ToastKind::Info);
+        }
+        self.audio_snap = self.audio.snapshot();
+        cx.notify();
+    }
+
+    /// Naik/turunkan volume relatif (shortcut ↑/↓, langkah 5%).
+    pub(crate) fn nudge_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
+        let v = (self.audio_snap.volume + delta).clamp(0.0, 1.0);
+        self.audio.set_volume(v);
+        self.audio_snap = self.audio.snapshot();
+        cx.notify();
+    }
+
+    /// Geser posisi relatif (shortcut ←/→).
+    pub(crate) fn seek_delta(&mut self, delta_ms: i64, cx: &mut Context<Self>) {
+        let total = self
+            .selected_track
+            .as_ref()
+            .and_then(|t| t.duration_ms)
+            .unwrap_or(0) as i64;
+        let next = (self.audio_snap.position_ms as i64 + delta_ms).max(0);
+        let next = if total > 0 { next.min(total) } else { next };
+        self.seek_to_ms(next, cx);
+    }
+
+    pub(crate) fn play_playlist(&mut self, pl: PlaylistRow, cx: &mut Context<Self>) {
+        self.playing_source = Some(pl.id);
+        self.select_playlist(pl, cx);
+        if let Some(&first) = self.full_sorted_indices().first() {
+            self.play_view_track(first, cx);
+        }
+    }
+
+    /// Seek dari klik baris lirik (milidetik).
+    pub(crate) fn seek_to_ms(&mut self, ms: i64, cx: &mut Context<Self>) {
+        self.audio.seek_ms(ms.max(0));
+        self.audio_snap = self.audio.snapshot();
+        cx.notify();
+    }
+
+    pub(crate) fn play_next(&mut self, cx: &mut Context<Self>) {
+        // Repeat One: ulangi lagu aktif. Selain itu, `advance` menangani
+        // Repeat All (bungkus ke awal) dan Off (berhenti).
+        let next = self.state.with_queue(|q| {
+            if q.repeat() == RepeatMode::One {
+                q.current().map(|it| TrackRow::from_track(&it.track))
+            } else {
+                q.advance().map(|it| TrackRow::from_track(&it.track))
+            }
+        });
+        match next {
+            Some(track) => self.start_playback(track, cx),
+            None => {
+                // Antrean habis (Repeat Off): berhenti dengan bersih.
+                self.audio.stop();
+                self.audio_snap = self.audio.snapshot();
+                self.current_index = None;
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn play_prev(&mut self, cx: &mut Context<Self>) {
+        let prev = self
+            .state
+            .with_queue(|q| q.retreat().map(|it| TrackRow::from_track(&it.track)));
+        if let Some(track) = prev {
+            self.start_playback(track, cx);
+        }
+    }
+
+    /// Catat mutasi lokal yang ikut disinkronkan ke Supabase (debounce 4 dtk).
+    pub(crate) fn jadwalkan_auto_sync(&mut self) {
+        if self.auth.session.is_some() {
+            self.sync_sched.catat_mutasi(Instant::now());
+        }
+    }
+
+    pub(crate) fn toggle_pause(&mut self, cx: &mut Context<Self>) {
+        self.audio.toggle_pause();
+        self.audio_snap = self.audio.snapshot();
+        if !matches!(self.audio_snap.status, PlaybackStatus::Playing) {
+            // Pause: batalkan jendela prefetch + buang hasil yang masih terbang.
+            self.prefetch_siap_pada = None;
+            self.prefetch_gen.fetch_add(1, Ordering::SeqCst);
+        }
+        cx.notify();
+    }
+
+    /// Shuffle ON/OFF lewat QueueManager (urutan asli tetap aman).
+    /// Siklus shuffle: OFF → SHUF (acak rata) → SMART (berbobot riwayat) → OFF.
+    pub(crate) fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
+        let (shuf, pintar) = (self.shuffle_on, self.shuffle_pintar);
+        if !shuf {
+            // OFF -> SHUF
+            self.siapkan_riwayat_shuffle();
+            self.state.with_queue(|q| {
+                q.set_shuffle_pintar(false);
+                q.set_shuffle(true);
+            });
+            self.shuffle_on = true;
+            self.shuffle_pintar = false;
+            self.show_toast("Shuffle: acak rata", ToastKind::Info);
+        } else if !pintar {
+            // SHUF -> SMART
+            self.siapkan_riwayat_shuffle();
+            self.state.with_queue(|q| q.set_shuffle_pintar(true));
+            self.shuffle_pintar = true;
+            self.show_toast("Smart shuffle aktif (berbobot riwayat)", ToastKind::Ok);
+        } else {
+            // SMART -> OFF
+            self.state.with_queue(|q| {
+                q.set_shuffle_pintar(false);
+                q.set_shuffle(false);
+            });
+            self.shuffle_on = false;
+            self.shuffle_pintar = false;
+            self.show_toast("Shuffle mati", ToastKind::Info);
+        }
+        self.simpan_queue();
+        self.refresh_queue();
+        cx.notify();
+    }
+
+    /// Isi riwayat mendengar ke QueueManager (dipakai smart shuffle).
+    fn siapkan_riwayat_shuffle(&mut self) {
+        match db::listen::riwayat_untuk_shuffle(&self.state.db) {
+            Ok(map) => {
+                tracing::info!(lagu = map.len(), "riwayat smart shuffle dimuat");
+                self.state.with_queue(|q| q.set_riwayat(map));
+            }
+            Err(e) => tracing::warn!(error = %e, "gagal memuat riwayat shuffle"),
+        }
+    }
+
+    /// Commit seek setelah drag/klik selesai.
+    pub(crate) fn seek_frac_commit(&mut self, frac: f64, cx: &mut Context<Self>) {
+        self.seek_fraction(frac, cx);
+    }
+
+    pub(crate) fn tangani_os_event(&mut self, ev: os_integration::OsEvent, cx: &mut Context<Self>) {
+        use os_integration::OsEvent as E;
+        match ev {
+            E::PlayPause => self.toggle_pause(cx),
+            E::Play => {
+                if !matches!(self.audio_snap.status, PlaybackStatus::Playing) {
+                    self.toggle_pause(cx);
+                }
+            }
+            E::Pause => {
+                if matches!(self.audio_snap.status, PlaybackStatus::Playing) {
+                    self.toggle_pause(cx);
+                }
+            }
+            E::Next => self.play_next(cx),
+            E::Previous => self.play_prev(cx),
+            E::Stop => {
+                self.audio.stop();
+                self.audio_snap = self.audio.snapshot();
+                cx.notify();
+            }
+            E::ShowWindow => os_integration::bring_to_front(),
+            E::Quit => {
+                self.audio.stop();
+                tracing::info!("keluar dari tray — aplikasi ditutup");
+                cx.quit();
+            }
+        }
+    }
+
+    /// Putar lagu dari daftar statistik (Top Lagu) walau tidak ada di antrean.
+    pub(crate) fn putar_video_id(&mut self, vid: &str, cx: &mut Context<Self>) {
+        let dari_stat = self
+            .stats
+            .as_ref()
+            .and_then(|st| st.lagu_teratas.iter().find(|l| l.video_id == vid))
+            .or_else(|| {
+                self.stats_rekap
+                    .as_ref()
+                    .and_then(|r| r.top_lagu.iter().find(|l| l.video_id == vid))
+            })
+            .map(|l| TrackRow {
+                video_id: l.video_id.clone(),
+                title: l.judul.clone(),
+                artist: l.artis.clone(),
+                duration_ms: self
+                    .tracks
+                    .iter()
+                    .find(|t| t.video_id == l.video_id)
+                    .and_then(|t| t.duration_ms),
+            });
+        match dari_stat {
+            Some(row) => {
+                self.start_playback(row, cx);
+                cx.notify();
+            }
+            None => self.show_toast("Lagu tidak ditemukan", ToastKind::Danger),
+        }
+    }
+
+    pub(crate) fn putar_top_arsip(&mut self, cx: &mut Context<Self>) {
+        let daftar: Vec<TrackRow> = self
+            .stats_rekap
+            .as_ref()
+            .map(|r| {
+                r.top_lagu
+                    .iter()
+                    .map(|l| TrackRow {
+                        video_id: l.video_id.clone(),
+                        title: l.judul.clone(),
+                        artist: l.artis.clone(),
+                        duration_ms: self
+                            .tracks
+                            .iter()
+                            .find(|t| t.video_id == l.video_id)
+                            .and_then(|t| t.duration_ms),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if daftar.is_empty() {
+            self.show_toast("Belum ada top lagu di bulan ini", ToastKind::Danger);
+            cx.notify();
+            return;
+        }
+        let pertama = daftar[0].clone();
+        self.tracks = daftar;
+        self.current_index = Some(0);
+        self.start_playback(pertama, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn pause_if_playing(&mut self) {
+        if matches!(self.audio_snap.status, PlaybackStatus::Playing) {
+            self.audio.toggle_pause();
+            self.audio_snap = self.audio.snapshot();
+            // Pause = batalkan prefetch yang sedang berjalan (tidak ada request
+            // yang menumpuk saat user berhenti mendengarkan).
+            self.prefetch_siap_pada = None;
+            self.prefetch_gen.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// Siklus repeat: Off → All → One → Off.
+    pub(crate) fn cycle_repeat(&mut self, cx: &mut Context<Self>) {
+        let next = match self.repeat_mode {
+            RepeatMode::Off => RepeatMode::All,
+            RepeatMode::All => RepeatMode::One,
+            RepeatMode::One => RepeatMode::Off,
+        };
+        self.state.with_queue(|q| q.set_repeat(next));
+        self.repeat_mode = next;
+        cx.notify();
+    }
+
+    /// Seek ke fraksi (0.0..=1.0) dari durasi lagu aktif.
+    pub(crate) fn seek_fraction(&mut self, frac: f64, cx: &mut Context<Self>) {
+        let Some(total) = self.selected_track.as_ref().and_then(|t| t.duration_ms) else {
+            return;
+        };
+        if total == 0 {
+            return;
+        }
+        let target = (total as f64 * frac.clamp(0.0, 1.0)) as i64;
+        self.audio.seek_ms(target);
+        self.audio_snap = self.audio.snapshot();
+        cx.notify();
+    }
+}
+
+/// Catat akumulasi waktu dengar ke DB, lalu nolkan akumulator.
+pub(crate) fn flush_listen(root: &mut Root) {
+    if root.listen_ms <= 0 {
+        return;
+    }
+    let Some(vid) = root.listen_id.clone() else {
+        root.listen_ms = 0;
+        return;
+    };
+    let delta = root.listen_ms;
+    let mulai = kaset_core::clock::trusted_now_ms(&root.state.db) - delta;
+    if let Err(e) = db::listen::catat_delta(&root.state.db, &vid, delta, mulai) {
+        tracing::warn!(error = %e, "gagal mencatat delta mendengar");
+    } else {
+        root.jadwalkan_auto_sync();
+    }
+    root.listen_ms = 0;
+}

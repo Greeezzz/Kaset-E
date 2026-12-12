@@ -11,9 +11,10 @@ use gpui::{div, prelude::*, px, uniform_list, Context, Div, Render, SharedString
 use kaset_core::db;
 use kaset_core::models::Track;
 
+use crate::model::{format_duration, ToastKind, TrackRow, Urungkan};
 use crate::theme;
 use crate::ui;
-use crate::{assets, covers, Root, TrackRow};
+use crate::{assets, covers, Root};
 
 /// Nilai yang dibawa saat baris queue diseret.
 #[derive(Clone)]
@@ -501,7 +502,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .text_color(theme::muted())
-                                .child(SharedString::from(crate::format_duration(trk.duration_ms))),
+                                .child(SharedString::from(format_duration(trk.duration_ms))),
                         )
                         .child(
                             div()
@@ -621,8 +622,8 @@ impl Root {
     }
 
     /// Snapshot antrean untuk URUNGKAN (POLISH-UIUX B4).
-    fn urungkan_antrean(&self) -> crate::Urungkan {
-        crate::Urungkan::Antrean {
+    fn urungkan_antrean(&self) -> Urungkan {
+        Urungkan::Antrean {
             snapshot: Box::new(self.state.queue_snapshot()),
             lagu: self.lagu_aktif_id(),
         }
@@ -674,7 +675,7 @@ impl Root {
         self.state.with_queue(|q| q.enqueue(t));
         self.simpan_queue();
         self.refresh_queue();
-        self.show_toast("Ditambahkan ke antrean spesial", crate::ToastKind::Ok);
+        self.show_toast("Ditambahkan ke antrean spesial", ToastKind::Ok);
         cx.notify();
     }
 
@@ -684,7 +685,7 @@ impl Root {
         self.state.with_queue(|q| q.play_next(t));
         self.simpan_queue();
         self.refresh_queue();
-        self.show_toast("Diputar berikutnya", crate::ToastKind::Ok);
+        self.show_toast("Diputar berikutnya", ToastKind::Ok);
         cx.notify();
     }
 }

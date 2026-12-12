@@ -2,7 +2,8 @@
 
 use gpui::{div, prelude::*, px, Context, Div, SharedString};
 
-use crate::{assets, covers, theme, ui, ActiveView, Root};
+use crate::model::ActiveView;
+use crate::{assets, covers, theme, ui, Root};
 
 fn judul_seksi(kode: &str, judul: &str) -> Div {
     let mut row = div().flex().flex_row().items_baseline().gap_2().child(
@@ -26,7 +27,7 @@ fn judul_seksi(kode: &str, judul: &str) -> Div {
 }
 
 /// Maksimal 4 cover lagu berbeda dari isi playlist lokal (dihitung saat load).
-fn cover_ids_playlist(_root: &Root, pl: &crate::PlaylistRow) -> Vec<String> {
+fn cover_ids_playlist(_root: &Root, pl: &crate::model::PlaylistRow) -> Vec<String> {
     pl.cover_ids.clone()
 }
 

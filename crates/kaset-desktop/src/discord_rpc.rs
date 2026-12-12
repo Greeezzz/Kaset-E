@@ -405,16 +405,12 @@ impl Koneksi {
         kandidat.push(std::path::PathBuf::from("/tmp").join(format!("discord-ipc-{i}")));
         // Discord Flatpak/Snap memakai subdirektori sendiri.
         if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR") {
+            let dir = std::path::PathBuf::from(dir);
             kandidat.push(
-                std::path::PathBuf::from(dir)
-                    .join("app/com.discordapp.Discord")
+                dir.join("app/com.discordapp.Discord")
                     .join(format!("discord-ipc-{i}")),
             );
-            kandidat.push(
-                std::path::PathBuf::from(dir)
-                    .join("snap.discord")
-                    .join(format!("discord-ipc-{i}")),
-            );
+            kandidat.push(dir.join("snap.discord").join(format!("discord-ipc-{i}")));
         }
         let mut terakhir = None;
         for p in kandidat {

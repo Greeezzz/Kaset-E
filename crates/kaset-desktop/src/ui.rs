@@ -44,6 +44,18 @@ impl Ukur {
         y: 4.0,
         border: 0.0,
     };
+    /// Baris context menu (`overlay::menu_item`: `px_2`, `py(7)`, tanpa border).
+    pub const MENU: Ukur = Ukur::Pad {
+        x: 8.0,
+        y: 7.0,
+        border: 0.0,
+    };
+    /// `ui::cta` (`px_4`, tinggi tetap 36 px sehingga tanpa padding vertikal, tanpa border).
+    pub const CTA: Ukur = Ukur::Pad {
+        x: 16.0,
+        y: 0.0,
+        border: 0.0,
+    };
 }
 
 /// Lapisan tombol: menentukan kapan tombol ikut urutan `Tab`.
@@ -51,7 +63,7 @@ impl Ukur {
 pub enum Lapisan {
     /// UI utama (player bar). Keluar dari urutan Tab saat ada modal.
     Dasar,
-    /// Isi modal (overlay, mix, OTP, import).
+    /// Isi modal (overlay: menu klik kanan/picker/edit/konfirmasi, mix, OTP, import).
     Modal,
 }
 

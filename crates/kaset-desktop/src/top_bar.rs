@@ -2,7 +2,8 @@
 
 use gpui::{div, prelude::*, px, Context, Div, SharedString, Stateful, Window};
 
-use crate::{anim, assets, theme, ui, ActiveView, Root, SidebarForm};
+use crate::model::{ActiveView, SidebarForm};
+use crate::{anim, assets, theme, ui, Root};
 
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     let gelap = theme::mode() == theme::Mode::Dark;

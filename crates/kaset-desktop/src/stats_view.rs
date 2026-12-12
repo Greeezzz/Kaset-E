@@ -5,7 +5,8 @@ use chrono::{Datelike, Duration, Local};
 use gpui::{div, prelude::*, px, Context, Div, Hsla, SharedString};
 use kaset_core::db::stats::Rentang;
 
-use crate::{theme, ui, Root, ToastKind};
+use crate::model::ToastKind;
+use crate::{theme, ui, Root};
 
 /// Hari lokal pengguna dalam menit ke timur (dipakai core untuk bucket hari).
 fn ofset_lokal() -> i32 {
