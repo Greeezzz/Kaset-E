@@ -152,6 +152,26 @@ pub fn save_text(q: PickQueue, judul: &str, nama_berkas: &str, teks: String) {
     });
 }
 
+/// Dialog simpan gambar PNG (Kartu Arsip Pita).
+pub fn save_png(q: PickQueue, judul: &str, nama_berkas: &str, bytes: Vec<u8>) {
+    let judul = judul.to_string();
+    let nama_berkas = nama_berkas.to_string();
+    std::thread::spawn(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(judul)
+            .add_filter("Gambar PNG", &["png"])
+            .set_file_name(&nama_berkas)
+            .save_file()
+        else {
+            return;
+        };
+        let hasil = std::fs::write(&path, bytes)
+            .map(|_| path)
+            .map_err(|e| format!("gagal menulis berkas PNG: {e}"));
+        push(&q, PickResult::SavedText(hasil));
+    });
+}
+
 /// Dialog buka berkas JSON event mendengar.
 pub fn open_stats(q: PickQueue) {
     std::thread::spawn(move || {

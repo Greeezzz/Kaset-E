@@ -54,6 +54,45 @@ pub fn simpan_recap_config(db: &Db, cfg: &RecapRemoteConfig) -> AppResult<()> {
     set_setting(db, SETTINGS_KEY_MONTHLY_RECAP, &json)
 }
 
+/// Tentukan banner Arsip Pita yang aktif:
+/// - Jika `remote_cfg.banner_enabled == true`, gunakan konfigurasi dari server.
+/// - Jika `remote_cfg.banner_enabled == false`, cek tanggal lokal sekarang:
+///   bila tanggal kalender `1..=5` dan bulan kalender sebelumnya tersedia di
+///   `daftar_bulan`, kembalikan banner otomatis untuk bulan sebelumnya.
+pub fn resolve_recap_banner(
+    remote_cfg: &RecapRemoteConfig,
+    daftar_bulan: &[String],
+    tz_offset_ms: i64,
+    sekarang_ms: i64,
+) -> Option<RecapRemoteConfig> {
+    if remote_cfg.banner_enabled {
+        return Some(remote_cfg.clone());
+    }
+
+    let (y, m, d) =
+        crate::db::stats::sipil_dari_hari(crate::db::stats::hari_lokal_ms(sekarang_ms, tz_offset_ms));
+    if !(1..=5).contains(&d) {
+        return None;
+    }
+
+    let (prev_y, prev_m) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
+    let prev_periode = format!("{prev_y:04}-{prev_m:02}");
+    if !daftar_bulan.iter().any(|b| b == &prev_periode) {
+        return None;
+    }
+
+    const NAMA_BULAN: [&str; 12] = [
+        "JAN", "FEB", "MAR", "APR", "MEI", "JUN", "JUL", "AGU", "SEP", "OKT", "NOV", "DES",
+    ];
+    let nama = NAMA_BULAN[(prev_m - 1) as usize];
+    Some(RecapRemoteConfig {
+        banner_enabled: true,
+        featured_month: Some(prev_periode),
+        banner_title: format!("ARSIP PITA · {nama} {prev_y}"),
+        banner_subtitle: "Rangkuman mendengarmu bulan lalu sudah siap diputar.".to_string(),
+    })
+}
+
 /// Tarik `remote_config` (`monthly_recap`) dari Supabase REST secara *best-effort*
 /// dan simpan ke cache lokal `settings`.
 ///

@@ -3842,6 +3842,11 @@ impl Root {
             .stats
             .as_ref()
             .and_then(|st| st.lagu_teratas.iter().find(|l| l.video_id == vid))
+            .or_else(|| {
+                self.stats_rekap
+                    .as_ref()
+                    .and_then(|r| r.top_lagu.iter().find(|l| l.video_id == vid))
+            })
             .map(|l| TrackRow {
                 video_id: l.video_id.clone(),
                 title: l.judul.clone(),
@@ -3858,6 +3863,84 @@ impl Root {
                 cx.notify();
             }
             None => self.show_toast("Lagu tidak ditemukan", ToastKind::Danger),
+        }
+    }
+
+    pub(crate) fn putar_top_arsip(&mut self, cx: &mut Context<Self>) {
+        let daftar: Vec<TrackRow> = self
+            .stats_rekap
+            .as_ref()
+            .map(|r| {
+                r.top_lagu
+                    .iter()
+                    .map(|l| TrackRow {
+                        video_id: l.video_id.clone(),
+                        title: l.judul.clone(),
+                        artist: l.artis.clone(),
+                        duration_ms: self
+                            .tracks
+                            .iter()
+                            .find(|t| t.video_id == l.video_id)
+                            .and_then(|t| t.duration_ms),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if daftar.is_empty() {
+            self.show_toast("Belum ada top lagu di bulan ini", ToastKind::Danger);
+            cx.notify();
+            return;
+        }
+        let pertama = daftar[0].clone();
+        self.tracks = daftar;
+        self.current_index = Some(0);
+        self.start_playback(pertama, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn simpan_playlist_arsip(&mut self, nama: String, cx: &mut Context<Self>) {
+        let daftar: Vec<TrackRow> = self
+            .stats_rekap
+            .as_ref()
+            .map(|r| {
+                r.top_lagu
+                    .iter()
+                    .map(|l| TrackRow {
+                        video_id: l.video_id.clone(),
+                        title: l.judul.clone(),
+                        artist: l.artis.clone(),
+                        duration_ms: None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if daftar.is_empty() {
+            self.show_toast("Belum ada top lagu untuk disimpan", ToastKind::Danger);
+            cx.notify();
+            return;
+        }
+        match db::playlist::create(&self.state.db, &nama) {
+            Ok(pl) => {
+                let mut masuk = 0usize;
+                for row in &daftar {
+                    let t = row.to_track();
+                    if db::playlist::add_track(&self.state.db, pl.id, &t).is_ok() {
+                        masuk += 1;
+                    }
+                }
+                self.load = muat_playlist(&self.state);
+                self.saved_dirty = true;
+                self.jadwalkan_auto_sync();
+                self.show_toast(
+                    format!("Playlist \"{nama}\" disimpan ({masuk} lagu)"),
+                    ToastKind::Ok,
+                );
+                cx.notify();
+            }
+            Err(e) => {
+                self.show_toast(format!("Gagal membuat playlist: {e}"), ToastKind::Danger);
+                cx.notify();
+            }
         }
     }
 

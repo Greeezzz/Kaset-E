@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.kaset.mobile.audio.PlaybackUiState
+import app.kaset.mobile.data.RecapCardExporter
 import app.kaset.mobile.data.bacaTeks
 import app.kaset.mobile.kasetcore.AndroidListeningStats
 import app.kaset.mobile.kasetcore.AndroidTopTrack
@@ -438,6 +439,7 @@ private fun RecapRemoteBanner(
 
 @Composable
 private fun MonthlyRecapSection(model: KasetAppModel) {
+    val context = LocalContext.current
     val daftarBulan = model.bulanArsip
     if (daftarBulan.isEmpty()) {
         Panel {
@@ -473,7 +475,7 @@ private fun MonthlyRecapSection(model: KasetAppModel) {
         return
     }
 
-    // Kartu Pita Kaset
+    // Kartu Pita Kaset (J-Card)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -486,10 +488,37 @@ private fun MonthlyRecapSection(model: KasetAppModel) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("TAPE // ${rekap.periode}", style = Mono10, color = KasetAccent)
-            Text(fmtLabelBulan(rekap.periode), style = Mono10, color = KasetInkDim)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(rekap.kodePita, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+                val statusLabel = if (rekap.sedangBerjalan) "● REC" else "ARCHIVED"
+                val statusColor = if (rekap.sedangBerjalan) KasetDanger else KasetInkDim
+                Text(
+                    statusLabel,
+                    style = Mono10,
+                    color = statusColor,
+                    modifier = Modifier
+                        .background(KasetPanel2)
+                        .border(1.dp, if (rekap.sedangBerjalan) KasetDanger else KasetLine)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            Text(
+                "${rekap.tierPitaKode} // ${rekap.tierPitaLabel}",
+                style = Mono10,
+                color = KasetAccent,
+                modifier = Modifier
+                    .background(KasetPanel2)
+                    .border(1.dp, KasetAccent)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
+        // Motif geometris dual cassette reels
+        DualReelStrip(label = "${rekap.kodePita} · ${fmtLabelBulan(rekap.periode)}")
+        Spacer(Modifier.height(10.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -509,6 +538,23 @@ private fun MonthlyRecapSection(model: KasetAppModel) {
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
+        }
+        Spacer(Modifier.height(10.dp))
+        // Blok Persona Pendengar
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(KasetPanel2)
+                .border(1.dp, KasetLine)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        ) {
+            Text(
+                "${rekap.personaKode} // ${rekap.personaJudul}",
+                style = Mono10.copy(fontWeight = FontWeight.Bold),
+                color = KasetAccent,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(rekap.personaSubjudul, style = Body12, color = KasetInkMuted)
         }
         Spacer(Modifier.height(12.dp))
         Row(
@@ -537,6 +583,40 @@ private fun MonthlyRecapSection(model: KasetAppModel) {
                 val jamTeks = rekap.jamPuncak?.let { fmtJamPuncak(it.toInt()) } ?: "—"
                 Text(jamTeks, style = Mono11, color = KasetAccent, maxLines = 1)
             }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("RITME 24 JAM", style = Mono10, color = KasetInkDim)
+        Spacer(Modifier.height(4.dp))
+        RecapHourlyBars(
+            distribusiJam = rekap.distribusiJam,
+            jamPuncak = rekap.jamPuncak?.toInt(),
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+        ) {
+            if (rekap.topLagu.isNotEmpty()) {
+                KasetButton(
+                    "PUTAR SEMUA",
+                    onClick = { model.putarTopArsip() },
+                    kecil = true,
+                    aksen = true,
+                )
+                KasetButton(
+                    "SIMPAN PLAYLIST",
+                    onClick = { model.simpanPlaylistArsip("Arsip ${fmtNamaBulanPanjang(rekap.periode)}") },
+                    kecil = true,
+                )
+            }
+            KasetButton(
+                "BAGIKAN KARTU",
+                onClick = {
+                    RecapCardExporter.exportAndShare(context, rekap, model.profil?.name)
+                        .onFailure { model.laporGalat(it.message ?: "Gagal mengekspor kartu PNG") }
+                },
+                kecil = true,
+            )
         }
     }
 
@@ -575,6 +655,116 @@ private fun MonthlyRecapSection(model: KasetAppModel) {
     if (rekap.topArtis.isEmpty()) {
         Text("Belum ada data artis untuk bulan ini.", style = Body12, color = KasetInkMuted)
     }
+}
+
+@Composable
+private fun DualReelStrip(label: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(KasetPanel2)
+            .border(1.dp, KasetLine)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Canvas(modifier = Modifier.size(22.dp)) {
+            val s = size.minDimension
+            drawRect(
+                color = KasetLine,
+                size = Size(s, s),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+            )
+            val inner = s * 0.45f
+            val off = (s - inner) / 2f
+            drawRect(
+                color = KasetAccent,
+                topLeft = Offset(off, off),
+                size = Size(inner, inner),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(14.dp)
+                .background(KasetPanel)
+                .border(1.dp, KasetLine),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(label, style = Mono10, color = KasetInkDim, maxLines = 1)
+        }
+        Canvas(modifier = Modifier.size(22.dp)) {
+            val s = size.minDimension
+            drawRect(
+                color = KasetLine,
+                size = Size(s, s),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+            )
+            val inner = s * 0.45f
+            val off = (s - inner) / 2f
+            drawRect(
+                color = KasetAccent,
+                topLeft = Offset(off, off),
+                size = Size(inner, inner),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecapHourlyBars(distribusiJam: List<Long>, jamPuncak: Int?) {
+    val maks = (distribusiJam.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            for (j in 0 until 24) {
+                val ms = distribusiJam.getOrElse(j) { 0L }
+                val frac = if (ms == 0L) 0.08f else (ms.toFloat() / maks.toFloat()).coerceIn(0.14f, 1f)
+                val isPuncak = jamPuncak == j && ms > 0L
+                val color = when {
+                    ms == 0L -> KasetPanel3
+                    isPuncak -> KasetAccent
+                    else -> KasetInkMuted.copy(alpha = 0.55f)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height((40f * frac).dp)
+                        .background(color),
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("00", style = Mono10, color = KasetInkDim)
+            Text("06", style = Mono10, color = KasetInkDim)
+            Text("12", style = Mono10, color = KasetInkDim)
+            Text("18", style = Mono10, color = KasetInkDim)
+            Text("23", style = Mono10, color = KasetInkDim)
+        }
+    }
+}
+
+private fun fmtNamaBulanPanjang(periode: String): String {
+    val namaPanjang = arrayOf(
+        "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+        "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+    )
+    val parts = periode.split("-")
+    if (parts.size != 2) return periode
+    val y = parts[0]
+    val m = parts[1].toIntOrNull() ?: return periode
+    return if (m in 1..12) "${namaPanjang[m - 1]} $y" else periode
 }
 
 @Composable

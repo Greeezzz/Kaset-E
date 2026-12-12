@@ -556,6 +556,56 @@ class KasetAppModel(
         }
     }
 
+    fun putarTopArsip() {
+        val top = rekapBulanan?.topLagu.orEmpty()
+        if (top.isEmpty()) {
+            laporGalat("Belum ada top lagu di bulan ini")
+            return
+        }
+        val daftar = top.map { l ->
+            AndroidTrack(
+                videoId = l.videoId,
+                title = l.title,
+                artist = l.artist,
+                album = null,
+                durationMs = null,
+                coverKey = "yt:${l.videoId}",
+                coverUrl = "https://i.ytimg.com/vi/${l.videoId}/hqdefault.jpg",
+            )
+        }
+        putar(daftar, 0)
+    }
+
+    fun simpanPlaylistArsip(nama: String) {
+        val top = rekapBulanan?.topLagu.orEmpty()
+        if (top.isEmpty()) {
+            laporGalat("Belum ada top lagu untuk disimpan")
+            return
+        }
+        scope.launch {
+            repo.createPlaylist(nama)
+                .onSuccess { pl ->
+                    var masuk = 0
+                    for (l in top) {
+                        val trk = AndroidTrack(
+                            videoId = l.videoId,
+                            title = l.title,
+                            artist = l.artist,
+                            album = null,
+                            durationMs = null,
+                            coverKey = "yt:${l.videoId}",
+                            coverUrl = "https://i.ytimg.com/vi/${l.videoId}/hqdefault.jpg",
+                        )
+                        if (repo.addToPlaylist(pl.id, trk).isSuccess) masuk++
+                    }
+                    playlists = repo.playlists()
+                    jadwalkanAutoSync()
+                    laporPesan("Playlist \"$nama\" disimpan ($masuk lagu)")
+                }
+                .onFailure { laporGalat(pesanError(it)) }
+        }
+    }
+
     private fun parsePeriodeBulan(periode: String): Pair<Int, Int>? {
         val parts = periode.split("-")
         if (parts.size != 2) return null

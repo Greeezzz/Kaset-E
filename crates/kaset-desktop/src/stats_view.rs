@@ -36,6 +36,28 @@ fn fmt_label_bulan(periode: &str) -> String {
     }
 }
 
+fn fmt_nama_bulan_panjang(periode: &str) -> String {
+    const NAMA_PANJANG: [&str; 12] = [
+        "Januari",
+        "Februari",
+        "Maret",
+        "April",
+        "Mei",
+        "Juni",
+        "Juli",
+        "Agustus",
+        "September",
+        "Oktober",
+        "November",
+        "Desember",
+    ];
+    if let Some((y, m)) = parse_periode(periode) {
+        format!("{} {y}", NAMA_PANJANG[(m - 1) as usize])
+    } else {
+        periode.to_string()
+    }
+}
+
 fn fmt_jam_puncak(jam: u8) -> String {
     format!("{jam:02}:00 – {:02}:00", (jam + 1) % 24)
 }
@@ -92,9 +114,16 @@ pub fn muat(root: &mut Root) {
         }
     }
 
-    root.recap_remote_cfg = kaset_core::remote_config::muat_recap_config(&root.state.db);
+    let raw_cfg = kaset_core::remote_config::muat_recap_config(&root.state.db);
     root.stats_bulan_arsip = kaset_core::db::stats::daftar_bulan_arsip(
         &root.state.db,
+        ofset_lokal_ms(),
+        sekarang_ms,
+    )
+    .unwrap_or_default();
+    root.recap_remote_cfg = kaset_core::remote_config::resolve_recap_banner(
+        &raw_cfg,
+        &root.stats_bulan_arsip,
         ofset_lokal_ms(),
         sekarang_ms,
     )
@@ -148,6 +177,28 @@ pub fn impor(root: &mut Root, isi: &str) {
             root.show_toast(format!("{n} event mendengar diimpor"), ToastKind::Ok);
         }
         Err(e) => root.show_toast(format!("Impor event gagal: {e}"), ToastKind::Danger),
+    }
+}
+
+pub fn ekspor_kartu_png(root: &mut Root) {
+    let Some(rekap) = root.stats_rekap.as_ref() else {
+        root.show_toast("Belum ada rekap bulanan untuk diekspor", ToastKind::Danger);
+        return;
+    };
+    let nama_profil = Some(root.auth.nama());
+    match kaset_core::recap_card::render_recap_card_png(rekap, nama_profil) {
+        Ok(bytes) => {
+            let nama_berkas = format!("kaset-arsip-{}.png", rekap.periode);
+            crate::files::save_png(
+                root.pick_queue.clone(),
+                "Simpan Kartu Arsip Pita (PNG)",
+                &nama_berkas,
+                bytes,
+            );
+        }
+        Err(e) => {
+            root.show_toast(format!("Gagal merender kartu PNG: {e}"), ToastKind::Danger);
+        }
     }
 }
 
@@ -1216,6 +1267,150 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
         .map(fmt_jam_puncak)
         .unwrap_or_else(|| "—".to_string());
 
+    let status_badge = if rekap.sedang_berjalan {
+        div()
+            .px_2()
+            .py_0p5()
+            .bg(theme::panel_2())
+            .border_1()
+            .border_color(theme::danger())
+            .text_size(px(9.0))
+            .font_family(theme::font_mono())
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(theme::danger())
+            .child("● REC")
+    } else {
+        div()
+            .px_2()
+            .py_0p5()
+            .bg(theme::panel_2())
+            .border_1()
+            .border_color(theme::line())
+            .text_size(px(9.0))
+            .font_family(theme::font_mono())
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(theme::dim())
+            .child("ARCHIVED")
+    };
+
+    let tier_badge = div()
+        .px_2()
+        .py_0p5()
+        .bg(theme::panel_2())
+        .border_1()
+        .border_color(theme::accent())
+        .text_size(px(9.0))
+        .font_family(theme::font_mono())
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_color(theme::accent_text())
+        .child(SharedString::from(format!(
+            "{} // {}",
+            rekap.tier_pita_kode, rekap.tier_pita_label
+        )));
+
+    // Aksen geometris minimalis dual cassette reels berbingkai tajam 1px.
+    let reel = || {
+        div()
+            .w(px(28.0))
+            .h(px(28.0))
+            .border_1()
+            .border_color(theme::line())
+            .bg(theme::panel_2())
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(12.0))
+                    .h(px(12.0))
+                    .border_1()
+                    .border_color(theme::accent())
+                    .bg(theme::panel()),
+            )
+    };
+    let dual_reels = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_1p5()
+        .bg(theme::panel_2())
+        .border_1()
+        .border_color(theme::line())
+        .child(reel())
+        .child(
+            div()
+                .flex_1()
+                .h(px(10.0))
+                .border_1()
+                .border_color(theme::line())
+                .bg(theme::panel())
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_size(px(8.5))
+                        .font_family(theme::font_mono())
+                        .text_color(theme::dim())
+                        .child(SharedString::from(format!(
+                            "{} · {}",
+                            rekap.kode_pita,
+                            fmt_label_bulan(&rekap.periode)
+                        ))),
+                ),
+        )
+        .child(reel());
+
+    // Grafik Ritme 24 Jam (00..23)
+    let maks_jam = rekap
+        .distribusi_jam
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    let mut grafik_jam = div()
+        .flex()
+        .flex_row()
+        .items_end()
+        .gap_1()
+        .h(px(44.0))
+        .pt_1();
+    for j in 0..24usize {
+        let ms = rekap.distribusi_jam.get(j).copied().unwrap_or(0);
+        let h_px = if ms == 0 {
+            3.0
+        } else {
+            ((ms as f32 / maks_jam as f32) * 38.0).max(5.0)
+        };
+        let is_puncak = rekap.jam_puncak == Some(j as u8) && ms > 0;
+        let warna = if ms == 0 {
+            theme::seg_empty()
+        } else if is_puncak {
+            theme::accent()
+        } else {
+            theme::seg_fill()
+        };
+        grafik_jam = grafik_jam.child(div().flex_1().h(px(h_px)).bg(warna));
+    }
+    let skala_jam = div()
+        .flex()
+        .flex_row()
+        .justify_between()
+        .text_size(px(8.5))
+        .font_family(theme::font_mono())
+        .text_color(theme::dim())
+        .child("00")
+        .child("06")
+        .child("12")
+        .child("18")
+        .child("23");
+
+    let nama_playlist = format!("Arsip {}", fmt_nama_bulan_panjang(&rekap.periode));
+    let ada_top_lagu = !rekap.top_lagu.is_empty();
+
     let kartu_pita = ui::surface_card()
         .p_4()
         .flex()
@@ -1228,24 +1423,65 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .gap_2()
+                .flex_wrap()
                 .child(
                     div()
-                        .text_size(px(10.0))
-                        .font_family(theme::font_mono())
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(theme::accent_text())
-                        .child(SharedString::from(format!("TAPE // {}", rekap.periode))),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .font_family(theme::font_mono())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme::accent_text())
+                                .child(SharedString::from(rekap.kode_pita.clone())),
+                        )
+                        .child(status_badge),
                 )
+                .child(tier_badge),
+        )
+        .child(dual_reels)
+        .child(header_durasi)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .px_3()
+                .py_2()
+                .bg(theme::panel_2())
+                .border_1()
+                .border_color(theme::line())
                 .child(
                     div()
-                        .text_size(px(9.5))
-                        .font_family(theme::font_mono())
-                        .text_color(theme::dim())
-                        .child(SharedString::from(fmt_label_bulan(&rekap.periode))),
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_size(px(9.5))
+                                .font_family(theme::font_mono())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme::accent_text())
+                                .child(SharedString::from(format!(
+                                    "{} // {}",
+                                    rekap.persona_kode, rekap.persona_judul
+                                ))),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_family(theme::font_body())
+                                .text_color(theme::muted())
+                                .child(SharedString::from(rekap.persona_subjudul.clone())),
+                        ),
                 ),
         )
-        .child(ui::card_rule())
-        .child(header_durasi)
         .child(
             div()
                 .flex()
@@ -1306,7 +1542,65 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .child(SharedString::from(jam_puncak_teks)),
                         ),
                 ),
-        );
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(px(9.0))
+                        .font_family(theme::font_mono())
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(theme::dim())
+                        .child("RITME 24 JAM"),
+                )
+                .child(grafik_jam)
+                .child(skala_jam),
+        )
+        .child(ui::card_rule())
+        .child({
+            let nama_pl = nama_playlist.clone();
+            let mut aksi = div().flex().flex_row().gap_2().flex_wrap();
+            if ada_top_lagu {
+                aksi = aksi
+                    .child(
+                        div()
+                            .id("arsip-putar-top")
+                            .cursor_pointer()
+                            .h(px(28.0))
+                            .px_3()
+                            .flex()
+                            .items_center()
+                            .bg(theme::accent())
+                            .border_1()
+                            .border_color(theme::accent())
+                            .text_size(px(10.0))
+                            .font_family(theme::font_mono())
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(theme::accent_ink())
+                            .hover(|s| s.opacity(0.88))
+                            .on_click(cx.listener(|this, _, _w, cx| {
+                                this.putar_top_arsip(cx);
+                            }))
+                            .child("PUTAR TOP LAGU"),
+                    )
+                    .child(
+                        ui::ghost("arsip-simpan-pl", "SIMPAN PLAYLIST").on_click(cx.listener(
+                            move |this, _, _w, cx| {
+                                this.simpan_playlist_arsip(nama_pl.clone(), cx);
+                            },
+                        )),
+                    );
+            }
+            aksi.child(ui::ghost("arsip-export-png", "EXPORT PNG").on_click(
+                cx.listener(|this, _, _w, cx| {
+                    ekspor_kartu_png(this);
+                    cx.notify();
+                }),
+            ))
+        });
 
     wrap = wrap.child(kartu_pita);
 
@@ -1322,7 +1616,7 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                 .child("Belum ada data lagu untuk bulan ini."),
         );
     } else {
-        for (i, l) in rekap.top_lagu.iter().enumerate() {
+        for (i, l) in rekap.top_lagu.iter().take(5).enumerate() {
             let vid = l.video_id.clone();
             daftar_lagu = daftar_lagu.child(
                 div()

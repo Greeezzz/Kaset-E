@@ -48,6 +48,7 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # (TIFF, AVIF, DDS, ...) yang menambah waktu kompilasi tanpa dipakai.
 # `jpeg`+`png`+`webp` untuk decode; `jpeg` saja yang dipakai saat encode.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+ab_glyph = "0.2"
 
 # `net` dibutuhkan audio_proxy (TcpListener loopback). `process` dibutuhkan
 # resolver yt-dlp. `fs` dipakai unduhan pembaruan (tulis `.part` + rename).

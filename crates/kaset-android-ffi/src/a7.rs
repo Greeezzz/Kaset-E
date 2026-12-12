@@ -72,6 +72,14 @@ pub struct MonthlyRecapDto {
     pub hari_teraktif: Option<String>,
     pub hari_teraktif_ms: i64,
     pub jam_puncak: Option<u8>,
+    pub distribusi_jam: Vec<i64>,
+    pub sedang_berjalan: bool,
+    pub kode_pita: String,
+    pub tier_pita_kode: String,
+    pub tier_pita_label: String,
+    pub persona_kode: String,
+    pub persona_judul: String,
+    pub persona_subjudul: String,
     pub top_lagu: Vec<AndroidTopTrack>,
     pub top_artis: Vec<AndroidTopArtist>,
     pub delta_total_ms_persen: Option<f32>,
@@ -296,6 +304,14 @@ impl KasetCoreHandle {
             hari_teraktif: r.hari_teraktif,
             hari_teraktif_ms: r.hari_teraktif_ms,
             jam_puncak: r.jam_puncak,
+            distribusi_jam: r.distribusi_jam,
+            sedang_berjalan: r.sedang_berjalan,
+            kode_pita: r.kode_pita,
+            tier_pita_kode: r.tier_pita_kode,
+            tier_pita_label: r.tier_pita_label,
+            persona_kode: r.persona_kode,
+            persona_judul: r.persona_judul,
+            persona_subjudul: r.persona_subjudul,
             top_lagu: r
                 .top_lagu
                 .into_iter()
@@ -321,9 +337,21 @@ impl KasetCoreHandle {
         })
     }
 
-    /// Baca remote config banner Arsip Pita Bulanan dari cache lokal `settings`.
+    /// Baca remote config banner Arsip Pita Bulanan (memadukan cache `settings`
+    /// dan aturan auto-banner tanggal 1–5 untuk bulan sebelumnya).
     pub fn get_recap_remote_config(&self) -> RecapRemoteConfigDto {
-        let cfg = kaset_core::remote_config::muat_recap_config(&self.state.db);
+        let raw = kaset_core::remote_config::muat_recap_config(&self.state.db);
+        let tz_offset_ms = i64::from(chrono::Local::now().offset().local_minus_utc()) * 1_000;
+        let sekarang_ms = kaset_core::clock::trusted_now_ms(&self.state.db);
+        let daftar = stats::daftar_bulan_arsip(&self.state.db, tz_offset_ms, sekarang_ms)
+            .unwrap_or_default();
+        let cfg = kaset_core::remote_config::resolve_recap_banner(
+            &raw,
+            &daftar,
+            tz_offset_ms,
+            sekarang_ms,
+        )
+        .unwrap_or_default();
         RecapRemoteConfigDto {
             banner_enabled: cfg.banner_enabled,
             featured_month: cfg.featured_month,

@@ -203,7 +203,7 @@ fn jam_lokal(ms_utc: i64, offset_min: i32) -> u8 {
 }
 
 /// Algoritma days-to-civil (Hinnant). Hari 0 = 1970-01-01.
-fn sipil_dari_hari(hari: i64) -> (i64, u32, u32) {
+pub(crate) fn sipil_dari_hari(hari: i64) -> (i64, u32, u32) {
     let z = hari + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -405,7 +405,8 @@ fn hitung_streak(
 }
 
 /// Jumlah maksimal entri teratas di rekap bulanan.
-const LIMIT_TOP_BULANAN: usize = 5;
+const LIMIT_TOP_LAGU_BULANAN: usize = 10;
+const LIMIT_TOP_ARTIS_BULANAN: usize = 5;
 
 pub type TopTrackStat = LaguTeratas;
 pub type TopArtistStat = ArtisTeratas;
@@ -425,6 +426,19 @@ pub struct RekapBulanan {
     pub hari_teraktif_ms: i64,
     /// Jam lokal paling aktif `0..=23`, atau `None` jika kosong.
     pub jam_puncak: Option<u8>,
+    /// Distribusi 24 jam (indeks `0..23`), total milidetik per jam lokal.
+    pub distribusi_jam: Vec<i64>,
+    /// `true` jika `(tahun, bulan)` sama dengan bulan lokal saat ini.
+    pub sedang_berjalan: bool,
+    /// Nomor seri kaset `"KST-YYMM"`, mis. `"KST-2612"`.
+    pub kode_pita: String,
+    /// Kode tier pita (`"TYPE I"`, `"TYPE II"`, `"TYPE IV"`, `"MASTER"`).
+    pub tier_pita_kode: String,
+    /// Label tier pita (`"C-60 NORMAL"`, `"C-90 CHROME"`, `"C-120 METAL"`, `"STUDIO REEL"`).
+    pub tier_pita_label: String,
+    pub persona_kode: String,
+    pub persona_judul: String,
+    pub persona_subjudul: String,
     pub top_lagu: Vec<TopTrackStat>,
     pub top_artis: Vec<TopArtistStat>,
     /// Persentase perubahan `total_ms` dibanding bulan sebelumnya (jika bulan
@@ -433,8 +447,65 @@ pub struct RekapBulanan {
 }
 
 /// Nomor hari sejak 1970-01-01 menurut waktu LOKAL (offset dalam milidetik).
-fn hari_lokal_ms(ms_utc: i64, tz_offset_ms: i64) -> i64 {
+pub(crate) fn hari_lokal_ms(ms_utc: i64, tz_offset_ms: i64) -> i64 {
     ms_utc.saturating_add(tz_offset_ms).div_euclid(86_400_000)
+}
+
+fn tentukan_tier_pita(total_ms: i64) -> (&'static str, &'static str) {
+    const JAM_MS: i64 = 3_600_000;
+    if total_ms < 10 * JAM_MS {
+        ("TYPE I", "C-60 NORMAL")
+    } else if total_ms < 25 * JAM_MS {
+        ("TYPE II", "C-90 CHROME")
+    } else if total_ms < 50 * JAM_MS {
+        ("TYPE IV", "C-120 METAL")
+    } else {
+        ("MASTER", "STUDIO REEL")
+    }
+}
+
+fn tentukan_persona(
+    jam_puncak: Option<u8>,
+    jumlah_putar: i64,
+    lagu_unik: i64,
+    hari_aktif: i64,
+) -> (&'static str, &'static str, &'static str) {
+    if let Some(j) = jam_puncak {
+        if j >= 22 || j <= 4 {
+            return (
+                "NIGHT OWL",
+                "PITA LARUT",
+                "Paling aktif memutar musik larut malam",
+            );
+        }
+    }
+    let rasio = jumlah_putar as f32 / lagu_unik.max(1) as f32;
+    if jumlah_putar >= 20 && rasio >= 3.5 {
+        return (
+            "AUTO-REVERSE",
+            "LOOP ADDICT",
+            "Setia memutar ulang lagu favorit berkali-kali",
+        );
+    }
+    if hari_aktif >= 20 {
+        return (
+            "DAILY DECK",
+            "KONSISTEN",
+            "Hampir setiap hari memutar kaset bulan ini",
+        );
+    }
+    if lagu_unik >= 30 && rasio <= 1.8 {
+        return (
+            "CRATE DIGGER",
+            "PENJELAJAH",
+            "Rajin menggali banyak lagu & katalog baru",
+        );
+    }
+    (
+        "SIDE A",
+        "SELECTOR",
+        "Ritme dengar seimbang sepanjang bulan",
+    )
 }
 
 /// Jam lokal 0-23 dari epoch ms UTC (offset dalam milidetik).
@@ -564,7 +635,7 @@ pub fn hitung_rekap_bulanan(
         })
         .collect();
     top_lagu.sort_by_key(|l| std::cmp::Reverse(l.total_ms));
-    top_lagu.truncate(LIMIT_TOP_BULANAN);
+    top_lagu.truncate(LIMIT_TOP_LAGU_BULANAN);
 
     let mut per_artis: std::collections::HashMap<
         String,
@@ -592,7 +663,7 @@ pub fn hitung_rekap_bulanan(
         })
         .collect();
     top_artis.sort_by_key(|a| std::cmp::Reverse(a.total_ms));
-    top_artis.truncate(LIMIT_TOP_BULANAN);
+    top_artis.truncate(LIMIT_TOP_ARTIS_BULANAN);
 
     let (hari_teraktif, hari_teraktif_ms) = per_hari_ms
         .iter()
@@ -637,16 +708,33 @@ pub fn hitung_rekap_bulanan(
         None
     };
 
+    let (y_sekarang, m_sekarang, _) = sipil_dari_hari(hari_lokal_ms(sekarang_ms, tz_offset_ms));
+    let sedang_berjalan = y_sekarang == i64::from(tahun) && m_sekarang == bulan;
+    let kode_pita = format!("KST-{:02}{:02}", tahun.rem_euclid(100), bulan);
+    let (tier_pita_kode, tier_pita_label) = tentukan_tier_pita(total_ms);
+    let lagu_unik = per_lagu_ms.len() as i64;
+    let hari_aktif = per_hari_ms.len() as i64;
+    let (persona_kode, persona_judul, persona_subjudul) =
+        tentukan_persona(jam_puncak, jumlah_putar, lagu_unik, hari_aktif);
+
     Ok(RekapBulanan {
         periode,
         total_ms,
         jumlah_putar,
-        lagu_unik: per_lagu_ms.len() as i64,
+        lagu_unik,
         artis_unik,
-        hari_aktif: per_hari_ms.len() as i64,
+        hari_aktif,
         hari_teraktif,
         hari_teraktif_ms,
         jam_puncak,
+        distribusi_jam: per_jam_ms.to_vec(),
+        sedang_berjalan,
+        kode_pita,
+        tier_pita_kode: tier_pita_kode.to_string(),
+        tier_pita_label: tier_pita_label.to_string(),
+        persona_kode: persona_kode.to_string(),
+        persona_judul: persona_judul.to_string(),
+        persona_subjudul: persona_subjudul.to_string(),
         top_lagu,
         top_artis,
         delta_total_ms_persen,
@@ -867,5 +955,65 @@ mod tests {
         let r = hitung_rekap_bulanan(&db, 2026, 11, wib_ms, sekarang).unwrap();
         assert_eq!(r.total_ms, 60_000);
         assert_eq!(r.jumlah_putar, 1);
+    }
+
+    #[test]
+    fn rekap_bulanan_distribusi_jam_tier_persona_dan_sedang_berjalan() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        seed_track(&db, "v1", "Lagu Malam", "Artis Malam");
+
+        let wib_ms = 7 * 3_600_000_i64;
+        // Sekarang: 2026-12-12 10:00 WIB (03:00 UTC) -> 2026-12 sedang berjalan.
+        let sekarang = utc_ms(2026, 12, 12, 3, 0);
+        // Putar jam 23:00 WIB (16:00 UTC) di 2026-12-10 -> NIGHT OWL.
+        crate::db::listen::catat_delta(&db, "v1", 90_000, utc_ms(2026, 12, 10, 16, 0)).unwrap();
+
+        let r = hitung_rekap_bulanan(&db, 2026, 12, wib_ms, sekarang).unwrap();
+        assert!(r.sedang_berjalan, "2026-12 harus sedang_berjalan");
+        assert_eq!(r.kode_pita, "KST-2612");
+        assert_eq!(r.distribusi_jam.len(), 24);
+        assert_eq!(r.distribusi_jam[23], 90_000);
+        assert_eq!(r.distribusi_jam[10], 0);
+        assert_eq!(r.tier_pita_kode, "TYPE I");
+        assert_eq!(r.tier_pita_label, "C-60 NORMAL");
+        assert_eq!(r.persona_kode, "NIGHT OWL");
+        assert_eq!(r.persona_judul, "PITA LARUT");
+
+        // Bulan lalu (2026-11) tidak sedang berjalan.
+        let r_nov = hitung_rekap_bulanan(&db, 2026, 11, wib_ms, sekarang).unwrap();
+        assert!(!r_nov.sedang_berjalan);
+        assert_eq!(r_nov.kode_pita, "KST-2611");
+
+        // Cek ambang tier pita & persona deterministik.
+        assert_eq!(tentukan_tier_pita(10 * 3_600_000), ("TYPE II", "C-90 CHROME"));
+        assert_eq!(tentukan_tier_pita(25 * 3_600_000), ("TYPE IV", "C-120 METAL"));
+        assert_eq!(tentukan_tier_pita(50 * 3_600_000), ("MASTER", "STUDIO REEL"));
+
+        assert_eq!(tentukan_persona(Some(14), 21, 5, 10).0, "AUTO-REVERSE");
+        assert_eq!(tentukan_persona(Some(14), 10, 5, 20).0, "DAILY DECK");
+        assert_eq!(tentukan_persona(Some(14), 40, 30, 10).0, "CRATE DIGGER");
+        assert_eq!(tentukan_persona(Some(14), 10, 5, 5).0, "SIDE A");
+    }
+
+    #[test]
+    fn resolve_recap_banner_auto_tanggal_1_sampai_5() {
+        let wib_ms = 7 * 3_600_000_i64;
+        let daftar = vec!["2026-12".to_string(), "2026-11".to_string()];
+        let remote_mati = crate::remote_config::RecapRemoteConfig::default();
+
+        // Tanggal 2 Desember 2026 10:00 WIB (03:00 UTC) -> auto-banner untuk 2026-11.
+        let tgl_2 = utc_ms(2026, 12, 2, 3, 0);
+        let b2 = crate::remote_config::resolve_recap_banner(&remote_mati, &daftar, wib_ms, tgl_2)
+            .expect("tanggal 2 harus memicu auto-banner bulan sebelumnya");
+        assert!(b2.banner_enabled);
+        assert_eq!(b2.featured_month.as_deref(), Some("2026-11"));
+        assert_eq!(b2.banner_title, "ARSIP PITA · NOV 2026");
+
+        // Tanggal 15 Desember 2026 10:00 WIB -> tidak memicu auto-banner.
+        let tgl_15 = utc_ms(2026, 12, 15, 3, 0);
+        assert!(
+            crate::remote_config::resolve_recap_banner(&remote_mati, &daftar, wib_ms, tgl_15)
+                .is_none()
+        );
     }
 }
