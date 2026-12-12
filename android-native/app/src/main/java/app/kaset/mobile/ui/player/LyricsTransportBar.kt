@@ -25,12 +25,19 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.ui.ChamferShape
+import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.KasetIcons
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.formatWaktu
+import app.kaset.mobile.ui.semantikSeek
 import app.kaset.mobile.ui.theme.KasetLirikAccent
 import app.kaset.mobile.ui.theme.KasetLirikBg
 import app.kaset.mobile.ui.theme.KasetLirikMuted
@@ -68,6 +75,15 @@ internal fun LyricsTransportBar(
                 .size(38.dp)
                 .clip(ChamferShape(6.dp))
                 .background(KasetLirikAccent)
+                // B5: ketukan ditangani `detectTapGestures` (tanpa ripple), jadi
+                // TalkBack butuh peran + aksi klik eksplisit. Label dari ikon.
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    onClick(label = if (state.isPlaying) I18n.p("Jeda", "Pause") else I18n.p("Putar", "Play")) {
+                        onToggle()
+                        true
+                    }
+                }
                 .pointerInput(Unit) {
                     detectTapGestures {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -84,10 +100,20 @@ internal fun LyricsTransportBar(
             )
         }
         Spacer(Modifier.width(14.dp))
+        val pecahanSeek = seret ?: if (durasi > 0) {
+            (state.positionMs.toFloat() / durasi.toFloat()).coerceIn(0f, 1f)
+        } else 0f
         Box(
             Modifier
                 .weight(1f)
                 .height(24.dp)
+                // B5: slider yang bisa digeser TalkBack (setProgress) + aksi ±10 dtk.
+                .semantikSeek(
+                    pecahan = pecahanSeek,
+                    posisiMs = seret?.let { (it * durasi).toLong() } ?: state.positionMs,
+                    durasiMs = durasi,
+                    onSeek = onSeek,
+                )
                 .pointerInput(durasi) {
                     detectTapGestures { off ->
                         lompat(off.x / size.width.toFloat())
@@ -120,11 +146,7 @@ internal fun LyricsTransportBar(
             ) {
                 Box(
                     Modifier
-                        .fillMaxWidth(
-                            seret ?: if (durasi > 0) {
-                                (state.positionMs.toFloat() / durasi.toFloat()).coerceIn(0f, 1f)
-                            } else 0f,
-                        )
+                        .fillMaxWidth(pecahanSeek)
                         .height(3.dp)
                         .background(KasetLirikAccent),
                 )
@@ -132,6 +154,12 @@ internal fun LyricsTransportBar(
         }
         Spacer(Modifier.width(14.dp))
         val posisiTampil = seret?.let { (it * durasi).toLong() } ?: state.positionMs
-        Text(formatWaktu(posisiTampil), style = Mono10, color = KasetLirikMuted)
+        // Sudah dibacakan oleh node slider di atas; jangan diulang TalkBack.
+        Text(
+            formatWaktu(posisiTampil),
+            style = Mono10,
+            color = KasetLirikMuted,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
     }
 }

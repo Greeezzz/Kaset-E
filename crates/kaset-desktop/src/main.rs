@@ -470,6 +470,12 @@ struct Root {
     theme_mode: theme::Mode,
     root_focus: FocusHandle,
     root_focused: bool,
+    /// B6: fokus terakhir dipindah lewat keyboard (`Tab`). Cincin fokus dan
+    /// aktivasi `Enter`/`Spasi` pada tombol hanya berlaku saat ini `true`;
+    /// klik mouse mengembalikannya ke `false` supaya `Spasi` tetap play/pause.
+    fokus_kb: bool,
+    /// B6: status `modal_aktif()` pada render sebelumnya (deteksi buka/tutup).
+    modal_tadi: bool,
     mute_last: f32,
     toast: Option<Toast>,
     // Tahap 5B: koleksi, favorit, antrean, overlay.
@@ -1282,6 +1288,8 @@ impl Root {
             theme_mode: tema_awal,
             root_focus: cx.focus_handle(),
             root_focused: false,
+            fokus_kb: false,
+            modal_tadi: false,
             mute_last: 0.8,
             toast: None,
             view: ActiveView::Home,
@@ -1426,7 +1434,8 @@ impl Root {
             suggest_due: None,
             suggest_mark: String::new(),
             import: None,
-            import_focus: cx.focus_handle(),
+            // B6: input nama import ikut urutan Tab bersama tombol dialog.
+            import_focus: cx.focus_handle().tab_stop(true),
             yt_liked_syncing: false,
             yt_liked_music_only,
             yt_liked_status: None,
@@ -5584,6 +5593,26 @@ impl Root {
 }
 
 impl Root {
+    // ===== Fokus keyboard (B6) =====
+
+    /// Ada lapisan modal di atas UI utama: overlay (menu/picker/edit/konfirmasi),
+    /// dialog mix, OTP, atau import. Selama ini `true`, tombol lapisan dasar
+    /// (player bar) bukan `tab_stop` dan tidak bereaksi ke `Enter`/`Spasi`.
+    pub(crate) fn modal_aktif(&self) -> bool {
+        self.overlay.is_some() || self.mix.is_some() || self.otp.is_some() || self.import.is_some()
+    }
+
+    /// Pindah fokus ke tombol berikut/sebelumnya dan nyalakan mode keyboard.
+    pub(crate) fn fokus_tab(&mut self, mundur: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.fokus_kb = true;
+        if mundur {
+            window.focus_prev();
+        } else {
+            window.focus_next();
+        }
+        cx.notify();
+    }
+
     // ===== Overlay =====
     fn close_overlay(&mut self, cx: &mut Context<Self>) {
         self.overlay = None;
@@ -5616,7 +5645,8 @@ impl Root {
     }
 
     fn open_picker(&mut self, trk: TrackRow, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = cx.focus_handle();
+        // B6: input nama playlist baru ikut urutan Tab bersama tombol picker.
+        let focus = cx.focus_handle().tab_stop(true);
         focus.focus(window);
         self.overlay = Some(Overlay::Picker {
             track: trk,
@@ -6474,6 +6504,23 @@ impl Render for Root {
             self.root_focus.focus(window);
             self.root_focused = true;
         }
+        // B6: jaga fokus tetap di pohon `root`. Kalau elemen yang fokus hilang
+        // (dialog ditutup, tombol tak dirender lagi), gpui jatuh ke node akar
+        // jendela dan handler shortcut di `root` tidak terpanggil sama sekali.
+        // - Modal baru ditutup → fokus balik ke root (kecuali sedang di input).
+        // - Handle fokus sudah dilepas (elemennya tidak dirender lagi) → root.
+        // Sengaja TIDAK memakai `contains_focused`: dialog Edit/Picker memfokuskan
+        // inputnya sebelum input itu ada di frame, cek pohon akan mencurinya.
+        let modal = self.modal_aktif();
+        let modal_ditutup = self.modal_tadi && !modal;
+        self.modal_tadi = modal;
+        let fokus_input = self.search_focus.is_focused(window)
+            || self.form_focus.is_focused(window)
+            || self.lyrics_search_focus.is_focused(window)
+            || self.track_filter_focus.is_focused(window);
+        if (modal_ditutup && !fokus_input) || window.focused(cx).is_none() {
+            self.root_focus.focus(window);
+        }
 
         let mut root = div()
             .id("root")
@@ -6489,6 +6536,19 @@ impl Render for Root {
 
                 if ks.key == "f11" || (ks.modifiers.alt && ks.key == "enter") {
                     window.toggle_fullscreen();
+                    return;
+                }
+
+                // B6: Tab / Shift+Tab berpindah antar tombol. Input teks
+                // menghentikan propagasi tombolnya sendiri, jadi Tab baru sampai
+                // sini kalau fokus tidak sedang di input. Selama modal terbuka
+                // hanya tombol modal yang `tab_stop` (fokus terkurung di modal).
+                if ks.key == "tab"
+                    && !ks.modifiers.control
+                    && !ks.modifiers.alt
+                    && !ks.modifiers.platform
+                {
+                    this.fokus_tab(ks.modifiers.shift, window, cx);
                     return;
                 }
 
@@ -6746,6 +6806,11 @@ impl Render for Root {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
+                    // B6: klik mouse mengakhiri mode navigasi keyboard.
+                    if this.fokus_kb {
+                        this.fokus_kb = false;
+                        cx.notify();
+                    }
                     // Lepas fokus input aktif saat klik di luar elemen input.
                     if this.search_focus.is_focused(window) {
                         let bar = this.search_bounds.get();

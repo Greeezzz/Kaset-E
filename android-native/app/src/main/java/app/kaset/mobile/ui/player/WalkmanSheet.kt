@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -49,6 +50,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,394 +116,419 @@ fun WalkmanSheet(
     var galatDitutup by remember(state.videoId, state.errorDetail) { mutableStateOf(false) }
     var sleepBuka by remember { mutableStateOf(false) }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(KasetBg)
-            .background(
-                Brush.verticalGradient(
-                    0.0f to KasetAccent.copy(alpha = if (app.kaset.mobile.ui.Tampilan.aksen) 0.08f else 0.0f),
-                    0.42f to Color.Transparent,
-                ),
-            )
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-    ) {
-        Row(
+    Box(Modifier.fillMaxSize()) {
+        // Perisai sentuh (touch-blocker): `.clickable(indication = null, onClick = {})`
+        // TETAP menyerap ketukan yang tidak diambil konten (anti klik-tembus).
+        // B5: lapisan SAUDARA di bawah konten + `clearAndSetSemantics {}` SEBELUM
+        // `.clickable` → semantics klik perisai dibuang, isi Walkman tetap terbaca
+        // TalkBack. (Di pembungkus, clearAndSetSemantics akan menyembunyikan semuanya.)
+        Box(
             Modifier
-                .fillMaxWidth()
-                // vertical 2dp (dulu 6dp): IconBtn kini ≥ 48dp (B7), tinggi bar
-                // tetap 52dp supaya ruang transport di bawah tidak berkurang.
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconBtn(KasetIcons.ChevronDown, "Tutup pemutar", onClose, size = 40.dp)
-            Spacer(Modifier.width(6.dp))
-            Text("WALKMAN", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, modifier = Modifier.weight(1f))
-            val sleepShape = ChamferShape(10.dp)
-            val sleepAktif = state.sleepRemainingMs != 0L
-            Box(
-                Modifier
-                    .clip(sleepShape)
-                    .background(if (sleepAktif) KasetAccentSoft else KasetPanel2)
-                    .border(1.dp, if (sleepAktif) KasetAccent else KasetLine, sleepShape)
-                    .clickable { sleepBuka = true }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            ) {
-                Text(
-                    when {
-                        state.sleepRemainingMs == -1L -> "SLEEP // AKHIR LAGU"
-                        state.sleepRemainingMs > 0L -> "SLEEP ${formatTimer(state.sleepRemainingMs)}"
-                        else -> "SLEEP"
-                    },
-                    style = Mono10.copy(fontWeight = FontWeight.Bold),
-                    color = if (sleepAktif) KasetAccentText else KasetInkMuted,
-                )
-            }
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
-
+                .matchParentSize()
+                .clearAndSetSemantics {}
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        )
         Column(
             Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-        ) {
-            Spacer(Modifier.height(8.dp))
-            Text("MEMAINKAN DARI", style = Mono10, color = KasetInkMuted, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-            Text(
-                if (state.total > 0) "ANTREAN" else "ANTREAN KOSONG",
-                style = Mono11.copy(fontWeight = FontWeight.Bold),
-                color = KasetAccentText,
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Center,
-            )
-
-            Spacer(Modifier.height(10.dp))
-            var tampilan by remember {
-                mutableStateOf(if (tabAwal == "KASET") "KASET" else "COVER")
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                val pillShape = ChamferShape(10.dp)
-                Row(
-                    Modifier
-                        .clip(pillShape)
-                        .background(KasetPanel2)
-                        .border(1.dp, KasetLine, pillShape)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    listOf(
-                        "COVER" to "COVER",
-                        "KASET" to I18n.t("DekKaset", "DEK KASET"),
-                    ).forEach { (id, label) ->
-                        val aktif = tampilan == id
-                        val tabShape = ChamferShape(6.dp)
-                        Box(
-                            Modifier
-                                .clip(tabShape)
-                                .background(if (aktif) KasetAccent else Color.Transparent)
-                                .clickable {
-                                    tampilan = id
-                                    onTabChange(id)
-                                }
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                label,
-                                style = Mono10.copy(fontWeight = FontWeight.Bold),
-                                color = if (aktif) KasetAccentInk else KasetInkMuted,
-                            )
-                        }
-                    }
-                }
-            }
-            if (tampilan == "KASET") {
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    SegTab(
-                        if (tiltEnabled) "TILT: AKTIF" else "TILT: OFF",
-                        tiltEnabled,
-                        onTiltToggle,
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-            BoxWithConstraints(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                val stageSize = minOf(maxWidth, maxHeight, 280.dp).coerceAtLeast(112.dp)
-                val artSize = (stageSize - 12.dp).coerceAtLeast(100.dp)
-                AnimatedContent(
-                    targetState = tampilan,
-                    transitionSpec = {
-                        (fadeIn(KasetMotion.tweenSpec(KasetMotion.MED_MS)) +
-                            scaleIn(KasetMotion.tweenSpec(KasetMotion.MED_MS), initialScale = 0.97f))
-                            .togetherWith(
-                                fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) +
-                                    scaleOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS), targetScale = 0.97f),
-                            )
-                    },
-                    label = "walkmanStage",
-                ) { mode ->
-                    if (mode == "KASET") {
-                        CassetteDeck(state, tiltEnabled = tiltEnabled)
-                    } else {
-                        val boxMod = Modifier.size(stageSize)
-                        val coverContent: @Composable () -> Unit = {
-                            Crossfade(
-                                targetState = state.coverUrl,
-                                animationSpec = KasetMotion.tweenSpec(KasetMotion.MED_MS),
-                                label = "walkmanCover",
-                            ) { url ->
-                                // Crop letterbox 4:3 & upgrade resolusi ditangani
-                                // CoverArt, jadi tidak ada over-zoom ganda di sini.
-                                CoverArt(
-                                    url,
-                                    state.title,
-                                    artSize,
-                                    radius = 16.dp,
-                                    modifier = Modifier.clipToBounds(),
-                                    videoId = state.videoId,
-                                )
-                            }
-                        }
-                        if (Tampilan.sudutCover) {
-                            CornerBracket(boxMod) { coverContent() }
-                        } else {
-                            Box(boxMod, contentAlignment = Alignment.Center) { coverContent() }
-                        }
-                    }
-                }
-
-                val galat = state.errorDetail
-                if (galat != null && !galatDitutup) {
-                    val errShape = ChamferShape(10.dp)
-                    Row(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(bottom = 4.dp)
-                            .clip(errShape)
-                            .background(KasetBg.copy(alpha = 0.94f))
-                            .border(1.dp, KasetDanger.copy(alpha = 0.7f), errShape)
-                            .clickable { detailGalat = galat }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            galat,
-                            style = Mono10,
-                            color = KasetInk,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Box(
-                            Modifier
-                                .clip(ChamferShape(6.dp))
-                                .background(KasetAccent)
-                                .clickable {
-                                    ketuk()
-                                    onToggle()
-                                }
-                                .padding(horizontal = 8.dp, vertical = 5.dp),
-                        ) {
-                            Text(
-                                "COBA LAGI",
-                                style = Mono10.copy(fontWeight = FontWeight.Bold),
-                                color = KasetAccentInk,
-                            )
-                        }
-                        Box(
-                            Modifier
-                                .clip(ChamferShape(6.dp))
-                                .background(KasetPanel2)
-                                .clickable { galatDitutup = true }
-                                .padding(horizontal = 7.dp, vertical = 5.dp),
-                        ) {
-                            Text("×", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInkMuted)
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        state.title.ifBlank { "Belum ada lagu" },
-                        style = Display26.copy(fontSize = 22.sp),
-                        color = KasetInk,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        state.artist.ifBlank { "—" },
-                        style = Body12,
-                        color = KasetInkMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                val heartScale = remember { Animatable(1f) }
-                LaunchedEffect(liked) {
-                    if (liked && Tampilan.animasi) {
-                        heartScale.animateTo(1.22f, KasetMotion.floatSpec(90))
-                        heartScale.animateTo(1f, KasetMotion.floatSpec(140))
-                    } else {
-                        heartScale.snapTo(1f)
-                    }
-                }
-                IconBtn(
-                    if (liked) KasetIcons.HeartFilled else KasetIcons.HeartOutline,
-                    if (liked) "Hapus dari favorit" else "Favoritkan",
-                    { ketuk(); onLike() },
-                    tint = if (liked) KasetDanger else KasetInkMuted,
-                    size = 44.dp,
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = heartScale.value
-                        scaleY = heartScale.value
-                    },
+                .fillMaxSize()
+                .background(KasetBg)
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to KasetAccent.copy(alpha = if (app.kaset.mobile.ui.Tampilan.aksen) 0.08f else 0.0f),
+                        0.42f to Color.Transparent,
+                    ),
                 )
-            }
-
-            Spacer(Modifier.height(8.dp))
-            KasetSeekBar(
-                state.positionMs,
-                state.durationMs,
-                onSeek,
-                // Tick halus saat seek "snap" (tap atau lepas drag).
-                onSeekFinished = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
-            )
-
-            Spacer(Modifier.height(6.dp))
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
             Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                Modifier
+                    .fillMaxWidth()
+                    // vertical 2dp (dulu 6dp): IconBtn kini ≥ 48dp (B7), tinggi bar
+                    // tetap 52dp supaya ruang transport di bawah tidak berkurang.
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconBtn(
-                    if (state.shuffleMode == "smart") KasetIcons.Sparkle else KasetIcons.Shuffle,
-                    when (state.shuffleMode) {
-                        "smart" -> "Acak pintar"
-                        "acak" -> "Acak"
-                        else -> "Acak mati"
-                    },
-                    {
-                        ketuk()
-                        onShuffleMode(
-                            when (state.shuffleMode) {
-                                "off" -> "acak"
-                                "acak" -> "smart"
-                                else -> "off"
-                            },
-                        )
-                    },
-                    tint = if (state.shuffleMode != "off") KasetAccentText else KasetInkMuted,
-                    size = 44.dp,
-                )
-                IconBtn(KasetIcons.Previous, "Lagu sebelumnya", { ketuk(); onPrev() }, size = 48.dp, iconSize = 24.dp)
+                IconBtn(KasetIcons.ChevronDown, "Tutup pemutar", onClose, size = 40.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("WALKMAN", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, modifier = Modifier.weight(1f))
+                val sleepShape = ChamferShape(10.dp)
+                val sleepAktif = state.sleepRemainingMs != 0L
                 Box(
                     Modifier
-                        .tactilePress(scaleDown = 0.93f)
-                        .size(60.dp)
-                        .background(KasetAccent, ChamferShape(14.dp))
-                        .clickable { ketuk(); onToggle() },
-                    contentAlignment = Alignment.Center,
+                        .clip(sleepShape)
+                        .background(if (sleepAktif) KasetAccentSoft else KasetPanel2)
+                        .border(1.dp, if (sleepAktif) KasetAccent else KasetLine, sleepShape)
+                        .clickable(role = Role.Button) { sleepBuka = true }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
-                    AnimatedContent(
-                        targetState = state.isPlaying,
-                        transitionSpec = {
-                            fadeIn(KasetMotion.tweenSpec(KasetMotion.FAST_MS))
-                                .togetherWith(fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)))
+                    Text(
+                        when {
+                            state.sleepRemainingMs == -1L -> "SLEEP // AKHIR LAGU"
+                            state.sleepRemainingMs > 0L -> "SLEEP ${formatTimer(state.sleepRemainingMs)}"
+                            else -> "SLEEP"
                         },
-                        label = "walkmanPlayIcon",
-                    ) { playing ->
-                        androidx.compose.material3.Icon(
-                            if (playing) KasetIcons.Pause else KasetIcons.Play,
-                            contentDescription = if (playing) "Jeda" else "Putar",
-                            tint = KasetAccentInk,
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
+                        style = Mono10.copy(fontWeight = FontWeight.Bold),
+                        color = if (sleepAktif) KasetAccentText else KasetInkMuted,
+                    )
                 }
-                IconBtn(KasetIcons.Next, "Lagu berikutnya", { ketuk(); onNext() }, size = 48.dp, iconSize = 24.dp)
-                IconBtn(
-                    if (state.repeatMode == "one") KasetIcons.RepeatOne else KasetIcons.Repeat,
-                    "Ulangi",
-                    {
-                        ketuk()
-                        onRepeat(
-                            when (state.repeatMode) {
-                                "off" -> "all"
-                                "all" -> "one"
-                                else -> "off"
-                            },
-                        )
-                    },
-                    tint = if (state.repeatMode != "off") KasetAccentText else KasetInkMuted,
-                    size = 44.dp,
-                )
             }
-            if (state.repeatMode != "off") {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
+
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+            ) {
+                Spacer(Modifier.height(8.dp))
+                Text("MEMAINKAN DARI", style = Mono10, color = KasetInkMuted, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 Text(
-                    if (state.repeatMode == "one") "ULANGI: SATU LAGU" else "ULANGI: SEMUA",
-                    style = Mono10,
+                    if (state.total > 0) "ANTREAN" else "ANTREAN KOSONG",
+                    style = Mono11.copy(fontWeight = FontWeight.Bold),
                     color = KasetAccentText,
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center,
                 )
+
+                Spacer(Modifier.height(10.dp))
+                var tampilan by remember {
+                    mutableStateOf(if (tabAwal == "KASET") "KASET" else "COVER")
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    val pillShape = ChamferShape(10.dp)
+                    Row(
+                        Modifier
+                            .clip(pillShape)
+                            .background(KasetPanel2)
+                            .border(1.dp, KasetLine, pillShape)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        listOf(
+                            "COVER" to "COVER",
+                            "KASET" to I18n.t("DekKaset", "DEK KASET"),
+                        ).forEach { (id, label) ->
+                            val aktif = tampilan == id
+                            val tabShape = ChamferShape(6.dp)
+                            Box(
+                                Modifier
+                                    .clip(tabShape)
+                                    .background(if (aktif) KasetAccent else Color.Transparent)
+                                    // B5: tab tampilan WALKMAN/KASET → Role.Tab + selected.
+                                    .selectable(selected = aktif, role = Role.Tab) {
+                                        tampilan = id
+                                        onTabChange(id)
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    style = Mono10.copy(fontWeight = FontWeight.Bold),
+                                    color = if (aktif) KasetAccentInk else KasetInkMuted,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (tampilan == "KASET") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        SegTab(
+                            if (tiltEnabled) "TILT: AKTIF" else "TILT: OFF",
+                            tiltEnabled,
+                            onTiltToggle,
+                            peran = Role.Switch,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                BoxWithConstraints(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val stageSize = minOf(maxWidth, maxHeight, 280.dp).coerceAtLeast(112.dp)
+                    val artSize = (stageSize - 12.dp).coerceAtLeast(100.dp)
+                    AnimatedContent(
+                        targetState = tampilan,
+                        transitionSpec = {
+                            (fadeIn(KasetMotion.tweenSpec(KasetMotion.MED_MS)) +
+                                scaleIn(KasetMotion.tweenSpec(KasetMotion.MED_MS), initialScale = 0.97f))
+                                .togetherWith(
+                                    fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) +
+                                        scaleOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS), targetScale = 0.97f),
+                                )
+                        },
+                        label = "walkmanStage",
+                    ) { mode ->
+                        if (mode == "KASET") {
+                            CassetteDeck(state, tiltEnabled = tiltEnabled)
+                        } else {
+                            val boxMod = Modifier.size(stageSize)
+                            val coverContent: @Composable () -> Unit = {
+                                Crossfade(
+                                    targetState = state.coverUrl,
+                                    animationSpec = KasetMotion.tweenSpec(KasetMotion.MED_MS),
+                                    label = "walkmanCover",
+                                ) { url ->
+                                    // Crop letterbox 4:3 & upgrade resolusi ditangani
+                                    // CoverArt, jadi tidak ada over-zoom ganda di sini.
+                                    CoverArt(
+                                        url,
+                                        state.title,
+                                        artSize,
+                                        radius = 16.dp,
+                                        modifier = Modifier.clipToBounds(),
+                                        videoId = state.videoId,
+                                    )
+                                }
+                            }
+                            if (Tampilan.sudutCover) {
+                                CornerBracket(boxMod) { coverContent() }
+                            } else {
+                                Box(boxMod, contentAlignment = Alignment.Center) { coverContent() }
+                            }
+                        }
+                    }
+
+                    val galat = state.errorDetail
+                    if (galat != null && !galatDitutup) {
+                        val errShape = ChamferShape(10.dp)
+                        Row(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(bottom = 4.dp)
+                                .clip(errShape)
+                                .background(KasetBg.copy(alpha = 0.94f))
+                                .border(1.dp, KasetDanger.copy(alpha = 0.7f), errShape)
+                                .clickable(role = Role.Button, onClickLabel = I18n.p("Lihat detail", "Show details")) { detailGalat = galat }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                galat,
+                                style = Mono10,
+                                color = KasetInk,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Box(
+                                Modifier
+                                    .clip(ChamferShape(6.dp))
+                                    .background(KasetAccent)
+                                    .clickable(role = Role.Button) {
+                                        ketuk()
+                                        onToggle()
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                            ) {
+                                Text(
+                                    "COBA LAGI",
+                                    style = Mono10.copy(fontWeight = FontWeight.Bold),
+                                    color = KasetAccentInk,
+                                )
+                            }
+                            Box(
+                                Modifier
+                                    .clip(ChamferShape(6.dp))
+                                    .background(KasetPanel2)
+                                    // "×" dibaca "kali" oleh TalkBack → label eksplisit.
+                                    .semantics { contentDescription = I18n.p("Tutup pesan galat", "Dismiss error") }
+                                    .clickable(role = Role.Button) { galatDitutup = true }
+                                    .padding(horizontal = 7.dp, vertical = 5.dp),
+                            ) {
+                                Text("×", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInkMuted)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            state.title.ifBlank { "Belum ada lagu" },
+                            style = Display26.copy(fontSize = 22.sp),
+                            color = KasetInk,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            state.artist.ifBlank { "—" },
+                            style = Body12,
+                            color = KasetInkMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    val heartScale = remember { Animatable(1f) }
+                    LaunchedEffect(liked) {
+                        if (liked && Tampilan.animasi) {
+                            heartScale.animateTo(1.22f, KasetMotion.floatSpec(90))
+                            heartScale.animateTo(1f, KasetMotion.floatSpec(140))
+                        } else {
+                            heartScale.snapTo(1f)
+                        }
+                    }
+                    IconBtn(
+                        if (liked) KasetIcons.HeartFilled else KasetIcons.HeartOutline,
+                        if (liked) "Hapus dari favorit" else "Favoritkan",
+                        { ketuk(); onLike() },
+                        tint = if (liked) KasetDanger else KasetInkMuted,
+                        size = 44.dp,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = heartScale.value
+                            scaleY = heartScale.value
+                        },
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+                KasetSeekBar(
+                    state.positionMs,
+                    state.durationMs,
+                    onSeek,
+                    // Tick halus saat seek "snap" (tap atau lepas drag).
+                    onSeekFinished = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+                )
+
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // B5: toggle bersiklus → Role.Switch, label tetap, status di stateDescription.
+                    IconBtn(
+                        if (state.shuffleMode == "smart") KasetIcons.Sparkle else KasetIcons.Shuffle,
+                        I18n.p("Acak", "Shuffle"),
+                        {
+                            ketuk()
+                            onShuffleMode(
+                                when (state.shuffleMode) {
+                                    "off" -> "acak"
+                                    "acak" -> "smart"
+                                    else -> "off"
+                                },
+                            )
+                        },
+                        tint = if (state.shuffleMode != "off") KasetAccentText else KasetInkMuted,
+                        size = 44.dp,
+                        peran = Role.Switch,
+                        keadaan = when (state.shuffleMode) {
+                            "smart" -> I18n.p("Pintar", "Smart")
+                            "acak" -> I18n.p("Nyala", "On")
+                            else -> I18n.p("Mati", "Off")
+                        },
+                    )
+                    IconBtn(KasetIcons.Previous, "Lagu sebelumnya", { ketuk(); onPrev() }, size = 48.dp, iconSize = 24.dp)
+                    Box(
+                        Modifier
+                            .tactilePress(scaleDown = 0.93f)
+                            .size(60.dp)
+                            .background(KasetAccent, ChamferShape(14.dp))
+                            .clickable(role = Role.Button) { ketuk(); onToggle() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AnimatedContent(
+                            targetState = state.isPlaying,
+                            transitionSpec = {
+                                fadeIn(KasetMotion.tweenSpec(KasetMotion.FAST_MS))
+                                    .togetherWith(fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)))
+                            },
+                            label = "walkmanPlayIcon",
+                        ) { playing ->
+                            androidx.compose.material3.Icon(
+                                if (playing) KasetIcons.Pause else KasetIcons.Play,
+                                contentDescription = if (playing) "Jeda" else "Putar",
+                                tint = KasetAccentInk,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                    }
+                    IconBtn(KasetIcons.Next, "Lagu berikutnya", { ketuk(); onNext() }, size = 48.dp, iconSize = 24.dp)
+                    IconBtn(
+                        if (state.repeatMode == "one") KasetIcons.RepeatOne else KasetIcons.Repeat,
+                        I18n.p("Ulangi", "Repeat"),
+                        {
+                            ketuk()
+                            onRepeat(
+                                when (state.repeatMode) {
+                                    "off" -> "all"
+                                    "all" -> "one"
+                                    else -> "off"
+                                },
+                            )
+                        },
+                        tint = if (state.repeatMode != "off") KasetAccentText else KasetInkMuted,
+                        size = 44.dp,
+                        peran = Role.Switch,
+                        keadaan = when (state.repeatMode) {
+                            "one" -> I18n.p("Satu lagu", "One track")
+                            "all" -> I18n.p("Semua", "All")
+                            else -> I18n.p("Mati", "Off")
+                        },
+                    )
+                }
+                if (state.repeatMode != "off") {
+                    Text(
+                        if (state.repeatMode == "one") "ULANGI: SATU LAGU" else "ULANGI: SEMUA",
+                        style = Mono10,
+                        color = KasetAccentText,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
             }
 
-            Spacer(Modifier.height(10.dp))
-        }
-
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .background(KasetBg.copy(alpha = 0.96f))
-                .border(1.dp, KasetLine)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            val btnShape = ChamferShape(10.dp)
-            Box(
+            Row(
                 Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .clip(btnShape)
-                    .background(KasetPanel)
-                    .border(1.dp, KasetLineStrong, btnShape)
-                    .clickable { ketuk(); onLyrics() },
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .background(KasetBg.copy(alpha = 0.96f))
+                    .border(1.dp, KasetLine)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(I18n.t("Lirik", "LIRIK"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
-            }
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .clip(btnShape)
-                    .background(KasetAccentSoft)
-                    .border(1.dp, KasetAccent, btnShape)
-                    .clickable { ketuk(); onQueue() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(I18n.t("Antrean", "ANTREAN"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
+                val btnShape = ChamferShape(10.dp)
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(btnShape)
+                        .background(KasetPanel)
+                        .border(1.dp, KasetLineStrong, btnShape)
+                        .clickable(role = Role.Button) { ketuk(); onLyrics() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(I18n.t("Lirik", "LIRIK"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+                }
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(btnShape)
+                        .background(KasetAccentSoft)
+                        .border(1.dp, KasetAccent, btnShape)
+                        .clickable(role = Role.Button) { ketuk(); onQueue() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(I18n.t("Antrean", "ANTREAN"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
+                }
             }
         }
     }

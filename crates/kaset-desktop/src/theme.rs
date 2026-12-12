@@ -212,6 +212,13 @@ pub fn ok() -> Hsla {
 pub fn seg_fill() -> Hsla {
     current().seg_fill
 }
+/// Cincin fokus keyboard (B6). Sengaja memakai `ink`, bukan `line_strong`:
+/// `line_strong` hanya ±1.5:1 terhadap `panel` di kedua tema (di bawah 3:1
+/// untuk indikator fokus), sedangkan `ink` ≥ 16:1 di panel gelap maupun kertas.
+/// Kuning `accent` juga dihindari karena sudah berarti "aktif/terpilih".
+pub fn focus_ring() -> Hsla {
+    current().ink
+}
 /// Latar panel LCD monokrom kaset (Endfield: gelap pekat di kedua tema).
 pub fn lcd_bg() -> Hsla {
     match mode() {

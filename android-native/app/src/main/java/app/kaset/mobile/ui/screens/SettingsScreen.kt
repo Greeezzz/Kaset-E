@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -41,6 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -571,7 +575,11 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clickable { diagTerbuka = !diagTerbuka }
+                        // B5: panel lipat → tombol + status terbuka/tertutup.
+                        .clickable(role = Role.Button) { diagTerbuka = !diagTerbuka }
+                        .semantics {
+                            stateDescription = if (diagTerbuka) I18n.p("Terbuka", "Expanded") else I18n.p("Tertutup", "Collapsed")
+                        }
                         .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -733,7 +741,9 @@ private fun ToggleBaris(judul: String, aktif: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            // B5: switch pengaturan → Role.Switch; TalkBack membaca "judul, nyala/mati,
+            // sakelar" dari satu baris (judul + switch digabung oleh `toggleable`).
+            .toggleable(value = aktif, role = Role.Switch, onValueChange = { onClick() })
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

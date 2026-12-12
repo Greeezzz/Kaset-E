@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,12 +28,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.ui.ChamferShape
+import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetIcons
 import app.kaset.mobile.ui.KasetMotion
@@ -71,7 +77,7 @@ private fun LirikChip(label: String, onClick: () -> Unit, aktif: Boolean = false
             .clip(ChamferShape(6.dp))
             .background(if (aktif) KasetLirikAccent else KasetLirikPill)
             .border(1.dp, if (aktif) KasetLirikAccent else KasetLirikBorder, ChamferShape(6.dp))
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 6.dp),
     ) {
         Text(
@@ -170,12 +176,22 @@ internal fun LyricsHeader(
                     if (kalibrasiBuka) KasetLirikAccent else KasetLirikBorder,
                     ChamferShape(6.dp),
                 )
-                .clickable(onClick = onToggleKalibrasi)
+                // B5: laci kalibrasi buka/tutup → Role.Switch + status.
+                .toggleable(value = kalibrasiBuka, role = Role.Switch, onValueChange = { onToggleKalibrasi() })
+                .semantics {
+                    stateDescription = if (kalibrasiBuka) I18n.p("Terbuka", "Open") else I18n.p("Tertutup", "Closed")
+                }
                 .padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("≡", style = Mono11, color = if (kalibrasiBuka) app.kaset.mobile.ui.theme.KasetLirikBg else KasetLirikText)
+            Text(
+                "≡",
+                style = Mono11,
+                color = if (kalibrasiBuka) app.kaset.mobile.ui.theme.KasetLirikBg else KasetLirikText,
+                // Glyph dekoratif; jangan dibaca "identik dengan".
+                modifier = Modifier.clearAndSetSemantics {},
+            )
             Text(
                 "KALIBRASI",
                 style = Mono10.copy(fontWeight = FontWeight.Bold),

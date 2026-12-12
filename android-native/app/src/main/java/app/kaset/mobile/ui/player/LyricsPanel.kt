@@ -40,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.data.bacaTeks
@@ -128,13 +130,22 @@ fun LyricsPanel(
     Box(
         Modifier
             .fillMaxSize()
-            .background(KasetLirikBg)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            ),
+            .background(KasetLirikBg),
     ) {
+        // Perisai sentuh: `.clickable(indication = null, onClick = {})` tetap menyerap
+        // ketukan yang tidak diambil sheet (anti klik-tembus). B5: lapisan SAUDARA di
+        // bawah sheet + `clearAndSetSemantics {}` SEBELUM `.clickable` → TalkBack tidak
+        // mengumumkan perisai, isi sheet tetap terbaca utuh.
+        Box(
+            Modifier
+                .matchParentSize()
+                .clearAndSetSemantics {}
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        )
         Box(
             Modifier
                 .fillMaxSize()
@@ -245,7 +256,7 @@ fun LyricsPanel(
                                 .clip(ChamferShape(6.dp))
                                 .background(KasetLirikPill)
                                 .border(1.dp, KasetLirikBorder, ChamferShape(6.dp))
-                                .clickable {
+                                .clickable(role = Role.Button) {
                                     c.ikutOtomatis = true
                                     scope.launch {
                                         runCatching {

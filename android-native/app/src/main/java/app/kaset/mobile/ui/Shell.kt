@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -35,6 +36,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -99,7 +101,8 @@ private fun TabItem(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .clickable(onClick = onClick),
+            // B5: item navigasi bawah → Role.Tab + selected.
+            .selectable(selected = aktif, role = Role.Tab, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -159,7 +162,11 @@ fun MiniPlayerBar(
                 .clip(cardShape)
                 .background(KasetPanel.copy(alpha = 0.96f))
                 .border(1.dp, KasetLineStrong, cardShape)
-                .clickable(onClick = onOpen),
+                .clickable(
+                    onClickLabel = I18n.p("Buka pemutar", "Open player"),
+                    role = Role.Button,
+                    onClick = onOpen,
+                ),
         ) {
             Box(Modifier.fillMaxWidth().height(2.dp).background(KasetLine)) {
                 Box(
@@ -221,7 +228,7 @@ fun MiniPlayerBar(
                         .size(40.dp)
                         .clip(ChamferShape(7.dp))
                         .background(KasetAccent)
-                        .clickable {
+                        .clickable(role = Role.Button) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onToggle()
                         },
@@ -274,7 +281,7 @@ fun KasetSnackbarHost(hostState: SnackbarHostState, modifier: Modifier = Modifie
                 Box(
                     Modifier
                         .heightIn(min = 48.dp)
-                        .clickable { data.performAction() }
+                        .clickable(role = Role.Button) { data.performAction() }
                         .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center,
                 ) {

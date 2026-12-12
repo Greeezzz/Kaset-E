@@ -39,10 +39,11 @@ fn round_btn(
     warna: gpui::Hsla,
     tip: &'static str,
     kunci: Option<&'static str>,
+    root: &Root,
     cx: &mut Context<Root>,
     aksi: fn(&mut Root, &mut Context<Root>),
 ) -> gpui::Stateful<Div> {
-    div()
+    let el = div()
         .id(id)
         .flex_none()
         .w(px(32.0))
@@ -54,13 +55,21 @@ fn round_btn(
         .cursor_pointer()
         .when(aktif, |el| el.bg(theme::panel_2()))
         .hover(|s| s.bg(theme::panel_2()))
-        .on_click(cx.listener(move |this, _, _w, cx| aksi(this, cx)))
         .tooltip(ui::tip(tip, kunci))
         .child(assets::icon(
             nama,
             17.0,
             if aktif { theme::accent_text() } else { warna },
-        ))
+        ));
+    // B6: Tab/Shift+Tab + Enter/Spasi, cincin fokus saat navigasi keyboard.
+    ui::tombol_kb(
+        el,
+        root,
+        ui::Lapisan::Dasar,
+        ui::Ukur::Tetap,
+        cx,
+        move |this, _w, cx| aksi(this, cx),
+    )
 }
 
 pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
@@ -154,7 +163,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                 .flex_row()
                 .items_center()
                 .gap_1()
-                .child(
+                .child(ui::tombol_kb(
                     div()
                         .id("pb-fav")
                         .flex_none()
@@ -166,11 +175,6 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .rounded(theme::r_micro())
                         .cursor_pointer()
                         .hover(|s| s.bg(theme::panel_2()))
-                        .on_click(cx.listener(|this, _, _w, cx| {
-                            if let Some(t) = this.selected_track.clone() {
-                                this.toggle_favorite(&t, cx);
-                            }
-                        }))
                         .tooltip(ui::tip(
                             if fav {
                                 "HAPUS DARI FAVORIT"
@@ -192,8 +196,17 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                             SharedString::from(format!("pb-fav-pop-{fav}")),
                             root.animations_enabled,
                         )),
-                )
-                .child(
+                    root,
+                    ui::Lapisan::Dasar,
+                    ui::Ukur::Tetap,
+                    cx,
+                    |this, _w, cx| {
+                        if let Some(t) = this.selected_track.clone() {
+                            this.toggle_favorite(&t, cx);
+                        }
+                    },
+                ))
+                .child(ui::tombol_kb(
                     div()
                         .id("pb-saved")
                         .flex_none()
@@ -205,11 +218,6 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .rounded(theme::r_micro())
                         .cursor_pointer()
                         .hover(|s| s.bg(theme::panel_2()))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            if let Some(t) = this.selected_track.clone() {
-                                this.open_picker(t, window, cx);
-                            }
-                        }))
                         .tooltip(ui::tip(
                             if tersimpan {
                                 "TERSIMPAN · ATUR PLAYLIST"
@@ -227,7 +235,16 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                                 theme::muted()
                             },
                         )),
-                ),
+                    root,
+                    ui::Lapisan::Dasar,
+                    ui::Ukur::Tetap,
+                    cx,
+                    |this, window, cx| {
+                        if let Some(t) = this.selected_track.clone() {
+                            this.open_picker(t, window, cx);
+                        }
+                    },
+                )),
         );
 
     // ---------- ZONA TENGAH ----------
@@ -381,6 +398,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                                 "ACAK: NYALA"
                             },
                             Some("S"),
+                            root,
                             cx,
                             |this, cx| this.toggle_shuffle(cx),
                         ))
@@ -422,10 +440,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     theme::ink(),
                     "SEBELUMNYA",
                     Some("SHIFT+←"),
+                    root,
                     cx,
                     |this, cx| this.play_prev(cx),
                 ))
-                .child(
+                .child(ui::tombol_kb(
                     div()
                         .id("pb-play")
                         .flex_none()
@@ -438,7 +457,6 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .bg(theme::accent())
                         .cursor_pointer()
                         .hover(|s| s.opacity(0.9))
-                        .on_click(cx.listener(|this, _, _w, cx| this.toggle_pause(cx)))
                         .tooltip(ui::tip(
                             if playing { "JEDA" } else { "PUTAR" },
                             Some("SPASI"),
@@ -458,7 +476,12 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                             )
                             .into_any_element()
                         }),
-                )
+                    root,
+                    ui::Lapisan::Dasar,
+                    ui::Ukur::Tetap,
+                    cx,
+                    |this, _w, cx| this.toggle_pause(cx),
+                ))
                 .child(round_btn(
                     "pb-next",
                     "next",
@@ -466,6 +489,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     theme::ink(),
                     "BERIKUTNYA",
                     Some("SHIFT+→"),
+                    root,
                     cx,
                     |this, cx| this.play_next(cx),
                 ))
@@ -483,6 +507,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                                 RepeatMode::One => "ULANG: SATU LAGU",
                             },
                             Some("R"),
+                            root,
                             cx,
                             |this, cx| this.cycle_repeat(cx),
                         ))
@@ -639,6 +664,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
             theme::muted(),
             "SLEEP TIMER",
             None,
+            root,
             cx,
             |this, cx| {
                 this.sleep_menu_open = !this.sleep_menu_open;
@@ -662,6 +688,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
             theme::muted(),
             "LIRIK",
             Some("L"),
+            root,
             cx,
             |this, cx| this.toggle_lyrics(cx),
         ))
@@ -672,6 +699,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
             theme::muted(),
             "ANTREAN",
             Some("Q"),
+            root,
             cx,
             |this, cx| this.toggle_queue_panel(cx),
         ))
@@ -682,6 +710,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
             theme::muted(),
             if muted { "BUNYIKAN" } else { "BISUKAN" },
             Some("M"),
+            root,
             cx,
             |this, cx| this.toggle_mute(cx),
         ))

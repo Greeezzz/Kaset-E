@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import app.kaset.mobile.audio.PlaybackController
 import app.kaset.mobile.audio.PlaybackStateHolder
@@ -240,15 +241,21 @@ fun KasetApp() {
             exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
                 fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
         ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-            ) {
+            Box(Modifier.fillMaxSize()) {
+                // Perisai sentuh: `.clickable(indication = null, onClick = {})` tetap menyerap
+                // ketukan yang tidak diambil sheet (anti klik-tembus). B5: lapisan SAUDARA di
+                // bawah sheet + `clearAndSetSemantics {}` SEBELUM `.clickable` → TalkBack tidak
+                // mengumumkan perisai, isi sheet tetap terbaca utuh.
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .clearAndSetSemantics {}
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                )
                 WalkmanSheet(
                     state = state,
                     liked = liked,
@@ -278,15 +285,17 @@ fun KasetApp() {
             exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
                 fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
         ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-            ) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .clearAndSetSemantics {}
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                )
                 QueueSheet(
                     state = state,
                     onClose = { antrean = false },
@@ -322,15 +331,17 @@ fun KasetApp() {
                 fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
         ) {
             if (asalTerkait != null) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        ),
-                ) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .clearAndSetSemantics {}
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            ),
+                    )
                     RelatedSheet(
                         model = model,
                         state = state,
@@ -351,15 +362,17 @@ fun KasetApp() {
             exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
                 fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
         ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-            ) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .clearAndSetSemantics {}
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                )
                 LyricsPanel(
                     state = state,
                     model = model,

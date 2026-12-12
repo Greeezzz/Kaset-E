@@ -605,6 +605,9 @@ fn render_ringkasan(job: &ImportJob, focus: &gpui::FocusHandle, cx: &mut Context
                                 this.import_mulai(cx);
                                 return;
                             }
+                            // B6: Tab diteruskan ke handler root (pindah fokus),
+                            // jangan disisipkan sebagai karakter.
+                            "tab" => return,
                             _ => {
                                 if let (Some(ch), Some(job)) =
                                     (ks.key_char.as_ref(), &mut this.import)

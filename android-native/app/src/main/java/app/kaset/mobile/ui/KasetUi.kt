@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,6 +60,16 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -138,14 +150,19 @@ fun IconBtn(
     tint: Color = KasetInk,
     size: Dp = 44.dp,
     iconSize: Dp = 20.dp,
+    peran: Role = Role.Button,
+    keadaan: String? = null,
 ) {
     // POLISH-UIUX B7: area sentuh minimal 48dp (Material/WCAG). Tombol ini tanpa
     // latar, jadi `size` < 48dp cukup diperbesar ke 48dp — ikonnya tetap sama.
+    // B5: `peran` = Role.Button (default) atau Role.Switch untuk toggle ikon
+    // (acak/ulang); `keadaan` dibacakan TalkBack sebagai stateDescription.
     Box(
         modifier = modifier
             .size(if (size < MinTouchTarget) MinTouchTarget else size)
             .clip(RoundedCornerShape(0.dp))
-            .clickable(onClick = onClick),
+            .clickable(role = peran, onClick = onClick)
+            .then(if (keadaan != null) Modifier.semantics { stateDescription = keadaan } else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(iconSize))
@@ -205,6 +222,7 @@ fun KasetButton(
                 interactionSource = interaksi,
                 indication = null,
                 enabled = enabled,
+                role = Role.Button,
                 onClick = onClick,
             )
             .layout { measurable, constraints ->
@@ -243,7 +261,7 @@ fun KasetChip(teks: String, onClick: () -> Unit = {}, modifier: Modifier = Modif
             .clip(shape)
             .background(if (aktif) KasetAccent else KasetPanel)
             .border(1.dp, if (aktif) KasetAccent else KasetLine, shape)
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -257,8 +275,21 @@ fun KasetChip(teks: String, onClick: () -> Unit = {}, modifier: Modifier = Modif
     }
 }
 
+/**
+ * Segmen pilihan. B5: default `Role.Tab` + `selected` (grup pilihan tunggal:
+ * tema, bahasa, sleep timer). Untuk toggle bersiklus (acak / ulang) panggil
+ * dengan `peran = Role.Switch` dan `keadaan` (mis. "Acak pintar") supaya
+ * TalkBack membacakan status, bukan sekadar teks label.
+ */
 @Composable
-fun SegTab(teks: String, aktif: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun SegTab(
+    teks: String,
+    aktif: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    peran: Role = Role.Tab,
+    keadaan: String? = null,
+) {
     val shape = ChamferShape(6.dp)
     val bg by animateColorAsState(
         targetValue = if (aktif) KasetAccentSoft else Color.Transparent,
@@ -282,7 +313,14 @@ fun SegTab(teks: String, aktif: Boolean, onClick: () -> Unit, modifier: Modifier
             .clip(shape)
             .background(bg)
             .border(1.dp, borderCol, shape)
-            .clickable(onClick = onClick)
+            .then(
+                if (peran == Role.Switch) {
+                    Modifier.toggleable(value = aktif, role = Role.Switch, onValueChange = { onClick() })
+                } else {
+                    Modifier.selectable(selected = aktif, role = peran, onClick = onClick)
+                },
+            )
+            .then(if (keadaan != null) Modifier.semantics { stateDescription = keadaan } else Modifier)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -485,7 +523,14 @@ fun KasetSeekBar(
     val pecahan = if (dragging) seret else if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
     val posisiTampil = if (dragging) (seret * durationMs.toFloat()).toLong() else positionMs
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    // B5: satu node slider untuk TalkBack (teks waktu di bawahnya ikut dibersihkan
+    // supaya tidak dibaca dua kali). Geser = usap atas/bawah (TalkBack memetakan
+    // ke setProgress ±5%), plus aksi "Mundur/Maju 10 detik".
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantikSeek(pecahan, posisiTampil, durationMs, onSeek, onSeekFinished),
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -546,6 +591,67 @@ fun formatWaktu(ms: Long): String {
     val menit = total / 60
     val detik = total % 60
     return "$menit:${detik.toString().padStart(2, '0')}"
+}
+
+/** B5: waktu untuk dibacakan TalkBack ("3 menit 05 detik" dibaca utuh, bukan "3:05"). */
+fun formatWaktuBaca(ms: Long): String {
+    val total = (ms.coerceAtLeast(0L)) / 1000
+    val menit = total / 60
+    val detik = total % 60
+    return if (I18n.code == "en") {
+        if (menit > 0) "$menit min $detik sec" else "$detik sec"
+    } else {
+        if (menit > 0) "$menit menit $detik detik" else "$detik detik"
+    }
+}
+
+/** Lompatan aksi aksesibilitas "Mundur/Maju" pada seekbar. */
+private const val LOMPAT_A11Y_MS = 10_000L
+
+/**
+ * B5: semantics slider posisi lagu (dipakai `KasetSeekBar` & seek panel lirik).
+ *
+ * `clearAndSetSemantics` → satu node "Posisi lagu, 1 menit 5 detik dari 3 menit
+ * 40 detik"; `progressBarRangeInfo` + `setProgress` membuatnya bisa digeser
+ * TalkBack (usap atas/bawah) tanpa drag. Gestur sentuh (`pointerInput`) di node
+ * yang sama tidak terpengaruh: semantics hanya untuk layanan aksesibilitas.
+ */
+fun Modifier.semantikSeek(
+    pecahan: Float,
+    posisiMs: Long,
+    durasiMs: Long,
+    onSeek: (Long) -> Unit,
+    onSelesai: () -> Unit = {},
+): Modifier = clearAndSetSemantics {
+    contentDescription = I18n.p("Posisi lagu", "Track position")
+    stateDescription = if (durasiMs > 0) {
+        I18n.p(
+            "${formatWaktuBaca(posisiMs)} dari ${formatWaktuBaca(durasiMs)}",
+            "${formatWaktuBaca(posisiMs)} of ${formatWaktuBaca(durasiMs)}",
+        )
+    } else {
+        I18n.p("Belum ada lagu", "No track")
+    }
+    progressBarRangeInfo = ProgressBarRangeInfo(pecahan.coerceIn(0f, 1f), 0f..1f)
+    if (durasiMs > 0) {
+        setProgress(label = I18n.p("Geser posisi lagu", "Seek")) { target ->
+            onSeek((target.coerceIn(0f, 1f) * durasiMs.toFloat()).toLong().coerceIn(0L, durasiMs))
+            onSelesai()
+            true
+        }
+        customActions = listOf(
+            CustomAccessibilityAction(I18n.p("Mundur 10 detik", "Back 10 seconds")) {
+                onSeek((posisiMs - LOMPAT_A11Y_MS).coerceIn(0L, durasiMs))
+                onSelesai()
+                true
+            },
+            CustomAccessibilityAction(I18n.p("Maju 10 detik", "Forward 10 seconds")) {
+                onSeek((posisiMs + LOMPAT_A11Y_MS).coerceIn(0L, durasiMs))
+                onSelesai()
+                true
+            },
+        )
+    }
 }
 
 /** Tanggal/jam lokal singkat untuk label "sync terakhir". */
@@ -734,34 +840,49 @@ fun SheetPanel(
     tanpaHeader: Boolean = false,
     isi: @Composable () -> Unit,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(KasetBg)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            )
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp),
-    ) {
-        if (!tanpaHeader) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconBtn(KasetIcons.ChevronDown, "Tutup", onTutup)
-                Spacer(Modifier.width(6.dp))
-                Text(judul.uppercase(), style = Display20, color = KasetInk, modifier = Modifier.weight(1f))
-                aksi?.invoke()
+    Box(modifier.fillMaxSize()) {
+        // Perisai sentuh (touch-blocker): `.clickable(indication = null, onClick = {})`
+        // TETAP menyerap setiap ketukan yang tidak diambil konten, jadi tidak ada
+        // klik-tembus ke layar di belakang. B5: perisai dijadikan lapisan SAUDARA di
+        // bawah konten (bukan pembungkus) dan `clearAndSetSemantics {}` dipasang
+        // SEBELUM `.clickable` — urutan ini membuang semantics klik milik perisai
+        // (TalkBack tidak lagi mengumumkan "ketuk dua kali untuk mengaktifkan"
+        // seluas layar) tanpa ikut menghapus semantics isi sheet. Kalau perisai
+        // tetap pembungkus, clearAndSetSemantics akan menyembunyikan seluruh sheet.
+        Box(
+            Modifier
+                .matchParentSize()
+                .clearAndSetSemantics {}
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        )
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(KasetBg)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp),
+        ) {
+            if (!tanpaHeader) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconBtn(KasetIcons.ChevronDown, "Tutup", onTutup)
+                    Spacer(Modifier.width(6.dp))
+                    Text(judul.uppercase(), style = Display20, color = KasetInk, modifier = Modifier.weight(1f))
+                    aksi?.invoke()
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
+                Spacer(Modifier.height(8.dp))
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
-            Spacer(Modifier.height(8.dp))
+            Box(Modifier.weight(1f)) { isi() }
         }
-        Box(Modifier.weight(1f)) { isi() }
     }
 }
 

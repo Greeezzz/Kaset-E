@@ -151,10 +151,11 @@ fn baris_sumber(
     label: String,
     jumlah: usize,
     aktif: bool,
+    root: &Root,
     cx: &mut Context<Root>,
 ) -> gpui::Stateful<Div> {
     let tanda = if aktif { "[x]" } else { "[ ]" };
-    div()
+    let el = div()
         .id(SharedString::from(format!("mix-src-{idx}")))
         .cursor_pointer()
         .flex()
@@ -172,15 +173,6 @@ fn baris_sumber(
         })
         .when(aktif, |el| el.bg(theme::panel_2()))
         .when(!aktif, |el| el.hover(|s| s.bg(theme::panel_2())))
-        .on_click(cx.listener(move |this, _, _w, cx| {
-            if let Some(m) = this.mix.as_mut() {
-                if !m.dipilih.remove(&idx) {
-                    m.dipilih.insert(idx);
-                }
-                m.err = None;
-            }
-            cx.notify();
-        }))
         .child(
             div()
                 .flex()
@@ -211,7 +203,29 @@ fn baris_sumber(
                 .font_family(theme::font_mono())
                 .text_color(theme::muted())
                 .child(SharedString::from(format!("{jumlah} LAGU"))),
-        )
+        );
+    // B6: baris sumber bisa dipilih lewat Tab + Spasi/Enter.
+    ui::tombol_kb(
+        el,
+        root,
+        ui::Lapisan::Modal,
+        // `px_3 py_2 border_1`.
+        ui::Ukur::Pad {
+            x: 12.0,
+            y: 8.0,
+            border: 1.0,
+        },
+        cx,
+        move |this, _w, cx| {
+            if let Some(m) = this.mix.as_mut() {
+                if !m.dipilih.remove(&idx) {
+                    m.dipilih.insert(idx);
+                }
+                m.err = None;
+            }
+            cx.notify();
+        },
+    )
 }
 
 pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
@@ -228,7 +242,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .overflow_y_scroll();
     for (i, s) in st.sumber.iter().enumerate() {
         let aktif = st.dipilih.contains(&i);
-        daftar = daftar.child(baris_sumber(i, s.label.clone(), s.jumlah, aktif, cx));
+        daftar = daftar.child(baris_sumber(i, s.label.clone(), s.jumlah, aktif, root, cx));
     }
 
     let unik = estimasi(st);
@@ -278,10 +292,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .text_color(theme::accent_text())
                                 .child("MIX PLAYLIST // GABUNG SUMBER"),
                         )
-                        .child(
-                            ui::ghost("mix-x", "×")
-                                .on_click(cx.listener(|this, _, _w, cx| this.mix_close(cx))),
-                        ),
+                        .child(ui::tombol_kb(
+                            ui::ghost("mix-x", "×"),
+                            root,
+                            ui::Lapisan::Modal,
+                            ui::Ukur::GHOST,
+                            cx,
+                            |this, _w, cx| this.mix_close(cx),
+                        )),
                 )
                 .child(
                     div()
@@ -350,16 +368,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
-                                .child(
+                                .child(ui::tombol_kb(
                                     div()
                                         .id("mix-acak")
                                         .cursor_pointer()
-                                        .on_click(cx.listener(|this, _, _w, cx| {
-                                            if let Some(m) = this.mix.as_mut() {
-                                                m.acak = !m.acak;
-                                            }
-                                            cx.notify();
-                                        }))
+                                        // Ruang cincin fokus 2 px tanpa menggeser
+                                        // layout: padding 2 px dibalas margin -2 px.
+                                        .p(px(2.0))
+                                        .m(px(-2.0))
                                         .child(
                                             div()
                                                 .text_xs()
@@ -375,7 +391,21 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                                     "[ ] ACAK URUTAN"
                                                 }),
                                         ),
-                                )
+                                    root,
+                                    ui::Lapisan::Modal,
+                                    ui::Ukur::Pad {
+                                        x: 2.0,
+                                        y: 2.0,
+                                        border: 0.0,
+                                    },
+                                    cx,
+                                    |this, _w, cx| {
+                                        if let Some(m) = this.mix.as_mut() {
+                                            m.acak = !m.acak;
+                                        }
+                                        cx.notify();
+                                    },
+                                ))
                                 .child(
                                     div()
                                         .text_xs()
@@ -401,15 +431,22 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .flex_row()
                                 .justify_end()
                                 .gap_2()
-                                .child(
-                                    ui::ghost("mix-batal", "BATAL").on_click(
-                                        cx.listener(|this, _, _w, cx| this.mix_close(cx)),
-                                    ),
-                                )
-                                .child(
-                                    ui::primary("mix-buat", "BUAT MIX")
-                                        .on_click(cx.listener(|this, _, _w, cx| buat(this, cx))),
-                                ),
+                                .child(ui::tombol_kb(
+                                    ui::ghost("mix-batal", "BATAL"),
+                                    root,
+                                    ui::Lapisan::Modal,
+                                    ui::Ukur::GHOST,
+                                    cx,
+                                    |this, _w, cx| this.mix_close(cx),
+                                ))
+                                .child(ui::tombol_kb(
+                                    ui::primary("mix-buat", "BUAT MIX"),
+                                    root,
+                                    ui::Lapisan::Modal,
+                                    ui::Ukur::PRIMARY,
+                                    cx,
+                                    |this, _w, cx| buat(this, cx),
+                                )),
                         ),
                 ),
         )

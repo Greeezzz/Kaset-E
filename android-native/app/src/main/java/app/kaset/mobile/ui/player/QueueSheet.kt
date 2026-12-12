@@ -40,6 +40,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -242,6 +246,7 @@ fun QueueSheet(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                // B5: toggle bersiklus → Role.Switch + stateDescription.
                 SegTab(
                     when (state.shuffleMode) {
                         "smart" -> "SMART"
@@ -258,6 +263,12 @@ fun QueueSheet(
                             },
                         )
                     },
+                    peran = Role.Switch,
+                    keadaan = when (state.shuffleMode) {
+                        "smart" -> I18n.p("Acak pintar", "Smart shuffle")
+                        "acak" -> I18n.p("Acak nyala", "Shuffle on")
+                        else -> I18n.p("Acak mati", "Shuffle off")
+                    },
                 )
                 SegTab(
                     when (state.repeatMode) {
@@ -267,6 +278,12 @@ fun QueueSheet(
                     },
                     state.repeatMode != "off",
                     { onRepeat(when (state.repeatMode) { "off" -> "all"; "all" -> "one"; else -> "off" }) },
+                    peran = Role.Switch,
+                    keadaan = when (state.repeatMode) {
+                        "all" -> I18n.p("Ulangi semua", "Repeat all")
+                        "one" -> I18n.p("Ulangi satu lagu", "Repeat one")
+                        else -> I18n.p("Ulangi mati", "Repeat off")
+                    },
                 )
                 Spacer(Modifier.weight(1f))
                 if (state.queue.isNotEmpty()) {
@@ -277,7 +294,7 @@ fun QueueSheet(
                         maxLines = 1,
                         modifier = Modifier
                             // Langsung jalan: bisa di-URUNGKAN dari snackbar (B4).
-                            .clickable { onClear() }
+                            .clickable(role = Role.Button) { onClear() }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                     )
                 }
@@ -330,7 +347,7 @@ fun QueueSheet(
                                     color = KasetInkMuted,
                                     maxLines = 1,
                                     modifier = Modifier
-                                        .clickable { onClearPriority() }
+                                        .clickable(role = Role.Button) { onClearPriority() }
                                         .padding(horizontal = 8.dp, vertical = 4.dp),
                                 )
                             }
@@ -363,6 +380,13 @@ fun QueueSheet(
                                 dragHandleModifier = dragModifierFor(0, specialStart, specialBase, special, t),
                                 onJump = { onJump(specialStart + idx) },
                                 onRemove = { onRemove(specialStart + idx) },
+                                // B5: alternatif drag untuk TalkBack (aksi khusus).
+                                onNaik = if (idx > 0) {
+                                    { onMove(specialStart + idx, specialStart + idx - 1) }
+                                } else null,
+                                onTurun = if (idx < special.size - 1) {
+                                    { onMove(specialStart + idx, specialStart + idx + 1) }
+                                } else null,
                             )
                         }
                         item(key = "special-spacer") { Spacer(Modifier.height(10.dp)) }
@@ -433,6 +457,13 @@ fun QueueSheet(
                                 dragHandleModifier = dragModifierFor(1, normalStart, normalBase, normal, t),
                                 onJump = { onJump(normalStart + idx) },
                                 onRemove = { onRemove(normalStart + idx) },
+                                // B5: alternatif drag untuk TalkBack (aksi khusus).
+                                onNaik = if (idx > 0) {
+                                    { onMove(normalStart + idx, normalStart + idx - 1) }
+                                } else null,
+                                onTurun = if (idx < normal.size - 1) {
+                                    { onMove(normalStart + idx, normalStart + idx + 1) }
+                                } else null,
                             )
                         }
                     }
@@ -457,7 +488,7 @@ private fun NowPlayingQueueCard(
             .clip(shape)
             .background(KasetAccentSoft)
             .border(1.dp, KasetAccent.copy(alpha = 0.35f), shape)
-            .clickable(onClick = onJump)
+            .clickable(onClickLabel = I18n.p("Putar dari awal", "Play from start"), onClick = onJump)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -515,8 +546,13 @@ private fun UpNextQueueRow(
     dragHandleModifier: Modifier = Modifier,
     onJump: () -> Unit,
     onRemove: () -> Unit,
+    onNaik: (() -> Unit)? = null,
+    onTurun: (() -> Unit)? = null,
 ) {
     val rowShape = ChamferShape(10.dp)
+    val labelNaik = I18n.p("Naikkan", "Move up")
+    val labelTurun = I18n.p("Turunkan", "Move down")
+    val labelHapus = I18n.p("Hapus", "Remove")
     Row(
         modifier
             .fillMaxWidth()
@@ -524,7 +560,17 @@ private fun UpNextQueueRow(
             .clip(rowShape)
             .background(if (isDragging) KasetPanel else Color.Transparent)
             .then(if (isDragging) Modifier.border(1.dp, KasetAccent, rowShape) else Modifier)
-            .clickable(onClick = onJump)
+            .clickable(onClickLabel = I18n.p("Putar lagu ini", "Play this track"), onClick = onJump)
+            // B5: urutan antrean tanpa drag — TalkBack: usap atas-lalu-kanan / menu
+            // "Tindakan" → Naikkan / Turunkan / Hapus. Hanya aksi yang mungkin
+            // (baris teratas tidak punya "Naikkan", terbawah tidak punya "Turunkan").
+            .semantics {
+                customActions = buildList {
+                    if (onNaik != null) add(CustomAccessibilityAction(labelNaik) { onNaik(); true })
+                    if (onTurun != null) add(CustomAccessibilityAction(labelTurun) { onTurun(); true })
+                    add(CustomAccessibilityAction(labelHapus) { onRemove(); true })
+                }
+            }
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -534,7 +580,9 @@ private fun UpNextQueueRow(
         ) {
             Icon(
                 KasetIcons.DragHandle,
-                contentDescription = "Geser urutan lagu",
+                // Pegangan drag tak bisa dipakai TalkBack; penggantinya aksi khusus
+                // baris (Naikkan/Turunkan), jadi tidak dibacakan di setiap baris.
+                contentDescription = null,
                 tint = if (isDragging) KasetAccentText else KasetInkDim,
                 modifier = Modifier.size(16.dp),
             )

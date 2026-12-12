@@ -346,8 +346,8 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
             window,
             cx,
         ),
-        Overlay::ConfirmDelete { id, name } => render_confirm_delete(*id, name, cx),
-        Overlay::ConfirmClearHistory => render_confirm_history(cx),
+        Overlay::ConfirmDelete { id, name } => render_confirm_delete(root, *id, name, cx),
+        Overlay::ConfirmClearHistory => render_confirm_history(root, cx),
     };
 
     backdrop(cx).child(anim::enter(
@@ -521,7 +521,7 @@ fn render_picker(
         let t = track.clone();
         let name = pl.name.clone();
         let count = pl.track_count;
-        c = c.child(
+        c = c.child(ui::tombol_kb(
             div()
                 .id(SharedString::from(format!("pick-{}", pl.id)))
                 .cursor_pointer()
@@ -534,7 +534,6 @@ fn render_picker(
                 .font_family(theme::font_body())
                 .text_color(theme::ink())
                 .hover(|s| s.bg(theme::panel_2()))
-                .on_click(cx.listener(move |this, _, _window, cx| this.pick_playlist(pid, &t, cx)))
                 .child(SharedString::from(name))
                 .child(
                     div()
@@ -543,7 +542,17 @@ fn render_picker(
                         .text_color(theme::muted())
                         .child(SharedString::from(format!("{count} LAGU"))),
                 ),
-        );
+            root,
+            ui::Lapisan::Modal,
+            // `px_3 py_2`, tanpa border.
+            ui::Ukur::Pad {
+                x: 12.0,
+                y: 8.0,
+                border: 0.0,
+            },
+            cx,
+            move |this, _w, cx| this.pick_playlist(pid, &t, cx),
+        ));
     }
 
     c = c.child(ui::divider());
@@ -584,30 +593,46 @@ fn render_picker(
                 .flex()
                 .flex_row()
                 .gap_2()
-                .child(
-                    ui::primary("picker-create", "BUAT & TAMBAH")
-                        .on_click(cx.listener(|this, _, _window, cx| this.picker_create(cx))),
-                )
-                .child(
-                    ui::ghost("picker-cancel", "BATAL")
-                        .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
-                ),
+                .child(ui::tombol_kb(
+                    ui::primary("picker-create", "BUAT & TAMBAH"),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::PRIMARY,
+                    cx,
+                    |this, _w, cx| this.picker_create(cx),
+                ))
+                .child(ui::tombol_kb(
+                    ui::ghost("picker-cancel", "BATAL"),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::GHOST,
+                    cx,
+                    |this, _w, cx| this.close_overlay(cx),
+                )),
         );
     } else {
-        c =
-            c.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap_2()
-                    .child(ui::ghost("picker-new", "+ PLAYLIST BARU").on_click(
-                        cx.listener(|this, _, window, cx| this.picker_start_new(window, cx)),
-                    ))
-                    .child(
-                        ui::ghost("picker-close", "TUTUP")
-                            .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
-                    ),
-            );
+        c = c.child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(ui::tombol_kb(
+                    ui::ghost("picker-new", "+ PLAYLIST BARU"),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::GHOST,
+                    cx,
+                    |this, window, cx| this.picker_start_new(window, cx),
+                ))
+                .child(ui::tombol_kb(
+                    ui::ghost("picker-close", "TUTUP"),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::GHOST,
+                    cx,
+                    |this, _w, cx| this.close_overlay(cx),
+                )),
+        );
     }
 
     c
@@ -904,7 +929,12 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
         )
 }
 
-fn render_confirm_delete(id: i64, name: &str, cx: &mut Context<Root>) -> Stateful<Div> {
+fn render_confirm_delete(
+    root: &Root,
+    id: i64,
+    name: &str,
+    cx: &mut Context<Root>,
+) -> Stateful<Div> {
     card()
         .child(header("HAPUS PLAYLIST", name))
         .child(
@@ -921,11 +951,15 @@ fn render_confirm_delete(id: i64, name: &str, cx: &mut Context<Root>) -> Statefu
                 .flex_row()
                 .justify_end()
                 .gap_2()
-                .child(
-                    ui::ghost("del-cancel", "BATAL")
-                        .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
-                )
-                .child(
+                .child(ui::tombol_kb(
+                    ui::ghost("del-cancel", "BATAL"),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::GHOST,
+                    cx,
+                    |this, _w, cx| this.close_overlay(cx),
+                ))
+                .child(ui::tombol_kb(
                     div()
                         .id("del-confirm")
                         .cursor_pointer()
@@ -936,15 +970,17 @@ fn render_confirm_delete(id: i64, name: &str, cx: &mut Context<Root>) -> Statefu
                         .bg(theme::danger())
                         .text_color(theme::accent_ink())
                         .hover(|s| s.opacity(0.85))
-                        .on_click(
-                            cx.listener(move |this, _, _window, cx| this.delete_playlist(id, cx)),
-                        )
                         .child("HAPUS"),
-                ),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::PRIMARY,
+                    cx,
+                    move |this, _w, cx| this.delete_playlist(id, cx),
+                )),
         )
 }
 
-fn render_confirm_history(cx: &mut Context<Root>) -> Stateful<Div> {
+fn render_confirm_history(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     card()
         .child(header(
             "BERSIHKAN RIWAYAT",
@@ -957,11 +993,15 @@ fn render_confirm_history(cx: &mut Context<Root>) -> Stateful<Div> {
                 .flex_row()
                 .justify_end()
                 .gap_2()
-                .child(
-                    ui::ghost("hist-cancel", "BATAL")
-                        .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
-                )
-                .child(
+                .child(ui::tombol_kb(
+                    ui::ghost("hist-cancel", "BATAL"),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::GHOST,
+                    cx,
+                    |this, _w, cx| this.close_overlay(cx),
+                ))
+                .child(ui::tombol_kb(
                     div()
                         .id("hist-confirm")
                         .cursor_pointer()
@@ -972,9 +1012,13 @@ fn render_confirm_history(cx: &mut Context<Root>) -> Stateful<Div> {
                         .bg(theme::danger())
                         .text_color(theme::accent_ink())
                         .hover(|s| s.opacity(0.85))
-                        .on_click(cx.listener(|this, _, _window, cx| this.clear_history(cx)))
                         .child("HAPUS"),
-                ),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::PRIMARY,
+                    cx,
+                    |this, _w, cx| this.clear_history(cx),
+                )),
         )
 }
 
