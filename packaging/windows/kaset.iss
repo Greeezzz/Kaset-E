@@ -3,7 +3,7 @@
 ;   iscc /DMyAppVersion=1.0.1 /DMyAppExePath=..\..\target\release\kaset-desktop.exe packaging/windows/kaset.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.2"
+  #define MyAppVersion "1.1.0"
 #endif
 
 #ifndef MyAppExePath
