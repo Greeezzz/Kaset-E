@@ -152,24 +152,38 @@ pub fn save_text(q: PickQueue, judul: &str, nama_berkas: &str, teks: String) {
     });
 }
 
-/// Dialog simpan gambar PNG (Kartu Arsip Pita).
-pub fn save_png(q: PickQueue, judul: &str, nama_berkas: &str, bytes: Vec<u8>) {
-    let judul = judul.to_string();
-    let nama_berkas = nama_berkas.to_string();
-    std::thread::spawn(move || {
-        let Some(path) = rfd::FileDialog::new()
-            .set_title(judul)
-            .add_filter("Gambar PNG", &["png"])
-            .set_file_name(&nama_berkas)
-            .save_file()
-        else {
-            return;
-        };
-        let hasil = std::fs::write(&path, bytes)
-            .map(|_| path)
-            .map_err(|e| format!("gagal menulis berkas PNG: {e}"));
-        push(&q, PickResult::SavedText(hasil));
-    });
+/// Dialog simpan gambar PNG (Kartu Arsip Pita) + render PNG di worker thread
+/// ber-stack 8 MB agar tidak pernah membebani atau memblokir main thread GPUI.
+pub fn save_recap_png(
+    q: PickQueue,
+    rekap: kaset_core::db::stats::RekapBulanan,
+    nama_profil: Option<String>,
+) {
+    let nama_berkas = format!("kaset-arsip-{}.png", rekap.periode);
+    let _ = std::thread::Builder::new()
+        .name("recap-export".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            let Some(path) = rfd::FileDialog::new()
+                .set_title("Simpan Kartu Arsip Pita (PNG)")
+                .add_filter("Gambar PNG", &["png"])
+                .set_file_name(&nama_berkas)
+                .save_file()
+            else {
+                return;
+            };
+            let hasil = kaset_core::recap_card::render_recap_card_png(
+                &rekap,
+                nama_profil.as_deref(),
+            )
+            .map_err(|e| format!("gagal merender kartu PNG: {e}"))
+            .and_then(|bytes| {
+                std::fs::write(&path, bytes)
+                    .map(|_| path)
+                    .map_err(|e| format!("gagal menulis berkas PNG: {e}"))
+            });
+            push(&q, PickResult::SavedText(hasil));
+        });
 }
 
 /// Dialog buka berkas JSON event mendengar.

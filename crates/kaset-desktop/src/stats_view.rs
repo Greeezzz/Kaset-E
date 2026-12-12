@@ -1,4 +1,4 @@
-//! Halaman `01 // STATISTIK`: KPI, heatmap aktivitas, top lagu/artis, dan
+﻿//! Halaman `01 // STATISTIK`: KPI, heatmap aktivitas, top lagu/artis, dan
 //! ekspor/impor/reset data mendengar. Semua angka berasal dari `kaset-core`.
 
 use chrono::{Datelike, Duration, Local};
@@ -59,7 +59,7 @@ fn fmt_nama_bulan_panjang(periode: &str) -> String {
 }
 
 fn fmt_jam_puncak(jam: u8) -> String {
-    format!("{jam:02}:00 – {:02}:00", (jam + 1) % 24)
+    format!("{jam:02}:00 â€“ {:02}:00", (jam + 1) % 24)
 }
 
 /// Muat rekap untuk bulan yang sedang dipilih (`root.stats_bulan_aktif`).
@@ -181,25 +181,12 @@ pub fn impor(root: &mut Root, isi: &str) {
 }
 
 pub fn ekspor_kartu_png(root: &mut Root) {
-    let Some(rekap) = root.stats_rekap.as_ref() else {
+    let Some(rekap) = root.stats_rekap.clone() else {
         root.show_toast("Belum ada rekap bulanan untuk diekspor", ToastKind::Danger);
         return;
     };
-    let nama_profil = Some(root.auth.nama());
-    match kaset_core::recap_card::render_recap_card_png(rekap, nama_profil) {
-        Ok(bytes) => {
-            let nama_berkas = format!("kaset-arsip-{}.png", rekap.periode);
-            crate::files::save_png(
-                root.pick_queue.clone(),
-                "Simpan Kartu Arsip Pita (PNG)",
-                &nama_berkas,
-                bytes,
-            );
-        }
-        Err(e) => {
-            root.show_toast(format!("Gagal merender kartu PNG: {e}"), ToastKind::Danger);
-        }
-    }
+    let nama_profil = Some(root.auth.nama().to_string());
+    crate::files::save_recap_png(root.pick_queue.clone(), rekap, nama_profil);
 }
 
 pub fn reset(root: &mut Root) {
@@ -254,7 +241,7 @@ fn kartu(kode: &str, nilai: String, satuan: &str) -> Div {
         )
 }
 
-/// Chip filter rentang waktu (`HARI … SEMUA`).
+/// Chip filter rentang waktu (`HARI â€¦ SEMUA`).
 fn rentang_chip(
     id: &'static str,
     label: &'static str,
@@ -524,7 +511,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         ))
         .child(kartu("EVENT", format!("{}", st.event_rows), "baris mentah"));
 
-    // ---- Heatmap 12 minggu × 7 hari ----
+    // ---- Heatmap 12 minggu Ã— 7 hari ----
     let peta: std::collections::HashMap<&str, i64> = st
         .per_hari
         .iter()
@@ -704,7 +691,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme::accent_text())
                                         .child(SharedString::from(if terbaik_tgl.is_empty() {
-                                            "—".to_string()
+                                            "â€”".to_string()
                                         } else {
                                             terbaik_tgl
                                         })),
@@ -783,7 +770,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
                         .child(SharedString::from(format!(
-                            "{}× · {}",
+                            "{}Ã— Â· {}",
                             l.putaran,
                             fmt_durasi(l.total_ms)
                         ))),
@@ -846,7 +833,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
                         .child(SharedString::from(format!(
-                            "{} lagu · {}",
+                            "{} lagu Â· {}",
                             a.jumlah_lagu,
                             fmt_durasi(a.total_ms)
                         ))),
@@ -1111,6 +1098,436 @@ fn render_recap_banner(root: &Root, cx: &mut Context<Root>) -> Div {
         )
 }
 
+#[inline(never)]
+fn render_jcard_header(rekap: &kaset_core::db::stats::RekapBulanan) -> Div {
+    let status_badge = if rekap.sedang_berjalan {
+        div()
+            .px_2()
+            .py_0p5()
+            .bg(theme::panel_2())
+            .border_1()
+            .border_color(theme::danger())
+            .text_size(px(9.0))
+            .font_family(theme::font_mono())
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(theme::danger())
+            .child("â— REC")
+    } else {
+        div()
+            .px_2()
+            .py_0p5()
+            .bg(theme::panel_2())
+            .border_1()
+            .border_color(theme::line())
+            .text_size(px(9.0))
+            .font_family(theme::font_mono())
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(theme::dim())
+            .child("ARCHIVED")
+    };
+
+    let tier_badge = div()
+        .px_2()
+        .py_0p5()
+        .bg(theme::panel_2())
+        .border_1()
+        .border_color(theme::accent())
+        .text_size(px(9.0))
+        .font_family(theme::font_mono())
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_color(theme::accent_text())
+        .child(SharedString::from(format!(
+            "{} // {}",
+            rekap.tier_pita_kode, rekap.tier_pita_label
+        )));
+
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .flex_wrap()
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_family(theme::font_mono())
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(theme::accent_text())
+                        .child(SharedString::from(rekap.kode_pita.clone())),
+                )
+                .child(status_badge),
+        )
+        .child(tier_badge)
+}
+
+#[inline(never)]
+fn render_dual_reel(rekap: &kaset_core::db::stats::RekapBulanan) -> Div {
+    let reel = || {
+        div()
+            .w(px(28.0))
+            .h(px(28.0))
+            .border_1()
+            .border_color(theme::line())
+            .bg(theme::panel_2())
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(12.0))
+                    .h(px(12.0))
+                    .border_1()
+                    .border_color(theme::accent())
+                    .bg(theme::panel()),
+            )
+    };
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_1p5()
+        .bg(theme::panel_2())
+        .border_1()
+        .border_color(theme::line())
+        .child(reel())
+        .child(
+            div()
+                .flex_1()
+                .h(px(10.0))
+                .border_1()
+                .border_color(theme::line())
+                .bg(theme::panel())
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_size(px(8.5))
+                        .font_family(theme::font_mono())
+                        .text_color(theme::dim())
+                        .child(SharedString::from(format!(
+                            "{} Â· {}",
+                            rekap.kode_pita,
+                            fmt_label_bulan(&rekap.periode)
+                        ))),
+                ),
+        )
+        .child(reel())
+}
+
+#[inline(never)]
+fn render_hourly_rhythm(rekap: &kaset_core::db::stats::RekapBulanan) -> Div {
+    let maks_jam = rekap
+        .distribusi_jam
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    let mut grafik_jam = div()
+        .flex()
+        .flex_row()
+        .items_end()
+        .gap_1()
+        .h(px(44.0))
+        .pt_1();
+    for j in 0..24usize {
+        let ms = rekap.distribusi_jam.get(j).copied().unwrap_or(0);
+        let h_px = if ms == 0 {
+            3.0
+        } else {
+            ((ms as f32 / maks_jam as f32) * 38.0).max(5.0)
+        };
+        let is_puncak = rekap.jam_puncak == Some(j as u8) && ms > 0;
+        let warna = if ms == 0 {
+            theme::seg_empty()
+        } else if is_puncak {
+            theme::accent()
+        } else {
+            theme::seg_fill()
+        };
+        grafik_jam = grafik_jam.child(div().flex_1().h(px(h_px)).bg(warna));
+    }
+    let skala_jam = div()
+        .flex()
+        .flex_row()
+        .justify_between()
+        .text_size(px(8.5))
+        .font_family(theme::font_mono())
+        .text_color(theme::dim())
+        .child("00")
+        .child("06")
+        .child("12")
+        .child("18")
+        .child("23");
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .text_size(px(9.0))
+                .font_family(theme::font_mono())
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(theme::dim())
+                .child("RITME 24 JAM"),
+        )
+        .child(grafik_jam)
+        .child(skala_jam)
+}
+
+#[inline(never)]
+fn render_arsip_top_lists(
+    rekap: &kaset_core::db::stats::RekapBulanan,
+    cx: &mut Context<Root>,
+) -> Div {
+    // 01 TOP LAGU (Maks 5)
+    let mut daftar_lagu = div().flex().flex_col().gap_1();
+    if rekap.top_lagu.is_empty() {
+        daftar_lagu = daftar_lagu.child(
+            div()
+                .text_xs()
+                .font_family(theme::font_body())
+                .text_color(theme::muted())
+                .py_2()
+                .child("Belum ada data lagu untuk bulan ini."),
+        );
+    } else {
+        for (i, l) in rekap.top_lagu.iter().take(5).enumerate() {
+            let vid = l.video_id.clone();
+            daftar_lagu = daftar_lagu.child(
+                div()
+                    .id(SharedString::from(format!("arsip-top-lagu-{i}")))
+                    .cursor_pointer()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_2()
+                    .py_1p5()
+                    .hover(|s| s.bg(theme::panel_2()))
+                    .on_click(cx.listener(move |this, _, _w, cx| {
+                        this.putar_video_id(&vid, cx);
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_1()
+                            .items_center()
+                            .gap_2()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_family(theme::font_mono())
+                                    .text_color(theme::accent_text())
+                                    .child(SharedString::from(format!("{:02}", i + 1))),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_family(theme::font_body())
+                                            .text_color(theme::ink())
+                                            .whitespace_nowrap()
+                                            .overflow_hidden()
+                                            .child(SharedString::from(l.judul.clone())),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_family(theme::font_body())
+                                            .text_color(theme::muted())
+                                            .whitespace_nowrap()
+                                            .overflow_hidden()
+                                            .child(SharedString::from(l.artis.clone())),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .font_family(theme::font_mono())
+                            .text_color(theme::muted())
+                            .child(SharedString::from(format!(
+                                "{}Ã— Â· {}",
+                                l.putaran,
+                                fmt_durasi(l.total_ms)
+                            ))),
+                    ),
+            );
+        }
+    }
+
+    // 02 TOP ARTIS (Maks 5)
+    let mut daftar_artis = div().flex().flex_col().gap_1();
+    if rekap.top_artis.is_empty() {
+        daftar_artis = daftar_artis.child(
+            div()
+                .text_xs()
+                .font_family(theme::font_body())
+                .text_color(theme::muted())
+                .py_2()
+                .child("Belum ada data artis untuk bulan ini."),
+        );
+    } else {
+        for (i, a) in rekap.top_artis.iter().enumerate() {
+            daftar_artis = daftar_artis.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_2()
+                    .py_1p5()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_1()
+                            .items_center()
+                            .gap_2()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_family(theme::font_mono())
+                                    .text_color(theme::accent_text())
+                                    .child(SharedString::from(format!("{:02}", i + 1))),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_family(theme::font_body())
+                                            .text_color(theme::ink())
+                                            .whitespace_nowrap()
+                                            .overflow_hidden()
+                                            .child(SharedString::from(a.artis.clone())),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_family(theme::font_mono())
+                                            .text_color(theme::dim())
+                                            .child(SharedString::from(format!(
+                                                "{} lagu",
+                                                a.jumlah_lagu
+                                            ))),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .font_family(theme::font_mono())
+                            .text_color(theme::muted())
+                            .child(SharedString::from(format!(
+                                "{}Ã— Â· {}",
+                                a.putaran,
+                                fmt_durasi(a.total_ms)
+                            ))),
+                    ),
+            );
+        }
+    }
+
+    div()
+        .flex()
+        .flex_row()
+        .gap_3()
+        .child(
+            ui::surface_card()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(9.5))
+                                .font_family(theme::font_mono())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme::dim())
+                                .child("01 // TOP LAGU"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(9.0))
+                                .font_family(theme::font_mono())
+                                .text_color(theme::dim())
+                                .child(SharedString::from(format!(
+                                    "{} ENTRI",
+                                    rekap.top_lagu.len().min(5)
+                                ))),
+                        ),
+                )
+                .child(ui::card_rule())
+                .child(daftar_lagu),
+        )
+        .child(
+            ui::surface_card()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(9.5))
+                                .font_family(theme::font_mono())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme::dim())
+                                .child("02 // TOP ARTIS"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(9.0))
+                                .font_family(theme::font_mono())
+                                .text_color(theme::dim())
+                                .child(SharedString::from(format!(
+                                    "{} ENTRI",
+                                    rekap.top_artis.len()
+                                ))),
+                        ),
+                )
+                .child(ui::card_rule())
+                .child(daftar_artis),
+        )
+}
+
+#[inline(never)]
 fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
     let mut wrap = div().flex().flex_col().gap_3();
 
@@ -1259,154 +1676,13 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
     }
 
     let hari_teraktif_teks = match &rekap.hari_teraktif {
-        Some(tgl) => format!("{tgl} · {}", fmt_durasi(rekap.hari_teraktif_ms)),
-        None => "—".to_string(),
+        Some(tgl) => format!("{tgl} Â· {}", fmt_durasi(rekap.hari_teraktif_ms)),
+        None => "â€”".to_string(),
     };
     let jam_puncak_teks = rekap
         .jam_puncak
         .map(fmt_jam_puncak)
-        .unwrap_or_else(|| "—".to_string());
-
-    let status_badge = if rekap.sedang_berjalan {
-        div()
-            .px_2()
-            .py_0p5()
-            .bg(theme::panel_2())
-            .border_1()
-            .border_color(theme::danger())
-            .text_size(px(9.0))
-            .font_family(theme::font_mono())
-            .font_weight(gpui::FontWeight::BOLD)
-            .text_color(theme::danger())
-            .child("● REC")
-    } else {
-        div()
-            .px_2()
-            .py_0p5()
-            .bg(theme::panel_2())
-            .border_1()
-            .border_color(theme::line())
-            .text_size(px(9.0))
-            .font_family(theme::font_mono())
-            .font_weight(gpui::FontWeight::BOLD)
-            .text_color(theme::dim())
-            .child("ARCHIVED")
-    };
-
-    let tier_badge = div()
-        .px_2()
-        .py_0p5()
-        .bg(theme::panel_2())
-        .border_1()
-        .border_color(theme::accent())
-        .text_size(px(9.0))
-        .font_family(theme::font_mono())
-        .font_weight(gpui::FontWeight::BOLD)
-        .text_color(theme::accent_text())
-        .child(SharedString::from(format!(
-            "{} // {}",
-            rekap.tier_pita_kode, rekap.tier_pita_label
-        )));
-
-    // Aksen geometris minimalis dual cassette reels berbingkai tajam 1px.
-    let reel = || {
-        div()
-            .w(px(28.0))
-            .h(px(28.0))
-            .border_1()
-            .border_color(theme::line())
-            .bg(theme::panel_2())
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .w(px(12.0))
-                    .h(px(12.0))
-                    .border_1()
-                    .border_color(theme::accent())
-                    .bg(theme::panel()),
-            )
-    };
-    let dual_reels = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .py_1p5()
-        .bg(theme::panel_2())
-        .border_1()
-        .border_color(theme::line())
-        .child(reel())
-        .child(
-            div()
-                .flex_1()
-                .h(px(10.0))
-                .border_1()
-                .border_color(theme::line())
-                .bg(theme::panel())
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .text_size(px(8.5))
-                        .font_family(theme::font_mono())
-                        .text_color(theme::dim())
-                        .child(SharedString::from(format!(
-                            "{} · {}",
-                            rekap.kode_pita,
-                            fmt_label_bulan(&rekap.periode)
-                        ))),
-                ),
-        )
-        .child(reel());
-
-    // Grafik Ritme 24 Jam (00..23)
-    let maks_jam = rekap
-        .distribusi_jam
-        .iter()
-        .copied()
-        .max()
-        .unwrap_or(0)
-        .max(1);
-    let mut grafik_jam = div()
-        .flex()
-        .flex_row()
-        .items_end()
-        .gap_1()
-        .h(px(44.0))
-        .pt_1();
-    for j in 0..24usize {
-        let ms = rekap.distribusi_jam.get(j).copied().unwrap_or(0);
-        let h_px = if ms == 0 {
-            3.0
-        } else {
-            ((ms as f32 / maks_jam as f32) * 38.0).max(5.0)
-        };
-        let is_puncak = rekap.jam_puncak == Some(j as u8) && ms > 0;
-        let warna = if ms == 0 {
-            theme::seg_empty()
-        } else if is_puncak {
-            theme::accent()
-        } else {
-            theme::seg_fill()
-        };
-        grafik_jam = grafik_jam.child(div().flex_1().h(px(h_px)).bg(warna));
-    }
-    let skala_jam = div()
-        .flex()
-        .flex_row()
-        .justify_between()
-        .text_size(px(8.5))
-        .font_family(theme::font_mono())
-        .text_color(theme::dim())
-        .child("00")
-        .child("06")
-        .child("12")
-        .child("18")
-        .child("23");
+        .unwrap_or_else(|| "â€”".to_string());
 
     let nama_playlist = format!("Arsip {}", fmt_nama_bulan_panjang(&rekap.periode));
     let ada_top_lagu = !rekap.top_lagu.is_empty();
@@ -1417,33 +1693,8 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
         .flex_col()
         .gap_3()
         .border_color(theme::accent())
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .flex_wrap()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .font_family(theme::font_mono())
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme::accent_text())
-                                .child(SharedString::from(rekap.kode_pita.clone())),
-                        )
-                        .child(status_badge),
-                )
-                .child(tier_badge),
-        )
-        .child(dual_reels)
+        .child(render_jcard_header(rekap))
+        .child(render_dual_reel(rekap))
         .child(header_durasi)
         .child(
             div()
@@ -1543,22 +1794,7 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                         ),
                 ),
         )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_size(px(9.0))
-                        .font_family(theme::font_mono())
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(theme::dim())
-                        .child("RITME 24 JAM"),
-                )
-                .child(grafik_jam)
-                .child(skala_jam),
-        )
+        .child(render_hourly_rhythm(rekap))
         .child(ui::card_rule())
         .child({
             let nama_pl = nama_playlist.clone();
@@ -1603,243 +1839,7 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
         });
 
     wrap = wrap.child(kartu_pita);
-
-    // 01 TOP LAGU (Maks 5)
-    let mut daftar_lagu = div().flex().flex_col().gap_1();
-    if rekap.top_lagu.is_empty() {
-        daftar_lagu = daftar_lagu.child(
-            div()
-                .text_xs()
-                .font_family(theme::font_body())
-                .text_color(theme::muted())
-                .py_2()
-                .child("Belum ada data lagu untuk bulan ini."),
-        );
-    } else {
-        for (i, l) in rekap.top_lagu.iter().take(5).enumerate() {
-            let vid = l.video_id.clone();
-            daftar_lagu = daftar_lagu.child(
-                div()
-                    .id(SharedString::from(format!("arsip-top-lagu-{i}")))
-                    .cursor_pointer()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .px_2()
-                    .py_1p5()
-                    .hover(|s| s.bg(theme::panel_2()))
-                    .on_click(cx.listener(move |this, _, _w, cx| {
-                        this.putar_video_id(&vid, cx);
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .flex_1()
-                            .items_center()
-                            .gap_2()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_family(theme::font_mono())
-                                    .text_color(theme::accent_text())
-                                    .child(SharedString::from(format!("{:02}", i + 1))),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_family(theme::font_body())
-                                            .text_color(theme::ink())
-                                            .whitespace_nowrap()
-                                            .overflow_hidden()
-                                            .child(SharedString::from(l.judul.clone())),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_family(theme::font_body())
-                                            .text_color(theme::muted())
-                                            .whitespace_nowrap()
-                                            .overflow_hidden()
-                                            .child(SharedString::from(l.artis.clone())),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .font_family(theme::font_mono())
-                            .text_color(theme::muted())
-                            .child(SharedString::from(format!(
-                                "{}× · {}",
-                                l.putaran,
-                                fmt_durasi(l.total_ms)
-                            ))),
-                    ),
-            );
-        }
-    }
-
-    // 02 TOP ARTIS (Maks 5)
-    let mut daftar_artis = div().flex().flex_col().gap_1();
-    if rekap.top_artis.is_empty() {
-        daftar_artis = daftar_artis.child(
-            div()
-                .text_xs()
-                .font_family(theme::font_body())
-                .text_color(theme::muted())
-                .py_2()
-                .child("Belum ada data artis untuk bulan ini."),
-        );
-    } else {
-        for (i, a) in rekap.top_artis.iter().enumerate() {
-            daftar_artis = daftar_artis.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .px_2()
-                    .py_1p5()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .flex_1()
-                            .items_center()
-                            .gap_2()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_family(theme::font_mono())
-                                    .text_color(theme::accent_text())
-                                    .child(SharedString::from(format!("{:02}", i + 1))),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_family(theme::font_body())
-                                            .text_color(theme::ink())
-                                            .whitespace_nowrap()
-                                            .overflow_hidden()
-                                            .child(SharedString::from(a.artis.clone())),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_family(theme::font_mono())
-                                            .text_color(theme::dim())
-                                            .child(SharedString::from(format!(
-                                                "{} lagu",
-                                                a.jumlah_lagu
-                                            ))),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .font_family(theme::font_mono())
-                            .text_color(theme::muted())
-                            .child(SharedString::from(format!(
-                                "{}× · {}",
-                                a.putaran,
-                                fmt_durasi(a.total_ms)
-                            ))),
-                    ),
-            );
-        }
-    }
-
-    let kolom_top = div()
-        .flex()
-        .flex_row()
-        .gap_3()
-        .child(
-            ui::surface_card()
-                .flex_1()
-                .min_w(px(0.0))
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_size(px(9.5))
-                                .font_family(theme::font_mono())
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme::dim())
-                                .child("01 // TOP LAGU"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(9.0))
-                                .font_family(theme::font_mono())
-                                .text_color(theme::dim())
-                                .child(SharedString::from(format!(
-                                    "{} ENTRI",
-                                    rekap.top_lagu.len()
-                                ))),
-                        ),
-                )
-                .child(ui::card_rule())
-                .child(daftar_lagu),
-        )
-        .child(
-            ui::surface_card()
-                .flex_1()
-                .min_w(px(0.0))
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_size(px(9.5))
-                                .font_family(theme::font_mono())
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme::dim())
-                                .child("02 // TOP ARTIS"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(9.0))
-                                .font_family(theme::font_mono())
-                                .text_color(theme::dim())
-                                .child(SharedString::from(format!(
-                                    "{} ENTRI",
-                                    rekap.top_artis.len()
-                                ))),
-                        ),
-                )
-                .child(ui::card_rule())
-                .child(daftar_artis),
-        );
-
-    wrap.child(kolom_top)
+    wrap.child(render_arsip_top_lists(rekap, cx))
 }
 
 fn lerp(a: Hsla, b: Hsla, t: f32) -> Hsla {

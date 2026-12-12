@@ -7393,8 +7393,9 @@ unsafe extern "system" fn wndproc_titlebar_fix(
     {
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
-    let orig = ORIG_WNDPROC.load(Ordering::Relaxed);
-    if orig != 0 {
+    let orig = ORIG_WNDPROC.load(Ordering::SeqCst);
+    let my_proc = wndproc_titlebar_fix as *const () as isize;
+    if orig != 0 && orig != my_proc {
         let proc_fn: WNDPROC = unsafe { std::mem::transmute(orig) };
         unsafe { CallWindowProcW(proc_fn, hwnd, msg, wparam, lparam) }
     } else {
@@ -7407,6 +7408,9 @@ fn pasang_hook_titlebar_win10(window: &Window) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, GWLP_WNDPROC};
 
+    if ORIG_WNDPROC.load(Ordering::SeqCst) != 0 {
+        return;
+    }
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
         return;
     };
@@ -7414,15 +7418,10 @@ fn pasang_hook_titlebar_win10(window: &Window) {
         return;
     };
     let hwnd = w.hwnd.get() as windows_sys::Win32::Foundation::HWND;
-    let prev = unsafe {
-        SetWindowLongPtrW(
-            hwnd,
-            GWLP_WNDPROC,
-            wndproc_titlebar_fix as *const () as isize,
-        )
-    };
-    if prev != 0 {
-        ORIG_WNDPROC.store(prev, Ordering::Relaxed);
+    let my_proc = wndproc_titlebar_fix as *const () as isize;
+    let prev = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, my_proc) };
+    if prev != 0 && prev != my_proc {
+        ORIG_WNDPROC.store(prev, Ordering::SeqCst);
     }
 }
 
