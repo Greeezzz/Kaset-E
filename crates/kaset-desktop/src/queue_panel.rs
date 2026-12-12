@@ -620,39 +620,51 @@ impl Root {
         }
     }
 
+    /// Snapshot antrean untuk URUNGKAN (POLISH-UIUX B4).
+    fn urungkan_antrean(&self) -> crate::Urungkan {
+        crate::Urungkan::Antrean {
+            snapshot: Box::new(self.state.queue_snapshot()),
+            lagu: self.lagu_aktif_id(),
+        }
+    }
+
     pub(crate) fn queue_remove(&mut self, pos: usize, cx: &mut Context<Self>) {
+        let undo = self.urungkan_antrean();
         let ok = self.state.with_queue(|q| q.remove(pos));
         if ok {
             self.simpan_queue();
             self.refresh_queue();
-            self.show_toast("Lagu dihapus dari antrean", crate::ToastKind::Info);
+            self.show_toast_urungkan("Lagu dihapus dari antrean", undo);
             cx.notify();
         }
     }
 
     pub(crate) fn queue_remove_user(&mut self, idx: usize, cx: &mut Context<Self>) {
+        let undo = self.urungkan_antrean();
         let ok = self.state.with_queue(|q| q.remove_user_queue(idx));
         if ok {
             self.simpan_queue();
             self.refresh_queue();
-            self.show_toast("Lagu dihapus dari antrean spesial", crate::ToastKind::Info);
+            self.show_toast_urungkan("Lagu dihapus dari antrean spesial", undo);
             cx.notify();
         }
     }
 
     pub(crate) fn queue_clear_user(&mut self, cx: &mut Context<Self>) {
+        let undo = self.urungkan_antrean();
         self.state.with_queue(|q| q.clear_user_queue());
         self.simpan_queue();
         self.refresh_queue();
-        self.show_toast("Antrean spesial dibersihkan", crate::ToastKind::Info);
+        self.show_toast_urungkan("Antrean spesial dibersihkan", undo);
         cx.notify();
     }
 
     pub(crate) fn queue_clear(&mut self, cx: &mut Context<Self>) {
+        let undo = self.urungkan_antrean();
         self.state.with_queue(|q| q.reset_queue());
         let _ = db::queue::clear(&self.state.db);
         self.refresh_queue();
-        self.show_toast("Antrean direset", crate::ToastKind::Info);
+        self.show_toast_urungkan("Antrean direset", undo);
         cx.notify();
     }
 

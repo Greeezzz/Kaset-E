@@ -33,6 +33,9 @@ private val TacticalDim = Color(0xFF8A8F99)
 private val TacticalDimInverse = Color(0xFF5C626E)
 private val TacticalAccentDark = Color(0xFFF2DA24)
 private val TacticalAccentLight = Color(0xFFE6C800)
+
+/** Teks aksen tema terang: amber gelap, ≥ 5.4:1 di semua panel kertas. */
+private val TacticalAccentTextLight = Color(0xFF6B5300)
 private val TacticalDangerDark = Color(0xFFEF5350)
 private val TacticalDangerLight = Color(0xFFD9383A)
 private val TacticalOkDark = Color(0xFF4ADE80)
@@ -85,7 +88,7 @@ val KasetOk: Color get() = if (Tampilan.darkTheme) TacticalOkDark else TacticalO
  * (`KasetAccent`) tetap dipakai sebagai LATAR (tombol, chip aktif) dengan
  * `KasetAccentInk` di atasnya.
  */
-val KasetAccentText: Color get() = if (Tampilan.darkTheme) TacticalAccentDark else TacticalInk
+val KasetAccentText: Color get() = if (Tampilan.darkTheme) TacticalAccentDark else TacticalAccentTextLight
 
 val KasetSegFill: Color get() = if (Tampilan.darkTheme) TacticalAccentDark else TacticalInk
 

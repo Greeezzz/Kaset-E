@@ -132,7 +132,9 @@ fun WalkmanSheet(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                // vertical 2dp (dulu 6dp): IconBtn kini ≥ 48dp (B7), tinggi bar
+                // tetap 52dp supaya ruang transport di bawah tidak berkurang.
+                .padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconBtn(KasetIcons.ChevronDown, "Tutup pemutar", onClose, size = 40.dp)

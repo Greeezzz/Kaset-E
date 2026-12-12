@@ -18,6 +18,39 @@ pub const FRAME_MS: u64 = 33;
 /// Durasi gulir halus ke baris lirik aktif (cubic-out).
 pub const LYRIC_SCROLL_MS: u64 = 320;
 
+/// Preferensi animasi sistem operasi (POLISH-UIUX B8).
+///
+/// Dipakai sebagai nilai awal `animations_enabled` HANYA bila pengguna belum
+/// pernah menyetel toggle Animasi di Pengaturan (preferensi tersimpan menang).
+/// Windows: "Animation effects" (Settings › Accessibility › Visual effects) via
+/// `SPI_GETCLIENTAREAANIMATION`. OS lain / panggilan gagal: `true`.
+#[cfg(target_os = "windows")]
+pub fn os_animasi_aktif() -> bool {
+    use windows_sys::Win32::Foundation::BOOL;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION,
+    };
+    let mut aktif: BOOL = 1;
+    // SAFETY: `pvparam` menunjuk BOOL lokal yang hidup sepanjang panggilan;
+    // SPI_GETCLIENTAREAANIMATION menulis tepat satu BOOL ke sana. `uiparam`
+    // dan `fwinini` wajib 0 untuk aksi GET ini.
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            &mut aktif as *mut BOOL as *mut core::ffi::c_void,
+            0,
+        )
+    };
+    ok == 0 || aktif != 0
+}
+
+/// Non-Windows: tidak ada API setara yang andal → animasi aktif.
+#[cfg(not(target_os = "windows"))]
+pub fn os_animasi_aktif() -> bool {
+    true
+}
+
 pub fn ease_out_cubic(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)

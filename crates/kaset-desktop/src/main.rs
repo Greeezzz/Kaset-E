@@ -33,6 +33,7 @@ mod stats_view;
 mod text_input;
 mod theme;
 mod top_bar;
+mod track_list;
 mod ui;
 
 use std::cell::RefCell;
@@ -43,9 +44,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    deferred, div, prelude::*, px, size, uniform_list, App, Application, Bounds, Context, Div,
-    FocusHandle, KeyDownEvent, MouseButton, ScrollHandle, SharedString, Window, WindowBounds,
-    WindowOptions,
+    deferred, div, prelude::*, px, size, App, Application, Bounds, Context, Div, FocusHandle,
+    KeyDownEvent, MouseButton, ScrollHandle, SharedString, Window, WindowBounds, WindowOptions,
 };
 
 use kaset_core::db;
@@ -244,10 +244,42 @@ enum ToastKind {
     Info,
 }
 
+/// Aksi yang bisa dibalikkan lewat tombol URUNGKAN di toast (POLISH-UIUX B4).
+///
+/// Aksi yang bisa dipulihkan langsung dijalankan tanpa dialog konfirmasi;
+/// dialog hanya untuk aksi permanen (hapus playlist, hapus unduhan).
+enum Urungkan {
+    /// Snapshot antrean sebelum aksi + lagu yang diputar saat itu. Kalau lagu
+    /// sudah berganti saat URUNGKAN ditekan, snapshot tidak dipulihkan supaya
+    /// kursor antrean tidak mundur ke lagu yang sudah lewat.
+    Antrean {
+        snapshot: Box<kaset_core::queue::QueueManager>,
+        lagu: Option<String>,
+    },
+    /// Lagu yang dihapus dari playlist beserta posisinya semula.
+    Playlist {
+        pid: i64,
+        track: Box<Track>,
+        posisi: usize,
+    },
+}
+
 struct Toast {
     message: String,
     kind: ToastKind,
     at: Instant,
+    urungkan: Option<Urungkan>,
+}
+
+impl Toast {
+    /// Toast ber-URUNGKAN tampil lebih lama supaya sempat diklik.
+    fn durasi(&self) -> Duration {
+        if self.urungkan.is_some() {
+            Duration::from_secs(6)
+        } else {
+            Duration::from_secs(3)
+        }
+    }
 }
 
 /// Hasil pekerjaan pembaruan (thread tokio -> loop UI).
@@ -621,6 +653,9 @@ struct Root {
     search_drop_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// Scrollbar taktis daftar lagu + model drag-nya.
     pl_scroll: gpui::UniformListScrollHandle,
+    /// Daftar lagu sebagai view ter-cache (POLISH-UIUX B9); dibuat saat
+    /// pertama dirender.
+    track_list: Option<gpui::Entity<track_list::TrackList>>,
     pl_scroll_model: std::rc::Rc<scrollbar::Model>,
     /// Caret untuk input nama pada dialog Mix.
     mix_caret: text_input::Caret,
@@ -689,9 +724,10 @@ impl Root {
                     cx.notify();
                 }
 
-                // Toast hilang sendiri setelah ~3 detik (tanpa timer baru).
+                // Toast hilang sendiri setelah durasinya (3 s, 6 s bila ada
+                // URUNGKAN) — tanpa timer baru.
                 if let Some(t) = &root.toast {
-                    if t.at.elapsed() >= Duration::from_secs(3) {
+                    if t.at.elapsed() >= t.durasi() {
                         root.toast = None;
                         cx.notify();
                     }
@@ -1141,7 +1177,8 @@ impl Root {
         let mut tema_awal = theme::mode();
         let mut aksen = true;
         let mut aksen_garis = true;
-        let mut anim_awal = true;
+        // Default ikut setting OS; preferensi tersimpan (KEY_ANIM) menimpanya.
+        let mut anim_awal = anim::os_animasi_aktif();
         if let Ok(Some(t)) = db::get_setting(&state.db, settings_view::KEY_TEMA) {
             match t.trim().to_ascii_lowercase().as_str() {
                 "light" | "terang" => tema_awal = theme::Mode::Light,
@@ -1373,6 +1410,7 @@ impl Root {
             search_bounds: player_bar::bounds_slot(),
             search_drop_bounds: player_bar::bounds_slot(),
             pl_scroll: gpui::UniformListScrollHandle::new(),
+            track_list: None,
             pl_scroll_model: scrollbar::Model::baru(),
             mix_caret: text_input::Caret::default(),
             seek_bounds: player_bar::bounds_slot(),
@@ -1671,7 +1709,59 @@ impl Root {
             message: message.into(),
             kind,
             at: Instant::now(),
+            urungkan: None,
         });
+    }
+
+    /// Toast dengan tombol URUNGKAN (juga Ctrl+Z selama toast tampil).
+    pub(crate) fn show_toast_urungkan(&mut self, message: impl Into<String>, urungkan: Urungkan) {
+        self.toast = Some(Toast {
+            message: message.into(),
+            kind: ToastKind::Info,
+            at: Instant::now(),
+            urungkan: Some(urungkan),
+        });
+    }
+
+    /// `video_id` lagu yang sedang diputar (penjaga snapshot antrean).
+    pub(crate) fn lagu_aktif_id(&self) -> Option<String> {
+        self.selected_track.as_ref().map(|t| t.video_id.clone())
+    }
+
+    /// Jalankan URUNGKAN dari toast yang sedang tampil (kalau ada).
+    fn jalankan_urungkan(&mut self, cx: &mut Context<Self>) {
+        let Some(aksi) = self.toast.as_mut().and_then(|t| t.urungkan.take()) else {
+            return;
+        };
+        match aksi {
+            Urungkan::Antrean { snapshot, lagu } => {
+                if self.lagu_aktif_id() != lagu {
+                    self.show_toast(
+                        "Tidak bisa diurungkan: lagu sudah berganti",
+                        ToastKind::Danger,
+                    );
+                } else {
+                    self.state.with_queue(|q| *q = *snapshot);
+                    self.refresh_queue();
+                    self.show_toast("Antrean dipulihkan", ToastKind::Ok);
+                }
+            }
+            Urungkan::Playlist { pid, track, posisi } => {
+                match db::playlist::restore_track_at(&self.state.db, pid, &track, posisi) {
+                    Ok(()) => {
+                        self.load = muat_playlist(&self.state);
+                        self.saved_dirty = true;
+                        self.jadwalkan_auto_sync();
+                        self.load_collection(cx);
+                        self.show_toast("Lagu dikembalikan ke playlist", ToastKind::Ok);
+                    }
+                    Err(e) => {
+                        self.show_toast(format!("Gagal mengurungkan: {e}"), ToastKind::Danger)
+                    }
+                }
+            }
+        }
+        cx.notify();
     }
 
     fn show_fs_toast(&mut self, message: impl Into<String>) {
@@ -5273,298 +5363,34 @@ impl Root {
                 .child(div().w(px(56.0)).text_right().child("TIME")),
         );
 
-        let list_id = SharedString::from(format!(
-            "track-list-{}-{}",
-            self.selected_playlist.as_ref().map(|p| p.id).unwrap_or(0),
-            self.view.list_key()
-        ));
         let tampil = self.track_indices();
         let item_count = tampil.len();
-        let playlist_id = if self.view.is_playlist() {
-            self.selected_playlist.as_ref().map(|p| p.id)
-        } else {
-            None
+
+        // Daftar lagu = view ter-cache (POLISH-UIUX B9, lihat `track_list.rs`).
+        let sig = self.sig_daftar();
+        let track_list = match &self.track_list {
+            Some(tl) => tl.clone(),
+            None => {
+                let root = cx.entity();
+                let tl = cx.new(|cx| track_list::TrackList::new(&root, sig, cx));
+                self.track_list = Some(tl.clone());
+                tl
+            }
         };
-
-        let list = uniform_list(
-            list_id,
-            item_count,
-            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                this.cover_window = (range.start, range.end);
-                let active_vid = this.selected_track.as_ref().map(|t| t.video_id.clone());
-                let mut items = Vec::with_capacity(range.len());
-
-                for slot in range {
-                    let Some(&idx) = tampil.get(slot) else {
-                        continue;
-                    };
-                    let Some(trk) = this.tracks.get(idx) else {
-                        continue;
-                    };
-                    let is_active = active_vid.as_deref() == Some(trk.video_id.as_str());
-                    let playing = this.animations_enabled
-                        && matches!(this.audio_snap.status, PlaybackStatus::Playing);
-                    let is_resolving =
-                        this.resolving_track_id.as_deref() == Some(trk.video_id.as_str());
-                    // Grup hover per baris: overlay play muncul lewat `group_hover`
-                    // (gaya murni GPUI), bukan state `Root` + `cx.notify()`.
-                    let grup_baris = SharedString::from(format!("trk-row-{idx}"));
-                    let is_fav = this.fav_ids.contains(&trk.video_id);
-                    let is_offline = this.offline_snap.offline_ids.contains(&trk.video_id);
-                    let is_unduh = this.offline_snap.downloading_ids.contains(&trk.video_id)
-                        || this.offline_snap.queued_ids.contains(&trk.video_id);
-                    let trk_fav = trk.clone();
-                    let trk_menu = trk.clone();
-                    let trk_rmenu = trk.clone();
-
-                    items.push(
-                        div()
-                            .id(SharedString::from(format!("trk-{idx}-{}", trk.video_id)))
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _window, cx| {
-                                    let pos = (f32::from(ev.position.x), f32::from(ev.position.y));
-                                    this.open_track_menu_at(&trk_rmenu, playlist_id, pos, cx);
-                                }),
-                            )
-                            .group(grup_baris.clone())
-                            .w_full()
-                            .h(px(48.0))
-                            .relative()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_3()
-                            .pl_3()
-                            .pr_3()
-                            .rounded(theme::r_micro())
-                            .when(is_active || is_resolving, |el| el.bg(theme::accent_soft()))
-                            .when(!is_active && !is_resolving, |el| {
-                                el.hover(|s| s.bg(theme::panel_2()))
-                            })
-                            .when(is_active, |el| {
-                                el.child(
-                                    div()
-                                        .absolute()
-                                        .left(px(0.0))
-                                        .top(px(8.0))
-                                        .bottom(px(8.0))
-                                        .w(px(2.5))
-                                        .rounded(px(3.0))
-                                        .bg(theme::accent()),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("trk-play-{idx}")))
-                                    .cursor_pointer()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_3()
-                                    .on_click(cx.listener(move |this, _, _window, cx| {
-                                        this.play_view_track(idx, cx);
-                                    }))
-                                    .child(
-                                        div()
-                                            .w(px(32.0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_family(theme::font_mono())
-                                                    .text_color(if is_active {
-                                                        theme::accent_text()
-                                                    } else {
-                                                        theme::muted()
-                                                    })
-                                                    .child(if is_active {
-                                                        anim::equalizer_bars(
-                                                            this.anim_phase,
-                                                            playing,
-                                                            theme::accent(),
-                                                        )
-                                                        .into_any_element()
-                                                    } else {
-                                                        div()
-                                                            .child(SharedString::from(format!(
-                                                                "{:02}",
-                                                                idx + 1
-                                                            )))
-                                                            .into_any_element()
-                                                    }),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .relative()
-                                            .flex_none()
-                                            .child(covers::art(
-                                                36.0,
-                                                &trk.video_id,
-                                                &trk.title,
-                                                &this.covers,
-                                            ))
-                                            .child(
-                                                div()
-                                                    .absolute()
-                                                    .top(px(8.0))
-                                                    .left(px(8.0))
-                                                    .size(px(20.0))
-                                                    .rounded(theme::r_micro())
-                                                    .bg(theme::accent())
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    // Selalu ada di tree; tampil saat baris
-                                                    // di-hover (grup) atau sedang di-resolve.
-                                                    .when(!is_resolving, |el| {
-                                                        el.invisible()
-                                                            .group_hover(grup_baris.clone(), |s| {
-                                                                s.visible()
-                                                            })
-                                                    })
-                                                    .child(assets::icon(
-                                                        "play",
-                                                        11.0,
-                                                        theme::accent_ink(),
-                                                    )),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .flex()
-                                            .flex_col()
-                                            .gap_1()
-                                            .overflow_hidden()
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .font_family(theme::font_body())
-                                                    .whitespace_nowrap()
-                                                    .overflow_hidden()
-                                                    .text_color(if is_active || is_resolving {
-                                                        theme::accent_text()
-                                                    } else {
-                                                        theme::ink()
-                                                    })
-                                                    .child(SharedString::from(trk.title.clone())),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .flex_row()
-                                                    .items_center()
-                                                    .gap_1()
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .font_family(theme::font_body())
-                                                            .whitespace_nowrap()
-                                                            .overflow_hidden()
-                                                            .text_color(theme::muted())
-                                                            .child(SharedString::from(
-                                                                trk.artist.clone(),
-                                                            )),
-                                                    )
-                                                    .when(is_offline && !is_unduh, |el| {
-                                                        el.child(
-                                                            assets::icon(
-                                                                "offline",
-                                                                11.0,
-                                                                theme::accent_text(),
-                                                            )
-                                                            .flex_none(),
-                                                        )
-                                                    })
-                                                    .when(is_unduh, |el| {
-                                                        el.child(
-                                                            assets::icon(
-                                                                "download",
-                                                                11.0,
-                                                                theme::accent_text(),
-                                                            )
-                                                            .flex_none(),
-                                                        )
-                                                    }),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("trk-fav-{idx}")))
-                                    .cursor_pointer()
-                                    .flex_none()
-                                    .w(px(28.0))
-                                    .h(px(28.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(theme::r_micro())
-                                    .hover(|s| s.bg(theme::panel_3()))
-                                    .on_click(cx.listener(move |this, _, _window, cx| {
-                                        this.toggle_favorite(&trk_fav, cx)
-                                    }))
-                                    .child(assets::icon(
-                                        if is_fav { "heart-filled" } else { "heart" },
-                                        15.0,
-                                        if is_fav {
-                                            theme::heart()
-                                        } else {
-                                            theme::muted()
-                                        },
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("trk-more-{idx}")))
-                                    .cursor_pointer()
-                                    .flex_none()
-                                    .w(px(28.0))
-                                    .h(px(28.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(theme::r_micro())
-                                    .hover(|s| s.bg(theme::panel_3()))
-                                    .on_click(cx.listener(
-                                        move |this, ev: &gpui::ClickEvent, _window, cx| {
-                                            let pos = match ev {
-                                                gpui::ClickEvent::Mouse(m) => (
-                                                    f32::from(m.down.position.x),
-                                                    f32::from(m.down.position.y),
-                                                ),
-                                                gpui::ClickEvent::Keyboard(_) => (24.0, 96.0),
-                                            };
-                                            this.open_track_menu_at(&trk_menu, playlist_id, pos, cx)
-                                        },
-                                    ))
-                                    .child(assets::icon("more", 15.0, theme::muted())),
-                            )
-                            .child(
-                                div()
-                                    .w(px(56.0))
-                                    .text_right()
-                                    .text_xs()
-                                    .font_family(theme::font_mono())
-                                    .text_color(theme::muted())
-                                    .child(SharedString::from(format_duration(trk.duration_ms))),
-                            ),
-                    );
-                }
-                items
-            }),
-        )
-        .flex_1()
-        .min_h(px(0.0))
-        .w_full()
-        .track_scroll(self.pl_scroll.clone());
+        // Jaring pengaman: bila observer melewatkan perubahan (notify di
+        // tengah draw), segarkan daftar di frame berikutnya.
+        if track_list.read(cx).sig() != sig {
+            let tl = track_list.clone();
+            window.defer(cx, move |_window, cx| {
+                tl.update(cx, |t, cx| t.segarkan(sig, cx));
+            });
+        }
+        let list = gpui::AnyView::from(track_list).cached(
+            gpui::StyleRefinement::default()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full(),
+        );
 
         self.pl_scroll_model
             .atur_total(item_count, self.cover_window.0);
@@ -6213,19 +6039,95 @@ impl Root {
 
     // ===== Aksi baris lagu =====
     fn remove_track_from_playlist(&mut self, pid: i64, trk: &TrackRow, cx: &mut Context<Self>) {
+        // Posisi semula (urutan DB, bukan urutan tampilan yang bisa difilter/sort)
+        // untuk URUNGKAN.
+        let posisi = db::playlist::tracks(&self.state.db, pid)
+            .ok()
+            .and_then(|v| v.iter().position(|t| t.video_id == trk.video_id));
         match db::playlist::remove_track(&self.state.db, pid, &trk.video_id) {
             Ok(_) => {
                 self.load = muat_playlist(&self.state);
                 self.saved_dirty = true;
                 self.jadwalkan_auto_sync();
                 self.load_collection(cx);
-                self.show_toast("Lagu dihapus dari playlist", ToastKind::Ok);
+                match posisi {
+                    Some(posisi) => self.show_toast_urungkan(
+                        "Lagu dihapus dari playlist",
+                        Urungkan::Playlist {
+                            pid,
+                            track: Box::new(trk.to_track()),
+                            posisi,
+                        },
+                    ),
+                    None => self.show_toast("Lagu dihapus dari playlist", ToastKind::Ok),
+                }
             }
             Err(e) => {
                 self.show_toast(format!("Gagal: {e}"), ToastKind::Danger);
                 cx.notify();
             }
         }
+    }
+
+    /// Sidik murah semua data yang dibaca baris `TrackList` (POLISH-UIUX B9).
+    ///
+    /// Kalau nilainya sama, daftar lagu yang di-cache tidak perlu dirender
+    /// ulang. WAJIB diperbarui bila baris di `track_list.rs` mulai membaca
+    /// field `Root` lain.
+    pub(crate) fn sig_daftar(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        fn xor_set(set: &HashSet<String>) -> u64 {
+            set.iter().fold(set.len() as u64, |acc, s| {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                s.hash(&mut h);
+                acc ^ h.finish()
+            })
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        // Isi & urutan (sama dengan kunci cache `track_indices`).
+        self.tracks_rev.hash(&mut h);
+        self.tracks.len().hash(&mut h);
+        self.track_filter.hash(&mut h);
+        self.track_sort.label().hash(&mut h);
+        self.track_sort_desc.hash(&mut h);
+        self.view.list_key().hash(&mut h);
+        self.selected_playlist.as_ref().map(|p| p.id).hash(&mut h);
+        // Status baris.
+        let aktif = self.selected_track.as_ref().map(|t| t.video_id.as_str());
+        aktif.hash(&mut h);
+        let bergerak =
+            self.animations_enabled && matches!(self.audio_snap.status, PlaybackStatus::Playing);
+        bergerak.hash(&mut h);
+        self.resolving_track_id.hash(&mut h);
+        xor_set(&self.fav_ids).hash(&mut h);
+        xor_set(&self.offline_snap.offline_ids).hash(&mut h);
+        xor_set(&self.offline_snap.downloading_ids).hash(&mut h);
+        xor_set(&self.offline_snap.queued_ids).hash(&mut h);
+        self.covers.versi().hash(&mut h);
+        // Tampilan global.
+        (theme::mode() == theme::Mode::Light).hash(&mut h);
+        covers::ticks_on().hash(&mut h);
+        // Scroll yang digerakkan dari luar daftar (drag scrollbar taktis).
+        {
+            let st = self.pl_scroll.0.borrow();
+            f32::from(st.base_handle.offset().y).to_bits().hash(&mut h);
+            st.deferred_scroll_to_item.is_some().hash(&mut h);
+        }
+        // Ekualizer baris aktif: hanya ikut bila barisnya terlihat & bergerak.
+        if bergerak {
+            if let Some(v) = aktif {
+                let tampil = self.track_indices();
+                let lo = self.cover_window.0.min(tampil.len());
+                let hi = self.cover_window.1.min(tampil.len());
+                let terlihat = tampil[lo..hi]
+                    .iter()
+                    .any(|&i| self.tracks.get(i).is_some_and(|t| t.video_id == v));
+                if terlihat {
+                    self.anim_phase.to_bits().hash(&mut h);
+                }
+            }
+        }
+        h.finish()
     }
 
     /// Indeks `tracks` dalam urutan tampilan aktif: filter teks lalu sort.
@@ -6791,6 +6693,14 @@ impl Render for Root {
                     cx.notify();
                     return;
                 }
+                if ks.modifiers.control
+                    && ks.key == "z"
+                    && !typing
+                    && this.toast.as_ref().is_some_and(|t| t.urungkan.is_some())
+                {
+                    this.jalankan_urungkan(cx);
+                    return;
+                }
                 if ks.modifiers.control && ks.key == "f" {
                     if !typing
                         && matches!(this.view, ActiveView::Playlist(_) | ActiveView::Favorites)
@@ -7252,16 +7162,44 @@ impl Render for Root {
                 ToastKind::Danger => theme::danger(),
                 ToastKind::Info => theme::accent(),
             };
-            let sisa = (1.0 - t.at.elapsed().as_millis() as f32 / 3000.0).clamp(0.0, 1.0);
-            let kartu = ui::toast(&t.message, color).relative().child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .h(px(2.0))
-                    .w(gpui::relative(sisa))
-                    .bg(color),
-            );
+            let sisa = (1.0
+                - t.at.elapsed().as_millis() as f32 / t.durasi().as_millis().max(1) as f32)
+                .clamp(0.0, 1.0);
+            let ada_urungkan = t.urungkan.is_some();
+            let kartu = ui::toast(&t.message, color)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .when(ada_urungkan, |el| {
+                    el.child(
+                        div()
+                            .id("toast-urungkan")
+                            .flex_none()
+                            .px_2()
+                            .py_0p5()
+                            .rounded(theme::r_micro())
+                            .border_1()
+                            .border_color(theme::line_strong())
+                            .cursor_pointer()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(theme::accent_text())
+                            .hover(|s| s.bg(theme::accent()).text_color(theme::accent_ink()))
+                            .tooltip(ui::tip("URUNGKAN", Some("CTRL+Z")))
+                            .on_click(cx.listener(|this, _, _w, cx| this.jalankan_urungkan(cx)))
+                            .child("URUNGKAN"),
+                    )
+                })
+                .relative()
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .h(px(2.0))
+                        .w(gpui::relative(sisa))
+                        .bg(color),
+                );
             root = root.child(div().absolute().bottom(px(12.0)).right(px(12.0)).child(
                 anim::enter(
                     kartu,

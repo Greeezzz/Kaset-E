@@ -8,9 +8,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -52,6 +54,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -123,6 +126,9 @@ fun modHairlineTop(): Modifier = Modifier.fillMaxWidth().height(1.dp).background
 
 // ----------------------------------------------------------------- kontrol
 
+/** Target sentuh minimum (POLISH-UIUX B7). */
+val MinTouchTarget: Dp = 48.dp
+
 @Composable
 fun IconBtn(
     icon: ImageVector,
@@ -133,9 +139,11 @@ fun IconBtn(
     size: Dp = 44.dp,
     iconSize: Dp = 20.dp,
 ) {
+    // POLISH-UIUX B7: area sentuh minimal 48dp (Material/WCAG). Tombol ini tanpa
+    // latar, jadi `size` < 48dp cukup diperbesar ke 48dp — ikonnya tetap sama.
     Box(
         modifier = modifier
-            .size(size)
+            .size(if (size < MinTouchTarget) MinTouchTarget else size)
             .clip(RoundedCornerShape(0.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -185,9 +193,26 @@ fun KasetButton(
         enabled -> KasetInk
         else -> KasetInkMuted.copy(alpha = 0.55f)
     }
+    // POLISH-UIUX B7: bodi chamfer tetap 34dp/44dp, tapi area sentuhnya ≥ 48dp.
+    // `clickable` (tanpa indikasi) membungkus slot setinggi ≥ 48dp; bodi digambar
+    // di tengah slot dan ripple-nya tetap terpotong chamfer lewat `indication`.
+    // Lebar mengikuti `modifier` pemanggil (fillMaxWidth/weight tetap jalan).
+    val interaksi = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .tactilePress(enabled = enabled)
+            .clickable(
+                interactionSource = interaksi,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick,
+            )
+            .layout { measurable, constraints ->
+                val bodi = measurable.measure(constraints.copy(minHeight = 0))
+                val slot = maxOf(bodi.height, constraints.minHeight, MinTouchTarget.roundToPx())
+                    .coerceAtMost(constraints.maxHeight)
+                layout(bodi.width, slot) { bodi.place(0, (slot - bodi.height) / 2) }
+            }
             .height(if (kecil) 34.dp else 44.dp)
             .clip(shape)
             .background(bg)
@@ -195,7 +220,7 @@ fun KasetButton(
                 BorderStroke(1.dp, if (isPrimary && enabled) KasetAccent else KasetLineStrong),
                 shape,
             )
-            .clickable(enabled = enabled, onClick = onClick)
+            .indication(interaksi, LocalIndication.current)
             .padding(horizontal = if (kecil) 12.dp else 16.dp),
         contentAlignment = Alignment.Center,
     ) {

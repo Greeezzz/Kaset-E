@@ -43,11 +43,11 @@
 - B2 Android: token baru `KasetAccentText` (kuning di gelap / tinta di terang). 59 teks/ikon kuning di permukaan netral → `KasetAccentText`; 7 progress indicator & batang grafik `drawRect` → `KasetSegFill`; 36 `KasetInkDim` teks/ikon aksi → `KasetInkMuted`. Dibiarkan: `CassetteDeck` (permukaan selalu gelap), switch Settings (kuning = latar), handle drag, chevron `›` dekoratif.
 - B3 desktop: `theme::r_micro()` (2 px) menggantikan `rounded_full/md` & `rounded(px(4–16))` (103 titik); lingkaran tersisa = titik ≤8 px, thumb seek, gulungan pita (`anim.rs`, `kaset_mode.rs`). `ui::surface_card()` kini memakai `ui::bracketed()` (siku 10 px kiri-atas & kanan-bawah) → semua kartu panel utama selaras kartu Arsip Pita.
 - B3 Android: `RoundedCornerShape` > 3dp → `ChamferShape` (≥14→12dp, 10–12→10dp, 6–9 & pill→6dp, 4–5→4dp); `CoverArt` chamfer proporsional (`radius × 0.6`); bar tipis (indikator nav, track progres lirik) → `RectangleShape`; `CircleShape` hanya titik ≤6dp & thumb switch. Touch-blocker overlay dan `BoxWithConstraints` Walkman tidak disentuh.
-- Opsi lanjutan (belum diterapkan): `accent_text` tema terang bisa dibuat amber gelap (mis. `#6B5300`, ±6.6:1) alih-alih tinta, supaya keadaan "aktif" tetap terasa kuning di Terminal Kertas — terapkan di desktop & Android bersamaan.
+- ~~Opsi lanjutan: `accent_text` tema terang → amber gelap `#6B5300`~~ → diterapkan di Batch 2B (lihat catatan di bawah).
 
 ### B4. Undo (Toast / Snackbar)
-- [ ] Desktop: `Toast` menerima aksi opsional (`ToastKind` + `aksi: Option<(&'static str, fn(&mut Root, &mut Context<Root>))>`); hapus dari antrean, kosongkan antrean, hapus dari playlist → `DIHAPUS · [URUNGKAN]` alih-alih konfirmasi.
-- [ ] Android: tambah `SnackbarHost` di shell; pola sama. Konfirmasi tetap hanya untuk yang permanen (hapus playlist, hapus unduhan).
+- [x] Desktop: `Toast` menerima aksi opsional (`ToastKind` + `aksi: Option<(&'static str, fn(&mut Root, &mut Context<Root>))>`); hapus dari antrean, kosongkan antrean, hapus dari playlist → `DIHAPUS · [URUNGKAN]` alih-alih konfirmasi.
+- [x] Android: tambah `SnackbarHost` di shell; pola sama. Konfirmasi tetap hanya untuk yang permanen (hapus playlist, hapus unduhan).
 
 ### B5. TalkBack semantics (Android)
 - [ ] `KasetSeekBar` & seek lirik: `Modifier.semantics { progressBarRangeInfo = ...; setProgress { ... } }` + `stateDescription` waktu.
@@ -60,14 +60,22 @@
 - [ ] Focus ring: `border_2().border_color(theme::line_strong())` saat fokus (jelas di kedua tema).
 
 ### B7. Target sentuh Android ≥ 48dp
-- [ ] `IconBtn(size = 40.dp)` (10×) dan `KasetButton(kecil)` 34dp → area sentuh 48dp via `minimumInteractiveComponentSize()`; ikon boleh tetap kecil.
+- [x] `IconBtn(size = 40.dp)` (10×) dan `KasetButton(kecil)` 34dp → area sentuh 48dp via `minimumInteractiveComponentSize()`; ikon boleh tetap kecil.
 
 ### B8. Animasi ikut setting sistem
-- [ ] Android: default `Tampilan.animasi` = `Settings.Global.ANIMATOR_DURATION_SCALE != 0f`.
-- [ ] Desktop: nilai awal `animations_enabled` dari `SPI_GETCLIENTAREAANIMATION` (Windows).
+- [x] Android: default `Tampilan.animasi` = `Settings.Global.ANIMATOR_DURATION_SCALE != 0f`.
+- [x] Desktop: nilai awal `animations_enabled` dari `SPI_GETCLIENTAREAANIMATION` (Windows).
 
 ### B9. Performa render daftar lagu (Desktop)
-- [ ] Ekstrak daftar lagu (`uniform_list` di `main.rs`) menjadi `Entity<TrackList>` tersendiri supaya hover/scroll hanya me-notify view itu, bukan `Root` (render `main.rs` ±7.700 baris). Setelah itu pertimbangkan `AnyView::cached()`.
+- [x] Ekstrak daftar lagu (`uniform_list` di `main.rs`) menjadi `Entity<TrackList>` tersendiri supaya hover/scroll hanya me-notify view itu, bukan `Root` (render `main.rs` ±7.700 baris). Setelah itu pertimbangkan `AnyView::cached()`.
+
+**Catatan Batch 2B (B4, B7, B8, B9 + amber, selesai — menunggu verifikasi build Windows/gradle):**
+- B4 desktop: `Toast` punya `urungkan: Option<Urungkan>` (`Antrean { snapshot }` / `Playlist { pid, track, posisi }`), tampil 6 dtk (biasa 3 dtk) dengan tombol `[URUNGKAN]` (tooltip `CTRL+Z`; `Ctrl+Z` juga jalan selama toast tampil & fokus bukan di input). Hapus dari antrean / kosongkan antrean / kosongkan Antrean Spesial / hapus dari playlist langsung jalan. URUNGKAN antrean ditolak (toast merah) bila lagu yang diputar sudah berganti. Lagu playlist dikembalikan ke **posisi semula** lewat fungsi core baru `db::playlist::restore_track_at` (+ unit test) lalu auto-sync. Konfirmasi tetap untuk hapus playlist & hapus unduhan.
+- B4 Android: `KasetSnackbarHost` (Shell.kt) — panel chamfer 10dp, strip aksen 3dp, pesan mono, aksi `URUNGKAN` area sentuh 48dp; dipasang sebagai lapisan teratas di `KasetApp` (di atas sheet antrean), overlay touch-blocker tidak diubah. Snapshot dipegang `KasetMediaService` (perintah baru `CMD_UNDO_QUEUE` / `PlaybackController.urungkanAntrean()`), satu tingkat: hapus lagu (kecuali lagu yang sedang diputar — langsung diganti lagu lain, jadi tanpa URUNGKAN), kosongkan antrean (lagu aktif dimuat ulang di posisi semula; yang tadinya dijeda tetap dijeda), kosongkan Antrean Spesial. URUNGKAN diabaikan bila lagu aktif sudah berganti / antrean sudah diisi lagi. Dialog "BERSIHKAN ANTREAN?" dihapus karena aksinya kini bisa diurungkan.
+- B7 Android: `IconBtn` < 48dp → slot 48dp (ikon tetap ukurannya; tombol tanpa latar jadi visual tak berubah). `KasetButton` bodi chamfer tetap 34/44dp, slot sentuh ≥ 48dp lewat layout modifier (lebar tetap ikut `fillMaxWidth`/`weight` pemanggil), ripple tetap terpotong chamfer via `indication`. Header Walkman: padding vertikal 6→2dp supaya tinggi bar tetap 52dp; baris transport tetap 60dp tinggi (lebar 244→252dp, `SpaceBetween`) dan `BoxWithConstraints` tidak disentuh — sisa tinggi diserap panggung kaset (min 112dp).
+- B8: Android `KasetPrefs.animationsEnabled` → bila kunci `animasi_ui` belum pernah ditulis (toggle Setelan belum disentuh), ikut `Settings.Global.ANIMATOR_DURATION_SCALE != 0f`. Desktop `anim::os_animasi_aktif()` → `SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION)` di `#[cfg(target_os = "windows")]` (gagal → anggap aktif), non-Windows `true`; preferensi tersimpan tetap menang.
+- B9: `track_list.rs` → `Entity<TrackList>` berisi `uniform_list`, dirender lewat `AnyView::cached(..)`. Root menghitung `sig_daftar()` (hash data yang mempengaruhi baris: lagu, filter/sort, lagu aktif, fav/offline/unduhan, versi cover, tema, offset scroll, fase animasi hanya bila baris aktif terlihat); TrackList hanya `notify` bila sig berubah. Perilaku klik, menu konteks, fav/simpan, hover identik. **Catatan jujur:** di gpui 0.2.2 `notify` menandai view + semua leluhurnya kotor, jadi hover baris masih me-render `Root` sekali; yang hemat adalah tick Root (±30 fps saat memutar, poll 250 ms) tidak lagi membangun ulang daftar kecuali sig berubah.
+- Amber: `accent_text` desktop & `KasetAccentText` Android di Terminal Kertas → `#6B5300` (7.3:1 di panel putih, 6.5:1 di bg kertas, 5.4:1 di `panel_3`). Tidak ada teks `accent_text` di atas latar kuning solid.
 
 ---
 

@@ -23,6 +23,8 @@ const val CMD_SET_REPEAT = "app.kaset.SET_REPEAT"
 const val CMD_ENQUEUE_PRIORITY = "app.kaset.ENQUEUE_PRIORITY"
 /** Kosongkan Antrean Spesial tanpa menyentuh antrean biasa & playback. */
 const val CMD_CLEAR_PRIORITY = "app.kaset.CLEAR_PRIORITY"
+/** URUNGKAN hapus/kosongkan antrean terakhir (snapshot dipegang service). */
+const val CMD_UNDO_QUEUE = "app.kaset.UNDO_QUEUE"
 
 const val ARG_QUEUE_JSON = "queue_json"
 const val ARG_TOKEN = "queue_token"

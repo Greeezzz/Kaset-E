@@ -77,6 +77,9 @@ class PlaybackController(context: Context) {
     /** Kosongkan hanya Antrean Spesial; lagu aktif & antrean biasa tetap. */
     fun clearPriorityQueue() = kirim(CMD_CLEAR_PRIORITY)
 
+    /** URUNGKAN hapus/kosongkan antrean terakhir (POLISH-UIUX B4). */
+    fun urungkanAntrean() = kirim(CMD_UNDO_QUEUE)
+
     fun setRepeat(mode: String) = kirim(CMD_SET_REPEAT, bundleOf(ARG_REPEAT to mode))
 
     /**

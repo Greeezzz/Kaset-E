@@ -43,7 +43,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.audio.QueueTrack
@@ -93,7 +92,6 @@ fun QueueSheet(
     onClear: () -> Unit,
     onClearPriority: () -> Unit,
 ) {
-    var konfirmasiBersih by remember { mutableStateOf(false) }
 
     val nowPlaying = state.queue.getOrNull(state.index)
     val specialStart = if (nowPlaying != null) state.index + 1 else 0
@@ -278,7 +276,8 @@ fun QueueSheet(
                         color = KasetInkMuted,
                         maxLines = 1,
                         modifier = Modifier
-                            .clickable { konfirmasiBersih = true }
+                            // Langsung jalan: bisa di-URUNGKAN dari snackbar (B4).
+                            .clickable { onClear() }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                     )
                 }
@@ -437,34 +436,6 @@ fun QueueSheet(
                             )
                         }
                     }
-                }
-            }
-        }
-    }
-
-    if (konfirmasiBersih) {
-        Dialog(onDismissRequest = { konfirmasiBersih = false }) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(KasetPanel)
-                    .border(1.dp, KasetLine)
-                    .padding(18.dp),
-            ) {
-                Text("BERSIHKAN ANTREAN?", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetInk)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Playback berhenti dan semua lagu di antrean dihapus. Riwayat & favorit tidak terpengaruh.",
-                    style = Body12,
-                    color = KasetInkMuted,
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SegTab("BATAL", false, { konfirmasiBersih = false })
-                    SegTab("BERSIHKAN", true, {
-                        konfirmasiBersih = false
-                        onClear()
-                    })
                 }
             }
         }

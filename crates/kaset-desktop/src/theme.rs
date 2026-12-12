@@ -109,7 +109,8 @@ fn tema_terang() -> Theme {
         accent: warna(0xE2C200),
         accent_soft: warna_a(0xE2C20029),
         accent_ink: warna(0x111318),
-        accent_text: warna(0x12141A),
+        // Amber gelap: tetap terbaca sebagai "aksen" di kertas (≥ 5.4:1 di semua panel).
+        accent_text: warna(0x6B5300),
         heart: warna(0xD93838),
         danger: warna(0xD93838),
         ok: warna(0x2F8F4E),

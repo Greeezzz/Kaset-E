@@ -487,6 +487,73 @@ pub fn remove_track(db: &crate::db::Db, playlist_id: i64, video_id: &str) -> App
     })
 }
 
+/// Kebalikan [`remove_track`] untuk fitur URUNGKAN di UI: hidupkan lagi lagu
+/// yang baru dihapus lalu kembalikan ke `position` semula (0-based di antara
+/// baris hidup). Posisi di luar rentang dijepit ke akhir playlist.
+///
+/// Memakai pola parkir di posisi negatif seperti [`compact_positions`] karena
+/// `(playlist_id, position)` adalah PRIMARY KEY: menggeser `position + 1`
+/// langsung bisa bertabrakan di tengah UPDATE.
+pub fn restore_track_at(
+    db: &crate::db::Db,
+    playlist_id: i64,
+    track: &Track,
+    position: usize,
+) -> AppResult<()> {
+    // Hidupkan tombstone (atau sisipkan) di posisi akhir lebih dulu.
+    add_track(db, playlist_id, track)?;
+    let now = now_ms();
+    db.with(|c| {
+        let tx = c.unchecked_transaction()?;
+        let sekarang: i64 = match tx.query_row(
+            "SELECT position FROM playlist_tracks
+             WHERE playlist_id = ?1 AND video_id = ?2 AND deleted_at IS NULL",
+            params![playlist_id, track.video_id],
+            |r| r.get(0),
+        ) {
+            Ok(p) => p,
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        let target = (position as i64).clamp(0, sekarang);
+        if target < sekarang {
+            // 1) Parkir lagu yang dipulihkan di posisi negatif unik.
+            tx.execute(
+                "UPDATE playlist_tracks SET position = -2000000000
+                 WHERE playlist_id = ?1 AND video_id = ?2 AND deleted_at IS NULL",
+                params![playlist_id, track.video_id],
+            )?;
+            // 2) Baris [target, sekarang) pindah ke rentang negatif sementara…
+            tx.execute(
+                "UPDATE playlist_tracks SET position = -1000000000 + position
+                 WHERE playlist_id = ?1 AND deleted_at IS NULL
+                   AND position >= ?2 AND position < ?3",
+                params![playlist_id, target, sekarang],
+            )?;
+            // 3) …lalu kembali ke posisi lama + 1 (sekarang tak ada tabrakan).
+            tx.execute(
+                "UPDATE playlist_tracks
+                 SET position = position + 1000000000 + 1, updated_at = ?4
+                 WHERE playlist_id = ?1 AND deleted_at IS NULL
+                   AND position >= -1000000000 + ?2 AND position < -1000000000 + ?3",
+                params![playlist_id, target, sekarang, now],
+            )?;
+            // 4) Taruh lagu di slot yang kini kosong.
+            tx.execute(
+                "UPDATE playlist_tracks SET position = ?3, updated_at = ?4
+                 WHERE playlist_id = ?1 AND video_id = ?2 AND deleted_at IS NULL",
+                params![playlist_id, track.video_id, target, now],
+            )?;
+        }
+        tx.execute(
+            "UPDATE playlists SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+            params![now, playlist_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+
 pub fn tracks(db: &crate::db::Db, playlist_id: i64) -> AppResult<Vec<Track>> {
     db.with(|c| {
         let mut stmt = c.prepare(
@@ -980,6 +1047,39 @@ mod tests {
             duration_ms: Some(200_000),
             cover_key: Track::cover_key_for(id),
         }
+    }
+
+    #[test]
+    fn restore_track_at_kembali_ke_posisi_semula() {
+        let db = Db::open_in_memory().unwrap();
+        let p = create(&db, "Urungkan").unwrap();
+        for (id, judul) in [("a", "A"), ("b", "B"), ("c", "C"), ("d", "D")] {
+            add_track(&db, p.id, &track(id, judul)).unwrap();
+        }
+        let urut = |db: &Db| -> Vec<String> {
+            tracks(db, p.id).unwrap().into_iter().map(|t| t.video_id).collect()
+        };
+        // Hapus lagu di tengah lalu urungkan: harus kembali ke indeks 1.
+        assert!(remove_track(&db, p.id, "b").unwrap());
+        assert_eq!(urut(&db), ["a", "c", "d"]);
+        restore_track_at(&db, p.id, &track("b", "B"), 1).unwrap();
+        assert_eq!(urut(&db), ["a", "b", "c", "d"]);
+
+        // Lagu pertama & terakhir.
+        assert!(remove_track(&db, p.id, "a").unwrap());
+        restore_track_at(&db, p.id, &track("a", "A"), 0).unwrap();
+        assert_eq!(urut(&db), ["a", "b", "c", "d"]);
+        assert!(remove_track(&db, p.id, "d").unwrap());
+        restore_track_at(&db, p.id, &track("d", "D"), 3).unwrap();
+        assert_eq!(urut(&db), ["a", "b", "c", "d"]);
+
+        // Posisi kelewat besar dijepit ke akhir; lagu yang masih hidup tidak digandakan.
+        assert!(remove_track(&db, p.id, "c").unwrap());
+        restore_track_at(&db, p.id, &track("c", "C"), 99).unwrap();
+        assert_eq!(urut(&db), ["a", "b", "d", "c"]);
+        restore_track_at(&db, p.id, &track("c", "C"), 0).unwrap();
+        assert_eq!(urut(&db), ["c", "a", "b", "d"]);
+        assert_eq!(get(&db, p.id).unwrap().track_count, 4);
     }
 
     #[test]

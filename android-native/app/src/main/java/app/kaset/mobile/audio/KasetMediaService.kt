@@ -132,6 +132,25 @@ class KasetMediaService : MediaSessionService() {
     private var queueAsli: List<QueueTrack> = emptyList()
     private var queueTouched = false
 
+    /**
+     * Keadaan antrean sebelum aksi hapus/kosongkan terakhir, untuk URUNGKAN
+     * (POLISH-UIUX B4). Hanya satu tingkat: aksi berikutnya menimpanya.
+     */
+    private data class SnapshotAntrean(
+        val queue: List<QueueTrack>,
+        val currentIndex: Int,
+        val priorityCount: Int,
+        val queueAsli: List<QueueTrack>,
+        val shuffleMode: String,
+        val shuffle: Boolean,
+        val positionMs: Long,
+        val wasPlaying: Boolean,
+        /** `true` = aksinya menghentikan playback (kosongkan semua). */
+        val berhenti: Boolean,
+    )
+
+    private var snapshotUrungkan: SnapshotAntrean? = null
+
     private var resolveJob: Job? = null
     private var tickerJob: Job? = null
     private var sleepJob: Job? = null
@@ -276,6 +295,7 @@ class KasetMediaService : MediaSessionService() {
                 .add(SessionCommand(CMD_SET_REPEAT, Bundle.EMPTY))
                 .add(SessionCommand(CMD_ENQUEUE_PRIORITY, Bundle.EMPTY))
                 .add(SessionCommand(CMD_CLEAR_PRIORITY, Bundle.EMPTY))
+                .add(SessionCommand(CMD_UNDO_QUEUE, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -321,6 +341,7 @@ class KasetMediaService : MediaSessionService() {
                 }
 
                 CMD_CLEAR_PRIORITY -> clearPriorityQueue()
+                CMD_UNDO_QUEUE -> urungkanAntrean()
                 else -> return super.onCustomCommand(session, controller, customCommand, args)
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -490,6 +511,7 @@ class KasetMediaService : MediaSessionService() {
     /** Kosongkan Antrean Spesial; playback & antrean biasa tidak tersentuh. */
     private fun clearPriorityQueue() {
         if (priorityCount <= 0) return
+        snapshotUrungkan = ambilSnapshot(berhenti = false)
         bersihkanAntreanTerjadwal()
         val mulai = (currentIndex + 1).coerceAtLeast(0)
         val sampai = (mulai + priorityCount).coerceAtMost(queue.size)
@@ -515,7 +537,12 @@ class KasetMediaService : MediaSessionService() {
         simpanAntrean()
     }
 
-    private fun playCurrent(startPositionMs: Long = 0L, isRetry: Boolean = false) {
+    private fun playCurrent(
+        startPositionMs: Long = 0L,
+        isRetry: Boolean = false,
+        /** Siapkan lagu tanpa autoplay (URUNGKAN antrean yang tadinya dijeda). */
+        tanpaPutar: Boolean = false,
+    ) {
         if (!isRetry) flushListen(minMs = 1_000L, resetTrack = true)
         bersihkanPartYatimSekali()
         val track = queue.getOrNull(currentIndex) ?: return
@@ -612,7 +639,7 @@ class KasetMediaService : MediaSessionService() {
                     loadedVideoId = track.videoId
                     player.prepare()
                     if (startPositionMs > 0L) player.seekTo(startPositionMs)
-                    if (dijedaTimer) player.pause() else player.play()
+                    if (dijedaTimer || tanpaPutar) player.pause() else player.play()
                 }
                 if (siap.isFailure) {
                     loadedVideoId = null
@@ -835,8 +862,55 @@ class KasetMediaService : MediaSessionService() {
         playCurrent(0L)
     }
 
+    private fun ambilSnapshot(berhenti: Boolean) = SnapshotAntrean(
+        queue = queue,
+        currentIndex = currentIndex,
+        priorityCount = priorityCount,
+        queueAsli = queueAsli,
+        shuffleMode = shuffleMode,
+        shuffle = shuffle,
+        positionMs = player.currentPosition.coerceAtLeast(0L),
+        wasPlaying = player.isPlaying,
+        berhenti = berhenti,
+    )
+
+    /**
+     * Pulihkan snapshot hapus/kosongkan terakhir. Ditolak diam-diam bila
+     * keadaan sudah bergeser: lagu aktif berganti (hapus biasa) atau antrean
+     * sudah diisi lagi (kosongkan semua) — supaya URUNGKAN tak pernah
+     * memutar balik pilihan pengguna yang lebih baru.
+     */
+    private fun urungkanAntrean() {
+        val snap = snapshotUrungkan ?: return
+        snapshotUrungkan = null
+        if (snap.berhenti) {
+            if (queue.isNotEmpty()) return
+        } else {
+            val aktifSekarang = queue.getOrNull(currentIndex)?.videoId
+            val aktifSnapshot = snap.queue.getOrNull(snap.currentIndex)?.videoId
+            if (aktifSekarang == null || aktifSekarang != aktifSnapshot) return
+        }
+        bersihkanAntreanTerjadwal()
+        queue = snap.queue
+        currentIndex = snap.currentIndex
+        priorityCount = snap.priorityCount
+        queueAsli = snap.queueAsli
+        shuffleMode = snap.shuffleMode
+        shuffle = snap.shuffle
+        syncQueueState()
+        simpanAntrean()
+        if (snap.berhenti && currentIndex in queue.indices) {
+            // Kosongkan semua sempat menghentikan player: muat lagi lagu aktif
+            // di posisi semula; yang tadinya dijeda tetap dijeda.
+            playCurrent(snap.positionMs, tanpaPutar = !snap.wasPlaying)
+        }
+    }
+
     private fun removeQueueItem(index: Int) {
         if (index !in queue.indices) return
+        // Menghapus lagu yang sedang diputar langsung memutar lagu pengganti,
+        // jadi tidak ditawarkan URUNGKAN.
+        snapshotUrungkan = if (index == currentIndex) null else ambilSnapshot(berhenti = false)
         bersihkanAntreanTerjadwal()
         val daftar = queue.toMutableList()
         val dihapus = daftar[index]
@@ -1013,6 +1087,7 @@ class KasetMediaService : MediaSessionService() {
 
     /** Kosongkan antrean & hentikan playback (tombol BERSIHKAN di Queue Sheet). */
     private fun clearQueue() {
+        snapshotUrungkan = if (queue.isEmpty()) null else ambilSnapshot(berhenti = true)
         playRequestSeq.incrementAndGet()
         resolveJob?.cancel()
         loadedVideoId = null

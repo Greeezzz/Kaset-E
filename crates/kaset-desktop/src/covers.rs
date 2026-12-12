@@ -29,7 +29,7 @@ pub fn set_ticks(on: bool) {
     TICKS.store(on, Ordering::Relaxed);
 }
 
-fn ticks_on() -> bool {
+pub(crate) fn ticks_on() -> bool {
     TICKS.load(Ordering::Relaxed)
 }
 
@@ -53,6 +53,9 @@ pub struct CoverCache {
     /// Urutan sisip untuk eviksi FIFO saat cache melewati `MAX_ENTRI_NAMA`.
     urutan: VecDeque<String>,
     done: Arc<Mutex<Vec<HasilCover>>>,
+    /// Naik setiap isi cache berubah — dipakai `Root::sig_daftar()` supaya
+    /// daftar lagu yang di-cache (`TrackList`) tahu kapan cover baru muncul.
+    versi: u64,
 }
 
 impl Default for CoverCache {
@@ -72,7 +75,13 @@ impl CoverCache {
             failed: HashSet::new(),
             urutan: VecDeque::new(),
             done: Arc::new(Mutex::new(Vec::new())),
+            versi: 0,
         }
+    }
+
+    /// Penanda perubahan isi cache (lihat field `versi`).
+    pub fn versi(&self) -> u64 {
+        self.versi
     }
 
     /// Catat urutan sisip dan buang entri tertua bila cache melewati batas.
@@ -129,6 +138,7 @@ impl CoverCache {
                 continue;
             }
             if let Some(existing) = cover_file(&dir, id) {
+                self.versi = self.versi.wrapping_add(1);
                 self.paths.insert(id.clone(), existing.clone());
                 self.catat_urutan(id);
                 // Migrasi cache lama: kecilkan cover > 480 px dan buat thumb 96 px.
@@ -153,6 +163,7 @@ impl CoverCache {
                 }
                 continue;
             }
+            self.versi = self.versi.wrapping_add(1);
             self.pending.insert(id.clone());
             let id = id.clone();
             let dir = dir.clone();
@@ -176,6 +187,7 @@ impl CoverCache {
         if items.is_empty() {
             return false;
         }
+        self.versi = self.versi.wrapping_add(1);
         for (id, path) in items {
             self.pending.remove(&id);
             match path {

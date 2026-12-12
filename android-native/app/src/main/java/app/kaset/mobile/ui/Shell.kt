@@ -9,16 +9,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -228,6 +233,52 @@ fun MiniPlayerBar(
                         tint = KasetAccentInk,
                         modifier = Modifier.size(18.dp),
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Snackbar bergaya Endfield (POLISH-UIUX B4): panel chamfer, strip aksen di
+ * kiri, pesan mono, aksi (mis. `URUNGKAN`) dengan target sentuh ≥ 48dp.
+ */
+@Composable
+fun KasetSnackbarHost(hostState: SnackbarHostState, modifier: Modifier = Modifier) {
+    SnackbarHost(hostState, modifier) { data ->
+        val shape = ChamferShape(10.dp)
+        Row(
+            Modifier
+                .padding(horizontal = 12.dp)
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+                .heightIn(min = 48.dp)
+                .clip(shape)
+                .background(KasetPanel)
+                .border(1.dp, KasetLineStrong, shape),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.width(3.dp).fillMaxHeight().background(KasetAccent))
+            Text(
+                data.visuals.message,
+                style = Mono11.copy(fontWeight = FontWeight.Bold),
+                color = KasetInk,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+            )
+            val aksi = data.visuals.actionLabel
+            if (aksi != null) {
+                Box(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clickable { data.performAction() }
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(aksi, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
                 }
             }
         }
