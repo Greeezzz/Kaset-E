@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -47,6 +49,8 @@ import app.kaset.mobile.data.bacaTeks
 import app.kaset.mobile.kasetcore.AndroidListeningStats
 import app.kaset.mobile.kasetcore.AndroidTopTrack
 import app.kaset.mobile.kasetcore.AndroidTrack
+import app.kaset.mobile.kasetcore.MonthlyRecapDto
+import app.kaset.mobile.kasetcore.RecapRemoteConfigDto
 import app.kaset.mobile.ui.AccentHairline
 import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.Body13
@@ -80,6 +84,7 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
     val context = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var konfirmReset by remember { mutableStateOf(false) }
+    var modeArsip by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         model.muatStatistik()
@@ -163,6 +168,21 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
                 Spacer(Modifier.height(8.dp))
             }
 
+            val cfg = model.recapRemoteConfig
+            if (cfg != null && cfg.bannerEnabled && (model.bulanArsip.isNotEmpty() || cfg.featuredMonth != null)) {
+                val targetBulan = cfg.featuredMonth?.takeIf { model.bulanArsip.contains(it) }
+                    ?: model.bulanArsip.firstOrNull()
+                RecapRemoteBanner(
+                    cfg = cfg,
+                    targetBulan = targetBulan,
+                    onOpen = {
+                        if (targetBulan != null) model.pilihBulanArsip(targetBulan)
+                        modeArsip = true
+                    },
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+
             val st = model.stats
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -170,15 +190,18 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
             ) {
-                SegTab(I18n.t("HariIni", "HARI INI"), model.statsRentang == "today", onClick = { model.muatStatistik("today") })
-                SegTab(I18n.t("Minggu", "MINGGU"), model.statsRentang == "week", onClick = { model.muatStatistik("week") })
-                SegTab(I18n.t("Bulan", "BULAN"), model.statsRentang == "month", onClick = { model.muatStatistik("month") })
-                SegTab(I18n.t("Tahun", "TAHUN"), model.statsRentang == "year", onClick = { model.muatStatistik("year") })
-                SegTab(I18n.t("Semua", "SEMUA"), model.statsRentang == "all", onClick = { model.muatStatistik("all") })
+                SegTab(I18n.t("HariIni", "HARI INI"), !modeArsip && model.statsRentang == "today", onClick = { modeArsip = false; model.muatStatistik("today") })
+                SegTab(I18n.t("Minggu", "MINGGU"), !modeArsip && model.statsRentang == "week", onClick = { modeArsip = false; model.muatStatistik("week") })
+                SegTab(I18n.t("Bulan", "BULAN"), !modeArsip && model.statsRentang == "month", onClick = { modeArsip = false; model.muatStatistik("month") })
+                SegTab(I18n.t("Tahun", "TAHUN"), !modeArsip && model.statsRentang == "year", onClick = { modeArsip = false; model.muatStatistik("year") })
+                SegTab(I18n.t("Semua", "SEMUA"), !modeArsip && model.statsRentang == "all", onClick = { modeArsip = false; model.muatStatistik("all") })
+                SegTab("ARSIP PITA", modeArsip, onClick = { modeArsip = true })
             }
             Spacer(Modifier.height(14.dp))
 
-            if (st == null) {
+            if (modeArsip) {
+                MonthlyRecapSection(model)
+            } else if (st == null) {
                 Text(if (model.sibukStats) I18n.t("Memuat", "MEMUAT…") else "—", style = Mono10, color = KasetInkMuted)
             } else {
                 KpiGrid(st)
@@ -372,6 +395,215 @@ private fun TopTrackRow(no: Int, l: AndroidTopTrack, onClick: () -> Unit) {
         }
         Text(fmtDur(l.totalMs), style = Mono10, color = KasetInkMuted)
     }
+}
+
+@Composable
+private fun RecapRemoteBanner(
+    cfg: RecapRemoteConfigDto,
+    targetBulan: String?,
+    onOpen: () -> Unit,
+) {
+    val judul = cfg.bannerTitle.trim().ifEmpty { "Arsip Pita Bulanan Tersedia" }
+    val sub = cfg.bannerSubtitle.trim().ifEmpty { "Lihat rangkuman lagu, artis, dan jam puncak mendengarmu." }
+    val kode = if (targetBulan != null) "TAPE // $targetBulan" else "TAPE // ARSIP PITA"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(KasetPanel)
+            .border(1.dp, KasetAccent)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(kode, style = Mono10, color = KasetAccent, maxLines = 1)
+            Text(
+                judul,
+                style = Body13.copy(fontWeight = FontWeight.Bold),
+                color = KasetInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                sub,
+                style = Body12,
+                color = KasetInkMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        KasetButton("BUKA ARSIP", onClick = onOpen, kecil = true, aksen = true)
+    }
+}
+
+@Composable
+private fun MonthlyRecapSection(model: KasetAppModel) {
+    val daftarBulan = model.bulanArsip
+    if (daftarBulan.isEmpty()) {
+        Panel {
+            Text("TAPE // KOSONG", style = Mono10, color = KasetAccent)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Belum ada arsip pita bulanan. Putar lagu untuk mulai merekam rangkuman bulananmu.",
+                style = Body12,
+                color = KasetInkMuted,
+            )
+        }
+        return
+    }
+
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        items(daftarBulan) { periode ->
+            val aktif = model.bulanArsipAktif == periode
+            SegTab(
+                label = fmtLabelBulan(periode),
+                aktif = aktif,
+                onClick = { model.pilihBulanArsip(periode) },
+            )
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+
+    val rekap: MonthlyRecapDto? = model.rekapBulanan
+    if (rekap == null) {
+        Text("MEMUAT ARSIP…", style = Mono10, color = KasetInkMuted)
+        return
+    }
+
+    // Kartu Pita Kaset
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(KasetPanel)
+            .border(1.dp, KasetAccent)
+            .padding(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("TAPE // ${rekap.periode}", style = Mono10, color = KasetAccent)
+            Text(fmtLabelBulan(rekap.periode), style = Mono10, color = KasetInkDim)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(fmtDur(rekap.totalMs), style = Display26, color = KasetInk)
+            val delta = rekap.deltaTotalMsPersen
+            if (delta != null) {
+                val naik = delta >= 0f
+                val label = if (naik) "+${delta.toInt()}% vs bulan lalu" else "${delta.toInt()}% vs bulan lalu"
+                Text(
+                    label,
+                    style = Mono10,
+                    color = if (naik) KasetAccent else KasetInkMuted,
+                    modifier = Modifier
+                        .background(KasetPanel2)
+                        .border(1.dp, if (naik) KasetAccent else KasetLine)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            RecapMiniKpi("PUTAR", "${rekap.jumlahPutar}", Modifier.weight(1f))
+            RecapMiniKpi("LAGU", "${rekap.laguUnik}", Modifier.weight(1f))
+            RecapMiniKpi("ARTIS", "${rekap.artisUnik}", Modifier.weight(1f))
+            RecapMiniKpi("HARI", "${rekap.hariAktif}", Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("HARI TERAKTIF", style = Mono10, color = KasetInkDim)
+                Spacer(Modifier.height(2.dp))
+                val hariTeks = rekap.hariTeraktif?.let { "$it · ${fmtDur(rekap.hariTeraktifMs)}" } ?: "—"
+                Text(hariTeks, style = Mono11, color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Column(Modifier.weight(1f)) {
+                Text("JAM PUNCAK", style = Mono10, color = KasetInkDim)
+                Spacer(Modifier.height(2.dp))
+                val jamTeks = rekap.jamPuncak?.let { fmtJamPuncak(it.toInt()) } ?: "—"
+                Text(jamTeks, style = Mono11, color = KasetAccent, maxLines = 1)
+            }
+        }
+    }
+
+    Spacer(Modifier.height(16.dp))
+    SysHead("TOP LAGU BULAN INI", nomor = "01", meta = "${rekap.topLagu.size}")
+    rekap.topLagu.take(5).forEachIndexed { i, l ->
+        TopTrackRow(i + 1, l) { putarDariTop(model, l) }
+    }
+    if (rekap.topLagu.isEmpty()) {
+        Text("Belum ada data lagu untuk bulan ini.", style = Body12, color = KasetInkMuted)
+    }
+
+    Spacer(Modifier.height(16.dp))
+    SysHead("TOP ARTIS BULAN INI", nomor = "02", meta = "${rekap.topArtis.size}")
+    rekap.topArtis.take(5).forEachIndexed { i, a ->
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("${i + 1}".padStart(2, '0'), style = Mono10, color = KasetAccent, modifier = Modifier.width(26.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    a.artist,
+                    style = Body13.copy(fontWeight = FontWeight.SemiBold),
+                    color = KasetInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text("${a.putaran} putaran · ${a.jumlahLagu} lagu", style = Mono10, color = KasetInkMuted)
+            }
+            Text(fmtDur(a.totalMs), style = Mono10, color = KasetInkMuted)
+        }
+    }
+    if (rekap.topArtis.isEmpty()) {
+        Text("Belum ada data artis untuk bulan ini.", style = Body12, color = KasetInkMuted)
+    }
+}
+
+@Composable
+private fun RecapMiniKpi(label: String, nilai: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .background(KasetPanel2)
+            .border(1.dp, KasetLine)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        Text(label, style = Mono10, color = KasetInkDim, maxLines = 1)
+        Spacer(Modifier.height(2.dp))
+        Text(nilai, style = Body13.copy(fontWeight = FontWeight.Bold), color = KasetInk, maxLines = 1)
+    }
+}
+
+private fun fmtLabelBulan(periode: String): String {
+    val bulanNama = arrayOf("JAN", "FEB", "MAR", "APR", "MEI", "JUN", "JUL", "AGU", "SEP", "OKT", "NOV", "DES")
+    val parts = periode.split("-")
+    if (parts.size != 2) return periode
+    val y = parts[0]
+    val m = parts[1].toIntOrNull() ?: return periode
+    return if (m in 1..12) "${bulanNama[m - 1]} $y" else periode
+}
+
+private fun fmtJamPuncak(jam: Int): String {
+    val j = jam.coerceIn(0, 23)
+    val next = (j + 1) % 24
+    return "${j.toString().padStart(2, '0')}:00 – ${next.toString().padStart(2, '0')}:00"
 }
 
 @Composable

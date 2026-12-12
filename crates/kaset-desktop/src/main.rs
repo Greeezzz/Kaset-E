@@ -497,6 +497,11 @@ struct Root {
     stats_range: kaset_core::db::stats::Rentang,
     stats_err: Option<String>,
     stats_reset_open: bool,
+    stats_arsip_mode: bool,
+    stats_bulan_arsip: Vec<String>,
+    stats_bulan_aktif: Option<String>,
+    stats_rekap: Option<kaset_core::db::stats::RekapBulanan>,
+    recap_remote_cfg: kaset_core::remote_config::RecapRemoteConfig,
     /// Modal mix playlist aktif.
     mix: Option<mix_dialog::MixState>,
     /// View sebelum DEK KASET (untuk Esc/TUTUP).
@@ -1285,6 +1290,11 @@ impl Root {
             stats_range: kaset_core::db::stats::Rentang::Semua,
             stats_err: None,
             stats_reset_open: false,
+            stats_arsip_mode: false,
+            stats_bulan_arsip: Vec::new(),
+            stats_bulan_aktif: None,
+            stats_rekap: None,
+            recap_remote_cfg: kaset_core::remote_config::RecapRemoteConfig::default(),
             mix: None,
             otp: None,
             bahasa: bahasa_awal,

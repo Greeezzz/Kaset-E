@@ -13,6 +13,8 @@ import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidSyncResult
 import app.kaset.mobile.kasetcore.AndroidDiagnostics
 import app.kaset.mobile.kasetcore.AndroidListeningStats
+import app.kaset.mobile.kasetcore.MonthlyRecapDto
+import app.kaset.mobile.kasetcore.RecapRemoteConfigDto
 import app.kaset.mobile.kasetcore.AndroidProfileInfo
 import app.kaset.mobile.kasetcore.AndroidReleaseCheck
 import app.kaset.mobile.kasetcore.AndroidTrack
@@ -372,6 +374,15 @@ class KasetRepository(context: Context) {
 
     suspend fun listeningStats(range: String): AndroidListeningStats? =
         io { it.getListeningStats(range) }.getOrNull()
+
+    suspend fun daftarBulanArsip(): List<String> =
+        io { it.daftarBulanArsip() }.getOrDefault(emptyList())
+
+    suspend fun rekapBulanan(tahun: Int, bulan: UInt): MonthlyRecapDto? =
+        io { it.rekapBulanan(tahun, bulan) }.getOrNull()
+
+    suspend fun recapRemoteConfig(): RecapRemoteConfigDto? =
+        io { it.getRecapRemoteConfig() }.getOrNull()
 
     suspend fun exportStatsJson(): Result<String> = io { it.exportStatsJson() }
 

@@ -13,6 +13,8 @@ import app.kaset.mobile.kasetcore.AndroidImportMatchRow
 import app.kaset.mobile.kasetcore.AndroidImportResult
 import app.kaset.mobile.kasetcore.AndroidDiagnostics
 import app.kaset.mobile.kasetcore.AndroidListeningStats
+import app.kaset.mobile.kasetcore.MonthlyRecapDto
+import app.kaset.mobile.kasetcore.RecapRemoteConfigDto
 import app.kaset.mobile.kasetcore.AndroidLrclibCandidate
 import app.kaset.mobile.kasetcore.AndroidProfileInfo
 import app.kaset.mobile.kasetcore.AndroidReleaseCheck
@@ -101,6 +103,14 @@ class KasetAppModel(
     var statsRentang by mutableStateOf("all")
         private set
     var sibukStats by mutableStateOf(false)
+        private set
+    var bulanArsip by mutableStateOf<List<String>>(emptyList())
+        private set
+    var bulanArsipAktif by mutableStateOf<String?>(null)
+        private set
+    var rekapBulanan by mutableStateOf<MonthlyRecapDto?>(null)
+        private set
+    var recapRemoteConfig by mutableStateOf<RecapRemoteConfigDto?>(null)
         private set
     var profil by mutableStateOf<AndroidProfileInfo?>(null)
         private set
@@ -520,8 +530,38 @@ class KasetAppModel(
         sibukStats = true
         scope.launch {
             stats = repo.listeningStats(range)
+            recapRemoteConfig = repo.recapRemoteConfig()
+            bulanArsip = repo.daftarBulanArsip()
+            val pilihanMasihAda = bulanArsipAktif != null && bulanArsip.contains(bulanArsipAktif)
+            if (!pilihanMasihAda) {
+                val featured = recapRemoteConfig?.featuredMonth?.takeIf { bulanArsip.contains(it) }
+                bulanArsipAktif = featured ?: bulanArsip.firstOrNull()
+            }
+            val aktif = bulanArsipAktif
+            rekapBulanan = if (aktif != null) {
+                parsePeriodeBulan(aktif)?.let { (y, m) -> repo.rekapBulanan(y, m.toUInt()) }
+            } else {
+                null
+            }
             sibukStats = false
         }
+    }
+
+    fun pilihBulanArsip(periode: String) {
+        bulanArsipAktif = periode
+        scope.launch {
+            rekapBulanan = parsePeriodeBulan(periode)?.let { (y, m) ->
+                repo.rekapBulanan(y, m.toUInt())
+            }
+        }
+    }
+
+    private fun parsePeriodeBulan(periode: String): Pair<Int, Int>? {
+        val parts = periode.split("-")
+        if (parts.size != 2) return null
+        val y = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        return if (m in 1..12) y to m else null
     }
 
     fun eksporStatistik(selesai: (Result<String>) -> Unit) {
