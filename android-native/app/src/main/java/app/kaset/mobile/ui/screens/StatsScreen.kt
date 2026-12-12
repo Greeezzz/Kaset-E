@@ -461,7 +461,7 @@ private fun MonthlyRecapSection(model: KasetAppModel) {
         items(daftarBulan) { periode ->
             val aktif = model.bulanArsipAktif == periode
             SegTab(
-                label = fmtLabelBulan(periode),
+                teks = fmtLabelBulan(periode),
                 aktif = aktif,
                 onClick = { model.pilihBulanArsip(periode) },
             )
