@@ -1,4 +1,4 @@
-﻿//! Halaman `01 // STATISTIK`: KPI, heatmap aktivitas, top lagu/artis, dan
+//! Halaman `01 // STATISTIK`: KPI, heatmap aktivitas, top lagu/artis, dan
 //! ekspor/impor/reset data mendengar. Semua angka berasal dari `kaset-core`.
 
 use chrono::{Datelike, Duration, Local};
@@ -59,7 +59,7 @@ fn fmt_nama_bulan_panjang(periode: &str) -> String {
 }
 
 fn fmt_jam_puncak(jam: u8) -> String {
-    format!("{jam:02}:00 â€“ {:02}:00", (jam + 1) % 24)
+    format!("{jam:02}:00 - {:02}:00", (jam + 1) % 24)
 }
 
 /// Muat rekap untuk bulan yang sedang dipilih (`root.stats_bulan_aktif`).
@@ -241,7 +241,7 @@ fn kartu(kode: &str, nilai: String, satuan: &str) -> Div {
         )
 }
 
-/// Chip filter rentang waktu (`HARI â€¦ SEMUA`).
+/// Chip filter rentang waktu (`HARI ... SEMUA`).
 fn rentang_chip(
     id: &'static str,
     label: &'static str,
@@ -511,7 +511,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         ))
         .child(kartu("EVENT", format!("{}", st.event_rows), "baris mentah"));
 
-    // ---- Heatmap 12 minggu Ã— 7 hari ----
+    // ---- Heatmap 12 minggu x 7 hari ----
     let peta: std::collections::HashMap<&str, i64> = st
         .per_hari
         .iter()
@@ -691,7 +691,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme::accent_text())
                                         .child(SharedString::from(if terbaik_tgl.is_empty() {
-                                            "â€”".to_string()
+                                            "-".to_string()
                                         } else {
                                             terbaik_tgl
                                         })),
@@ -770,7 +770,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
                         .child(SharedString::from(format!(
-                            "{}Ã— Â· {}",
+                            "{}x \u{00B7} {}",
                             l.putaran,
                             fmt_durasi(l.total_ms)
                         ))),
@@ -833,7 +833,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
                         .child(SharedString::from(format!(
-                            "{} lagu Â· {}",
+                            "{} lagu \u{00B7} {}",
                             a.jumlah_lagu,
                             fmt_durasi(a.total_ms)
                         ))),
@@ -1110,8 +1110,7 @@ fn render_jcard_header(rekap: &kaset_core::db::stats::RekapBulanan) -> Div {
             .text_size(px(9.0))
             .font_family(theme::font_mono())
             .font_weight(gpui::FontWeight::BOLD)
-            .text_color(theme::danger())
-            .child("â— REC")
+            .flex().flex_row().items_center().gap_1p5().text_color(theme::danger()).child(div().w(px(6.0)).h(px(6.0)).bg(theme::danger())).child("REC")
     } else {
         div()
             .px_2()
@@ -1215,7 +1214,7 @@ fn render_dual_reel(rekap: &kaset_core::db::stats::RekapBulanan) -> Div {
                         .font_family(theme::font_mono())
                         .text_color(theme::dim())
                         .child(SharedString::from(format!(
-                            "{} Â· {}",
+                            "{} \u{00B7} {}",
                             rekap.kode_pita,
                             fmt_label_bulan(&rekap.periode)
                         ))),
@@ -1253,7 +1252,7 @@ fn render_hourly_rhythm(rekap: &kaset_core::db::stats::RekapBulanan) -> Div {
         } else if is_puncak {
             theme::accent()
         } else {
-            theme::seg_fill()
+            theme::muted()
         };
         grafik_jam = grafik_jam.child(div().flex_1().h(px(h_px)).bg(warna));
     }
@@ -1367,7 +1366,7 @@ fn render_arsip_top_lists(
                             .font_family(theme::font_mono())
                             .text_color(theme::muted())
                             .child(SharedString::from(format!(
-                                "{}Ã— Â· {}",
+                                "{}x \u{00B7} {}",
                                 l.putaran,
                                 fmt_durasi(l.total_ms)
                             ))),
@@ -1446,7 +1445,7 @@ fn render_arsip_top_lists(
                             .font_family(theme::font_mono())
                             .text_color(theme::muted())
                             .child(SharedString::from(format!(
-                                "{}Ã— Â· {}",
+                                "{}x \u{00B7} {}",
                                 a.putaran,
                                 fmt_durasi(a.total_ms)
                             ))),
@@ -1676,18 +1675,19 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
     }
 
     let hari_teraktif_teks = match &rekap.hari_teraktif {
-        Some(tgl) => format!("{tgl} Â· {}", fmt_durasi(rekap.hari_teraktif_ms)),
-        None => "â€”".to_string(),
+        Some(tgl) => format!("{tgl} \u{00B7} {}", fmt_durasi(rekap.hari_teraktif_ms)),
+        None => "-".to_string(),
     };
     let jam_puncak_teks = rekap
         .jam_puncak
         .map(fmt_jam_puncak)
-        .unwrap_or_else(|| "â€”".to_string());
+        .unwrap_or_else(|| "-".to_string());
 
     let nama_playlist = format!("Arsip {}", fmt_nama_bulan_panjang(&rekap.periode));
     let ada_top_lagu = !rekap.top_lagu.is_empty();
 
     let kartu_pita = ui::surface_card()
+        .rounded(px(2.0))
         .p_4()
         .flex()
         .flex_col()
@@ -1739,10 +1739,10 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                 .flex_row()
                 .gap_2()
                 .flex_wrap()
-                .child(kartu("PUTAR", format!("{}", rekap.jumlah_putar), "sesi lagu"))
-                .child(kartu("LAGU UNIK", format!("{}", rekap.lagu_unik), "judul"))
-                .child(kartu("ARTIS UNIK", format!("{}", rekap.artis_unik), "artis"))
-                .child(kartu("HARI AKTIF", format!("{}", rekap.hari_aktif), "hari")),
+                .child(kartu("PUTAR", format!("{}", rekap.jumlah_putar), "sesi lagu").rounded(px(2.0)))
+                .child(kartu("LAGU UNIK", format!("{}", rekap.lagu_unik), "judul").rounded(px(2.0)))
+                .child(kartu("ARTIS UNIK", format!("{}", rekap.artis_unik), "artis").rounded(px(2.0)))
+                .child(kartu("HARI AKTIF", format!("{}", rekap.hari_aktif), "hari").rounded(px(2.0))),
         )
         .child(ui::card_rule())
         .child(
