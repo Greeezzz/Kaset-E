@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -37,10 +37,10 @@ import androidx.compose.ui.unit.sp
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetDanger
 import app.kaset.mobile.ui.theme.KasetInk
-import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetLineStrong
@@ -87,7 +87,7 @@ private fun TabItem(
         label = "navIndicator",
     )
     val tintColor by animateColorAsState(
-        targetValue = if (aktif) KasetAccent else KasetInkDim,
+        targetValue = if (aktif) KasetAccentText else KasetInkMuted,
         animationSpec = KasetMotion.colorSpec(KasetMotion.FAST_MS),
         label = "navTint",
     )
@@ -102,7 +102,7 @@ private fun TabItem(
             Modifier
                 .width(indWidth)
                 .height(2.5.dp)
-                .clip(RoundedCornerShape(999.dp))
+                .clip(RectangleShape)
                 .background(if (aktif) KasetAccent else Color.Transparent),
         )
         Spacer(Modifier.height(6.dp))
@@ -115,7 +115,7 @@ private fun TabItem(
         Spacer(Modifier.height(3.dp))
         Text(
             label,
-            style = Mono10.copy(fontSize = 9.5.sp, letterSpacing = 0.5.sp),
+            style = Mono10.copy(letterSpacing = 0.2.sp),
             color = tintColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -139,7 +139,7 @@ fun MiniPlayerBar(
         animationSpec = KasetMotion.floatSpec(KasetMotion.MED_MS),
         label = "miniProgress",
     ).value
-    val cardShape = RoundedCornerShape(16.dp)
+    val cardShape = ChamferShape(12.dp)
     val haptic = LocalHapticFeedback.current
 
     Box(
@@ -177,7 +177,7 @@ fun MiniPlayerBar(
                 Column(Modifier.weight(1f)) {
                     Text(
                         state.title.ifBlank { "Kaset" },
-                        style = Body13.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                        style = Body13.copy(fontWeight = FontWeight.SemiBold),
                         color = KasetInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -187,7 +187,7 @@ fun MiniPlayerBar(
                         Text(
                             I18n.p("MENYIAPKAN STREAM…", "PREPARING STREAM…"),
                             style = Mono10,
-                            color = KasetAccent,
+                            color = KasetAccentText,
                             maxLines = 1,
                         )
                     } else if (state.status == "error") {
@@ -201,7 +201,7 @@ fun MiniPlayerBar(
                     } else {
                         Text(
                             state.artist.ifBlank { I18n.p("Siap", "Ready") },
-                            style = Body12.copy(fontSize = 11.5.sp),
+                            style = Body12,
                             color = KasetInkMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

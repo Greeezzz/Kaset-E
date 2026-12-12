@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -33,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.kaset.mobile.audio.PlaybackUiState
+import app.kaset.mobile.ui.ChamferShape
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetIcons
 import app.kaset.mobile.ui.KasetMotion
@@ -68,9 +68,9 @@ internal fun LyricsStatusLabel(memuat: Boolean, adaLirik: Boolean, sinkron: Bool
 private fun LirikChip(label: String, onClick: () -> Unit, aktif: Boolean = false) {
     Box(
         Modifier
-            .clip(RoundedCornerShape(50))
+            .clip(ChamferShape(6.dp))
             .background(if (aktif) KasetLirikAccent else KasetLirikPill)
-            .border(1.dp, if (aktif) KasetLirikAccent else KasetLirikBorder, RoundedCornerShape(50))
+            .border(1.dp, if (aktif) KasetLirikAccent else KasetLirikBorder, ChamferShape(6.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 6.dp),
     ) {
@@ -163,12 +163,12 @@ internal fun LyricsHeader(
         Spacer(Modifier.width(8.dp))
         Row(
             Modifier
-                .clip(RoundedCornerShape(50))
+                .clip(ChamferShape(6.dp))
                 .background(if (kalibrasiBuka) KasetLirikAccent else KasetLirikPill)
                 .border(
                     1.dp,
                     if (kalibrasiBuka) KasetLirikAccent else KasetLirikBorder,
-                    RoundedCornerShape(50),
+                    ChamferShape(6.dp),
                 )
                 .clickable(onClick = onToggleKalibrasi)
                 .padding(horizontal = 12.dp, vertical = 7.dp),

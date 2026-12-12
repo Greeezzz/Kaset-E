@@ -13,7 +13,7 @@ use kaset_core::models::Track;
 
 use crate::theme;
 use crate::ui;
-use crate::{covers, Root, TrackRow};
+use crate::{assets, covers, Root, TrackRow};
 
 /// Nilai yang dibawa saat baris queue diseret.
 #[derive(Clone)]
@@ -123,10 +123,10 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(9.5))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(theme::dim())
+                        .text_color(theme::muted())
                         .child(SharedString::from(format!(
                             "ANTREAN ({} SPESIAL · {} KONTEKS)",
                             user_count, count
@@ -137,13 +137,13 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                         .id("btn-reset-queue")
                         .px_2()
                         .py_1()
-                        .rounded(px(6.0))
+                        .rounded(theme::r_micro())
                         .border_1()
                         .border_color(theme::line_strong())
                         .bg(theme::panel())
                         .cursor_pointer()
                         .hover(|s| s.border_color(theme::accent()).text_color(theme::accent_text()))
-                        .text_size(px(9.5))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::muted())
@@ -162,7 +162,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                 .relative()
                 .w_full()
                 .p_2p5()
-                .rounded(px(12.0))
+                .rounded(theme::r_micro())
                 .flex()
                 .flex_row()
                 .items_center()
@@ -190,7 +190,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                         .gap_1()
                         .child(
                             div()
-                                .text_size(px(9.0))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::accent_text())
@@ -198,7 +198,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                         )
                         .child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(theme::ts_body())
                                 .font_family(theme::font_body())
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme::ink())
@@ -208,7 +208,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                         )
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_body())
                                 .text_color(theme::muted())
                                 .whitespace_nowrap()
@@ -245,7 +245,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(9.5))
+                            .text_size(theme::ts_label())
                             .font_family(theme::font_mono())
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(theme::accent_text())
@@ -258,10 +258,10 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                             .id("btn-clear-user-queue")
                             .px_1p5()
                             .py(px(2.0))
-                            .rounded(px(5.0))
+                            .rounded(theme::r_micro())
                             .cursor_pointer()
                             .hover(|s| s.text_color(theme::accent_text()))
-                            .text_size(px(9.0))
+                            .text_size(theme::ts_label())
                             .font_family(theme::font_mono())
                             .text_color(theme::muted())
                             .child("HAPUS SPESIAL")
@@ -281,7 +281,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                     .w_full()
                     .h(px(46.0))
                     .px_2()
-                    .rounded(px(8.0))
+                    .rounded(theme::r_micro())
                     .bg(theme::panel())
                     .border_1()
                     .border_color(theme::line())
@@ -298,7 +298,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                             .flex_col()
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(theme::ts_meta())
                                     .font_family(theme::font_body())
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(theme::ink())
@@ -308,7 +308,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(theme::ts_label())
                                     .font_family(theme::font_body())
                                     .text_color(theme::muted())
                                     .whitespace_nowrap()
@@ -321,10 +321,10 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                             .id(SharedString::from(format!("uq-del-{idx}")))
                             .px_1p5()
                             .py_1()
-                            .rounded(px(6.0))
+                            .rounded(theme::r_micro())
                             .cursor_pointer()
                             .hover(|s| s.bg(theme::line()).text_color(theme::ink()))
-                            .text_size(px(10.0))
+                            .text_size(theme::ts_label())
                             .font_family(theme::font_mono())
                             .text_color(theme::muted())
                             .child("×")
@@ -343,10 +343,10 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
     body = body.child(
         div()
             .pt_1()
-            .text_size(px(9.5))
+            .text_size(theme::ts_label())
             .font_family(theme::font_mono())
             .font_weight(gpui::FontWeight::BOLD)
-            .text_color(theme::dim())
+            .text_color(theme::muted())
             .child("SELANJUTNYA"),
     );
     if sisa == 0 {
@@ -399,7 +399,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                         .w_full()
                         .h(px(50.0))
                         .mx_1()
-                        .rounded(px(8.0))
+                        .rounded(theme::r_micro())
                         .flex()
                         .flex_row()
                         .items_center()
@@ -433,7 +433,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                         .child(
                             div()
                                 .flex_none()
-                                .text_size(px(11.0))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .text_color(theme::dim())
                                 .child("⋮⋮"),
@@ -456,7 +456,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(12.0))
+                                        .text_size(theme::ts_meta())
                                         .font_family(theme::font_body())
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .whitespace_nowrap()
@@ -476,7 +476,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                         .gap_1()
                                         .child(
                                             div()
-                                                .text_size(px(10.5))
+                                                .text_size(theme::ts_label())
                                                 .font_family(theme::font_body())
                                                 .text_color(theme::muted())
                                                 .whitespace_nowrap()
@@ -486,7 +486,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                         .when(is_saran, |el| {
                                             el.child(
                                                 div()
-                                                    .text_size(px(9.0))
+                                                    .text_size(theme::ts_label())
                                                     .font_family(theme::font_mono())
                                                     .font_weight(gpui::FontWeight::BOLD)
                                                     .text_color(theme::accent_text())
@@ -498,9 +498,9 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                         .child(
                             div()
                                 .flex_none()
-                                .text_size(px(10.0))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
-                                .text_color(theme::dim())
+                                .text_color(theme::muted())
                                 .child(SharedString::from(crate::format_duration(trk.duration_ms))),
                         )
                         .child(
@@ -512,15 +512,13 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(6.0))
-                                .text_size(px(14.0))
-                                .text_color(theme::dim())
-                                .hover(|s| s.bg(theme::panel_3()).text_color(theme::danger()))
+                                .rounded(theme::r_micro())
+                                .hover(|s| s.bg(theme::panel_3()))
                                 .on_click(cx.listener(move |this, _, _window, cx| {
                                     let _ = &trk_del;
                                     this.queue_remove(pos, cx)
                                 }))
-                                .child("×"),
+                                .child(assets::icon("close", 13.0, theme::muted())),
                         ),
                 );
             }

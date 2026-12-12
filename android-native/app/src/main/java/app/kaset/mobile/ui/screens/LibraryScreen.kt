@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,6 +53,7 @@ import app.kaset.mobile.kasetcore.AndroidTrack
 import app.kaset.mobile.ui.AccentHairline
 import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.Body13
+import app.kaset.mobile.ui.ChamferShape
 import app.kaset.mobile.ui.Divider
 import app.kaset.mobile.ui.Display20
 import app.kaset.mobile.ui.Display26
@@ -83,9 +83,9 @@ import app.kaset.mobile.ui.TrackMenuSheet
 import app.kaset.mobile.ui.TrackRow
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentSoft
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetInk
-import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel
@@ -142,7 +142,7 @@ fun LibraryScreen(
                     Text(
                         "${model.playlists.size} PLAYLIST · ${model.likedTracks.size} ${I18n.p("SUKA", "LIKES")}",
                         style = Mono10,
-                        color = KasetInkDim,
+                        color = KasetInkMuted,
                     )
                 }
                 Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -158,7 +158,7 @@ fun LibraryScreen(
             }
             Spacer(Modifier.height(14.dp))
             // Sleek Segmented Control (1:1 mockup)
-            val segShape = RoundedCornerShape(12.dp)
+            val segShape = ChamferShape(10.dp)
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -175,7 +175,7 @@ fun LibraryScreen(
                     "UNDUHAN" to I18n.p("Unduhan", "Offline"),
                 ).forEach { (id, label) ->
                     val aktif = tab == id
-                    val tabShape = RoundedCornerShape(8.dp)
+                    val tabShape = ChamferShape(6.dp)
                     Box(
                         Modifier
                             .weight(1f)
@@ -187,7 +187,7 @@ fun LibraryScreen(
                     ) {
                         Text(
                             label,
-                            style = Mono10.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                            style = Mono10.copy(fontWeight = FontWeight.SemiBold),
                             color = if (aktif) KasetInk else KasetInkMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -253,7 +253,7 @@ fun LibraryScreen(
                                         KasetIcons.HeartFilled,
                                         "Hapus dari suka",
                                         { model.toggleSuka(t) },
-                                        tint = KasetAccent,
+                                        tint = KasetAccentText,
                                         size = 36.dp,
                                         iconSize = 17.dp,
                                     )
@@ -379,7 +379,7 @@ fun LibraryScreen(
 
 @Composable
 private fun PlaylistRow(pl: AndroidPlaylist, onOpen: () -> Unit, onMenu: () -> Unit) {
-    val cardShape = RoundedCornerShape(14.dp)
+    val cardShape = ChamferShape(12.dp)
     val isCustom = pl.coverMode.equals("custom", ignoreCase = true)
     Row(
         Modifier
@@ -397,29 +397,29 @@ private fun PlaylistRow(pl: AndroidPlaylist, onOpen: () -> Unit, onMenu: () -> U
         Column(Modifier.weight(1f)) {
             Text(
                 pl.name,
-                style = Body13.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold),
+                style = Body13.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
                 color = KasetInk,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("${pl.trackCount} ${I18n.p("lagu", "tracks")}", style = Mono10.copy(fontSize = 11.sp), color = KasetInkMuted)
+                Text("${pl.trackCount} ${I18n.p("lagu", "tracks")}", style = Mono10, color = KasetInkMuted)
                 Box(
                     Modifier
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(ChamferShape(4.dp))
                         .background(if (isCustom) KasetAccentSoft else KasetPanel2)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
                     Text(
                         pl.coverMode.uppercase(),
-                        style = Mono10.copy(fontSize = 9.5.sp),
-                        color = if (isCustom) KasetAccent else KasetInkDim,
+                        style = Mono10,
+                        color = if (isCustom) KasetAccentText else KasetInkMuted,
                     )
                 }
             }
         }
-        IconBtn(KasetIcons.More, "Menu playlist ${pl.name}", onMenu, tint = KasetInkDim, size = 40.dp, iconSize = 18.dp)
+        IconBtn(KasetIcons.More, "Menu playlist ${pl.name}", onMenu, tint = KasetInkMuted, size = 40.dp, iconSize = 18.dp)
     }
 }
 
@@ -537,7 +537,7 @@ fun PlaylistDetailScreen(
                                         append(durasiTeks)
                                     }
                                 },
-                                style = Mono10.copy(fontSize = 11.sp),
+                                style = Mono10,
                                 color = KasetInkMuted,
                                 textAlign = TextAlign.Center,
                             )
@@ -656,7 +656,7 @@ fun PlaylistDetailScreen(
                                     KasetIcons.More,
                                     "Aksi lagu",
                                     { menuTrack = t },
-                                    tint = KasetInkDim,
+                                    tint = KasetInkMuted,
                                     size = 40.dp,
                                     iconSize = 16.dp,
                                 )
@@ -790,7 +790,7 @@ private fun PlaylistDetailHeader(
                 } else {
                     Text(
                         I18n.p("DETAIL PLAYLIST", "PLAYLIST DETAIL"),
-                        style = Mono10.copy(fontSize = 10.5.sp, letterSpacing = 1.2.sp),
+                        style = Mono10.copy(letterSpacing = 1.2.sp),
                         color = KasetInkMuted,
                     )
                 }
@@ -836,7 +836,7 @@ private fun OfflineLibraryTab(model: KasetAppModel, state: PlaybackUiState) {
         Text(
             "${tracks.size} ${I18n.p("LAGU", "TRACKS")} · ${formatBytes(model.offline.stats.totalBytes)}",
             style = Mono10,
-            color = KasetInkDim,
+            color = KasetInkMuted,
         )
         Spacer(Modifier.height(6.dp))
         KasetChip("PUTAR SEMUA", { model.putar(daftar, 0) })
@@ -854,7 +854,7 @@ private fun OfflineLibraryTab(model: KasetAppModel, state: PlaybackUiState) {
                             KasetIcons.Trash,
                             "Hapus unduhan",
                             { model.offline.hapusUnduhan(info.videoId) },
-                            tint = KasetInkDim,
+                            tint = KasetInkMuted,
                             size = 36.dp,
                             iconSize = 16.dp,
                         )

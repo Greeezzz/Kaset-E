@@ -163,6 +163,19 @@ body {
 }
 ```
 
+### 5.4b Aturan sudut di aplikasi native (POLISH-UIUX B3)
+
+| Elemen | Desktop (GPUI, tanpa clip-path) | Android (Compose) |
+|---|---|---|
+| Kartu / panel / sheet / dialog | `rounded(theme::r_micro())` (2 px) + `ui::bracketed()` | `ChamferShape(12.dp)` |
+| Tombol, baris, input | `r_micro()` | `ChamferShape(10.dp)` (kecil `7.dp`) |
+| Pill, tab, chip, badge | `r_micro()` | `ChamferShape(6.dp)` (badge mini `4.dp`) |
+| Cover art | `r_micro()` | `ChamferShape(radius × 0.6)` |
+| Bar tipis (progres, indikator) | siku | `RectangleShape` |
+| Titik indikator ≤ 8 px, thumb seek/switch, gulungan pita | lingkaran | `CircleShape` |
+
+Radius 0–3 px boleh; di atas itu dianggap "membulat" dan diganti. Jangan pakai `rounded_full()` / `RoundedCornerShape(999.dp)` untuk elemen selain baris terakhir tabel.
+
 ### 5.5 Kepala panel bergaya sistem
 
 ```

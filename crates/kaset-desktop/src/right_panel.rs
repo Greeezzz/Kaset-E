@@ -24,9 +24,9 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
         .cursor_pointer()
         .px_2p5()
         .py_1()
-        .rounded_full()
+        .rounded(theme::r_micro())
         .font_family(theme::font_mono())
-        .text_size(px(10.0))
+        .text_size(theme::ts_label())
         .font_weight(gpui::FontWeight::BOLD)
         .when(np, |el| {
             el.bg(theme::accent()).text_color(theme::accent_ink())
@@ -50,9 +50,9 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
         .flex_row()
         .items_center()
         .gap_1p5()
-        .rounded_full()
+        .rounded(theme::r_micro())
         .font_family(theme::font_mono())
-        .text_size(px(10.0))
+        .text_size(theme::ts_label())
         .font_weight(gpui::FontWeight::BOLD)
         .when(!np, |el| {
             el.bg(theme::accent()).text_color(theme::accent_ink())
@@ -90,7 +90,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 .flex_row()
                 .items_center()
                 .p(px(2.0))
-                .rounded_full()
+                .rounded(theme::r_micro())
                 .bg(theme::panel_2())
                 .border_1()
                 .border_color(theme::line())
@@ -107,10 +107,10 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                     .px_2p5()
                     .flex()
                     .items_center()
-                    .rounded_full()
+                    .rounded(theme::r_micro())
                     .border_1()
                     .border_color(theme::line_strong())
-                    .text_size(px(9.5))
+                    .text_size(theme::ts_label())
                     .font_family(theme::font_mono())
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(theme::muted())
@@ -127,7 +127,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.0))
+                .rounded(theme::r_micro())
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::panel_2()))
                 .on_click(cx.listener(|this, _, _w, cx| {
@@ -164,8 +164,8 @@ fn mode_chip(id: &'static str, label: &'static str, on: bool) -> gpui::Stateful<
         .px_3()
         .flex()
         .items_center()
-        .rounded_full()
-        .text_size(px(9.5))
+        .rounded(theme::r_micro())
+        .text_size(theme::ts_label())
         .font_family(theme::font_mono())
         .font_weight(gpui::FontWeight::BOLD)
         .when(on, |el| {
@@ -231,11 +231,11 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             .bg(theme::panel_2())
             .border_1()
             .border_color(theme::line())
-            .rounded(px(14.0))
+            .rounded(theme::r_micro())
             .child(assets::icon("cassette", 46.0, theme::accent_text()))
             .child(
                 div()
-                    .text_size(px(9.5))
+                    .text_size(theme::ts_label())
                     .font_family(theme::font_mono())
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(theme::accent_text())
@@ -244,7 +244,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             .child(
                 div()
                     .px_4()
-                    .text_size(px(10.5))
+                    .text_size(theme::ts_label())
                     .font_family(theme::font_body())
                     .text_color(theme::muted())
                     .text_center()
@@ -255,7 +255,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             .relative()
             .w_full()
             .h(px(238.0))
-            .rounded(px(14.0))
+            .rounded(theme::r_micro())
             .overflow_hidden()
             .border_1()
             .border_color(theme::line())
@@ -301,7 +301,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(8.0))
+                    .rounded(theme::r_micro())
                     .border_1()
                     .border_color(theme::line())
                     .hover(|s| s.bg(theme::panel_3()))
@@ -327,7 +327,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(8.0))
+                    .rounded(theme::r_micro())
                     .border_1()
                     .border_color(theme::line())
                     .hover(|s| s.bg(theme::panel_3()))
@@ -352,10 +352,10 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     .px_3()
                     .flex()
                     .items_center()
-                    .rounded(px(8.0))
+                    .rounded(theme::r_micro())
                     .border_1()
                     .border_color(theme::line())
-                    .text_size(px(10.0))
+                    .text_size(theme::ts_label())
                     .font_family(theme::font_mono())
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(theme::accent_text())
@@ -372,7 +372,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(8.0))
+                    .rounded(theme::r_micro())
                     .border_1()
                     .border_color(theme::line())
                     .cursor_pointer()
@@ -392,7 +392,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 .gap_1()
                 .child(
                     div()
-                        .text_size(px(15.0))
+                        .text_size(theme::ts_title())
                         .line_height(px(19.0))
                         .font_family(theme::font_display())
                         .font_weight(gpui::FontWeight::BOLD)
@@ -403,7 +403,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 )
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(theme::ts_meta())
                         .font_family(theme::font_body())
                         .text_color(theme::muted())
                         .whitespace_nowrap()
@@ -419,10 +419,10 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 .gap_2()
                 .child(
                     div()
-                        .text_size(px(9.5))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(theme::dim())
+                        .text_color(theme::muted())
                         .child("TAPE //"),
                 )
                 .child(div().flex_1().h(px(1.0)).bg(theme::line()))
@@ -433,7 +433,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 }))
                 .child(
                     div()
-                        .text_size(px(9.5))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(if aktif {
@@ -466,7 +466,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     .flex_row()
                     .items_center()
                     .p(px(2.0))
-                    .rounded_full()
+                    .rounded(theme::r_micro())
                     .bg(theme::panel_2())
                     .border_1()
                     .border_color(theme::line())
@@ -491,7 +491,7 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
         .flex_col()
         .gap_2()
         .p_3()
-        .rounded(px(12.0))
+        .rounded(theme::r_micro())
         .bg(theme::panel_2())
         .border_1()
         .border_color(theme::line())
@@ -505,7 +505,7 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(9.5))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::accent_text())
@@ -513,9 +513,9 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
                 )
                 .child(
                     div()
-                        .text_size(px(9.5))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
-                        .text_color(theme::dim())
+                        .text_color(theme::muted())
                         .child("BUKA →"),
                 ),
         );
@@ -524,7 +524,7 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
         if p.lines.is_empty() {
             return kartu.child(
                 div()
-                    .text_size(px(11.0))
+                    .text_size(theme::ts_label())
                     .font_family(theme::font_body())
                     .text_color(theme::muted())
                     .child("Belum ada lirik."),
@@ -562,7 +562,7 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
 
     kartu.child(
         div()
-            .text_size(px(11.0))
+            .text_size(theme::ts_label())
             .font_family(theme::font_body())
             .text_color(theme::muted())
             .child("CARI LIRIK"),
@@ -580,7 +580,7 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
         .flex_col()
         .gap_2()
         .p_3()
-        .rounded(px(12.0))
+        .rounded(theme::r_micro())
         .bg(theme::panel_2())
         .border_1()
         .border_color(theme::line())
@@ -592,7 +592,7 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(9.5))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::accent_text())
@@ -602,7 +602,7 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
                     div()
                         .id("np-open-queue")
                         .cursor_pointer()
-                        .text_size(px(9.5))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
                         .hover(|s| s.text_color(theme::accent_text()))
@@ -629,7 +629,7 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
                 .items_center()
                 .gap_2()
                 .py_1()
-                .rounded(px(8.0))
+                .rounded(theme::r_micro())
                 .hover(|s| s.bg(theme::panel_3()))
                 .on_click(cx.listener(move |this, _, _w, cx| this.queue_play(t_play, cx)))
                 .child(covers::art(38.0, &trk.video_id, &trk.title, &root.covers))
@@ -642,7 +642,7 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
                         .gap_1()
                         .child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(theme::ts_body())
                                 .font_family(theme::font_body())
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme::ink())
@@ -652,7 +652,7 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
                         )
                         .child(
                             div()
-                                .text_size(px(10.5))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_body())
                                 .text_color(theme::muted())
                                 .whitespace_nowrap()
@@ -662,9 +662,9 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
                 )
                 .child(
                     div()
-                        .text_size(px(9.5))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
-                        .text_color(theme::dim())
+                        .text_color(theme::muted())
                         .child(SharedString::from(crate::format_duration(trk.duration_ms))),
                 ),
         );
@@ -672,7 +672,7 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
     if root.queue_items.len() <= start {
         kartu = kartu.child(
             div()
-                .text_size(px(11.0))
+                .text_size(theme::ts_label())
                 .font_family(theme::font_body())
                 .text_color(theme::muted())
                 .child("Tidak ada lagu berikutnya."),

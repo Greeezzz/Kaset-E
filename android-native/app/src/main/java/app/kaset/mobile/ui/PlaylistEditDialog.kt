@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,7 +31,7 @@ import androidx.compose.ui.window.Dialog
 import app.kaset.mobile.data.bacaBytes
 import app.kaset.mobile.data.ekstensiBerkas
 import app.kaset.mobile.kasetcore.AndroidPlaylist
-import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
@@ -76,7 +75,7 @@ fun PlaylistEditDialog(model: KasetAppModel, playlist: AndroidPlaylist, onDismis
     }
 
     Dialog(onDismissRequest = { if (!sibuk) onDismiss() }) {
-        val dlgShape = RoundedCornerShape(16.dp)
+        val dlgShape = ChamferShape(12.dp)
         Column(
             Modifier
                 .fillMaxWidth()
@@ -103,7 +102,7 @@ fun PlaylistEditDialog(model: KasetAppModel, playlist: AndroidPlaylist, onDismis
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(14.dp))
-            Text(I18n.t("ModeCover", "MODE COVER"), style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+            Text(I18n.t("ModeCover", "MODE COVER"), style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SegTab("AUTO", mode == "auto", {

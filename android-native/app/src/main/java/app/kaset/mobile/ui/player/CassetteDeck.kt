@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.kaset.mobile.audio.PlaybackUiState
+import app.kaset.mobile.ui.ChamferShape
 import app.kaset.mobile.ui.Display20
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
@@ -169,13 +170,13 @@ fun CassetteDeck(
                     rotationY = rotY
                     cameraDistance = 12f * density
                 }
-                .clip(RoundedCornerShape(10.dp))
+                .clip(ChamferShape(10.dp))
                 .background(
                     Brush.verticalGradient(
                         listOf(KasetTapeShellTop, KasetTapeShellBottom),
                     ),
                 )
-                .border(1.dp, KasetLine, RoundedCornerShape(10.dp)),
+                .border(1.dp, KasetLine, ChamferShape(10.dp)),
         ) {
             // Label kaset: selalu gelap seperti fisik kaset agar kontras di Terminal Malam & Terminal Kertas.
             val labelText = KasetTapeLabelInk
@@ -184,7 +185,7 @@ fun CassetteDeck(
                 Modifier
                     .fillMaxSize()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(ChamferShape(6.dp))
                     .background(KasetTapeLabelBg),
             ) {
                 if (pakaiCover && !state.coverUrl.isNullOrBlank()) {

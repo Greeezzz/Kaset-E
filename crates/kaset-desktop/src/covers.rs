@@ -562,7 +562,7 @@ pub fn playlist_cover_fill(
             .min_w(px(0.0))
             .h(px(152.0))
             .overflow_hidden()
-            .rounded(px(8.0))
+            .rounded(theme::r_micro())
             .border_1()
             .border_color(theme::line())
             .bg(theme::panel_2())
@@ -646,7 +646,7 @@ pub fn art_fill(video_id: &str, label: &str, cache: &CoverCache) -> Div {
             .bg(theme::panel_2())
             .text_color(theme::muted())
             .font_family(theme::font_display())
-            .text_size(px(28.0))
+            .text_size(theme::ts_display())
             .child(SharedString::from(inisial(label))),
     }
 }

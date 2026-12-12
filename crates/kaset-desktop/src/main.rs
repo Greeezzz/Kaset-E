@@ -1882,10 +1882,10 @@ impl Root {
             .items_center()
             .gap_2()
             .px_3()
-            .text_size(px(12.5))
+            .text_size(theme::ts_body())
             .font_family(theme::font_body())
             .cursor_text()
-            .rounded(px(11.0))
+            .rounded(theme::r_micro())
             .bg(theme::panel_2())
             .border_1()
             .border_color(if focused {
@@ -1968,13 +1968,13 @@ impl Root {
                         .flex_none()
                         .w(px(18.0))
                         .h(px(18.0))
-                        .rounded_full()
+                        .rounded(theme::r_micro())
                         .flex()
                         .items_center()
                         .justify_center()
                         .bg(theme::panel_3())
                         .cursor_pointer()
-                        .text_size(px(11.0))
+                        .text_size(theme::ts_label())
                         .text_color(theme::muted())
                         .hover(|s| s.text_color(theme::ink()))
                         .on_click(cx.listener(|this, _, _window, cx| {
@@ -2035,7 +2035,7 @@ impl Root {
                         div()
                             .size(px(36.0))
                             .flex_none()
-                            .rounded_md()
+                            .rounded(theme::r_micro())
                             .bg(theme::panel_2()),
                     )
                     .child(
@@ -2049,14 +2049,14 @@ impl Root {
                                 div()
                                     .h(px(10.0))
                                     .w(gpui::relative(0.62))
-                                    .rounded_full()
+                                    .rounded(theme::r_micro())
                                     .bg(theme::panel_2()),
                             )
                             .child(
                                 div()
                                     .h(px(8.0))
                                     .w(gpui::relative(0.38))
-                                    .rounded_full()
+                                    .rounded(theme::r_micro())
                                     .bg(theme::panel_2()),
                             ),
                     )
@@ -2064,7 +2064,7 @@ impl Root {
                         div()
                             .w(px(34.0))
                             .h(px(8.0))
-                            .rounded_full()
+                            .rounded(theme::r_micro())
                             .bg(theme::panel_2()),
                     ),
             );
@@ -2119,7 +2119,7 @@ impl Root {
                             .mx_1()
                             .px_2()
                             .py_1()
-                            .rounded(px(10.0))
+                            .rounded(theme::r_micro())
                             .hover(|s| s.bg(theme::panel_2()))
                             .on_mouse_down(
                                 MouseButton::Right,
@@ -2188,7 +2188,7 @@ impl Root {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded_md()
+                                    .rounded(theme::r_micro())
                                     .hover(|s| s.bg(theme::panel_2()))
                                     .on_click(cx.listener(move |this, _, _window, cx| {
                                         this.toggle_favorite(&fav_row, cx)
@@ -2232,7 +2232,7 @@ impl Root {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded_md()
+                                    .rounded(theme::r_micro())
                                     .hover(|s| s.bg(theme::panel_2()))
                                     .on_click(cx.listener(
                                         move |this, ev: &gpui::ClickEvent, _window, cx| {
@@ -2419,7 +2419,7 @@ impl Root {
                     .gap_1()
                     .text_xs()
                     .cursor_text()
-                    .rounded(px(9.0))
+                    .rounded(theme::r_micro())
                     .bg(theme::panel_2())
                     .border_1()
                     .border_color(if focused {
@@ -4222,7 +4222,7 @@ impl Root {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .rounded_md()
+                                        .rounded(theme::r_micro())
                                         .cursor_pointer()
                                         .when(self.pl_filter_open, |el| el.bg(theme::panel_2()))
                                         .hover(|s| s.bg(theme::panel_2()))
@@ -4255,7 +4255,7 @@ impl Root {
                                         .items_center()
                                         .justify_center()
                                         .gap_1()
-                                        .rounded_md()
+                                        .rounded(theme::r_micro())
                                         .cursor_pointer()
                                         .hover(|s| s.bg(theme::panel_2()))
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
@@ -4304,7 +4304,7 @@ impl Root {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .rounded_md()
+                                        .rounded(theme::r_micro())
                                         .cursor_pointer()
                                         .hover(|s| s.bg(theme::panel_2()))
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
@@ -4519,7 +4519,7 @@ impl Root {
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .rounded(px(8.0))
+                                .rounded(theme::r_micro())
                                 .border_1()
                                 .border_color(if is_selected {
                                     theme::line_strong()
@@ -4575,7 +4575,7 @@ impl Root {
                                         .child(
                                             div()
                                                 .flex_none()
-                                                .rounded(px(4.0))
+                                                .rounded(theme::r_micro())
                                                 .overflow_hidden()
                                                 .border_1()
                                                 .border_color(theme::line())
@@ -4620,7 +4620,7 @@ impl Root {
                                                     .bg(theme::accent_soft())
                                                     .border_1()
                                                     .border_color(theme::line_strong())
-                                                    .text_size(px(9.0))
+                                                    .text_size(theme::ts_label())
                                                     .font_family(theme::font_mono())
                                                     .font_weight(gpui::FontWeight::BOLD)
                                                     .text_color(theme::accent_text())
@@ -4639,11 +4639,11 @@ impl Root {
                                                 .flex_none()
                                                 .px_1p5()
                                                 .py(px(1.0))
-                                                .rounded(px(4.0))
+                                                .rounded(theme::r_micro())
                                                 .bg(theme::bg())
                                                 .border_1()
                                                 .border_color(theme::line())
-                                                .text_size(px(10.5))
+                                                .text_size(theme::ts_label())
                                                 .font_family(theme::font_mono())
                                                 .text_color(if is_selected || is_source {
                                                     theme::accent_text()
@@ -4667,10 +4667,10 @@ impl Root {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .rounded(px(4.0))
+                                        .rounded(theme::r_micro())
                                         .text_xs()
                                         .font_family(theme::font_mono())
-                                        .text_color(theme::dim())
+                                        .text_color(theme::muted())
                                         .hover(|s| s.bg(theme::panel_3()).text_color(theme::ink()))
                                         .on_click(cx.listener(
                                             move |this, ev: &gpui::ClickEvent, _window, cx| {
@@ -4836,7 +4836,7 @@ impl Root {
                                 .id("pl-bio")
                                 .max_w(px(560.0))
                                 .cursor_pointer()
-                                .rounded_md()
+                                .rounded(theme::r_micro())
                                 .px_1()
                                 .py_1()
                                 .text_sm()
@@ -4922,7 +4922,7 @@ impl Root {
                 .child(
                     div()
                         .flex_none()
-                        .rounded(px(14.0))
+                        .rounded(theme::r_micro())
                         .overflow_hidden()
                         .child(cover),
                 )
@@ -4961,7 +4961,7 @@ impl Root {
                         .rounded(px(3.0))
                         .bg(theme::accent())
                         .text_color(theme::accent_ink())
-                        .text_size(px(11.0))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
                         .hover(|s| s.opacity(0.86))
@@ -4982,7 +4982,7 @@ impl Root {
                         .cursor_pointer()
                         .w(px(40.0))
                         .h(px(40.0))
-                        .rounded_full()
+                        .rounded(theme::r_micro())
                         .flex()
                         .items_center()
                         .justify_center()
@@ -5045,7 +5045,7 @@ impl Root {
                             |el| el.bg(theme::accent().opacity(0.15)),
                         )
                         .hover(|s| s.bg(theme::panel_2()))
-                        .text_size(px(10.0))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .text_color(theme::accent_text())
                         .on_click(cx.listener(|this, _, _w, cx| {
@@ -5131,7 +5131,7 @@ impl Root {
                         .items_center()
                         .gap_2()
                         .px_3()
-                        .rounded(px(11.0))
+                        .rounded(theme::r_micro())
                         .bg(theme::panel_2())
                         .border_1()
                         .border_color(if filter_focused {
@@ -5337,7 +5337,7 @@ impl Root {
                             .gap_3()
                             .pl_3()
                             .pr_3()
-                            .rounded(px(10.0))
+                            .rounded(theme::r_micro())
                             .when(is_active || is_resolving, |el| el.bg(theme::accent_soft()))
                             .when(!is_active && !is_resolving, |el| {
                                 el.hover(|s| s.bg(theme::panel_2()))
@@ -5415,7 +5415,7 @@ impl Root {
                                                     .top(px(8.0))
                                                     .left(px(8.0))
                                                     .size(px(20.0))
-                                                    .rounded_full()
+                                                    .rounded(theme::r_micro())
                                                     .bg(theme::accent())
                                                     .flex()
                                                     .items_center()
@@ -5506,7 +5506,7 @@ impl Root {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded_md()
+                                    .rounded(theme::r_micro())
                                     .hover(|s| s.bg(theme::panel_3()))
                                     .on_click(cx.listener(move |this, _, _window, cx| {
                                         this.toggle_favorite(&trk_fav, cx)
@@ -5531,7 +5531,7 @@ impl Root {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded_md()
+                                    .rounded(theme::r_micro())
                                     .hover(|s| s.bg(theme::panel_3()))
                                     .on_click(cx.listener(
                                         move |this, ev: &gpui::ClickEvent, _window, cx| {

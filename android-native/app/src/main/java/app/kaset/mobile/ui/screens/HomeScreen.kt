@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +40,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.graphics.graphicsLayer
 import app.kaset.mobile.ui.AccentHairline
 import app.kaset.mobile.ui.Body12
+import app.kaset.mobile.ui.Body13
 import app.kaset.mobile.ui.ChamferShape
 import app.kaset.mobile.ui.CoverArt
 import app.kaset.mobile.ui.Display20
@@ -68,6 +68,7 @@ import app.kaset.mobile.ui.tactilePress
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
 import app.kaset.mobile.ui.theme.KasetAccentSoft
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
@@ -114,7 +115,7 @@ fun HomeScreen(
                         Text("KASET", style = Display20.copy(fontSize = 16.sp, letterSpacing = 1.sp), color = KasetInk)
                         Row(
                             Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(ChamferShape(6.dp))
                                 .background(KasetAccentSoft)
                                 .padding(horizontal = 8.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -123,8 +124,8 @@ fun HomeScreen(
                             Box(Modifier.size(6.dp).clip(CircleShape).background(KasetAccent))
                             Text(
                                 I18n.p("ANTREAN", "QUEUED"),
-                                style = Mono10.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                                color = KasetAccent,
+                                style = Mono10.copy(fontWeight = FontWeight.Bold),
+                                color = KasetAccentText,
                                 maxLines = 1,
                             )
                         }
@@ -135,12 +136,12 @@ fun HomeScreen(
                             else -> I18n.p("Offline · ${model.playlists.size} playlist lokal", "Offline · ${model.playlists.size} local playlists")
                         },
                         style = Mono10,
-                        color = KasetInkDim,
+                        color = KasetInkMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                val btnShape = RoundedCornerShape(12.dp)
+                val btnShape = ChamferShape(10.dp)
                 Box(
                     Modifier
                         .size(40.dp)
@@ -170,7 +171,7 @@ fun HomeScreen(
                         .border(1.dp, KasetAccent, ChamferShape(8.dp))
                         .padding(10.dp),
                 ) {
-                    Text("UPDATE ${rilis.latestVersion} · ANDROID", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+                    Text("UPDATE ${rilis.latestVersion} · ANDROID", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
                     if (rilis.notes.isNotBlank()) {
                         Text(
                             rilis.notes.lineSequence().take(2).joinToString(" "),
@@ -211,7 +212,7 @@ fun HomeScreen(
                 } else {
                     I18n.p("Pustaka & riwayat tersimpan aman di perangkat.", "Library & history saved locally on-device.")
                 },
-                style = Body12.copy(fontSize = 12.5.sp),
+                style = Body13,
                 color = KasetInkMuted,
             )
             Spacer(Modifier.height(14.dp))
@@ -293,7 +294,7 @@ fun HomeScreen(
                                         if (isLiked) KasetIcons.HeartFilled else KasetIcons.HeartOutline,
                                         "Suka",
                                         { model.toggleSuka(t) },
-                                        tint = if (isLiked) KasetAccent else KasetInkDim,
+                                        tint = if (isLiked) KasetAccentText else KasetInkMuted,
                                         size = 40.dp,
                                         iconSize = 16.dp,
                                     )
@@ -302,7 +303,7 @@ fun HomeScreen(
                                     KasetIcons.More,
                                     "Aksi lagu",
                                     { menuTrack = t },
-                                    tint = KasetInkDim,
+                                    tint = KasetInkMuted,
                                     size = 40.dp,
                                     iconSize = 16.dp,
                                 )
@@ -331,8 +332,8 @@ fun HomeScreen(
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 t.title,
-                                style = Body12.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
-                                color = if (state.videoId == t.videoId) KasetAccent else KasetInk,
+                                style = Body13.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (state.videoId == t.videoId) KasetAccentText else KasetInk,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -429,7 +430,7 @@ private fun QuickResumeTile(
     modifier: Modifier = Modifier,
     art: @Composable () -> Unit,
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = ChamferShape(10.dp)
     Row(
         modifier = modifier
             .tactilePress()
@@ -440,12 +441,12 @@ private fun QuickResumeTile(
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(9.dp))) { art() }
+        Box(Modifier.size(44.dp).clip(ChamferShape(6.dp))) { art() }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 judul,
-                style = Body12.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
+                style = Body13.copy(fontWeight = FontWeight.SemiBold),
                 color = KasetInk,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -453,7 +454,7 @@ private fun QuickResumeTile(
             Text(
                 sub,
                 style = Mono10,
-                color = KasetInkDim,
+                color = KasetInkMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -463,7 +464,7 @@ private fun QuickResumeTile(
 
 @Composable
 fun PlaylistCard(pl: AndroidPlaylist, onOpen: () -> Unit, onPlay: (() -> Unit)? = null) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = ChamferShape(12.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -478,7 +479,7 @@ fun PlaylistCard(pl: AndroidPlaylist, onOpen: () -> Unit, onPlay: (() -> Unit)? 
         PlaylistArt(pl, 50.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(pl.name, style = Body12.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(pl.name, style = Body13.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(2.dp))
             Text(
                 "${pl.trackCount} ${I18n.p("LAGU", "TRACKS")} · ${pl.coverMode.uppercase()}",
@@ -487,7 +488,7 @@ fun PlaylistCard(pl: AndroidPlaylist, onOpen: () -> Unit, onPlay: (() -> Unit)? 
             )
         }
         if (onPlay != null) {
-            IconBtn(KasetIcons.Play, "Putar ${pl.name}", onPlay, tint = KasetAccent, size = 40.dp, iconSize = 16.dp)
+            IconBtn(KasetIcons.Play, "Putar ${pl.name}", onPlay, tint = KasetAccentText, size = 40.dp, iconSize = 16.dp)
         } else {
             Text("›", style = Display26, color = KasetInkDim)
         }

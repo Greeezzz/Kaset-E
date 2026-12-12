@@ -50,7 +50,7 @@ fn round_btn(
         .flex()
         .items_center()
         .justify_center()
-        .rounded_md()
+        .rounded(theme::r_micro())
         .cursor_pointer()
         .when(aktif, |el| el.bg(theme::panel_2()))
         .hover(|s| s.bg(theme::panel_2()))
@@ -113,7 +113,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
         kiri = kiri.child(
             div()
                 .flex_none()
-                .rounded(px(10.0))
+                .rounded(theme::r_micro())
                 .overflow_hidden()
                 .border_1()
                 .border_color(theme::line_strong())
@@ -163,7 +163,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_md()
+                        .rounded(theme::r_micro())
                         .cursor_pointer()
                         .hover(|s| s.bg(theme::panel_2()))
                         .on_click(cx.listener(|this, _, _w, cx| {
@@ -202,7 +202,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_md()
+                        .rounded(theme::r_micro())
                         .cursor_pointer()
                         .hover(|s| s.bg(theme::panel_2()))
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -434,7 +434,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(4.0))
+                        .rounded(theme::r_micro())
                         .bg(theme::accent())
                         .cursor_pointer()
                         .hover(|s| s.opacity(0.9))
@@ -445,7 +445,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         ))
                         .child(if resolving {
                             div()
-                                .text_size(px(11.0))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .text_color(theme::accent_ink())
                                 .child(SharedString::from(dots))

@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -73,10 +74,10 @@ import app.kaset.mobile.ui.theme.IbmPlexSans
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
 import app.kaset.mobile.ui.theme.KasetAccentSoft
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetDanger
 import app.kaset.mobile.ui.theme.KasetInk
-import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetLineStrong
@@ -88,7 +89,10 @@ import coil.request.ImageRequest
 
 // ---------------------------------------------------------------- tipografi
 
-val Mono10 = TextStyle(fontFamily = IbmPlexMono, fontSize = 10.sp, letterSpacing = 1.sp)
+// Skala tipografi (POLISH-UIUX B1): 11 / 12 / 13 / 15 / 20 / 28 sp, minimum 11.
+// `Mono10` nama historis: sekarang 11 sp (label mono terkecil yang masih
+// terbaca), letter-spacing diturunkan supaya lebar label nyaris tak berubah.
+val Mono10 = TextStyle(fontFamily = IbmPlexMono, fontSize = 11.sp, letterSpacing = 0.8.sp)
 val Mono11 = TextStyle(fontFamily = IbmPlexMono, fontSize = 11.sp, letterSpacing = 0.8.sp)
 val Mono12 = TextStyle(fontFamily = IbmPlexMono, fontSize = 12.sp, letterSpacing = 0.4.sp)
 val Display20 = TextStyle(fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = 0.3.sp)
@@ -169,7 +173,7 @@ fun KasetButton(
     val shape: Shape = if (isPrimary) {
         ChamferShape(if (kecil) 7.dp else 10.dp)
     } else {
-        RoundedCornerShape(if (kecil) 10.dp else 12.dp)
+        ChamferShape(if (kecil) 7.dp else 10.dp)
     }
     val bg = when {
         !enabled -> KasetPanel2.copy(alpha = 0.5f)
@@ -207,7 +211,7 @@ fun KasetButton(
 
 @Composable
 fun KasetChip(teks: String, onClick: () -> Unit = {}, modifier: Modifier = Modifier, aktif: Boolean = false) {
-    val shape = RoundedCornerShape(999.dp)
+    val shape = ChamferShape(6.dp)
     Box(
         modifier = modifier
             .height(32.dp)
@@ -230,7 +234,7 @@ fun KasetChip(teks: String, onClick: () -> Unit = {}, modifier: Modifier = Modif
 
 @Composable
 fun SegTab(teks: String, aktif: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(999.dp)
+    val shape = ChamferShape(6.dp)
     val bg by animateColorAsState(
         targetValue = if (aktif) KasetAccentSoft else Color.Transparent,
         animationSpec = KasetMotion.colorSpec(KasetMotion.FAST_MS),
@@ -242,7 +246,7 @@ fun SegTab(teks: String, aktif: Boolean, onClick: () -> Unit, modifier: Modifier
         label = "segBorder",
     )
     val fgCol by animateColorAsState(
-        targetValue = if (aktif) KasetAccent else KasetInkMuted,
+        targetValue = if (aktif) KasetAccentText else KasetInkMuted,
         animationSpec = KasetMotion.colorSpec(KasetMotion.FAST_MS),
         label = "segFg",
     )
@@ -277,7 +281,7 @@ fun SysHead(judul: String, modifier: Modifier = Modifier, meta: String? = null, 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (nomor != null) {
-            Text(nomor, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+            Text(nomor, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
             Spacer(Modifier.width(8.dp))
         }
         Text(
@@ -292,7 +296,7 @@ fun SysHead(judul: String, modifier: Modifier = Modifier, meta: String? = null, 
         Box(Modifier.weight(1f).height(1.dp).background(KasetLine))
         if (meta != null) {
             Spacer(Modifier.width(10.dp))
-            Text(meta.uppercase(), style = Mono10, color = KasetInkDim, maxLines = 1)
+            Text(meta.uppercase(), style = Mono10, color = KasetInkMuted, maxLines = 1)
         }
     }
 }
@@ -335,7 +339,8 @@ fun CoverArt(
     videoId: String? = null,
 ) {
     val context = LocalContext.current
-    val shape = RoundedCornerShape(radius)
+    // Cover: chamfer proporsional (bahasa bentuk Endfield), bukan sudut bulat.
+    val shape: Shape = if (radius > 0.dp) ChamferShape(radius * 0.6f) else RectangleShape
     // Coba maxres dulu; Coil melaporkan error bila 404 → turun ke sddefault.
     var hd by remember(url) { mutableStateOf(true) }
     // Cover permanen hasil unduhan offline: menang atas URL apa pun & tidak
@@ -412,7 +417,7 @@ fun KasetTextField(
     imeAction: androidx.compose.ui.text.input.ImeAction = androidx.compose.ui.text.input.ImeAction.Search,
     onIme: () -> Unit = {},
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = ChamferShape(10.dp)
     BasicTextField(
         value = nilai,
         onValueChange = onNilai,
@@ -429,7 +434,7 @@ fun KasetTextField(
             .padding(horizontal = 14.dp),
         decorationBox = { dalam ->
             Box(contentAlignment = Alignment.CenterStart) {
-                if (nilai.isEmpty()) Text(placeholder, style = Body13, color = KasetInkDim)
+                if (nilai.isEmpty()) Text(placeholder, style = Body13, color = KasetInkMuted)
                 dalam()
             }
         },
@@ -541,7 +546,7 @@ fun formatTimer(ms: Long): String {
 fun LoadingDot(modifier: Modifier = Modifier) {
     CircularProgressIndicator(
         modifier = modifier.size(16.dp),
-        color = KasetAccent,
+        color = KasetSegFill,
         strokeWidth = 1.5.dp,
     )
 }
@@ -576,7 +581,7 @@ fun MiniEqualizer(playing: Boolean, modifier: Modifier = Modifier) {
         listOf(b1, b2, b3).forEachIndexed { idx, frac ->
             val bh = size.height * frac.coerceIn(0.2f, 1f)
             drawRect(
-                color = KasetAccent,
+                color = KasetSegFill,
                 topLeft = androidx.compose.ui.geometry.Offset(idx * (bw + gap), size.height - bh),
                 size = Size(bw, bh),
             )
@@ -596,7 +601,7 @@ fun TrackRow(
     mengunduh: Boolean = false,
     aksi: (@Composable () -> Unit)? = null,
 ) {
-    val rowShape = RoundedCornerShape(12.dp)
+    val rowShape = ChamferShape(10.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -626,7 +631,7 @@ fun TrackRow(
                 Text(
                     (index + 1).toString().padStart(2, '0'),
                     style = Mono10,
-                    color = if (aktif) KasetAccent else KasetInkDim,
+                    color = if (aktif) KasetAccentText else KasetInkMuted,
                     maxLines = 1,
                 )
             }
@@ -637,7 +642,7 @@ fun TrackRow(
             Text(
                 track.title,
                 style = Body13.copy(fontWeight = FontWeight.SemiBold),
-                color = if (aktif) KasetAccent else KasetInk,
+                color = if (aktif) KasetAccentText else KasetInk,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -656,7 +661,7 @@ fun TrackRow(
                 Icon(
                     KasetIcons.Download,
                     contentDescription = "Tersimpan offline",
-                    tint = KasetAccent,
+                    tint = KasetAccentText,
                     modifier = Modifier.width(13.dp).height(13.dp),
                 )
             } else {
@@ -666,7 +671,7 @@ fun TrackRow(
         val durasi = track.durationMs
         if (durasi != null && durasi > 0) {
             Spacer(Modifier.width(6.dp))
-            Text(formatWaktu(durasi), style = Mono10, color = KasetInkDim)
+            Text(formatWaktu(durasi), style = Mono10, color = KasetInkMuted)
         }
         if (aksi != null) {
             Spacer(Modifier.width(4.dp))
@@ -803,7 +808,7 @@ fun ScreenFrame(
 
 @Composable
 fun PanelBox(modifier: Modifier = Modifier, isi: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = ChamferShape(12.dp)
     Box(
         modifier = modifier
             .clip(shape)

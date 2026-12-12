@@ -50,7 +50,7 @@ import app.kaset.mobile.ui.ScreenFrame
 import app.kaset.mobile.ui.SysHead
 import app.kaset.mobile.ui.TrackMenuSheet
 import app.kaset.mobile.ui.TrackRow
-import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
@@ -228,7 +228,7 @@ fun SearchScreen(
                                         if (model.likedIds.contains(t.videoId)) KasetIcons.HeartFilled else KasetIcons.HeartOutline,
                                         "Suka",
                                         { model.toggleSuka(t) },
-                                        tint = if (model.likedIds.contains(t.videoId)) KasetAccent else KasetInkMuted,
+                                        tint = if (model.likedIds.contains(t.videoId)) KasetAccentText else KasetInkMuted,
                                         size = 34.dp,
                                         iconSize = 16.dp,
                                     )

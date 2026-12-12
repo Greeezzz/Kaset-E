@@ -71,10 +71,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     .when(root.accent_lines, |el| el.child(ui::hairline()))
                     .child(
                         div()
-                            .text_size(px(9.5))
+                            .text_size(theme::ts_label())
                             .font_family(theme::font_mono())
                             .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(theme::dim())
+                            .text_color(theme::muted())
                             .child("03 // PENGATURAN"),
                     )
                     .child(
@@ -89,9 +89,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             )
             .child(
                 div()
-                    .text_size(px(9.5))
+                    .text_size(theme::ts_label())
                     .font_family(theme::font_mono())
-                    .text_color(theme::dim())
+                    .text_color(theme::muted())
                     .child("ENDFIELD // CONTROL ROOM"),
             ),
     );
@@ -458,7 +458,7 @@ fn group_label(title: &str, hint: &str) -> Div {
         .pt_1()
         .child(
             div()
-                .text_size(px(9.5))
+                .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(theme::accent_text())
@@ -467,9 +467,9 @@ fn group_label(title: &str, hint: &str) -> Div {
         .child(div().flex_1().h(px(1.0)).bg(theme::line()))
         .child(
             div()
-                .text_size(px(9.5))
+                .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
-                .text_color(theme::dim())
+                .text_color(theme::muted())
                 .child(SharedString::from(hint.to_string())),
         )
 }
@@ -493,7 +493,7 @@ fn pref_row(judul: &str, desc: &str, kontrol: impl IntoElement) -> Div {
                 .flex_1()
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(theme::ts_body())
                         .font_family(theme::font_body())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme::ink())
@@ -501,7 +501,7 @@ fn pref_row(judul: &str, desc: &str, kontrol: impl IntoElement) -> Div {
                 )
                 .child(
                     div()
-                        .text_size(px(10.5))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_body())
                         .text_color(theme::muted())
                         .child(SharedString::from(desc.to_string())),
@@ -521,14 +521,14 @@ fn diag_line(key: &str, value: String) -> Div {
         .py_2p5()
         .child(
             div()
-                .text_size(px(10.0))
+                .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .text_color(theme::muted())
                 .child(SharedString::from(key.to_string())),
         )
         .child(
             div()
-                .text_size(px(10.0))
+                .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .text_color(theme::ink())
                 .child(SharedString::from(value)),

@@ -328,11 +328,11 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .rounded_full()
+                                    .rounded(theme::r_micro())
                                     .bg(theme::lirik_dasar().opacity(0.92))
                                     .border_1()
                                     .border_color(theme::lirik_garis(0.16))
-                                    .text_size(px(10.0))
+                                    .text_size(theme::ts_label())
                                     .font_family(theme::font_mono())
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(theme::lirik_putih())
@@ -415,7 +415,7 @@ fn render_line(
         if let Some(r) = roman {
             content = content.child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(theme::ts_meta())
                     .font_family(theme::font_mono())
                     .text_color(if is_active {
                         theme::ink().opacity(0.8)
@@ -430,7 +430,7 @@ fn render_line(
         content = content.child(
             div()
                 .mt(px(2.0))
-                .text_size(px(13.0))
+                .text_size(theme::ts_body())
                 .text_color(if is_active {
                     theme::lirik_putih().opacity(0.9)
                 } else {
@@ -452,7 +452,7 @@ fn render_line(
         .gap_2()
         .px(px(6.0))
         .py(px(10.0))
-        .rounded(px(8.0))
+        .rounded(theme::r_micro())
         .when(!is_active, |el| {
             el.hover(|s| s.bg(theme::lirik_garis(0.03)))
         });

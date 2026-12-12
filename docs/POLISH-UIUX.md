@@ -22,19 +22,28 @@
 ## ⏳ Batch 2 — Sistem & aksesibilitas
 
 ### B1. Skala tipografi minimal 11
-- [ ] Desktop: ganti ±20 ukuran acak (`text_size(px(8.5 / 9 / 9.5 / 10 / 10.5 …))` — 9.5px dipakai 30×, 10px 22×, 9px 20×) dengan skala tetap **11 / 12 / 13 / 15 / 20 / 28**. Tambah helper di `theme.rs`/`ui.rs` (mis. `ui::t_label()`, `t_meta()`, `t_body()`), jangan `text_size(px(..))` inline.
-- [ ] Android: hapus `fontSize = 8.sp / 9.sp / 9.5.sp / 10.sp` inline; `labelSmall`, `Mono10`, `LyricRoman` naik ke 11sp. Semua gaya lewat `Type.kt` / `KasetUi.kt`.
-- [ ] Label mono teknis tetap UPPERCASE + letter-spacing, cuma ukurannya naik.
+- [x] Desktop: ganti ±20 ukuran acak (`text_size(px(8.5 / 9 / 9.5 / 10 / 10.5 …))` — 9.5px dipakai 30×, 10px 22×, 9px 20×) dengan skala tetap **11 / 12 / 13 / 15 / 20 / 28**. Tambah helper di `theme.rs`/`ui.rs` (mis. `ui::t_label()`, `t_meta()`, `t_body()`), jangan `text_size(px(..))` inline.
+- [x] Android: hapus `fontSize = 8.sp / 9.sp / 9.5.sp / 10.sp` inline; `labelSmall`, `Mono10`, `LyricRoman` naik ke 11sp. Semua gaya lewat `Type.kt` / `KasetUi.kt`.
+- [x] Label mono teknis tetap UPPERCASE + letter-spacing, cuma ukurannya naik.
 
 ### B2. `ink_dim` → `muted` untuk teks
-- [ ] `ink_dim` ±3:1 (gagal 4.5:1 untuk teks kecil). Desktop: 42 pemakaian `theme::dim()` → `theme::muted()` bila isinya teks (nomor urut, metadata, placeholder); `dim` hanya untuk dekorasi (garis, tick, ikon non-esensial).
-- [ ] Android: `KasetInkDim` → `KasetInkMuted` untuk teks; termasuk tint tombol ✕ hapus antrean (`QueueSheet.kt`).
-- [ ] Teks kuning di tema terang: `MiniPlayerBar` "MENYIAPKAN STREAM…" (`KasetAccent`) dan tint ikon aktif (shuffle/repeat) memakai `KasetAccent` → tambahkan token `KasetAccentText` (kuning gelap / tinta di terang), setara `theme::accent_text()` desktop.
+- [x] `ink_dim` ±3:1 (gagal 4.5:1 untuk teks kecil). Desktop: 42 pemakaian `theme::dim()` → `theme::muted()` bila isinya teks (nomor urut, metadata, placeholder); `dim` hanya untuk dekorasi (garis, tick, ikon non-esensial).
+- [x] Android: `KasetInkDim` → `KasetInkMuted` untuk teks; termasuk tint tombol ✕ hapus antrean (`QueueSheet.kt`).
+- [x] Teks kuning di tema terang: `MiniPlayerBar` "MENYIAPKAN STREAM…" (`KasetAccent`) dan tint ikon aktif (shuffle/repeat) memakai `KasetAccent` → tambahkan token `KasetAccentText` (kuning gelap / tinta di terang), setara `theme::accent_text()` desktop.
 
 ### B3. Konsistensi sudut (`ChamferShape`)
-- [ ] Android: `RoundedCornerShape(12/14/16.dp)` & `CircleShape` → `ChamferShape` (kartu, tombol sekunder `KasetButton`, MiniPlayer, sheet). Lingkaran hanya untuk titik indikator/thumb.
-- [ ] Desktop (tanpa clip-path): `rounded_full()` (52×) / `rounded(px(14))` kartu → radius 0–3px + corner bracket (`ui::bracketed()` baru) untuk "kesan chamfer". Pill/badge → siku atau 2px.
-- [ ] Dokumentasikan aturan di `docs/DESIGN-ENDFIELD.md` §5.
+- [x] Android: `RoundedCornerShape(12/14/16.dp)` & `CircleShape` → `ChamferShape` (kartu, tombol sekunder `KasetButton`, MiniPlayer, sheet). Lingkaran hanya untuk titik indikator/thumb.
+- [x] Desktop (tanpa clip-path): `rounded_full()` (52×) / `rounded(px(14))` kartu → radius 0–3px + corner bracket (`ui::bracketed()` baru) untuk "kesan chamfer". Pill/badge → siku atau 2px.
+- [x] Dokumentasikan aturan di `docs/DESIGN-ENDFIELD.md` §5.
+
+**Catatan Batch 2A (B1–B3, selesai — menunggu verifikasi build Windows/gradle):**
+- B1 desktop: helper `theme::ts_label/ts_meta/ts_body/ts_title/ts_head/ts_display()` (11/12/13/15/20/28). 122 `text_size(px(..))` ≤15 px dipetakan ke skala; ukuran display ≥16 px (angka KPI, judul hero, sampul) sengaja dibiarkan. Strip label pita di kartu Arsip Pita dinaikkan 10→14 px supaya label 11 px tidak terpotong.
+- B1 Android: `Mono10` (nama historis) kini 11sp / letter-spacing 0.8sp; `labelSmall` & `LyricRoman` 11sp; semua `fontSize` inline < 11sp dihapus; 12.5/13.5→13, 14/14.5→15; label tab nav 11sp (spacing 0.2sp, ellipsis tetap).
+- B2 desktop: 38 teks `dim()` → `muted()` (termasuk placeholder input); `dim()` tersisa untuk thumb scrollbar, ikon kaca pembesar, handle drag `⋮⋮`. Tombol hapus antrean `×` → ikon `close` warna `muted`.
+- B2 Android: token baru `KasetAccentText` (kuning di gelap / tinta di terang). 59 teks/ikon kuning di permukaan netral → `KasetAccentText`; 7 progress indicator & batang grafik `drawRect` → `KasetSegFill`; 36 `KasetInkDim` teks/ikon aksi → `KasetInkMuted`. Dibiarkan: `CassetteDeck` (permukaan selalu gelap), switch Settings (kuning = latar), handle drag, chevron `›` dekoratif.
+- B3 desktop: `theme::r_micro()` (2 px) menggantikan `rounded_full/md` & `rounded(px(4–16))` (103 titik); lingkaran tersisa = titik ≤8 px, thumb seek, gulungan pita (`anim.rs`, `kaset_mode.rs`). `ui::surface_card()` kini memakai `ui::bracketed()` (siku 10 px kiri-atas & kanan-bawah) → semua kartu panel utama selaras kartu Arsip Pita.
+- B3 Android: `RoundedCornerShape` > 3dp → `ChamferShape` (≥14→12dp, 10–12→10dp, 6–9 & pill→6dp, 4–5→4dp); `CoverArt` chamfer proporsional (`radius × 0.6`); bar tipis (indikator nav, track progres lirik) → `RectangleShape`; `CircleShape` hanya titik ≤6dp & thumb switch. Touch-blocker overlay dan `BoxWithConstraints` Walkman tidak disentuh.
+- Opsi lanjutan (belum diterapkan): `accent_text` tema terang bisa dibuat amber gelap (mis. `#6B5300`, ±6.6:1) alih-alih tinta, supaya keadaan "aktif" tetap terasa kuning di Terminal Kertas — terapkan di desktop & Android bersamaan.
 
 ### B4. Undo (Toast / Snackbar)
 - [ ] Desktop: `Toast` menerima aksi opsional (`ToastKind` + `aksi: Option<(&'static str, fn(&mut Root, &mut Context<Root>))>`); hapus dari antrean, kosongkan antrean, hapus dari playlist → `DIHAPUS · [URUNGKAN]` alih-alih konfirmasi.

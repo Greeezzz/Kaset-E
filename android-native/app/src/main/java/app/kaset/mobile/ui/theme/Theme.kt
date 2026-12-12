@@ -78,6 +78,15 @@ val KasetOk: Color get() = if (Tampilan.darkTheme) TacticalOkDark else TacticalO
  * tinta — kuning di atas kertas putih cuma ~1.6:1 (di bawah minimum 3:1 untuk
  * komponen UI), jadi bar progres nyaris tak terlihat.
  */
+/**
+ * Teks/ikon aksen di atas permukaan netral (bg/panel) — setara
+ * `theme::accent_text()` desktop. Terminal Malam: kuning. Terminal Kertas:
+ * tinta, karena kuning di atas kertas tidak terbaca (±1.6:1). Kuning penuh
+ * (`KasetAccent`) tetap dipakai sebagai LATAR (tombol, chip aktif) dengan
+ * `KasetAccentInk` di atasnya.
+ */
+val KasetAccentText: Color get() = if (Tampilan.darkTheme) TacticalAccentDark else TacticalInk
+
 val KasetSegFill: Color get() = if (Tampilan.darkTheme) TacticalAccentDark else TacticalInk
 
 // ------------------------------------------------------ artwork kaset (statis)

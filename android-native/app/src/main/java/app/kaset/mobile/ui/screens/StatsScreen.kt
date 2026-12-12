@@ -55,6 +55,7 @@ import app.kaset.mobile.kasetcore.RecapRemoteConfigDto
 import app.kaset.mobile.ui.AccentHairline
 import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.Body13
+import app.kaset.mobile.ui.ChamferShape
 import app.kaset.mobile.ui.Display26
 import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.I18n
@@ -69,15 +70,16 @@ import app.kaset.mobile.ui.ScreenFrame
 import app.kaset.mobile.ui.SegTab
 import app.kaset.mobile.ui.SysHead
 import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetDanger
 import app.kaset.mobile.ui.theme.KasetInk
-import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
 import app.kaset.mobile.ui.theme.KasetPanel3
+import app.kaset.mobile.ui.theme.KasetSegFill
 import kotlinx.coroutines.launch
 
 @Composable
@@ -130,7 +132,7 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("TELEMETRY", style = Mono10, color = KasetInkDim, maxLines = 1)
+                Text("TELEMETRY", style = Mono10, color = KasetInkMuted, maxLines = 1)
             }
             Spacer(Modifier.height(10.dp))
         },
@@ -151,7 +153,7 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
                         .padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(pesan, style = Mono10, color = KasetAccent, modifier = Modifier.weight(1f))
+                    Text(pesan, style = Mono10, color = KasetAccentText, modifier = Modifier.weight(1f))
                     app.kaset.mobile.ui.IconBtn(
                         app.kaset.mobile.ui.KasetIcons.Close,
                         "Tutup pesan",
@@ -232,7 +234,7 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
                 SysHead(I18n.t("ArtisTeratas", "TOP ARTIS"), nomor = "04")
                 st.topArtis.take(5).forEachIndexed { i, a ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${i + 1}".padStart(2, '0'), style = Mono10, color = KasetAccent, modifier = Modifier.width(26.dp))
+                        Text("${i + 1}".padStart(2, '0'), style = Mono10, color = KasetAccentText, modifier = Modifier.width(26.dp))
                         Column(Modifier.weight(1f)) {
                             Text(a.artist, style = Body13.copy(fontWeight = FontWeight.SemiBold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${a.putaran} putaran · ${a.jumlahLagu} lagu", style = Mono10, color = KasetInkMuted)
@@ -299,14 +301,14 @@ private fun KpiGrid(st: AndroidListeningStats) {
         Text(
             "HARI TERAKTIF · ${st.hariTeraktif ?: "—"}",
             style = Mono10,
-            color = KasetAccent,
+            color = KasetAccentText,
         )
     }
 }
 
 @Composable
 private fun Kpi(label: String, nilai: String, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = ChamferShape(12.dp)
     Column(
         modifier
             .clip(shape)
@@ -314,7 +316,7 @@ private fun Kpi(label: String, nilai: String, modifier: Modifier = Modifier) {
             .border(1.dp, KasetLine, shape)
             .padding(12.dp),
     ) {
-        Text(label, style = Mono10.copy(fontSize = 9.sp), color = KasetInkDim, maxLines = 1)
+        Text(label, style = Mono10, color = KasetInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(4.dp))
         Text(nilai, style = Display26.copy(fontSize = 20.sp), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -375,11 +377,11 @@ private fun JamBars(st: AndroidListeningStats) {
     }
     Spacer(Modifier.height(6.dp))
     Row(Modifier.fillMaxWidth()) {
-        Text("00", style = Mono10.copy(fontSize = 8.sp), color = KasetInkDim, modifier = Modifier.weight(1f))
-        Text("06", style = Mono10.copy(fontSize = 8.sp), color = KasetInkDim, modifier = Modifier.weight(1f))
-        Text("12", style = Mono10.copy(fontSize = 8.sp), color = KasetInkDim, modifier = Modifier.weight(1f))
-        Text("18", style = Mono10.copy(fontSize = 8.sp), color = KasetInkDim, modifier = Modifier.weight(1f))
-        Text("23", style = Mono10.copy(fontSize = 8.sp), color = KasetInkDim, modifier = Modifier.weight(1f))
+        Text("00", style = Mono10, color = KasetInkMuted, modifier = Modifier.weight(1f))
+        Text("06", style = Mono10, color = KasetInkMuted, modifier = Modifier.weight(1f))
+        Text("12", style = Mono10, color = KasetInkMuted, modifier = Modifier.weight(1f))
+        Text("18", style = Mono10, color = KasetInkMuted, modifier = Modifier.weight(1f))
+        Text("23", style = Mono10, color = KasetInkMuted, modifier = Modifier.weight(1f))
     }
 }
 
@@ -389,7 +391,7 @@ private fun TopTrackRow(no: Int, l: AndroidTopTrack, onClick: () -> Unit) {
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("$no".padStart(2, '0'), style = Mono10, color = KasetAccent, modifier = Modifier.width(26.dp))
+        Text("$no".padStart(2, '0'), style = Mono10, color = KasetAccentText, modifier = Modifier.width(26.dp))
         Column(Modifier.weight(1f)) {
             Text(l.title, style = Body13.copy(fontWeight = FontWeight.SemiBold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("${l.artist} · ${l.putaran} putaran", style = Mono10, color = KasetInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -417,7 +419,7 @@ private fun RecapRemoteBanner(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(kode, style = Mono10, color = KasetAccent, maxLines = 1)
+            Text(kode, style = Mono10, color = KasetAccentText, maxLines = 1)
             Text(
                 judul,
                 style = Body13.copy(fontWeight = FontWeight.Bold),
@@ -443,7 +445,7 @@ private fun MonthlyRecapSection(model: KasetAppModel) {
     val daftarBulan = model.bulanArsip
     if (daftarBulan.isEmpty()) {
         Panel {
-            Text("TAPE // KOSONG", style = Mono10, color = KasetAccent)
+            Text("TAPE // KOSONG", style = Mono10, color = KasetAccentText)
             Spacer(Modifier.height(6.dp))
             Text(
                 "Belum ada arsip pita bulanan. Putar lagu untuk mulai merekam rangkuman bulananmu.",
@@ -492,9 +494,9 @@ private fun MonthlyRecapSection(model: KasetAppModel) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(rekap.kodePita, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+                Text(rekap.kodePita, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
                 val statusLabel = if (rekap.sedangBerjalan) "REC" else "ARCHIVED"
-                val statusColor = if (rekap.sedangBerjalan) KasetDanger else KasetInkDim
+                val statusColor = if (rekap.sedangBerjalan) KasetDanger else KasetInkMuted
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -513,7 +515,7 @@ private fun MonthlyRecapSection(model: KasetAppModel) {
             Text(
                 "${rekap.tierPitaKode} // ${rekap.tierPitaLabel}",
                 style = Mono10,
-                color = KasetAccent,
+                color = KasetAccentText,
                 modifier = Modifier
                     .background(KasetPanel2)
                     .border(1.dp, KasetAccent)
@@ -536,7 +538,7 @@ private fun MonthlyRecapSection(model: KasetAppModel) {
                 Text(
                     label,
                     style = Mono10,
-                    color = if (naik) KasetAccent else KasetInkMuted,
+                    color = if (naik) KasetAccentText else KasetInkMuted,
                     modifier = Modifier
                         .background(KasetPanel2)
                         .border(1.dp, if (naik) KasetAccent else KasetLine)
@@ -556,7 +558,7 @@ private fun MonthlyRecapSection(model: KasetAppModel) {
             Text(
                 "${rekap.personaKode} // ${rekap.personaJudul}",
                 style = Mono10.copy(fontWeight = FontWeight.Bold),
-                color = KasetAccent,
+                color = KasetAccentText,
             )
             Spacer(Modifier.height(2.dp))
             Text(rekap.personaSubjudul, style = Body12, color = KasetInkMuted)
@@ -577,20 +579,20 @@ private fun MonthlyRecapSection(model: KasetAppModel) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f)) {
-                Text("HARI TERAKTIF", style = Mono10, color = KasetInkDim)
+                Text("HARI TERAKTIF", style = Mono10, color = KasetInkMuted)
                 Spacer(Modifier.height(2.dp))
                 val hariTeks = rekap.hariTeraktif?.let { "$it · ${fmtDur(rekap.hariTeraktifMs)}" } ?: "—"
                 Text(hariTeks, style = Mono11, color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Column(Modifier.weight(1f)) {
-                Text("JAM PUNCAK", style = Mono10, color = KasetInkDim)
+                Text("JAM PUNCAK", style = Mono10, color = KasetInkMuted)
                 Spacer(Modifier.height(2.dp))
                 val jamTeks = rekap.jamPuncak?.let { fmtJamPuncak(it.toInt()) } ?: "—"
-                Text(jamTeks, style = Mono11, color = KasetAccent, maxLines = 1)
+                Text(jamTeks, style = Mono11, color = KasetAccentText, maxLines = 1)
             }
         }
         Spacer(Modifier.height(12.dp))
-        Text("RITME 24 JAM", style = Mono10, color = KasetInkDim)
+        Text("RITME 24 JAM", style = Mono10, color = KasetInkMuted)
         Spacer(Modifier.height(4.dp))
         RecapHourlyBars(
             distribusiJam = rekap.distribusiJam,
@@ -643,7 +645,7 @@ private fun MonthlyRecapSection(model: KasetAppModel) {
                 .padding(vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("${i + 1}".padStart(2, '0'), style = Mono10, color = KasetAccent, modifier = Modifier.width(26.dp))
+            Text("${i + 1}".padStart(2, '0'), style = Mono10, color = KasetAccentText, modifier = Modifier.width(26.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     a.artist,
@@ -683,7 +685,7 @@ private fun DualReelStrip(label: String) {
             val inner = s * 0.45f
             val off = (s - inner) / 2f
             drawRect(
-                color = KasetAccent,
+                color = KasetSegFill,
                 topLeft = Offset(off, off),
                 size = Size(inner, inner),
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
@@ -697,7 +699,7 @@ private fun DualReelStrip(label: String) {
                 .border(1.dp, KasetLine),
             contentAlignment = Alignment.Center,
         ) {
-            Text(label, style = Mono10, color = KasetInkDim, maxLines = 1)
+            Text(label, style = Mono10, color = KasetInkMuted, maxLines = 1)
         }
         Canvas(modifier = Modifier.size(22.dp)) {
             val s = size.minDimension
@@ -709,7 +711,7 @@ private fun DualReelStrip(label: String) {
             val inner = s * 0.45f
             val off = (s - inner) / 2f
             drawRect(
-                color = KasetAccent,
+                color = KasetSegFill,
                 topLeft = Offset(off, off),
                 size = Size(inner, inner),
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
@@ -751,11 +753,11 @@ private fun RecapHourlyBars(distribusiJam: List<Long>, jamPuncak: Int?) {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("00", style = Mono10, color = KasetInkDim)
-            Text("06", style = Mono10, color = KasetInkDim)
-            Text("12", style = Mono10, color = KasetInkDim)
-            Text("18", style = Mono10, color = KasetInkDim)
-            Text("23", style = Mono10, color = KasetInkDim)
+            Text("00", style = Mono10, color = KasetInkMuted)
+            Text("06", style = Mono10, color = KasetInkMuted)
+            Text("12", style = Mono10, color = KasetInkMuted)
+            Text("18", style = Mono10, color = KasetInkMuted)
+            Text("23", style = Mono10, color = KasetInkMuted)
         }
     }
 }
@@ -780,7 +782,7 @@ private fun RecapMiniKpi(label: String, nilai: String, modifier: Modifier = Modi
             .border(1.dp, KasetLine)
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
-        Text(label, style = Mono10, color = KasetInkDim, maxLines = 1)
+        Text(label, style = Mono10, color = KasetInkMuted, maxLines = 1)
         Spacer(Modifier.height(2.dp))
         Text(nilai, style = Body13.copy(fontWeight = FontWeight.Bold), color = KasetInk, maxLines = 1)
     }

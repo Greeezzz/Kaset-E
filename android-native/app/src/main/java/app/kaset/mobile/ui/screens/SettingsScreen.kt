@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,10 +81,10 @@ import app.kaset.mobile.ui.formatTimer
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
 import app.kaset.mobile.ui.theme.KasetAccentSoft
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetDanger
 import app.kaset.mobile.ui.theme.KasetInk
-import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetLineStrong
@@ -93,6 +92,7 @@ import app.kaset.mobile.ui.theme.KasetOk
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
 import app.kaset.mobile.ui.theme.KasetPanel3
+import app.kaset.mobile.ui.theme.KasetSegFill
 
 @Composable
 fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
@@ -180,14 +180,14 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                 Spacer(Modifier.width(8.dp))
                 Box(
                     Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(ChamferShape(6.dp))
                         .background(KasetAccentSoft)
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
                     Text(
                         "v${model.versiApp}",
                         style = Mono10.copy(fontWeight = FontWeight.Bold),
-                        color = KasetAccent,
+                        color = KasetAccentText,
                         maxLines = 1,
                     )
                 }
@@ -224,11 +224,11 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(ChamferShape(10.dp))
                         .background(KasetPanel2)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
-                    Text(coreVersi, style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+                    Text(coreVersi, style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
                     if (coreDetail != null) {
                         Spacer(Modifier.height(2.dp))
                         Text(coreDetail, style = Mono10, color = KasetInkMuted)
@@ -369,7 +369,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
             Text(
                 "SYNC TERAKHIR · ${formatTanggal(auth.lastSyncMs)}",
                 style = Mono10,
-                color = KasetAccent,
+                color = KasetAccentText,
             )
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -415,7 +415,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                     Text(
                         "YOUTUBE LIKED SYNC",
                         style = Mono10.copy(fontWeight = FontWeight.Bold),
-                        color = KasetAccent,
+                        color = KasetAccentText,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -448,7 +448,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = KasetAccent,
+                                color = KasetSegFill,
                             )
                         }
                     }
@@ -588,7 +588,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                                 coreVersi
                             },
                             style = Mono10,
-                            color = KasetInkDim,
+                            color = KasetInkMuted,
                         )
                     }
                     androidx.compose.material3.Icon(
@@ -617,7 +617,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                             Text("Database: ${d.dbSizeBytes / 1024u} KB · Katalog: ${if (d.catalogLive) "LIVE" else "MOCK"}", style = Mono10, color = KasetInkMuted)
                             d.lastCatalogError?.let { Text("KATALOG: $it", style = Mono10, color = KasetDanger) }
                             d.lastResolverError?.let { Text("RESOLVER: $it", style = Mono10, color = KasetDanger) }
-                            Text(d.dbPath, style = Mono10, color = KasetInkDim)
+                            Text(d.dbPath, style = Mono10, color = KasetInkMuted)
                         }
                     }
                 }
@@ -742,9 +742,9 @@ private fun ToggleBaris(judul: String, aktif: Boolean, onClick: () -> Unit) {
             Modifier
                 .width(44.dp)
                 .height(24.dp)
-                .clip(RoundedCornerShape(999.dp))
+                .clip(ChamferShape(6.dp))
                 .background(trackBg)
-                .border(1.dp, trackBorder, RoundedCornerShape(999.dp))
+                .border(1.dp, trackBorder, ChamferShape(6.dp))
                 .padding(2.dp),
             contentAlignment = Alignment.CenterStart,
         ) {

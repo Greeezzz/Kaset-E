@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,7 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
@@ -60,7 +59,7 @@ fun OtpDialog(model: KasetAppModel, onDismiss: () -> Unit) {
     }
 
     Dialog(onDismissRequest = { if (!sibuk) onDismiss() }) {
-        val dlgShape = RoundedCornerShape(16.dp)
+        val dlgShape = ChamferShape(12.dp)
         Column(
             Modifier
                 .fillMaxWidth()
@@ -89,7 +88,7 @@ fun OtpDialog(model: KasetAppModel, onDismiss: () -> Unit) {
                     imeAction = androidx.compose.ui.text.input.ImeAction.Done,
                 )
             } else {
-                Text(email, style = Mono10, color = KasetAccent)
+                Text(email, style = Mono10, color = KasetAccentText)
                 Spacer(Modifier.height(8.dp))
                 KasetTextField(
                     nilai = kode,
@@ -129,7 +128,7 @@ fun OtpDialog(model: KasetAppModel, onDismiss: () -> Unit) {
 
             info?.let {
                 Spacer(Modifier.height(8.dp))
-                Text(it, style = Body12, color = KasetAccent)
+                Text(it, style = Body12, color = KasetAccentText)
             }
             galat?.let {
                 Spacer(Modifier.height(8.dp))

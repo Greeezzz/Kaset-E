@@ -51,7 +51,7 @@ val KasetTypography = Typography(
     labelSmall = TextStyle(
         fontFamily = IbmPlexMono,
         fontWeight = FontWeight.Medium,
-        fontSize = 10.sp,
+        fontSize = 11.sp,
         letterSpacing = 1.2.sp,
     ),
     labelMedium = TextStyle(
@@ -94,7 +94,7 @@ fun lyricLineStyle(ukuran: TextUnit, aktif: Boolean): TextStyle = TextStyle(
 /** Baris romanisasi/tulisan asli di bawah lirik utama. */
 val LyricRoman = TextStyle(
     fontFamily = IbmPlexMono,
-    fontSize = 10.sp,
+    fontSize = 11.sp,
     letterSpacing = 0.4.sp,
 )
 

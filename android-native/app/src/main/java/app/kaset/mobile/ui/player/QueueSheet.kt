@@ -63,6 +63,7 @@ import app.kaset.mobile.ui.Tampilan
 import app.kaset.mobile.ui.formatWaktu
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentSoft
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
@@ -292,7 +293,7 @@ fun QueueSheet(
                             Text(
                                 I18n.p("SEDANG DIPUTAR", "NOW PLAYING"),
                                 style = Mono10.copy(fontWeight = FontWeight.Bold),
-                                color = KasetAccent,
+                                color = KasetAccentText,
                                 modifier = Modifier.padding(bottom = 4.dp),
                             )
                             NowPlayingQueueCard(
@@ -315,13 +316,13 @@ fun QueueSheet(
                                 Text(
                                     I18n.p("ANTREAN SPESIAL", "PRIORITY QUEUE"),
                                     style = Mono10.copy(fontWeight = FontWeight.Bold),
-                                    color = KasetAccent,
+                                    color = KasetAccentText,
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     "${special.size} ${I18n.p("LAGU", "TRACKS")}",
                                     style = Mono10,
-                                    color = KasetInkDim,
+                                    color = KasetInkMuted,
                                 )
                                 Spacer(Modifier.weight(1f))
                                 Text(
@@ -382,7 +383,7 @@ fun QueueSheet(
                             Text(
                                 "${normal.size} ${I18n.p("LAGU", "TRACKS")}",
                                 style = Mono10,
-                                color = KasetInkDim,
+                                color = KasetInkMuted,
                             )
                         }
                     }
@@ -392,9 +393,9 @@ fun QueueSheet(
                             Box(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(ChamferShape(10.dp))
                                     .background(KasetPanel)
-                                    .border(1.dp, KasetLine, RoundedCornerShape(12.dp))
+                                    .border(1.dp, KasetLine, ChamferShape(10.dp))
                                     .padding(14.dp),
                             ) {
                                 Text(
@@ -478,7 +479,7 @@ private fun NowPlayingQueueCard(
     onJump: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = ChamferShape(10.dp)
     Row(
         Modifier
             .fillMaxWidth()
@@ -507,7 +508,7 @@ private fun NowPlayingQueueCard(
                 Text(
                     (index + 1).toString().padStart(2, '0'),
                     style = Mono10,
-                    color = KasetAccent,
+                    color = KasetAccentText,
                     maxLines = 1,
                 )
             }
@@ -518,7 +519,7 @@ private fun NowPlayingQueueCard(
             Text(
                 track.title,
                 style = Body12.copy(fontWeight = FontWeight.SemiBold),
-                color = KasetAccent,
+                color = KasetAccentText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -530,7 +531,7 @@ private fun NowPlayingQueueCard(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        IconBtn(KasetIcons.Close, "Hapus dari antrean", onRemove, tint = KasetInkDim, size = 40.dp, iconSize = 16.dp)
+        IconBtn(KasetIcons.Close, "Hapus dari antrean", onRemove, tint = KasetInkMuted, size = 40.dp, iconSize = 16.dp)
     }
 }
 
@@ -544,7 +545,7 @@ private fun UpNextQueueRow(
     onJump: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val rowShape = RoundedCornerShape(12.dp)
+    val rowShape = ChamferShape(10.dp)
     Row(
         modifier
             .fillMaxWidth()
@@ -563,7 +564,7 @@ private fun UpNextQueueRow(
             Icon(
                 KasetIcons.DragHandle,
                 contentDescription = "Geser urutan lagu",
-                tint = if (isDragging) KasetAccent else KasetInkDim,
+                tint = if (isDragging) KasetAccentText else KasetInkDim,
                 modifier = Modifier.size(16.dp),
             )
         }
@@ -574,7 +575,7 @@ private fun UpNextQueueRow(
             Text(
                 displayNumber.toString().padStart(2, '0'),
                 style = Mono10,
-                color = KasetInkDim,
+                color = KasetInkMuted,
                 maxLines = 1,
             )
         }
@@ -596,6 +597,6 @@ private fun UpNextQueueRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        IconBtn(KasetIcons.Close, "Hapus dari antrean", onRemove, tint = KasetInkDim, size = 40.dp, iconSize = 16.dp)
+        IconBtn(KasetIcons.Close, "Hapus dari antrean", onRemove, tint = KasetInkMuted, size = 40.dp, iconSize = 16.dp)
     }
 }

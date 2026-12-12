@@ -217,10 +217,10 @@ fn kartu(kode: &str, nilai: String, satuan: &str) -> Div {
         .p_3()
         .child(
             div()
-                .text_size(px(9.0))
+                .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .font_weight(gpui::FontWeight::BOLD)
-                .text_color(theme::dim())
+                .text_color(theme::muted())
                 .child(SharedString::from(kode.to_string())),
         )
         .child(
@@ -234,7 +234,7 @@ fn kartu(kode: &str, nilai: String, satuan: &str) -> Div {
         )
         .child(
             div()
-                .text_size(px(10.0))
+                .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .text_color(theme::muted())
                 .child(SharedString::from(satuan.to_string())),
@@ -256,8 +256,8 @@ fn rentang_chip(
         .px_2p5()
         .flex()
         .items_center()
-        .rounded_full()
-        .text_size(px(10.0))
+        .rounded(theme::r_micro())
+        .text_size(theme::ts_label())
         .font_family(theme::font_mono())
         .font_weight(gpui::FontWeight::BOLD)
         .bg(if aktif {
@@ -341,10 +341,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .when(root.accent_lines, |el| el.child(ui::hairline()))
                         .child(
                             div()
-                                .text_size(px(9.5))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme::dim())
+                                .text_color(theme::muted())
                                 .child("01 // STATISTIK"),
                         )
                         .child(
@@ -394,10 +394,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .flex_wrap()
                 .child(
                     div()
-                        .text_size(px(9.0))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(theme::dim())
+                        .text_color(theme::muted())
                         .pr_1()
                         .child("RENTANG"),
                 )
@@ -444,8 +444,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .px_2p5()
                         .flex()
                         .items_center()
-                        .rounded_full()
-                        .text_size(px(10.0))
+                        .rounded(theme::r_micro())
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
                         .bg(if root.stats_arsip_mode {
@@ -595,10 +595,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .items_center()
                 .child(
                     div()
-                        .text_size(px(9.5))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(theme::dim())
+                        .text_color(theme::muted())
                         .child("AKTIVITAS // 12 MINGGU"),
                 )
                 .child(
@@ -634,15 +634,15 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_size(px(9.0))
+                                        .text_size(theme::ts_label())
                                         .font_family(theme::font_mono())
                                         .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(theme::dim())
+                                        .text_color(theme::muted())
                                         .child("HARI TERAKTIF"),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(13.5))
+                                        .text_size(theme::ts_body())
                                         .font_family(theme::font_display())
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme::ink())
@@ -656,15 +656,15 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_size(px(9.0))
+                                        .text_size(theme::ts_label())
                                         .font_family(theme::font_mono())
                                         .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(theme::dim())
+                                        .text_color(theme::muted())
                                         .child("RATA-RATA HARIAN"),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(13.5))
+                                        .text_size(theme::ts_body())
                                         .font_family(theme::font_display())
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme::ink())
@@ -678,15 +678,15 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_size(px(9.0))
+                                        .text_size(theme::ts_label())
                                         .font_family(theme::font_mono())
                                         .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(theme::dim())
+                                        .text_color(theme::muted())
                                         .child("HARI TERBAIK"),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(13.5))
+                                        .text_size(theme::ts_body())
                                         .font_family(theme::font_display())
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme::accent_text())
@@ -868,17 +868,17 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .justify_between()
                         .child(
                             div()
-                                .text_size(px(9.5))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme::dim())
+                                .text_color(theme::muted())
                                 .child("TOP // LAGU"),
                         )
                         .child(
                             div()
-                                .text_size(px(9.0))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
-                                .text_color(theme::dim())
+                                .text_color(theme::muted())
                                 .child(SharedString::from(format!(
                                     "{} ENTRI",
                                     st.lagu_teratas.len()
@@ -901,17 +901,17 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .justify_between()
                         .child(
                             div()
-                                .text_size(px(9.5))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme::dim())
+                                .text_color(theme::muted())
                                 .child("TOP // ARTIS"),
                         )
                         .child(
                             div()
-                                .text_size(px(9.0))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
-                                .text_color(theme::dim())
+                                .text_color(theme::muted())
                                 .child(SharedString::from(format!(
                                     "{} ENTRI",
                                     st.artis_teratas.len()
@@ -1051,7 +1051,7 @@ fn render_recap_banner(root: &Root, cx: &mut Context<Root>) -> Div {
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(px(9.5))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::accent_text())
@@ -1059,7 +1059,7 @@ fn render_recap_banner(root: &Root, cx: &mut Context<Root>) -> Div {
                 )
                 .child(
                     div()
-                        .text_size(px(15.0))
+                        .text_size(theme::ts_title())
                         .font_family(theme::font_display())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::ink())
@@ -1085,7 +1085,7 @@ fn render_recap_banner(root: &Root, cx: &mut Context<Root>) -> Div {
                 .bg(theme::accent())
                 .border_1()
                 .border_color(theme::accent())
-                .text_size(px(10.0))
+                .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(theme::accent_ink())
@@ -1107,7 +1107,7 @@ fn render_jcard_header(rekap: &kaset_core::db::stats::RekapBulanan) -> Div {
             .bg(theme::panel_2())
             .border_1()
             .border_color(theme::danger())
-            .text_size(px(9.0))
+            .text_size(theme::ts_label())
             .font_family(theme::font_mono())
             .font_weight(gpui::FontWeight::BOLD)
             .flex().flex_row().items_center().gap_1p5().text_color(theme::danger()).child(div().w(px(6.0)).h(px(6.0)).bg(theme::danger())).child("REC")
@@ -1118,10 +1118,10 @@ fn render_jcard_header(rekap: &kaset_core::db::stats::RekapBulanan) -> Div {
             .bg(theme::panel_2())
             .border_1()
             .border_color(theme::line())
-            .text_size(px(9.0))
+            .text_size(theme::ts_label())
             .font_family(theme::font_mono())
             .font_weight(gpui::FontWeight::BOLD)
-            .text_color(theme::dim())
+            .text_color(theme::muted())
             .child("ARCHIVED")
     };
 
@@ -1131,7 +1131,7 @@ fn render_jcard_header(rekap: &kaset_core::db::stats::RekapBulanan) -> Div {
         .bg(theme::panel_2())
         .border_1()
         .border_color(theme::accent())
-        .text_size(px(9.0))
+        .text_size(theme::ts_label())
         .font_family(theme::font_mono())
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(theme::accent_text())
@@ -1155,7 +1155,7 @@ fn render_jcard_header(rekap: &kaset_core::db::stats::RekapBulanan) -> Div {
                 .gap_2()
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::accent_text())
@@ -1201,7 +1201,8 @@ fn render_dual_reel(rekap: &kaset_core::db::stats::RekapBulanan) -> Div {
         .child(
             div()
                 .flex_1()
-                .h(px(10.0))
+                // 14 px: label pita di dalamnya sekarang 11 px (skala B1).
+                .h(px(14.0))
                 .border_1()
                 .border_color(theme::line())
                 .bg(theme::panel())
@@ -1210,9 +1211,9 @@ fn render_dual_reel(rekap: &kaset_core::db::stats::RekapBulanan) -> Div {
                 .justify_center()
                 .child(
                     div()
-                        .text_size(px(8.5))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
-                        .text_color(theme::dim())
+                        .text_color(theme::muted())
                         .child(SharedString::from(format!(
                             "{} \u{00B7} {}",
                             rekap.kode_pita,
@@ -1260,9 +1261,9 @@ fn render_hourly_rhythm(rekap: &kaset_core::db::stats::RekapBulanan) -> Div {
         .flex()
         .flex_row()
         .justify_between()
-        .text_size(px(8.5))
+        .text_size(theme::ts_label())
         .font_family(theme::font_mono())
-        .text_color(theme::dim())
+        .text_color(theme::muted())
         .child("00")
         .child("06")
         .child("12")
@@ -1275,10 +1276,10 @@ fn render_hourly_rhythm(rekap: &kaset_core::db::stats::RekapBulanan) -> Div {
         .gap_1()
         .child(
             div()
-                .text_size(px(9.0))
+                .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .font_weight(gpui::FontWeight::BOLD)
-                .text_color(theme::dim())
+                .text_color(theme::muted())
                 .child("RITME 24 JAM"),
         )
         .child(grafik_jam)
@@ -1430,7 +1431,7 @@ fn render_arsip_top_lists(
                                         div()
                                             .text_xs()
                                             .font_family(theme::font_mono())
-                                            .text_color(theme::dim())
+                                            .text_color(theme::muted())
                                             .child(SharedString::from(format!(
                                                 "{} lagu",
                                                 a.jumlah_lagu
@@ -1471,17 +1472,17 @@ fn render_arsip_top_lists(
                         .justify_between()
                         .child(
                             div()
-                                .text_size(px(9.5))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme::dim())
+                                .text_color(theme::muted())
                                 .child("01 // TOP LAGU"),
                         )
                         .child(
                             div()
-                                .text_size(px(9.0))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
-                                .text_color(theme::dim())
+                                .text_color(theme::muted())
                                 .child(SharedString::from(format!(
                                     "{} ENTRI",
                                     rekap.top_lagu.len().min(5)
@@ -1504,17 +1505,17 @@ fn render_arsip_top_lists(
                         .justify_between()
                         .child(
                             div()
-                                .text_size(px(9.5))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme::dim())
+                                .text_color(theme::muted())
                                 .child("02 // TOP ARTIS"),
                         )
                         .child(
                             div()
-                                .text_size(px(9.0))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
-                                .text_color(theme::dim())
+                                .text_color(theme::muted())
                                 .child(SharedString::from(format!(
                                     "{} ENTRI",
                                     rekap.top_artis.len()
@@ -1539,7 +1540,7 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                 .gap_2()
                 .child(
                     div()
-                        .text_size(px(10.0))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::accent_text())
@@ -1564,10 +1565,10 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
         .flex_wrap()
         .child(
             div()
-                .text_size(px(9.0))
+                .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .font_weight(gpui::FontWeight::BOLD)
-                .text_color(theme::dim())
+                .text_color(theme::muted())
                 .pr_1()
                 .child("PERIODE"),
         );
@@ -1583,7 +1584,7 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                 .px_2p5()
                 .flex()
                 .items_center()
-                .text_size(px(10.0))
+                .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .font_weight(gpui::FontWeight::BOLD)
                 .bg(if aktif {
@@ -1662,7 +1663,7 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                 .border_1()
                 .border_color(if naik { theme::accent() } else { theme::line() })
                 .bg(theme::panel_2())
-                .text_size(px(10.0))
+                .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(if naik {
@@ -1715,7 +1716,7 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                         .gap_0p5()
                         .child(
                             div()
-                                .text_size(px(9.5))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::accent_text())
@@ -1758,10 +1759,10 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                         .gap_0p5()
                         .child(
                             div()
-                                .text_size(px(9.0))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme::dim())
+                                .text_color(theme::muted())
                                 .child("HARI TERAKTIF"),
                         )
                         .child(
@@ -1779,10 +1780,10 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                         .gap_0p5()
                         .child(
                             div()
-                                .text_size(px(9.0))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme::dim())
+                                .text_color(theme::muted())
                                 .child("JAM PUNCAK"),
                         )
                         .child(
@@ -1812,7 +1813,7 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                             .bg(theme::accent())
                             .border_1()
                             .border_color(theme::accent())
-                            .text_size(px(10.0))
+                            .text_size(theme::ts_label())
                             .font_family(theme::font_mono())
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(theme::accent_ink())

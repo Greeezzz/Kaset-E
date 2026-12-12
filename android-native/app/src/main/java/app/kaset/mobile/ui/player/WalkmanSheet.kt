@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -76,10 +75,10 @@ import app.kaset.mobile.ui.tactilePress
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
 import app.kaset.mobile.ui.theme.KasetAccentSoft
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetDanger
 import app.kaset.mobile.ui.theme.KasetInk
-import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetLineStrong
@@ -139,7 +138,7 @@ fun WalkmanSheet(
             IconBtn(KasetIcons.ChevronDown, "Tutup pemutar", onClose, size = 40.dp)
             Spacer(Modifier.width(6.dp))
             Text("WALKMAN", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, modifier = Modifier.weight(1f))
-            val sleepShape = RoundedCornerShape(12.dp)
+            val sleepShape = ChamferShape(10.dp)
             val sleepAktif = state.sleepRemainingMs != 0L
             Box(
                 Modifier
@@ -156,7 +155,7 @@ fun WalkmanSheet(
                         else -> "SLEEP"
                     },
                     style = Mono10.copy(fontWeight = FontWeight.Bold),
-                    color = if (sleepAktif) KasetAccent else KasetInkMuted,
+                    color = if (sleepAktif) KasetAccentText else KasetInkMuted,
                 )
             }
         }
@@ -173,7 +172,7 @@ fun WalkmanSheet(
             Text(
                 if (state.total > 0) "ANTREAN" else "ANTREAN KOSONG",
                 style = Mono11.copy(fontWeight = FontWeight.Bold),
-                color = KasetAccent,
+                color = KasetAccentText,
                 modifier = Modifier.fillMaxWidth(),
                 textAlign = TextAlign.Center,
             )
@@ -183,7 +182,7 @@ fun WalkmanSheet(
                 mutableStateOf(if (tabAwal == "KASET") "KASET" else "COVER")
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                val pillShape = RoundedCornerShape(12.dp)
+                val pillShape = ChamferShape(10.dp)
                 Row(
                     Modifier
                         .clip(pillShape)
@@ -197,7 +196,7 @@ fun WalkmanSheet(
                         "KASET" to I18n.t("DekKaset", "DEK KASET"),
                     ).forEach { (id, label) ->
                         val aktif = tampilan == id
-                        val tabShape = RoundedCornerShape(8.dp)
+                        val tabShape = ChamferShape(6.dp)
                         Box(
                             Modifier
                                 .clip(tabShape)
@@ -211,7 +210,7 @@ fun WalkmanSheet(
                         ) {
                             Text(
                                 label,
-                                style = Mono10.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                style = Mono10.copy(fontWeight = FontWeight.Bold),
                                 color = if (aktif) KasetAccentInk else KasetInkMuted,
                             )
                         }
@@ -284,7 +283,7 @@ fun WalkmanSheet(
 
                 val galat = state.errorDetail
                 if (galat != null && !galatDitutup) {
-                    val errShape = RoundedCornerShape(10.dp)
+                    val errShape = ChamferShape(10.dp)
                     Row(
                         Modifier
                             .align(Alignment.BottomCenter)
@@ -308,7 +307,7 @@ fun WalkmanSheet(
                         )
                         Box(
                             Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(ChamferShape(6.dp))
                                 .background(KasetAccent)
                                 .clickable {
                                     ketuk()
@@ -324,7 +323,7 @@ fun WalkmanSheet(
                         }
                         Box(
                             Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(ChamferShape(6.dp))
                                 .background(KasetPanel2)
                                 .clickable { galatDitutup = true }
                                 .padding(horizontal = 7.dp, vertical = 5.dp),
@@ -407,7 +406,7 @@ fun WalkmanSheet(
                             },
                         )
                     },
-                    tint = if (state.shuffleMode != "off") KasetAccent else KasetInkMuted,
+                    tint = if (state.shuffleMode != "off") KasetAccentText else KasetInkMuted,
                     size = 44.dp,
                 )
                 IconBtn(KasetIcons.Previous, "Lagu sebelumnya", { ketuk(); onPrev() }, size = 48.dp, iconSize = 24.dp)
@@ -449,7 +448,7 @@ fun WalkmanSheet(
                             },
                         )
                     },
-                    tint = if (state.repeatMode != "off") KasetAccent else KasetInkMuted,
+                    tint = if (state.repeatMode != "off") KasetAccentText else KasetInkMuted,
                     size = 44.dp,
                 )
             }
@@ -457,7 +456,7 @@ fun WalkmanSheet(
                 Text(
                     if (state.repeatMode == "one") "ULANGI: SATU LAGU" else "ULANGI: SEMUA",
                     style = Mono10,
-                    color = KasetAccent,
+                    color = KasetAccentText,
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center,
                 )
@@ -474,7 +473,7 @@ fun WalkmanSheet(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            val btnShape = RoundedCornerShape(12.dp)
+            val btnShape = ChamferShape(10.dp)
             Box(
                 Modifier
                     .weight(1f)
@@ -497,7 +496,7 @@ fun WalkmanSheet(
                     .clickable { ketuk(); onQueue() },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(I18n.t("Antrean", "ANTREAN"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+                Text(I18n.t("Antrean", "ANTREAN"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
             }
         }
     }

@@ -94,7 +94,7 @@ pub fn card() -> Stateful<Div> {
         .flex_col()
         .gap_3()
         .p_5()
-        .rounded(px(16.0))
+        .rounded(theme::r_micro())
         .bg(theme::panel())
         .border_1()
         .border_color(theme::line_strong())
@@ -178,7 +178,7 @@ fn context_menu_card(id: &'static str) -> Stateful<Div> {
         .flex()
         .flex_col()
         .py_1()
-        .rounded(px(6.0))
+        .rounded(theme::r_micro())
         .bg(theme::panel())
         .border_1()
         .border_color(theme::line_strong())
@@ -199,7 +199,7 @@ fn context_header(category: &str, target: &str) -> Div {
         .gap(px(2.0))
         .child(
             div()
-                .text_size(px(9.5))
+                .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(theme::accent_text())
@@ -232,12 +232,12 @@ pub fn menu_item(
         .mx_1()
         .px_2()
         .py(px(7.0))
-        .rounded(px(4.0))
+        .rounded(theme::r_micro())
         .flex()
         .flex_row()
         .items_center()
         .gap_2()
-        .text_size(px(12.5))
+        .text_size(theme::ts_body())
         .font_family(theme::font_body())
         .text_color(if danger {
             theme::danger()
@@ -634,9 +634,9 @@ fn input_box(
         .items_center()
         .px_3()
         .py_2()
-        .text_size(px(13.0))
+        .text_size(theme::ts_body())
         .font_family(theme::font_body())
-        .rounded(px(11.0))
+        .rounded(theme::r_micro())
         .bg(theme::panel_2())
         .border_1()
         .border_color(if focused {
@@ -770,7 +770,7 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
                     div()
                         .text_xs()
                         .font_family(theme::font_mono())
-                        .text_color(theme::dim())
+                        .text_color(theme::muted())
                         .child(SharedString::from(format!("{}/60", name.chars().count()))),
                 ),
         )
@@ -797,7 +797,7 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
                     div()
                         .text_xs()
                         .font_family(theme::font_mono())
-                        .text_color(theme::dim())
+                        .text_color(theme::muted())
                         .child(SharedString::from(format!("{}/180", desc.chars().count()))),
                 ),
         )

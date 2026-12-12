@@ -31,9 +31,9 @@ fn chip(id: &'static str, label: &str, on: bool, accent: bool) -> gpui::Stateful
         .px_2()
         .flex()
         .items_center()
-        .rounded(px(7.0))
+        .rounded(theme::r_micro())
         .font_family(theme::font_mono())
-        .text_size(px(10.0))
+        .text_size(theme::ts_label())
         .font_weight(gpui::FontWeight::BOLD)
         .bg(if on {
             theme::lirik_aksen()
@@ -163,12 +163,12 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(8.0))
+                        .rounded(theme::r_micro())
                         .hover(|s| s.bg(theme::lirik_garis(0.06)))
                         .on_click(cx.listener(|this, _, _w, cx| this.toggle_fullscreen_lyrics(cx)))
                         .child(
                             div()
-                                .text_size(px(15.0))
+                                .text_size(theme::ts_title())
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::lirik_putih())
@@ -206,14 +206,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                                 }))
                                 .child(
                                     div()
-                                        .text_size(px(9.5))
+                                        .text_size(theme::ts_label())
                                         .font_family(theme::font_mono())
                                         .text_color(theme::lirik_aksen())
                                         .child(SharedString::from(status)),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(9.5))
+                                        .text_size(theme::ts_label())
                                         .font_family(theme::font_mono())
                                         .text_color(theme::lirik_redup())
                                         .child(SharedString::from(format!(
@@ -233,7 +233,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .flex()
                         .items_center()
                         .gap_1p5()
-                        .rounded_full()
+                        .rounded(theme::r_micro())
                         .bg(if root.lyrics_tools {
                             theme::lirik_aksen()
                         } else {
@@ -252,7 +252,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         }))
                         .child(
                             div()
-                                .text_size(px(10.0))
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(if root.lyrics_tools {
@@ -284,7 +284,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                 .border_color(theme::lirik_garis(0.07))
                 .child(
                     div()
-                        .text_size(px(10.0))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .text_color(theme::lirik_redup())
                         .child(SharedString::from(format!(
@@ -405,11 +405,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         div()
                             .px_4()
                             .py_2()
-                            .rounded(px(10.0))
+                            .rounded(theme::r_micro())
                             .bg(theme::lirik_dasar().opacity(0.85))
                             .border_1()
                             .border_color(theme::lirik_aksen())
-                            .text_size(px(11.0))
+                            .text_size(theme::ts_label())
                             .font_family(theme::font_mono())
                             .text_color(theme::lirik_putih())
                             .child(SharedString::from(pesan.clone())),
@@ -545,7 +545,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     .gap(px(2.0))
                     .px(px(10.0))
                     .py(px(7.0))
-                    .rounded(px(8.0))
+                    .rounded(theme::r_micro())
                     .when(!aktif, |el| {
                         el.opacity(if dim { 0.30 } else { 0.55 })
                             .hover(|s| s.opacity(1.0).bg(theme::lirik_garis(0.03)))
@@ -691,12 +691,12 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                                     .items_center()
                                     .gap_1()
                                     .gap_2()
-                                    .rounded_full()
+                                    .rounded(theme::r_micro())
                                     .bg(theme::lirik_dasar().opacity(0.92))
                                     .border_1()
                                     .border_color(theme::lirik_garis(0.16))
                                     .shadow_lg()
-                                    .text_size(px(10.0))
+                                    .text_size(theme::ts_label())
                                     .font_family(theme::font_mono())
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(theme::lirik_putih())
@@ -758,12 +758,12 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
             div()
                 .w_full()
                 .h(px(3.0))
-                .rounded_full()
+                .rounded(theme::r_micro())
                 .bg(theme::lirik_garis(0.12))
                 .child(
                     div()
                         .h_full()
-                        .rounded_full()
+                        .rounded(theme::r_micro())
                         .w(gpui::relative(frac as f32))
                         .bg(theme::lirik_aksen()),
                 ),
@@ -797,7 +797,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(9.0))
+                            .rounded(theme::r_micro())
                             .bg(theme::lirik_aksen())
                             .hover(|s| s.opacity(0.86))
                             .on_click(cx.listener(|this, _, _w, cx| this.toggle_pause(cx)))
@@ -811,7 +811,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(10.5))
+                            .text_size(theme::ts_label())
                             .font_family(theme::font_mono())
                             .text_color(theme::lirik_redup())
                             .child(fmt(pos)),

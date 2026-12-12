@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
-use gpui::{rgb, rgba, App, Hsla};
+use gpui::{px, rgb, rgba, App, Hsla, Pixels};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
@@ -268,6 +268,48 @@ pub fn grid_line() -> Hsla {
         Mode::Dark => gpui::rgba(0xFFFFFF0E).into(),
         Mode::Light => gpui::rgba(0x0C0D1011).into(),
     }
+}
+
+// ---------- Skala tipografi (POLISH-UIUX B1) ----------
+// Skala tetap 11 / 12 / 13 / 15 / 20 / 28. Komponen memakai helper ini, bukan
+// `text_size(px(..))` mentah. 11 px = batas bawah (label mono teknis,
+// metadata); di bawah itu tidak terbaca di layar HiDPI dengan scaling.
+// Angka display besar (KPI, judul hero >= 16 px) sengaja bebas.
+
+/// 11 px — label mono teknis, metadata, badge.
+pub fn ts_label() -> Pixels {
+    px(11.0)
+}
+/// 12 px — meta sekunder, artis, keterangan.
+pub fn ts_meta() -> Pixels {
+    px(12.0)
+}
+/// 13 px — teks isi kecil, judul baris.
+pub fn ts_body() -> Pixels {
+    px(13.0)
+}
+/// 15 px — judul kartu / seksi kecil.
+pub fn ts_title() -> Pixels {
+    px(15.0)
+}
+/// 20 px — judul seksi.
+#[allow(dead_code)]
+pub fn ts_head() -> Pixels {
+    px(20.0)
+}
+/// 28 px — display.
+pub fn ts_display() -> Pixels {
+    px(28.0)
+}
+
+// ---------- Sudut (POLISH-UIUX B3) ----------
+// GPUI tidak punya clip-path, jadi chamfer Endfield didekati dengan sudut
+// nyaris siku (0–3 px) + corner bracket (`ui::bracketed`). Lingkaran penuh
+// hanya untuk titik indikator, thumb seek, dan gulungan pita (bentuk fisik).
+
+/// 2 px — radius standar kartu, tombol, pill, badge, chip.
+pub fn r_micro() -> Pixels {
+    px(2.0)
 }
 
 // ---------- Font ----------

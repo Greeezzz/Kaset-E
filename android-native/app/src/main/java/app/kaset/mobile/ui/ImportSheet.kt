@@ -38,12 +38,14 @@ import app.kaset.mobile.data.bukaOAuth
 import app.kaset.mobile.kasetcore.AndroidImportCandidate
 import app.kaset.mobile.kasetcore.AndroidImportMatchRow
 import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetOk
 import app.kaset.mobile.ui.theme.KasetPanel2
+import app.kaset.mobile.ui.theme.KasetSegFill
 import kotlinx.coroutines.launch
 
 /**
@@ -216,7 +218,7 @@ fun ImportSheet(model: KasetAppModel, onTutup: () -> Unit) {
                     Text(
                         "YOUTUBE LIKED SYNC",
                         style = Mono10.copy(fontWeight = FontWeight.Bold),
-                        color = KasetAccent,
+                        color = KasetAccentText,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -239,7 +241,7 @@ fun ImportSheet(model: KasetAppModel, onTutup: () -> Unit) {
                         Text(
                             if (model.youtubeLikedMusicOnly) "[x]" else "[ ]",
                             style = Mono10,
-                            color = if (model.youtubeLikedMusicOnly) KasetAccent else KasetInkMuted,
+                            color = if (model.youtubeLikedMusicOnly) KasetAccentText else KasetInkMuted,
                         )
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
@@ -271,7 +273,7 @@ fun ImportSheet(model: KasetAppModel, onTutup: () -> Unit) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = KasetAccent,
+                                color = KasetSegFill,
                             )
                         }
                     }
@@ -318,12 +320,12 @@ fun ImportSheet(model: KasetAppModel, onTutup: () -> Unit) {
                     }
 
                     "COCOK" -> {
-                        Text("Mencocokkan ${progres}/${kandidat.size}…", style = Mono10, color = KasetAccent)
+                        Text("Mencocokkan ${progres}/${kandidat.size}…", style = Mono10, color = KasetAccentText)
                         Spacer(Modifier.height(8.dp))
                         LinearProgressIndicator(
                             progress = { if (kandidat.isEmpty()) 0f else progres.toFloat() / kandidat.size.toFloat() },
                             modifier = Modifier.fillMaxWidth(),
-                            color = KasetAccent,
+                            color = KasetSegFill,
                             trackColor = KasetPanel2,
                         )
                         Spacer(Modifier.height(8.dp))
@@ -343,7 +345,7 @@ fun ImportSheet(model: KasetAppModel, onTutup: () -> Unit) {
                         Text(
                             "$cocok cocok · ${baris.size - cocok} gagal · $dipilihCount dipilih",
                             style = Mono10,
-                            color = KasetAccent,
+                            color = KasetAccentText,
                         )
                         Spacer(Modifier.height(8.dp))
                         baris.forEachIndexed { i, r ->
@@ -367,7 +369,7 @@ fun ImportSheet(model: KasetAppModel, onTutup: () -> Unit) {
                                         else -> "[ ]"
                                     },
                                     style = Mono10,
-                                    color = if (dipilih.contains(i)) KasetAccent else KasetInkMuted,
+                                    color = if (dipilih.contains(i)) KasetAccentText else KasetInkMuted,
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Column(Modifier.weight(1f)) {

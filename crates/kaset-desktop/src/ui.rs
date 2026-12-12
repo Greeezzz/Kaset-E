@@ -100,7 +100,7 @@ pub fn cta(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Statef
         .rounded(px(3.0))
         .bg(theme::accent())
         .text_color(theme::accent_ink())
-        .text_size(px(11.0))
+        .text_size(theme::ts_label())
         .font_family(theme::font_mono())
         .font_weight(gpui::FontWeight::BOLD)
         .hover(|s| s.opacity(0.86))
@@ -118,7 +118,7 @@ pub fn pill(id: impl Into<SharedString>, text: impl Into<SharedString>, on: bool
         .px_2p5()
         .flex()
         .items_center()
-        .rounded_full()
+        .rounded(theme::r_micro())
         .border_1()
         .border_color(if on { theme::accent() } else { theme::line() })
         .bg(if on {
@@ -131,7 +131,7 @@ pub fn pill(id: impl Into<SharedString>, text: impl Into<SharedString>, on: bool
         } else {
             theme::muted()
         })
-        .text_size(px(10.5))
+        .text_size(theme::ts_label())
         .font_family(theme::font_mono())
         .font_weight(gpui::FontWeight::MEDIUM)
         .whitespace_nowrap()
@@ -153,10 +153,10 @@ pub fn badge(_id: impl Into<SharedString>, text: impl Into<SharedString>) -> Div
         .h(px(20.0))
         .flex()
         .items_center()
-        .rounded(px(6.0))
+        .rounded(theme::r_micro())
         .bg(theme::accent_soft())
         .text_color(theme::accent_text())
-        .text_size(px(10.0))
+        .text_size(theme::ts_label())
         .font_family(theme::font_mono())
         .font_weight(gpui::FontWeight::BOLD)
         .child(text.into())
@@ -164,15 +164,38 @@ pub fn badge(_id: impl Into<SharedString>, text: impl Into<SharedString>) -> Div
 
 /// Kartu permukaan mockup (`.surface-card`): panel, garis tipis, sudut 14 px.
 pub fn surface_card() -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .p_4()
-        .rounded(px(14.0))
-        .bg(theme::panel())
-        .border_1()
-        .border_color(theme::line())
+    bracketed(
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_4()
+            .rounded(theme::r_micro())
+            .bg(theme::panel())
+            .border_1()
+            .border_color(theme::line()),
+    )
+}
+
+/// Corner bracket Endfield: siku 10 px di kiri-atas & kanan-bawah.
+///
+/// Pengganti chamfer (GPUI tidak punya clip-path). Siku digambar sebagai
+/// child `absolute` sehingga tidak ikut alur flex/gap pemanggil; elemen dibuat
+/// `relative` di sini. Dekoratif murni — tanpa interaksi.
+pub fn bracketed(el: Div) -> Div {
+    let siku = |atas: bool| {
+        let d = div()
+            .absolute()
+            .w(px(10.0))
+            .h(px(10.0))
+            .border_color(theme::line_strong());
+        if atas {
+            d.top_0().left_0().border_t_2().border_l_2()
+        } else {
+            d.bottom_0().right_0().border_b_2().border_r_2()
+        }
+    };
+    el.relative().child(siku(true)).child(siku(false))
 }
 
 /// Garis aksen pendek di atas judul halaman (`AccentHairline`).
@@ -180,7 +203,7 @@ pub fn hairline() -> Div {
     div()
         .w(px(28.0))
         .h(px(2.0))
-        .rounded_full()
+        .rounded(theme::r_micro())
         .bg(theme::accent())
 }
 
@@ -197,7 +220,7 @@ pub fn switch(id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
         .relative()
         .w(px(44.0))
         .h(px(24.0))
-        .rounded_full()
+        .rounded(theme::r_micro())
         .cursor_pointer()
         .bg(if on {
             theme::accent()
@@ -217,7 +240,7 @@ pub fn switch(id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
                 .left(if on { px(22.0) } else { px(2.0) })
                 .w(px(18.0))
                 .h(px(18.0))
-                .rounded_full()
+                .rounded(theme::r_micro())
                 .bg(if on {
                     theme::accent_ink()
                 } else {
@@ -285,7 +308,7 @@ impl Render for Tip {
             .bg(theme::panel_3())
             .border_1()
             .border_color(theme::line_strong())
-            .text_size(px(11.0))
+            .text_size(theme::ts_label())
             .font_family(theme::font_mono())
             .text_color(theme::ink())
             .child(self.label.clone())
