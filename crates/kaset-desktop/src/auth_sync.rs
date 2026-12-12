@@ -2321,6 +2321,7 @@ mod tests {
         .unwrap();
 
         let cloud = CloudPlaylist {
+            cover_url: None
             client_uuid: "uuid-d4".into(),
             name: "Cloud Baru".into(),
             description: None,
