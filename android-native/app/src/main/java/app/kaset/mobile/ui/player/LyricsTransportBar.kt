@@ -15,10 +15,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.ui.KasetIcons
@@ -40,9 +46,13 @@ internal fun LyricsTransportBar(
     onSeek: (Long) -> Unit,
 ) {
     val durasi = state.durationMs
+    val haptic = LocalHapticFeedback.current
+    // Pratinjau lokal selama drag; seek sungguhan sekali saat jari dilepas.
+    var seret by remember { mutableStateOf<Float?>(null) }
     fun lompat(frac: Float) {
         if (durasi > 0) {
             onSeek((frac.coerceIn(0f, 1f) * durasi).toLong())
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
     }
 
@@ -57,7 +67,12 @@ internal fun LyricsTransportBar(
                 .size(38.dp)
                 .clip(RoundedCornerShape(9.dp))
                 .background(KasetLirikAccent)
-                .pointerInput(Unit) { detectTapGestures { onToggle() } },
+                .pointerInput(Unit) {
+                    detectTapGestures {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggle()
+                    }
+                },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -78,9 +93,20 @@ internal fun LyricsTransportBar(
                     }
                 }
                 .pointerInput(durasi) {
-                    detectHorizontalDragGestures { change, _ ->
-                        lompat(change.position.x / size.width.toFloat())
-                    }
+                    detectHorizontalDragGestures(
+                        onDragStart = { off ->
+                            seret = (off.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        },
+                        onDragEnd = {
+                            seret?.let { lompat(it) }
+                            seret = null
+                        },
+                        onDragCancel = { seret = null },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            seret = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        },
+                    )
                 },
             contentAlignment = Alignment.CenterStart,
         ) {
@@ -94,7 +120,7 @@ internal fun LyricsTransportBar(
                 Box(
                     Modifier
                         .fillMaxWidth(
-                            if (durasi > 0) {
+                            seret ?: if (durasi > 0) {
                                 (state.positionMs.toFloat() / durasi.toFloat()).coerceIn(0f, 1f)
                             } else 0f,
                         )
@@ -104,6 +130,7 @@ internal fun LyricsTransportBar(
             }
         }
         Spacer(Modifier.width(14.dp))
-        Text(formatWaktu(state.positionMs), style = Mono10, color = KasetLirikMuted)
+        val posisiTampil = seret?.let { (it * durasi).toLong() } ?: state.positionMs
+        Text(formatWaktu(posisiTampil), style = Mono10, color = KasetLirikMuted)
     }
 }

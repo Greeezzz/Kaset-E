@@ -493,17 +493,22 @@ private fun MonthlyRecapSection(model: KasetAppModel) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(rekap.kodePita, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
-                val statusLabel = if (rekap.sedangBerjalan) "● REC" else "ARCHIVED"
+                val statusLabel = if (rekap.sedangBerjalan) "REC" else "ARCHIVED"
                 val statusColor = if (rekap.sedangBerjalan) KasetDanger else KasetInkDim
-                Text(
-                    statusLabel,
-                    style = Mono10,
-                    color = statusColor,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .background(KasetPanel2)
                         .border(1.dp, if (rekap.sedangBerjalan) KasetDanger else KasetLine)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
+                ) {
+                    if (rekap.sedangBerjalan) {
+                        // Titik rekam: kotak kecil, bukan glyph `●`.
+                        Box(Modifier.size(5.dp).background(KasetDanger))
+                        Spacer(Modifier.width(5.dp))
+                    }
+                    Text(statusLabel, style = Mono10, color = statusColor)
+                }
             }
             Text(
                 "${rekap.tierPitaKode} // ${rekap.tierPitaLabel}",

@@ -570,8 +570,10 @@ struct Root {
     resolving_track_id: Option<String>,
     /// Playlist sumber lagu aktif (untuk penanda equalizer di sidebar).
     playing_source: Option<i64>,
-    /// Baris track yang sedang di-hover (indikator play di cover/nomor).
-    hover_track: Option<String>,
+    /// Kursor di atas slider volume (label persen + hint ↑/↓).
+    /// Hover baris lagu TIDAK lagi disimpan di sini: pakai `group_hover`
+    /// GPUI supaya tidak ada state/`cx.notify()` khusus hover.
+    vol_hover: bool,
     /// Fase denyut skeleton; naik tiap tick poll 250 ms.
     pulse_tick: u64,
     /// Animasi taktis Endfield (Tahap 7C).
@@ -1341,7 +1343,7 @@ impl Root {
             home_recs_slot: Arc::new(Mutex::new(None)),
             resolving_track_id: None,
             playing_source: None,
-            hover_track: None,
+            vol_hover: false,
             pulse_tick: 0,
             animations_enabled: anim_awal,
             anim_phase: 0.0,
@@ -1698,6 +1700,14 @@ impl Root {
             self.audio.set_volume(v);
             self.show_toast("Audio aktif kembali", ToastKind::Info);
         }
+        self.audio_snap = self.audio.snapshot();
+        cx.notify();
+    }
+
+    /// Naik/turunkan volume relatif (shortcut ↑/↓, langkah 5%).
+    fn nudge_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
+        let v = (self.audio_snap.volume + delta).clamp(0.0, 1.0);
+        self.audio.set_volume(v);
         self.audio_snap = self.audio.snapshot();
         cx.notify();
     }
@@ -2172,19 +2182,26 @@ impl Root {
                                 div()
                                     .id(SharedString::from(format!("res-fav-{}", trk.video_id)))
                                     .cursor_pointer()
+                                    .flex_none()
                                     .w(px(28.0))
-                                    .text_center()
-                                    .text_sm()
-                                    .text_color(if is_fav {
-                                        theme::heart()
-                                    } else {
-                                        theme::muted()
-                                    })
-                                    .hover(|s| s.text_color(theme::accent_text()))
+                                    .h(px(28.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_md()
+                                    .hover(|s| s.bg(theme::panel_2()))
                                     .on_click(cx.listener(move |this, _, _window, cx| {
                                         this.toggle_favorite(&fav_row, cx)
                                     }))
-                                    .child(if is_fav { "♥" } else { "♡" }),
+                                    .child(assets::icon(
+                                        if is_fav { "heart-filled" } else { "heart" },
+                                        15.0,
+                                        if is_fav {
+                                            theme::heart()
+                                        } else {
+                                            theme::muted()
+                                        },
+                                    )),
                             )
                             .child(
                                 div()
@@ -2209,12 +2226,14 @@ impl Root {
                                 div()
                                     .id(SharedString::from(format!("res-more-{}", trk.video_id)))
                                     .cursor_pointer()
+                                    .flex_none()
                                     .w(px(28.0))
-                                    .text_center()
-                                    .text_sm()
-                                    .font_family(theme::font_mono())
-                                    .text_color(theme::muted())
-                                    .hover(|s| s.text_color(theme::ink()))
+                                    .h(px(28.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_md()
+                                    .hover(|s| s.bg(theme::panel_2()))
                                     .on_click(cx.listener(
                                         move |this, ev: &gpui::ClickEvent, _window, cx| {
                                             let pos = match ev {
@@ -2227,7 +2246,7 @@ impl Root {
                                             this.open_track_menu_at(&menu_row, None, pos, cx)
                                         },
                                     ))
-                                    .child("⋯"),
+                                    .child(assets::icon("more", 15.0, theme::muted())),
                             ),
                     );
                 }
@@ -2741,17 +2760,40 @@ impl Root {
         cx.notify();
     }
 
-    /// Label artis + penanda offline kecil (● tersimpan, ↓ sedang diunduh).
-    pub(crate) fn label_artis(&self, trk: &TrackRow) -> String {
-        let mut teks = trk.artist.clone();
-        if self.offline_snap.downloading_ids.contains(&trk.video_id)
-            || self.offline_snap.queued_ids.contains(&trk.video_id)
+    /// Ikon penanda offline kecil: `download` = sedang/antre diunduh,
+    /// `offline` = sudah tersimpan. Warna ikut aksen teks.
+    pub(crate) fn penanda_offline(&self, video_id: &str, size: f32) -> Option<gpui::Svg> {
+        let nama = if self.offline_snap.downloading_ids.contains(video_id)
+            || self.offline_snap.queued_ids.contains(video_id)
         {
-            teks.push_str("  ↓");
-        } else if self.offline_snap.offline_ids.contains(&trk.video_id) {
-            teks.push_str("  ●");
-        }
-        teks
+            "download"
+        } else if self.offline_snap.offline_ids.contains(video_id) {
+            "offline"
+        } else {
+            return None;
+        };
+        Some(assets::icon(nama, size, theme::accent_text()).flex_none())
+    }
+
+    /// Label artis + penanda offline (ikon SVG). Gaya teks (ukuran, font,
+    /// warna) diwarisi dari elemen induk pemanggil.
+    pub(crate) fn artis_dengan_penanda(&self, trk: &TrackRow) -> Div {
+        div()
+            .min_w(px(0.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(SharedString::from(trk.artist.clone())),
+            )
+            .when_some(self.penanda_offline(&trk.video_id, 11.0), |el, ikon| {
+                el.child(ikon)
+            })
     }
 
     pub(crate) fn offline_snap_ref(&self) -> &offline_manager::OfflineSnapshot {
@@ -4343,7 +4385,20 @@ impl Root {
                         .text_sm()
                         .font_family(theme::font_body())
                         .text_color(theme::ink())
-                        .child("♥  FAVORIT"),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(assets::icon(
+                            "heart-filled",
+                            13.0,
+                            if fav_active {
+                                theme::accent_text()
+                            } else {
+                                theme::heart()
+                            },
+                        ))
+                        .child("FAVORIT"),
                 )
                 .child(
                     div()
@@ -4629,7 +4684,7 @@ impl Root {
                                                 this.open_playlist_menu_at(&pl_menu2, pos, cx)
                                             },
                                         ))
-                                        .child("⋯"),
+                                        .child(assets::icon("more", 14.0, theme::muted())),
                                 ),
                         );
                     }
@@ -4688,17 +4743,17 @@ impl Root {
                 }
             },
             ActiveView::Favorites => (
-                "KOLEKSI // FAVORIT  ♥".to_string(),
+                "KOLEKSI // FAVORIT".to_string(),
                 "FAVORIT".to_string(),
                 None,
             ),
             ActiveView::History => (
-                "KOLEKSI // RIWAYAT  ⏱".to_string(),
+                "KOLEKSI // RIWAYAT".to_string(),
                 "RIWAYAT PUTAR".to_string(),
                 None,
             ),
             ActiveView::Offline => (
-                "KOLEKSI // UNDUHAN  ●".to_string(),
+                "KOLEKSI // UNDUHAN".to_string(),
                 "UNDUHAN".to_string(),
                 Some(format!(
                     "{} LAGU · {}",
@@ -5024,15 +5079,34 @@ impl Root {
                         .child(
                             ui::pill(
                                 "sort-menu-btn",
-                                format!(
-                                    "URUTKAN: {} {} ▾",
-                                    self.track_sort.label(),
-                                    if self.track_sort_desc { "↓" } else { "↑" }
-                                ),
+                                format!("URUTKAN: {}", self.track_sort.label()),
                                 self.sort_menu_open,
                             )
                             .h(px(34.0))
                             .px_3()
+                            .gap_1()
+                            .child(assets::icon(
+                                if self.track_sort_desc {
+                                    "arrow-down"
+                                } else {
+                                    "arrow-up"
+                                },
+                                12.0,
+                                if self.sort_menu_open {
+                                    theme::accent_ink()
+                                } else {
+                                    theme::muted()
+                                },
+                            ))
+                            .child(assets::icon(
+                                "chevron-down",
+                                12.0,
+                                if self.sort_menu_open {
+                                    theme::accent_ink()
+                                } else {
+                                    theme::muted()
+                                },
+                            ))
                             .on_click(cx.listener(
                                 |this, _, _w, cx| {
                                     this.profile_menu = false;
@@ -5166,12 +5240,12 @@ impl Root {
             let (t, h) = match self.view {
                 ActiveView::Favorites => (
                     "BELUM ADA FAVORIT",
-                    "Tekan ♥ pada baris lagu untuk menyimpannya di sini.",
+                    "Tekan ikon hati pada baris lagu untuk menyimpannya di sini.",
                 ),
                 ActiveView::History => ("RIWAYAT KOSONG", "Lagu yang diputar akan muncul di sini."),
                 ActiveView::Offline => (
                     "BELUM ADA UNDUHAN",
-                    "Unduh lagu dari menu ⋯ agar bisa diputar tanpa internet.",
+                    "Unduh lagu dari menu titik tiga agar bisa diputar tanpa internet.",
                 ),
                 _ => (
                     "NO TRACKS // STANDBY",
@@ -5232,8 +5306,9 @@ impl Root {
                         && matches!(this.audio_snap.status, PlaybackStatus::Playing);
                     let is_resolving =
                         this.resolving_track_id.as_deref() == Some(trk.video_id.as_str());
-                    let is_hover = this.hover_track.as_deref() == Some(trk.video_id.as_str());
-                    let hover_vid = trk.video_id.clone();
+                    // Grup hover per baris: overlay play muncul lewat `group_hover`
+                    // (gaya murni GPUI), bukan state `Root` + `cx.notify()`.
+                    let grup_baris = SharedString::from(format!("trk-row-{idx}"));
                     let is_fav = this.fav_ids.contains(&trk.video_id);
                     let is_offline = this.offline_snap.offline_ids.contains(&trk.video_id);
                     let is_unduh = this.offline_snap.downloading_ids.contains(&trk.video_id)
@@ -5252,20 +5327,7 @@ impl Root {
                                     this.open_track_menu_at(&trk_rmenu, playlist_id, pos, cx);
                                 }),
                             )
-                            .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
-                                let berubah = if *hovered {
-                                    this.hover_track = Some(hover_vid.clone());
-                                    true
-                                } else if this.hover_track.as_deref() == Some(hover_vid.as_str()) {
-                                    this.hover_track = None;
-                                    true
-                                } else {
-                                    false
-                                };
-                                if berubah {
-                                    cx.notify();
-                                }
-                            }))
+                            .group(grup_baris.clone())
                             .w_full()
                             .h(px(48.0))
                             .relative()
@@ -5347,25 +5409,31 @@ impl Root {
                                                 &trk.title,
                                                 &this.covers,
                                             ))
-                                            .when(is_hover || is_resolving, |el| {
-                                                el.child(
-                                                    div()
-                                                        .absolute()
-                                                        .top(px(8.0))
-                                                        .left(px(8.0))
-                                                        .size(px(20.0))
-                                                        .rounded_full()
-                                                        .bg(theme::accent())
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .child(assets::icon(
-                                                            "play",
-                                                            11.0,
-                                                            theme::accent_ink(),
-                                                        )),
-                                                )
-                                            }),
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .top(px(8.0))
+                                                    .left(px(8.0))
+                                                    .size(px(20.0))
+                                                    .rounded_full()
+                                                    .bg(theme::accent())
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    // Selalu ada di tree; tampil saat baris
+                                                    // di-hover (grup) atau sedang di-resolve.
+                                                    .when(!is_resolving, |el| {
+                                                        el.invisible()
+                                                            .group_hover(grup_baris.clone(), |s| {
+                                                                s.visible()
+                                                            })
+                                                    })
+                                                    .child(assets::icon(
+                                                        "play",
+                                                        11.0,
+                                                        theme::accent_ink(),
+                                                    )),
+                                            ),
                                     )
                                     .child(
                                         div()
@@ -5405,22 +5473,24 @@ impl Root {
                                                                 trk.artist.clone(),
                                                             )),
                                                     )
-                                                    .when(is_offline, |el| {
+                                                    .when(is_offline && !is_unduh, |el| {
                                                         el.child(
-                                                            div()
-                                                                .text_xs()
-                                                                .font_family(theme::font_mono())
-                                                                .text_color(theme::accent_text())
-                                                                .child("●"),
+                                                            assets::icon(
+                                                                "offline",
+                                                                11.0,
+                                                                theme::accent_text(),
+                                                            )
+                                                            .flex_none(),
                                                         )
                                                     })
                                                     .when(is_unduh, |el| {
                                                         el.child(
-                                                            div()
-                                                                .text_xs()
-                                                                .font_family(theme::font_mono())
-                                                                .text_color(theme::accent_text())
-                                                                .child("↓"),
+                                                            assets::icon(
+                                                                "download",
+                                                                11.0,
+                                                                theme::accent_text(),
+                                                            )
+                                                            .flex_none(),
                                                         )
                                                     }),
                                             ),
@@ -5430,30 +5500,39 @@ impl Root {
                                 div()
                                     .id(SharedString::from(format!("trk-fav-{idx}")))
                                     .cursor_pointer()
+                                    .flex_none()
                                     .w(px(28.0))
-                                    .text_center()
-                                    .text_sm()
-                                    .text_color(if is_fav {
-                                        theme::heart()
-                                    } else {
-                                        theme::muted()
-                                    })
-                                    .hover(|s| s.text_color(theme::accent_text()))
+                                    .h(px(28.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_md()
+                                    .hover(|s| s.bg(theme::panel_3()))
                                     .on_click(cx.listener(move |this, _, _window, cx| {
                                         this.toggle_favorite(&trk_fav, cx)
                                     }))
-                                    .child(if is_fav { "♥" } else { "♡" }),
+                                    .child(assets::icon(
+                                        if is_fav { "heart-filled" } else { "heart" },
+                                        15.0,
+                                        if is_fav {
+                                            theme::heart()
+                                        } else {
+                                            theme::muted()
+                                        },
+                                    )),
                             )
                             .child(
                                 div()
                                     .id(SharedString::from(format!("trk-more-{idx}")))
                                     .cursor_pointer()
+                                    .flex_none()
                                     .w(px(28.0))
-                                    .text_center()
-                                    .text_sm()
-                                    .font_family(theme::font_mono())
-                                    .text_color(theme::muted())
-                                    .hover(|s| s.text_color(theme::ink()))
+                                    .h(px(28.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_md()
+                                    .hover(|s| s.bg(theme::panel_3()))
                                     .on_click(cx.listener(
                                         move |this, ev: &gpui::ClickEvent, _window, cx| {
                                             let pos = match ev {
@@ -5466,7 +5545,7 @@ impl Root {
                                             this.open_track_menu_at(&trk_menu, playlist_id, pos, cx)
                                         },
                                     ))
-                                    .child("⋯"),
+                                    .child(assets::icon("more", 15.0, theme::muted())),
                             )
                             .child(
                                 div()
@@ -6273,7 +6352,11 @@ impl Root {
                         .id("sort-asc")
                         .flex_1()
                         .cursor_pointer()
-                        .text_center()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_center()
+                        .gap_1()
                         .py_1()
                         .text_xs()
                         .font_family(theme::font_mono())
@@ -6289,14 +6372,27 @@ impl Root {
                             this.simpan_sort_lagu();
                             cx.notify();
                         }))
-                        .child("Naik ↑"),
+                        .child("Naik")
+                        .child(assets::icon(
+                            "arrow-up",
+                            11.0,
+                            if !self.track_sort_desc {
+                                theme::accent_ink()
+                            } else {
+                                theme::muted()
+                            },
+                        )),
                 )
                 .child(
                     div()
                         .id("sort-desc")
                         .flex_1()
                         .cursor_pointer()
-                        .text_center()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_center()
+                        .gap_1()
                         .py_1()
                         .text_xs()
                         .font_family(theme::font_mono())
@@ -6312,7 +6408,16 @@ impl Root {
                             this.simpan_sort_lagu();
                             cx.notify();
                         }))
-                        .child("Turun ↓"),
+                        .child("Turun")
+                        .child(assets::icon(
+                            "arrow-down",
+                            11.0,
+                            if self.track_sort_desc {
+                                theme::accent_ink()
+                            } else {
+                                theme::muted()
+                            },
+                        )),
                 ),
         )
     }
@@ -6712,11 +6817,19 @@ impl Render for Root {
                 if typing || ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform {
                     return;
                 }
+                // Hint shortcut ini juga tampil di tooltip player bar
+                // (`player_bar.rs`) — ubah keduanya bersamaan.
                 match ks.key.as_str() {
                     "space" => this.toggle_pause(cx),
                     "left" => this.seek_delta(-5000, cx),
                     "right" => this.seek_delta(5000, cx),
+                    "up" => this.nudge_volume(0.05, cx),
+                    "down" => this.nudge_volume(-0.05, cx),
                     "m" => this.toggle_mute(cx),
+                    "s" => this.toggle_shuffle(cx),
+                    "r" => this.cycle_repeat(cx),
+                    "l" => this.toggle_lyrics(cx),
+                    "q" => this.toggle_queue_panel(cx),
                     _ => {}
                 }
             }))

@@ -36,8 +36,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -114,6 +116,7 @@ fun QueueSheet(
 
     val listState = rememberLazyListState()
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val defaultItemHeightPx = with(density) { 62.dp.toPx() }
     val autoScrollEdgePx = with(density) { 52.dp.toPx() }
 
@@ -167,6 +170,8 @@ fun QueueSheet(
                     dragSection = section
                     dragLocal = i
                     dragDeltaY = 0f
+                    // Getar "angkat" saat baris mulai diseret.
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 }
             },
             onDragEnd = {
@@ -192,6 +197,7 @@ fun QueueSheet(
                     if (dragDeltaY > stepPx * 0.55f) {
                         onMove(base + dragLocal, base + dragLocal + 1)
                         dragLocal += 1
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         dragDeltaY -= stepPx
                     } else {
                         break
@@ -207,6 +213,7 @@ fun QueueSheet(
                     if (dragDeltaY < -stepPx * 0.55f) {
                         onMove(base + dragLocal, base + dragLocal - 1)
                         dragLocal -= 1
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         dragDeltaY += stepPx
                     } else {
                         break

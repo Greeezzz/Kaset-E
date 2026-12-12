@@ -4,7 +4,7 @@
 //! mengembalikan `Div` biasa supaya pemanggil tetap bisa merantai `.on_click`,
 //! `.id`, atau `.when` seperti elemen GPUI lain.
 
-use gpui::{div, prelude::*, px, Div, SharedString, Stateful};
+use gpui::{div, prelude::*, px, AnyView, App, Div, SharedString, Stateful, Window};
 
 use crate::theme;
 
@@ -263,4 +263,55 @@ pub fn toast(message: &str, color: gpui::Hsla) -> Div {
         .border_l_4()
         .text_color(theme::ink())
         .child(SharedString::from(message.to_string()))
+}
+
+/// Tooltip taktis (label mono + hint shortcut opsional di kotak kecil).
+///
+/// Dipasang lewat `.tooltip(ui::tip("ACAK", Some("S")))` pada elemen ber-`id`.
+pub struct Tip {
+    label: SharedString,
+    kunci: Option<SharedString>,
+}
+
+impl Render for Tip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .bg(theme::panel_3())
+            .border_1()
+            .border_color(theme::line_strong())
+            .text_size(px(11.0))
+            .font_family(theme::font_mono())
+            .text_color(theme::ink())
+            .child(self.label.clone())
+            .when_some(self.kunci.clone(), |el, k| {
+                el.child(
+                    div()
+                        .px_1()
+                        .border_1()
+                        .border_color(theme::line_strong())
+                        .text_color(theme::accent_text())
+                        .child(k),
+                )
+            })
+    }
+}
+
+/// Builder tooltip untuk `StatefulInteractiveElement::tooltip`.
+pub fn tip(
+    label: &'static str,
+    kunci: Option<&'static str>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |_window, cx| {
+        cx.new(|_| Tip {
+            label: SharedString::from(label),
+            kunci: kunci.map(SharedString::from),
+        })
+        .into()
+    }
 }

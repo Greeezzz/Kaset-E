@@ -376,7 +376,13 @@ fun WalkmanSheet(
             }
 
             Spacer(Modifier.height(8.dp))
-            KasetSeekBar(state.positionMs, state.durationMs, onSeek, onSeekFinished = { ketuk() })
+            KasetSeekBar(
+                state.positionMs,
+                state.durationMs,
+                onSeek,
+                // Tick halus saat seek "snap" (tap atau lepas drag).
+                onSeekFinished = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+            )
 
             Spacer(Modifier.height(6.dp))
             Row(

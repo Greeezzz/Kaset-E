@@ -591,10 +591,15 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                             color = KasetInkDim,
                         )
                     }
-                    Text(
-                        if (diagTerbuka) "▲" else "▼",
-                        style = Mono10,
-                        color = KasetInkMuted,
+                    androidx.compose.material3.Icon(
+                        if (diagTerbuka) app.kaset.mobile.ui.KasetIcons.ChevronUp else app.kaset.mobile.ui.KasetIcons.ChevronDown,
+                        contentDescription = if (diagTerbuka) {
+                            I18n.p("Tutup diagnostik", "Collapse diagnostics")
+                        } else {
+                            I18n.p("Buka diagnostik", "Expand diagnostics")
+                        },
+                        tint = KasetInkMuted,
+                        modifier = Modifier.size(16.dp),
                     )
                 }
                 AnimatedVisibility(
@@ -687,7 +692,12 @@ private fun BannerSukses(pesan: String, onDismiss: (() -> Unit)? = null) {
             .padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = if (onDismiss != null) 4.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("✓", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetOk)
+        androidx.compose.material3.Icon(
+            app.kaset.mobile.ui.KasetIcons.Check,
+            contentDescription = null,
+            tint = KasetOk,
+            modifier = Modifier.size(14.dp),
+        )
         Spacer(Modifier.width(8.dp))
         Text(pesan, style = Body12, color = KasetInk, maxLines = 3, modifier = Modifier.weight(1f))
         if (onDismiss != null) {

@@ -143,13 +143,21 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 )
                 .child(
                     div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
+                        .min_w(px(0.0))
                         .text_size(px(10.5))
                         .font_family(theme::font_mono())
                         .text_color(theme::lirik_redup())
                         .whitespace_nowrap()
                         .overflow_hidden()
+                        // Titik status: kotak kecil (bahasa bentuk Endfield),
+                        // bukan glyph `●`.
+                        .child(div().flex_none().size(px(5.0)).bg(theme::lirik_aksen()))
                         .child(SharedString::from(format!(
-                            "● {} · {} · {}{} ms",
+                            "{} · {} · {}{} ms",
                             status,
                             artis,
                             if offset >= 0 { "+" } else { "" },

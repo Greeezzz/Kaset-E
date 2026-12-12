@@ -28,6 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,6 +45,7 @@ import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetLineStrong
 import app.kaset.mobile.ui.theme.KasetPanel
+import app.kaset.mobile.ui.theme.KasetSegFill
 
 /** Tab bawah 58dp + safe area (1:1 mockup). */
 @Composable
@@ -137,6 +140,7 @@ fun MiniPlayerBar(
         label = "miniProgress",
     ).value
     val cardShape = RoundedCornerShape(16.dp)
+    val haptic = LocalHapticFeedback.current
 
     Box(
         Modifier
@@ -157,7 +161,8 @@ fun MiniPlayerBar(
                     Modifier
                         .fillMaxWidth(fraction)
                         .height(2.dp)
-                        .background(KasetAccent),
+                        // Tinta di tema terang: kuning tipis 2dp tak terlihat di kertas.
+                        .background(KasetSegFill),
                 )
             }
 
@@ -211,7 +216,10 @@ fun MiniPlayerBar(
                         .size(40.dp)
                         .clip(ChamferShape(7.dp))
                         .background(KasetAccent)
-                        .clickable(onClick = onToggle),
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggle()
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(

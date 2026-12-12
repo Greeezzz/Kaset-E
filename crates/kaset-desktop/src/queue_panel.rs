@@ -213,7 +213,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .text_color(theme::muted())
                                 .whitespace_nowrap()
                                 .overflow_hidden()
-                                .child(SharedString::from(root.label_artis(trk))),
+                                .child(root.artis_dengan_penanda(trk)),
                         ),
                 ),
         );
@@ -273,7 +273,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
 
         for (idx, trk) in root.user_queue_items.iter().enumerate() {
             let title = trk.title.clone();
-            let artist = root.label_artis(trk);
+            let artist = root.artis_dengan_penanda(trk);
             let cover = covers::art(34.0, &trk.video_id, &trk.title, &root.covers);
             special_box = special_box.child(
                 div()
@@ -313,7 +313,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                     .text_color(theme::muted())
                                     .whitespace_nowrap()
                                     .overflow_hidden()
-                                    .child(SharedString::from(artist)),
+                                    .child(artist),
                             ),
                     )
                     .child(
@@ -481,7 +481,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                                 .text_color(theme::muted())
                                                 .whitespace_nowrap()
                                                 .overflow_hidden()
-                                                .child(SharedString::from(this.label_artis(trk))),
+                                                .child(this.artis_dengan_penanda(trk)),
                                         )
                                         .when(is_saran, |el| {
                                             el.child(

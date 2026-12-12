@@ -2,7 +2,7 @@
 
 use gpui::{div, prelude::*, px, Context, Div, SharedString, Stateful, Window};
 
-use crate::{assets, theme, ui, ActiveView, Root, SidebarForm};
+use crate::{anim, assets, theme, ui, ActiveView, Root, SidebarForm};
 
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     let gelap = theme::mode() == theme::Mode::Dark;
@@ -123,18 +123,16 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                     },
                 ))
                 .when(root.auth.syncing, |el| {
-                    let frame = match ((root.anim_phase * 8.0) as usize) % 4 {
-                        0 => "◐",
-                        1 => "◓",
-                        2 => "◑",
-                        _ => "◒",
-                    };
+                    // Indikator sinkron: bar scan taktis mini (bukan glyph
+                    // ◐◓◑◒ yang bentuknya bergantung font fallback).
                     el.child(
                         div()
-                            .text_xs()
-                            .font_family(theme::font_mono())
-                            .text_color(theme::accent_text())
-                            .child(SharedString::from(frame)),
+                            .flex_none()
+                            .w(px(18.0))
+                            .child(anim::tactical_scanner_bar(
+                                root.anim_phase,
+                                theme::accent_text(),
+                            )),
                     )
                 }),
         );

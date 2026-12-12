@@ -73,6 +73,13 @@ val KasetAccentSoft: Color get() = if (Tampilan.darkTheme) AccentSoftDark else A
 val KasetDanger: Color get() = if (Tampilan.darkTheme) TacticalDangerDark else TacticalDangerLight
 val KasetOk: Color get() = if (Tampilan.darkTheme) TacticalOkDark else TacticalOkLight
 
+/**
+ * Isi bar progres/seek/volume. Terminal Malam: kuning aksen. Terminal Kertas:
+ * tinta — kuning di atas kertas putih cuma ~1.6:1 (di bawah minimum 3:1 untuk
+ * komponen UI), jadi bar progres nyaris tak terlihat.
+ */
+val KasetSegFill: Color get() = if (Tampilan.darkTheme) TacticalAccentDark else TacticalInk
+
 // ------------------------------------------------------ artwork kaset (statis)
 // Warna fisik kaset: sengaja TIDAK ikut tema supaya dek tetap terbaca sama di
 // Terminal Malam maupun Terminal Kertas.

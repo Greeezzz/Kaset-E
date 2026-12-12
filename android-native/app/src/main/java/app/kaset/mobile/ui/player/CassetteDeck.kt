@@ -390,16 +390,28 @@ private fun LcdStrip(state: PlaybackUiState, progress: Float) {
                     style = Lcd15,
                     color = if (state.isPlaying && Tampilan.aksen) KasetAccent else KasetInkMuted,
                 )
-            Text(
-                when {
-                    state.isResolving || state.isBuffering -> "MENCARI STREAM"
-                    state.status == "error" -> "GAGAL"
-                    state.isPlaying -> "PLAY ▶"
-                    else -> "PAUSE ❚❚"
-                },
-                style = Mono10,
-                color = KasetInkMuted,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when {
+                        state.isResolving || state.isBuffering -> "MENCARI STREAM"
+                        state.status == "error" -> "GAGAL"
+                        state.isPlaying -> "PLAY"
+                        else -> "PAUSE"
+                    },
+                    style = Mono10,
+                    color = KasetInkMuted,
+                )
+                // Ikon status (bukan glyph ▶ / ❚❚ yang bentuknya ikut font).
+                if (!(state.isResolving || state.isBuffering) && state.status != "error") {
+                    Spacer(Modifier.width(4.dp))
+                    androidx.compose.material3.Icon(
+                        if (state.isPlaying) app.kaset.mobile.ui.KasetIcons.Play else app.kaset.mobile.ui.KasetIcons.Pause,
+                        contentDescription = null,
+                        tint = KasetInkMuted,
+                        modifier = Modifier.size(10.dp),
+                    )
+                }
+            }
         }
             // VU meter: tinggi mengikuti posisi dalam bar, kanal kiri/kanan beda fase.
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {

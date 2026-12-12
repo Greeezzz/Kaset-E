@@ -82,6 +82,7 @@ import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetLineStrong
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
+import app.kaset.mobile.ui.theme.KasetSegFill
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 
@@ -445,10 +446,14 @@ fun KasetSeekBar(
     modifier: Modifier = Modifier,
     onSeekFinished: () -> Unit = {},
 ) {
+    // Selama drag hanya pratinjau lokal yang berubah; `onSeek` dipanggil SEKALI
+    // saat jari dilepas (atau saat tap). Seek tiap frame drag membanjiri stream
+    // googlevideo dengan request range → audio tersendat.
     var dragging by remember { mutableStateOf(false) }
     var seret by remember { mutableStateOf(0f) }
     var lebar by remember { mutableStateOf(1f) }
     val pecahan = if (dragging) seret else if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val posisiTampil = if (dragging) (seret * durationMs.toFloat()).toLong() else positionMs
 
     Column(modifier = modifier.fillMaxWidth()) {
         Box(
@@ -458,7 +463,10 @@ fun KasetSeekBar(
                 .onSizeChanged { lebar = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(durationMs) {
                     detectTapGestures { pos ->
-                        onSeek((pos.x / lebar * durationMs.toFloat()).toLong().coerceIn(0L, durationMs))
+                        if (durationMs > 0) {
+                            onSeek((pos.x / lebar * durationMs.toFloat()).toLong().coerceIn(0L, durationMs))
+                            onSeekFinished()
+                        }
                     }
                 }
                 .pointerInput(durationMs) {
@@ -469,31 +477,32 @@ fun KasetSeekBar(
                         },
                         onDragEnd = {
                             dragging = false
-                            onSeek((seret * durationMs.toFloat()).toLong())
+                            if (durationMs > 0) {
+                                onSeek((seret * durationMs.toFloat()).toLong().coerceIn(0L, durationMs))
+                            }
                             onSeekFinished()
                         },
                         onDragCancel = { dragging = false },
                         onDrag = { change, _ ->
                             change.consume()
                             seret = (change.position.x / lebar).coerceIn(0f, 1f)
-                            onSeek((seret * durationMs.toFloat()).toLong())
                         },
                     )
                 },
             contentAlignment = Alignment.CenterStart,
         ) {
             Box(Modifier.fillMaxWidth().height(3.dp).background(KasetLine))
-            Box(Modifier.fillMaxWidth(pecahan).height(3.dp).background(KasetAccent))
+            Box(Modifier.fillMaxWidth(pecahan).height(3.dp).background(KasetSegFill))
             Box(
                 Modifier
                     .offset { IntOffset((lebar * pecahan).toInt() - 2, 0) }
                     .width(4.dp)
-                    .height(16.dp)
-                    .background(KasetAccent),
+                    .height(if (dragging) 20.dp else 16.dp)
+                    .background(KasetSegFill),
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(formatWaktu(positionMs), style = Mono10, color = KasetInkMuted)
+            Text(formatWaktu(posisiTampil), style = Mono10, color = if (dragging) KasetInk else KasetInkMuted)
             Text(formatWaktu(durationMs), style = Mono10, color = KasetInkMuted)
         }
     }

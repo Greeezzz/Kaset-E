@@ -8,7 +8,7 @@ use gpui::{div, prelude::*, px, Bounds, Context, Div, MouseButton, Pixels, Share
 use kaset_core::models::RepeatMode;
 
 use crate::audio::PlaybackStatus;
-use crate::{anim, assets, covers, theme, PanelTab, Root};
+use crate::{anim, assets, covers, theme, ui, PanelTab, Root};
 
 pub fn bounds_slot() -> Rc<Cell<Bounds<Pixels>>> {
     Rc::new(Cell::new(Bounds::default()))
@@ -29,11 +29,16 @@ fn fmt(ms: u64) -> String {
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
+/// Tombol ikon 32×32 player bar. `tip` + `kunci` jadi tooltip taktis
+/// (mis. `ACAK` + `S`) supaya fungsi & shortcut-nya bisa ditemukan.
+#[allow(clippy::too_many_arguments)]
 fn round_btn(
     id: &'static str,
     nama: &'static str,
     aktif: bool,
     warna: gpui::Hsla,
+    tip: &'static str,
+    kunci: Option<&'static str>,
     cx: &mut Context<Root>,
     aksi: fn(&mut Root, &mut Context<Root>),
 ) -> gpui::Stateful<Div> {
@@ -50,6 +55,7 @@ fn round_btn(
         .when(aktif, |el| el.bg(theme::panel_2()))
         .hover(|s| s.bg(theme::panel_2()))
         .on_click(cx.listener(move |this, _, _w, cx| aksi(this, cx)))
+        .tooltip(ui::tip(tip, kunci))
         .child(assets::icon(
             nama,
             17.0,
@@ -141,62 +147,87 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                 ),
         )
         .child(
+            // Fav & simpan: 32×32 (sama dengan tombol transport), jarak 4 px.
             div()
-                .id("pb-fav")
                 .flex_none()
-                .w(px(28.0))
-                .h(px(28.0))
                 .flex()
+                .flex_row()
                 .items_center()
-                .justify_center()
-                .rounded_md()
-                .cursor_pointer()
-                .hover(|s| s.bg(theme::panel_2()))
-                .on_click(cx.listener(|this, _, _w, cx| {
-                    if let Some(t) = this.selected_track.clone() {
-                        this.toggle_favorite(&t, cx);
-                    }
-                }))
-                .child(anim::pop(
+                .gap_1()
+                .child(
                     div()
+                        .id("pb-fav")
+                        .flex_none()
+                        .w(px(32.0))
+                        .h(px(32.0))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(assets::icon(
-                            if fav { "heart-filled" } else { "heart" },
-                            16.0,
-                            if fav { theme::heart() } else { theme::muted() },
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme::panel_2()))
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            if let Some(t) = this.selected_track.clone() {
+                                this.toggle_favorite(&t, cx);
+                            }
+                        }))
+                        .tooltip(ui::tip(
+                            if fav {
+                                "HAPUS DARI FAVORIT"
+                            } else {
+                                "FAVORITKAN"
+                            },
+                            None,
+                        ))
+                        .child(anim::pop(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(assets::icon(
+                                    if fav { "heart-filled" } else { "heart" },
+                                    17.0,
+                                    if fav { theme::heart() } else { theme::muted() },
+                                )),
+                            SharedString::from(format!("pb-fav-pop-{fav}")),
+                            root.animations_enabled,
                         )),
-                    SharedString::from(format!("pb-fav-pop-{fav}")),
-                    root.animations_enabled,
-                )),
-        )
-        .child(
-            div()
-                .id("pb-saved")
-                .flex_none()
-                .w(px(28.0))
-                .h(px(28.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .cursor_pointer()
-                .hover(|s| s.bg(theme::panel_2()))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    if let Some(t) = this.selected_track.clone() {
-                        this.open_picker(t, window, cx);
-                    }
-                }))
-                .child(assets::icon(
-                    if tersimpan { "check" } else { "plus" },
-                    16.0,
-                    if tersimpan {
-                        theme::ok()
-                    } else {
-                        theme::muted()
-                    },
-                )),
+                )
+                .child(
+                    div()
+                        .id("pb-saved")
+                        .flex_none()
+                        .w(px(32.0))
+                        .h(px(32.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme::panel_2()))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if let Some(t) = this.selected_track.clone() {
+                                this.open_picker(t, window, cx);
+                            }
+                        }))
+                        .tooltip(ui::tip(
+                            if tersimpan {
+                                "TERSIMPAN · ATUR PLAYLIST"
+                            } else {
+                                "SIMPAN KE PLAYLIST"
+                            },
+                            None,
+                        ))
+                        .child(assets::icon(
+                            if tersimpan { "check" } else { "plus" },
+                            17.0,
+                            if tersimpan {
+                                theme::ok()
+                            } else {
+                                theme::muted()
+                            },
+                        )),
+                ),
         );
 
     // ---------- ZONA TENGAH ----------
@@ -217,9 +248,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
             .h(px(ts))
             .flex_shrink_0()
             .rounded_full()
-            .bg(theme::accent())
+            // `seg_fill`: kuning di Terminal Malam, tinta di Terminal Kertas
+            // (kuning di atas kertas hanya ~1.8:1, di bawah minimum 3:1).
+            .bg(theme::seg_fill())
             .border_1()
-            .border_color(theme::accent().opacity(if besar { 0.38 } else { 0.0 }))
+            .border_color(theme::seg_fill().opacity(if besar { 0.38 } else { 0.0 }))
     });
 
     let track = div()
@@ -276,7 +309,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     div()
                         .h_full()
                         .w(gpui::relative(preview as f32))
-                        .bg(theme::accent()),
+                        .bg(theme::seg_fill()),
                 ),
         )
         .when(resolving && root.animations_enabled, |el| {
@@ -286,7 +319,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     .top(px(6.0))
                     .left(px(0.0))
                     .right(px(0.0))
-                    .child(anim::tactical_scanner_bar(root.anim_phase, theme::accent())),
+                    .child(anim::tactical_scanner_bar(
+                        root.anim_phase,
+                        theme::seg_fill(),
+                    )),
             )
         })
         .when_some(thumb, |el, t| el.child(t));
@@ -337,6 +373,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                             "shuffle",
                             root.shuffle_on,
                             theme::muted(),
+                            if !root.shuffle_on {
+                                "ACAK: MATI"
+                            } else if root.shuffle_pintar {
+                                "ACAK: PINTAR"
+                            } else {
+                                "ACAK: NYALA"
+                            },
+                            Some("S"),
                             cx,
                             |this, cx| this.toggle_shuffle(cx),
                         ))
@@ -376,6 +420,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     "prev",
                     false,
                     theme::ink(),
+                    "SEBELUMNYA",
+                    Some("SHIFT+←"),
                     cx,
                     |this, cx| this.play_prev(cx),
                 ))
@@ -393,6 +439,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .cursor_pointer()
                         .hover(|s| s.opacity(0.9))
                         .on_click(cx.listener(|this, _, _w, cx| this.toggle_pause(cx)))
+                        .tooltip(ui::tip(
+                            if playing { "JEDA" } else { "PUTAR" },
+                            Some("SPASI"),
+                        ))
                         .child(if resolving {
                             div()
                                 .text_size(px(11.0))
@@ -414,6 +464,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     "next",
                     false,
                     theme::ink(),
+                    "BERIKUTNYA",
+                    Some("SHIFT+→"),
                     cx,
                     |this, cx| this.play_next(cx),
                 ))
@@ -425,6 +477,12 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                             rep_nama,
                             rep_aktif,
                             theme::muted(),
+                            match root.repeat_mode {
+                                RepeatMode::Off => "ULANG: MATI",
+                                RepeatMode::All => "ULANG: SEMUA",
+                                RepeatMode::One => "ULANG: SATU LAGU",
+                            },
+                            Some("R"),
                             cx,
                             |this, cx| this.cycle_repeat(cx),
                         ))
@@ -500,6 +558,12 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
             }
         })
         .id("pb-vol")
+        .on_hover(cx.listener(|this, hovered: &bool, _w, cx| {
+            if this.vol_hover != *hovered {
+                this.vol_hover = *hovered;
+                cx.notify();
+            }
+        }))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener({
@@ -529,8 +593,35 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                 .w_full()
                 .h(px(4.0))
                 .bg(theme::seg_empty())
-                .child(div().h_full().w(gpui::relative(vol)).bg(theme::accent())),
+                .child(div().h_full().w(gpui::relative(vol)).bg(theme::seg_fill())),
         );
+
+    // Label persen saat hover/drag, plus hint shortcut ↑/↓.
+    let vol_label = (root.vol_hover || root.vol_drag).then(|| {
+        let lebar_vol = 86.0_f32;
+        let left = (vol * lebar_vol - 26.0).clamp(-8.0, lebar_vol - 44.0);
+        div()
+            .absolute()
+            .bottom(px(18.0))
+            .left(px(left))
+            .px_1()
+            .whitespace_nowrap()
+            .bg(theme::panel_2())
+            .border_1()
+            .border_color(theme::line())
+            .text_xs()
+            .font_family(theme::font_mono())
+            .text_color(theme::accent_text())
+            .child(SharedString::from(format!(
+                "{}% · ↑↓",
+                (vol * 100.0).round() as u32
+            )))
+    });
+    let slider = div()
+        .relative()
+        .flex_none()
+        .child(slider)
+        .when_some(vol_label, |el, l| el.child(l));
 
     let timer_aktif = root.sleep_deadline.is_some() || root.sleep_end_of_track;
     let mut kanan = div()
@@ -546,6 +637,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
             "timer",
             timer_aktif,
             theme::muted(),
+            "SLEEP TIMER",
+            None,
             cx,
             |this, cx| {
                 this.sleep_menu_open = !this.sleep_menu_open;
@@ -567,6 +660,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
             "lyrics",
             root.panel_open && root.panel_tab == PanelTab::Lyrics && !root.right_now_playing,
             theme::muted(),
+            "LIRIK",
+            Some("L"),
             cx,
             |this, cx| this.toggle_lyrics(cx),
         ))
@@ -575,6 +670,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
             "queue",
             root.panel_open && root.panel_tab == PanelTab::Queue && !root.right_now_playing,
             theme::muted(),
+            "ANTREAN",
+            Some("Q"),
             cx,
             |this, cx| this.toggle_queue_panel(cx),
         ))
@@ -583,6 +680,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
             if muted { "volume-mute" } else { "volume" },
             false,
             theme::muted(),
+            if muted { "BUNYIKAN" } else { "BISUKAN" },
+            Some("M"),
             cx,
             |this, cx| this.toggle_mute(cx),
         ))

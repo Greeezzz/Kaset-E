@@ -52,3 +52,5 @@ android-native/local.properties
 android-native/.kotlin/
 android-native/app/src/main/jniLibs/
 android-native/app/src/main/java/app/kaset/mobile/kasetcore/
+
+.agents/
