@@ -12,8 +12,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -107,6 +109,7 @@ fun WalkmanSheet(
     val haptic = LocalHapticFeedback.current
     fun ketuk() = haptic.performHapticFeedback(HapticFeedbackType.LongPress)
     var detailGalat by remember { mutableStateOf<String?>(null) }
+    var galatDitutup by remember(state.videoId, state.errorDetail) { mutableStateOf(false) }
     var sleepBuka by remember { mutableStateOf(false) }
 
     Column(
@@ -118,6 +121,11 @@ fun WalkmanSheet(
                     0.0f to KasetAccent.copy(alpha = if (app.kaset.mobile.ui.Tampilan.aksen) 0.08f else 0.0f),
                     0.42f to Color.Transparent,
                 ),
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
             )
             .statusBarsPadding()
             .navigationBarsPadding(),
@@ -157,10 +165,10 @@ fun WalkmanSheet(
         Column(
             Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .fillMaxWidth()
                 .padding(horizontal = 20.dp),
         ) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
             Text("MEMAINKAN DARI", style = Mono10, color = KasetInkMuted, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             Text(
                 if (state.total > 0) "ANTREAN" else "ANTREAN KOSONG",
@@ -170,7 +178,7 @@ fun WalkmanSheet(
                 textAlign = TextAlign.Center,
             )
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
             var tampilan by remember {
                 mutableStateOf(if (tabAwal == "KASET") "KASET" else "COVER")
             }
@@ -198,7 +206,7 @@ fun WalkmanSheet(
                                     tampilan = id
                                     onTabChange(id)
                                 }
-                                .padding(horizontal = 16.dp, vertical = 7.dp),
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -222,24 +230,32 @@ fun WalkmanSheet(
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            AnimatedContent(
-                targetState = tampilan,
-                transitionSpec = {
-                    (fadeIn(KasetMotion.tweenSpec(KasetMotion.MED_MS)) +
-                        scaleIn(KasetMotion.tweenSpec(KasetMotion.MED_MS), initialScale = 0.97f))
-                        .togetherWith(
-                            fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) +
-                                scaleOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS), targetScale = 0.97f),
-                        )
-                },
-                label = "walkmanStage",
-            ) { mode ->
-                if (mode == "KASET") {
-                    CassetteDeck(state, tiltEnabled = tiltEnabled)
-                } else {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                        val boxMod = Modifier.size(256.dp)
+
+            Spacer(Modifier.height(8.dp))
+            BoxWithConstraints(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                val stageSize = minOf(maxWidth, maxHeight, 280.dp).coerceAtLeast(112.dp)
+                val artSize = (stageSize - 12.dp).coerceAtLeast(100.dp)
+                AnimatedContent(
+                    targetState = tampilan,
+                    transitionSpec = {
+                        (fadeIn(KasetMotion.tweenSpec(KasetMotion.MED_MS)) +
+                            scaleIn(KasetMotion.tweenSpec(KasetMotion.MED_MS), initialScale = 0.97f))
+                            .togetherWith(
+                                fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) +
+                                    scaleOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS), targetScale = 0.97f),
+                            )
+                    },
+                    label = "walkmanStage",
+                ) { mode ->
+                    if (mode == "KASET") {
+                        CassetteDeck(state, tiltEnabled = tiltEnabled)
+                    } else {
+                        val boxMod = Modifier.size(stageSize)
                         val coverContent: @Composable () -> Unit = {
                             Crossfade(
                                 targetState = state.coverUrl,
@@ -251,7 +267,7 @@ fun WalkmanSheet(
                                 CoverArt(
                                     url,
                                     state.title,
-                                    244.dp,
+                                    artSize,
                                     radius = 16.dp,
                                     modifier = Modifier.clipToBounds(),
                                     videoId = state.videoId,
@@ -265,14 +281,66 @@ fun WalkmanSheet(
                         }
                     }
                 }
+
+                val galat = state.errorDetail
+                if (galat != null && !galatDitutup) {
+                    val errShape = RoundedCornerShape(10.dp)
+                    Row(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp)
+                            .clip(errShape)
+                            .background(KasetBg.copy(alpha = 0.94f))
+                            .border(1.dp, KasetDanger.copy(alpha = 0.7f), errShape)
+                            .clickable { detailGalat = galat }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            galat,
+                            style = Mono10,
+                            color = KasetInk,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(KasetAccent)
+                                .clickable {
+                                    ketuk()
+                                    onToggle()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                "COBA LAGI",
+                                style = Mono10.copy(fontWeight = FontWeight.Bold),
+                                color = KasetAccentInk,
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(KasetPanel2)
+                                .clickable { galatDitutup = true }
+                                .padding(horizontal = 7.dp, vertical = 5.dp),
+                        ) {
+                            Text("×", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInkMuted)
+                        }
+                    }
+                }
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         state.title.ifBlank { "Belum ada lagu" },
-                        style = Display26.copy(fontSize = 24.sp),
+                        style = Display26.copy(fontSize = 22.sp),
                         color = KasetInk,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -307,30 +375,10 @@ fun WalkmanSheet(
                 )
             }
 
-            val galat = state.errorDetail
-            if (galat != null) {
-                Spacer(Modifier.height(8.dp))
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(KasetDanger.copy(alpha = 0.12f))
-                        .clickable { detailGalat = galat }
-                        .padding(10.dp),
-                ) {
-                    Text(
-                        galat,
-                        style = Mono10,
-                        color = KasetInk,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(8.dp))
             KasetSeekBar(state.positionMs, state.durationMs, onSeek, onSeekFinished = { ketuk() })
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -360,7 +408,7 @@ fun WalkmanSheet(
                 Box(
                     Modifier
                         .tactilePress(scaleDown = 0.93f)
-                        .size(64.dp)
+                        .size(60.dp)
                         .background(KasetAccent, ChamferShape(14.dp))
                         .clickable { ketuk(); onToggle() },
                     contentAlignment = Alignment.Center,
@@ -409,7 +457,7 @@ fun WalkmanSheet(
                 )
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(10.dp))
         }
 
         Row(

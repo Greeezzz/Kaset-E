@@ -107,6 +107,7 @@ internal class LyricsController(
         // Respons lagu lama yang datang terlambat tidak boleh menimpa lagu aktif.
         muatJob?.cancel()
         terjemahJob?.cancel()
+        memuatTerjemah = false
         if (videoId == null) {
             memuat = false
             muatUlang = null
@@ -131,7 +132,7 @@ internal class LyricsController(
         memuat = true
         muatJob?.cancel()
         muatJob = scope.launch {
-            lirik = model.lirik(
+            val hasil = model.lirik(
                 AndroidTrack(
                     videoId = videoId,
                     title = title,
@@ -143,6 +144,7 @@ internal class LyricsController(
                 ),
             )
             if (videoId != videoIdAktif) return@launch
+            lirik = hasil
             memuat = false
             ikutOtomatis = true
         }
@@ -150,8 +152,12 @@ internal class LyricsController(
 
     /** Terjemahan dimuat saat mode aktif dan daftar baris sudah diketahui. */
     fun muatTerjemahan(videoId: String?) {
-        if (modeTerjemah == "off" || videoId == null || lirik == null) return
         terjemahJob?.cancel()
+        if (modeTerjemah == "off" || videoId == null || lirik == null) {
+            memuatTerjemah = false
+            if (modeTerjemah == "off") terjemahan = emptyList()
+            return
+        }
         terjemahJob = scope.launch {
             memuatTerjemah = true
             val hasil = model.terjemahLirik(videoId, modeTerjemah).getOrElse { emptyList() }

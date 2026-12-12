@@ -51,6 +51,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 private data class PrefetchedStream(val stream: AndroidStream, val savedAtMs: Long)
 
@@ -102,6 +103,10 @@ class KasetMediaService : MediaSessionService() {
     private var antreanBerikutnyaKedaluwarsaMs = 0L
     /** Naik tiap `playCurrent`; job lama yang batal tidak boleh melepas proteksi baru. */
     private var generasiTransisi = 0L
+    /** Nomor urut permintaan putar; hasil resolve stale wajib dibuang. */
+    private val playRequestSeq = AtomicLong(0L)
+    /** videoId yang benar-benar sudah dimuat ke ExoPlayer (null saat kosong/resolving). */
+    private var loadedVideoId: String? = null
     /** Unduhan `.part` yatim cukup dibersihkan sekali per proses. */
     private var partSudahDibersihkan = false
     /**
@@ -392,7 +397,9 @@ class KasetMediaService : MediaSessionService() {
             priorityCount = 0
             queue = emptyList()
             flushListen(minMs = 1_000L, resetTrack = true)
+            playRequestSeq.incrementAndGet()
             resolveJob?.cancel()
+            loadedVideoId = null
             player.stop()
             player.clearMediaItems()
             PlaybackStateHolder.reset()
@@ -425,7 +432,12 @@ class KasetMediaService : MediaSessionService() {
         syncQueueState()
         simpanAntrean()
         // Menambah lagu ke antrean tidak boleh memotong lagu yang sedang main.
-        if (queue[currentIndex].videoId == sebelumnya && player.mediaItemCount > 0) return
+        if (queue[currentIndex].videoId == sebelumnya &&
+            loadedVideoId == sebelumnya &&
+            player.mediaItemCount > 0
+        ) {
+            return
+        }
         playCurrent(0L)
     }
 
@@ -507,7 +519,13 @@ class KasetMediaService : MediaSessionService() {
         if (!isRetry) flushListen(minMs = 1_000L, resetTrack = true)
         bersihkanPartYatimSekali()
         val track = queue.getOrNull(currentIndex) ?: return
+        val reqId = playRequestSeq.incrementAndGet()
         resolveJob?.cancel()
+        // Kosongkan ExoPlayer segera agar lagu lama tidak tertinggal di player/notifikasi
+        // bila resolve lagu baru lambat atau gagal timeout.
+        loadedVideoId = null
+        player.stop()
+        player.clearMediaItems()
         // Lagu baru: prefetch menunggu 8 detik, job prefetch lama dibatalkan.
         if (!isRetry) resetPrefetchWindow()
         if (!isRetry) retried = false
@@ -541,6 +559,9 @@ class KasetMediaService : MediaSessionService() {
                 var galat: String? = null
                 // Local-first: file offline diputar tanpa satu pun request audio.
                 val lokal = withContext(Dispatchers.IO) { infoOffline(handle, track.videoId) }
+                if (reqId != playRequestSeq.get() || queue.getOrNull(currentIndex)?.videoId != track.videoId) {
+                    return@launch
+                }
                 var durasiStream: Long? = null
                 val source: MediaSource? = if (lokal != null) {
                     runCatching { buatSumberMediaLokal(track, lokal) }.getOrNull()
@@ -551,12 +572,16 @@ class KasetMediaService : MediaSessionService() {
                                 .onFailure { galat = pesanError(it) }
                                 .getOrNull()
                     }
+                    if (reqId != playRequestSeq.get() || queue.getOrNull(currentIndex)?.videoId != track.videoId) {
+                        return@launch
+                    }
                     if (stream == null) {
                         PlaybackStateHolder.edit {
                             it.copy(
                                 status = "error",
                                 errorDetail = galat ?: "kaset-core tidak mengembalikan URL audio",
                                 isBuffering = false,
+                                isPlaying = false,
                             )
                         }
                         return@launch
@@ -565,13 +590,16 @@ class KasetMediaService : MediaSessionService() {
                     runCatching { buatSumberMedia(track, stream) }.getOrNull()
                 }
                 // Guard: user sudah pindah lagu saat resolve berjalan.
-                if (queue.getOrNull(currentIndex)?.videoId != track.videoId) return@launch
+                if (reqId != playRequestSeq.get() || queue.getOrNull(currentIndex)?.videoId != track.videoId) {
+                    return@launch
+                }
                 if (source == null) {
                     PlaybackStateHolder.edit {
                         it.copy(
                             status = "error",
                             errorDetail = "gagal menyiapkan media source",
                             isBuffering = false,
+                            isPlaying = false,
                         )
                     }
                     return@launch
@@ -581,11 +609,13 @@ class KasetMediaService : MediaSessionService() {
                 val dijedaTimer = PlaybackStateHolder.state.value.status == "sleep"
                 val siap = runCatching {
                     player.setMediaSource(source)
+                    loadedVideoId = track.videoId
                     player.prepare()
                     if (startPositionMs > 0L) player.seekTo(startPositionMs)
                     if (dijedaTimer) player.pause() else player.play()
                 }
                 if (siap.isFailure) {
+                    loadedVideoId = null
                     val e = siap.exceptionOrNull()
                     PlaybackStateHolder.edit {
                         it.copy(
@@ -770,8 +800,10 @@ class KasetMediaService : MediaSessionService() {
         if (queue.isEmpty()) return
         sleepEndOfTrack = false
         bersihkanAntreanTerjadwal()
-        if (player.currentPosition > 3_000L) {
+        val aktifId = queue.getOrNull(currentIndex)?.videoId
+        if (aktifId != null && loadedVideoId == aktifId && player.currentPosition > 3_000L) {
             player.seekTo(0L)
+            PlaybackStateHolder.edit { it.copy(positionMs = 0L) }
             return
         }
         // Mundur = antrean spesial dilebur ke antrean biasa (tidak ada "undo").
@@ -819,7 +851,9 @@ class KasetMediaService : MediaSessionService() {
         }
 
         if (queue.isEmpty()) {
+            playRequestSeq.incrementAndGet()
             resolveJob?.cancel()
+            loadedVideoId = null
             player.stop()
             player.clearMediaItems()
             currentIndex = -1
@@ -979,7 +1013,9 @@ class KasetMediaService : MediaSessionService() {
 
     /** Kosongkan antrean & hentikan playback (tombol BERSIHKAN di Queue Sheet). */
     private fun clearQueue() {
+        playRequestSeq.incrementAndGet()
         resolveJob?.cancel()
+        loadedVideoId = null
         player.stop()
         player.clearMediaItems()
         queue = emptyList()
@@ -1126,14 +1162,30 @@ class KasetMediaService : MediaSessionService() {
     }
 
     private fun toggle() {
-        if (player.mediaItemCount == 0) {
+        val aktif = queue.getOrNull(currentIndex)
+        if (player.mediaItemCount == 0 || aktif == null) {
             if (queue.isNotEmpty()) {
                 if (currentIndex !in queue.indices) currentIndex = 0
                 playCurrent(0L)
             }
             return
         }
-        val status = PlaybackStateHolder.state.value.status
+        val uiState = PlaybackStateHolder.state.value
+        val status = uiState.status
+        val mediaCocok = player.currentMediaItem?.mediaId == aktif.videoId &&
+            loadedVideoId == aktif.videoId
+        // Desync guard: jika ExoPlayer kosong/berbeda lagu atau sedang error,
+        // jangan pernah panggil player.play() — langsung resolve ulang lagu aktif.
+        if (!mediaCocok ||
+            uiState.errorDetail != null ||
+            status == "error" ||
+            player.playerError != null ||
+            player.playbackState == Player.STATE_IDLE
+        ) {
+            val pos = if (mediaCocok) player.currentPosition.coerceAtLeast(0L) else 0L
+            playCurrent(pos, isRetry = true)
+            return
+        }
         // Habis lagu: ExoPlayer di STATE_ENDED, `play()` mentah tidak memutar
         // apa pun. Mulai ulang lagu dari awal lewat jalur resolve.
         if (player.playbackState == Player.STATE_ENDED || status == "ended") {
@@ -1145,11 +1197,6 @@ class KasetMediaService : MediaSessionService() {
         if (status == "sleep") {
             PlaybackStateHolder.edit { it.copy(status = "playing") }
             player.play()
-            return
-        }
-        // Error / player IDLE: `play()` tidak akan berbunyi; resolve ulang.
-        if (status == "error" || player.playerError != null || player.playbackState == Player.STATE_IDLE) {
-            playCurrent(player.currentPosition.coerceAtLeast(0L), isRetry = true)
             return
         }
         if (player.isPlaying) player.pause() else player.play()
@@ -1190,6 +1237,7 @@ class KasetMediaService : MediaSessionService() {
             }
 
             val berikut = queue.getOrNull(currentIndex)
+            loadedVideoId = berikut?.videoId
             if (berikut != null) {
                 PlaybackStateHolder.edit {
                     it.copy(
@@ -1223,6 +1271,8 @@ class KasetMediaService : MediaSessionService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            val aktifId = queue.getOrNull(currentIndex)?.videoId
+            if (isPlaying && player.currentMediaItem?.mediaId != aktifId) return
             PlaybackStateHolder.edit { it.copy(isPlaying = isPlaying) }
             if (!isPlaying) {
                 flushListen(minMs = 1_000L)
@@ -1239,6 +1289,11 @@ class KasetMediaService : MediaSessionService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            val aktifId = queue.getOrNull(currentIndex)?.videoId
+            val mediaId = player.currentMediaItem?.mediaId
+            if (playbackState != Player.STATE_IDLE && (aktifId == null || mediaId != aktifId)) {
+                return
+            }
             when (playbackState) {
                 Player.STATE_BUFFERING -> PlaybackStateHolder.edit {
                     it.copy(isBuffering = true, status = "buffering")
@@ -1453,7 +1508,8 @@ class KasetMediaService : MediaSessionService() {
     private fun startTicker() {
         tickerJob = scope.launch {
             while (isActive) {
-                if (player.isPlaying) {
+                val aktif = queue.getOrNull(currentIndex)
+                if (player.isPlaying && aktif != null && player.currentMediaItem?.mediaId == aktif.videoId) {
                     val pos = player.currentPosition.coerceAtLeast(0L)
                     PlaybackStateHolder.edit {
                         it.copy(
@@ -1461,7 +1517,7 @@ class KasetMediaService : MediaSessionService() {
                             durationMs = player.duration.takeIf { d -> d > 0L } ?: it.durationMs,
                         )
                     }
-                    queue.getOrNull(currentIndex)?.let { trackListenTick(it, pos) }
+                    trackListenTick(aktif, pos)
                     maybePrefetch()
                     antrekanLaguBerikutnyaJikaSiap()
                 }

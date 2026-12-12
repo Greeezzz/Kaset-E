@@ -37,6 +37,9 @@ const TAIL_PROBE_BYTES: u64 = 65_536;
 
 /// Lama cooldown per client setelah kena `LOGIN_REQUIRED` / bot-check.
 const COOLDOWN_CLIENT: Duration = Duration::from_secs(20);
+/// Batas waktu per percobaan client InnerTube agar cepat pindah ke fallback
+/// tanpa menghabiskan seluruh budget timeout resolver (25 dtk di FFI).
+const PER_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Satu konfigurasi client InnerTube: body context + header yang cocok.
 struct ClientProfil {
@@ -204,8 +207,8 @@ impl InnerTubeResolver {
 
     pub fn with_sink(error_sink: Option<Arc<RwLock<Option<String>>>>) -> AppResult<Self> {
         let client = crate::http_client::build_streaming_client(
-            Some(Duration::from_secs(15)),
-            Some(Duration::from_secs(15)),
+            Some(Duration::from_secs(6)),
+            Some(Duration::from_secs(8)),
         )
         .map_err(|e| {
             AppError::stream(format!("gagal membuat HTTP client InnerTube: {e}"), false)
@@ -733,7 +736,20 @@ impl StreamResolver for InnerTubeResolver {
                 tracing::info!(client = profil.label, "client masih cooldown, dilewati");
                 continue;
             }
-            match self.coba_client(&profil, video_id, quality).await {
+            let hasil_coba = match tokio::time::timeout(
+                PER_ATTEMPT_TIMEOUT,
+                self.coba_client(&profil, video_id, quality),
+            )
+            .await
+            {
+                Ok(res) => res,
+                Err(_) => Err(format!(
+                    "{}: timeout ({} dtk)",
+                    profil.label,
+                    PER_ATTEMPT_TIMEOUT.as_secs()
+                )),
+            };
+            match hasil_coba {
                 Ok(stream) => {
                     self.cooldown.write().remove(profil.label);
                     if alasan.is_empty() {

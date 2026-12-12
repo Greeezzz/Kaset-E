@@ -10,6 +10,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -215,25 +217,35 @@ fun KasetApp() {
             exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
                 fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
         ) {
-            WalkmanSheet(
-                state = state,
-                liked = liked,
-                onClose = { walkman = false },
-                onToggle = { playback.playPause() },
-                onNext = { playback.next() },
-                onPrev = { playback.previous() },
-                onSeek = { playback.seekTo(it) },
-                onShuffleMode = { playback.setShuffleMode(it) },
-                onRepeat = { playback.setRepeat(it) },
-                onLike = { track?.let { model.toggleSuka(it) } },
-                onQueue = { antrean = true },
-                onLyrics = { lirik = true },
-                onSleep = { playback.setSleepTimer(it) },
-                tabAwal = prefs.walkmanTab,
-                onTabChange = { prefs.walkmanTab = it },
-                tiltEnabled = prefs.tiltEnabled,
-                onTiltToggle = { prefs.tiltEnabled = !prefs.tiltEnabled },
-            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+            ) {
+                WalkmanSheet(
+                    state = state,
+                    liked = liked,
+                    onClose = { walkman = false },
+                    onToggle = { playback.playPause() },
+                    onNext = { playback.next() },
+                    onPrev = { playback.previous() },
+                    onSeek = { playback.seekTo(it) },
+                    onShuffleMode = { playback.setShuffleMode(it) },
+                    onRepeat = { playback.setRepeat(it) },
+                    onLike = { track?.let { model.toggleSuka(it) } },
+                    onQueue = { antrean = true },
+                    onLyrics = { lirik = true },
+                    onSleep = { playback.setSleepTimer(it) },
+                    tabAwal = prefs.walkmanTab,
+                    onTabChange = { prefs.walkmanTab = it },
+                    tiltEnabled = prefs.tiltEnabled,
+                    onTiltToggle = { prefs.tiltEnabled = !prefs.tiltEnabled },
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -243,17 +255,27 @@ fun KasetApp() {
             exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
                 fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
         ) {
-            QueueSheet(
-                state = state,
-                onClose = { antrean = false },
-                onJump = { playback.jumpTo(it) },
-                onRemove = { playback.removeAt(it) },
-                onMove = { a, b -> playback.move(a, b) },
-                onShuffleMode = { playback.setShuffleMode(it) },
-                onRepeat = { playback.setRepeat(it) },
-                onClear = { model.bersihkanAntrean() },
-                onClearPriority = { model.bersihkanAntreanSpesial() },
-            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+            ) {
+                QueueSheet(
+                    state = state,
+                    onClose = { antrean = false },
+                    onJump = { playback.jumpTo(it) },
+                    onRemove = { playback.removeAt(it) },
+                    onMove = { a, b -> playback.move(a, b) },
+                    onShuffleMode = { playback.setShuffleMode(it) },
+                    onRepeat = { playback.setRepeat(it) },
+                    onClear = { model.bersihkanAntrean() },
+                    onClearPriority = { model.bersihkanAntreanSpesial() },
+                )
+            }
         }
 
         val asalTerkait = terkait
@@ -265,15 +287,25 @@ fun KasetApp() {
                 fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
         ) {
             if (asalTerkait != null) {
-                RelatedSheet(
-                    model = model,
-                    state = state,
-                    asal = asalTerkait,
-                    onClose = {
-                        terkait = null
-                        model.bersihkanTerkait()
-                    },
-                )
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                ) {
+                    RelatedSheet(
+                        model = model,
+                        state = state,
+                        asal = asalTerkait,
+                        onClose = {
+                            terkait = null
+                            model.bersihkanTerkait()
+                        },
+                    )
+                }
             }
         }
 
@@ -284,13 +316,23 @@ fun KasetApp() {
             exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
                 fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
         ) {
-            LyricsPanel(
-                state = state,
-                model = model,
-                onClose = { lirik = false },
-                onSeek = { playback.seekTo(it) },
-                onToggle = { playback.playPause() },
-            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+            ) {
+                LyricsPanel(
+                    state = state,
+                    model = model,
+                    onClose = { lirik = false },
+                    onSeek = { playback.seekTo(it) },
+                    onToggle = { playback.playPause() },
+                )
+            }
         }
     }
 }
