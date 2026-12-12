@@ -644,6 +644,28 @@ async fn panggil_semua<T: serde::de::DeserializeOwned>(
     Ok(semua)
 }
 
+/// Tarik remote config (`monthly_recap`) secara best-effort di thread terpisah
+/// saat startup agar tidak memblokir UI dan tidak memunculkan error ke pengguna.
+pub fn mulai_fetch_remote_config(db: Arc<Db>) {
+    std::thread::spawn(move || {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return;
+        };
+        let Ok(client) = http_client() else {
+            return;
+        };
+        let _ = rt.block_on(kaset_core::remote_config::fetch_dan_simpan_recap_config(
+            &db,
+            &client,
+            SUPABASE_URL,
+            SUPABASE_ANON_KEY,
+        ));
+    });
+}
+
 pub fn mulai_sync(db: Arc<Db>, session: Session, tx: Sender<AuthEvent>) {
     let gen = auth_gen_sekarang();
     std::thread::spawn(move || {
@@ -659,6 +681,14 @@ pub fn mulai_sync(db: Arc<Db>, session: Session, tx: Sender<AuthEvent>) {
                 return;
             }
         };
+        if let Ok(client) = http_client() {
+            let _ = rt.block_on(kaset_core::remote_config::fetch_dan_simpan_recap_config(
+                &db,
+                &client,
+                SUPABASE_URL,
+                SUPABASE_ANON_KEY,
+            ));
+        }
         match rt.block_on(sync_penuh(&db, session, gen)) {
             Ok((session, laporan)) => {
                 if auth_gen_aktif(gen) {

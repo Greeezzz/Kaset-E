@@ -1190,6 +1190,8 @@ impl Root {
             .map(|v| v != "0")
             .unwrap_or(true);
 
+        auth_sync::mulai_fetch_remote_config(state.db.clone());
+
         let mut root = Self {
             rt,
             state,

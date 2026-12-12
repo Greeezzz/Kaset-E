@@ -60,6 +60,32 @@ pub struct AndroidListeningStats {
     pub event_rows: i64,
 }
 
+/// Rekap mendengar untuk satu bulan kalender lokal (`YYYY-MM`).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct MonthlyRecapDto {
+    pub periode: String,
+    pub total_ms: i64,
+    pub jumlah_putar: i64,
+    pub lagu_unik: i64,
+    pub artis_unik: i64,
+    pub hari_aktif: i64,
+    pub hari_teraktif: Option<String>,
+    pub hari_teraktif_ms: i64,
+    pub jam_puncak: Option<u8>,
+    pub top_lagu: Vec<AndroidTopTrack>,
+    pub top_artis: Vec<AndroidTopArtist>,
+    pub delta_total_ms_persen: Option<f32>,
+}
+
+/// Remote config untuk banner Arsip Pita Bulanan (dibaca dari cache lokal `settings`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RecapRemoteConfigDto {
+    pub banner_enabled: bool,
+    pub featured_month: Option<String>,
+    pub banner_title: String,
+    pub banner_subtitle: String,
+}
+
 /// `today/week/month/year/all` (ID juga diterima).
 fn rentang_dari_str(s: &str) -> Rentang {
     match s.trim().to_ascii_lowercase().as_str() {
@@ -238,6 +264,72 @@ impl KasetCoreHandle {
     pub fn reset_listening_stats(&self) -> Result<u32, FfiError> {
         let n = listen::hapus_semua(&self.state.db).map_err(FfiError::from)?;
         Ok(n as u32)
+    }
+
+    /// Daftar bulan kalender lokal `"YYYY-MM"` (urut terbaru ke terlama) yang
+    /// memiliki data valid di `listen_events`.
+    pub fn daftar_bulan_arsip(&self) -> Result<Vec<String>, FfiError> {
+        let tz_offset_ms = i64::from(chrono::Local::now().offset().local_minus_utc()) * 1_000;
+        let sekarang_ms = kaset_core::clock::trusted_now_ms(&self.state.db);
+        stats::daftar_bulan_arsip(&self.state.db, tz_offset_ms, sekarang_ms).map_err(FfiError::from)
+    }
+
+    /// Hitung rekap mendengar untuk satu bulan kalender lokal (`tahun`, `bulan` 1..=12).
+    pub fn rekap_bulanan(&self, tahun: i32, bulan: u32) -> Result<MonthlyRecapDto, FfiError> {
+        let tz_offset_ms = i64::from(chrono::Local::now().offset().local_minus_utc()) * 1_000;
+        let sekarang_ms = kaset_core::clock::trusted_now_ms(&self.state.db);
+        let r = stats::hitung_rekap_bulanan(
+            &self.state.db,
+            tahun,
+            bulan,
+            tz_offset_ms,
+            sekarang_ms,
+        )
+        .map_err(FfiError::from)?;
+        Ok(MonthlyRecapDto {
+            periode: r.periode,
+            total_ms: r.total_ms,
+            jumlah_putar: r.jumlah_putar,
+            lagu_unik: r.lagu_unik,
+            artis_unik: r.artis_unik,
+            hari_aktif: r.hari_aktif,
+            hari_teraktif: r.hari_teraktif,
+            hari_teraktif_ms: r.hari_teraktif_ms,
+            jam_puncak: r.jam_puncak,
+            top_lagu: r
+                .top_lagu
+                .into_iter()
+                .map(|l| AndroidTopTrack {
+                    video_id: l.video_id,
+                    title: l.judul,
+                    artist: l.artis,
+                    total_ms: l.total_ms,
+                    putaran: l.putaran,
+                })
+                .collect(),
+            top_artis: r
+                .top_artis
+                .into_iter()
+                .map(|a| AndroidTopArtist {
+                    artist: a.artis,
+                    total_ms: a.total_ms,
+                    putaran: a.putaran,
+                    jumlah_lagu: a.jumlah_lagu,
+                })
+                .collect(),
+            delta_total_ms_persen: r.delta_total_ms_persen,
+        })
+    }
+
+    /// Baca remote config banner Arsip Pita Bulanan dari cache lokal `settings`.
+    pub fn get_recap_remote_config(&self) -> RecapRemoteConfigDto {
+        let cfg = kaset_core::remote_config::muat_recap_config(&self.state.db);
+        RecapRemoteConfigDto {
+            banner_enabled: cfg.banner_enabled,
+            featured_month: cfg.featured_month,
+            banner_title: cfg.banner_title,
+            banner_subtitle: cfg.banner_subtitle,
+        }
     }
 
     // ------------------------------------------------------------- bahasa A7

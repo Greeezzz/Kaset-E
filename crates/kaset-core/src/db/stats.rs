@@ -66,7 +66,7 @@ impl Rentang {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaguTeratas {
     pub video_id: String,
@@ -76,7 +76,7 @@ pub struct LaguTeratas {
     pub putaran: i64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtisTeratas {
     pub artis: String,
@@ -404,6 +404,255 @@ fn hitung_streak(
     n
 }
 
+/// Jumlah maksimal entri teratas di rekap bulanan.
+const LIMIT_TOP_BULANAN: usize = 5;
+
+pub type TopTrackStat = LaguTeratas;
+pub type TopArtistStat = ArtisTeratas;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RekapBulanan {
+    /// Periode kalender lokal `"YYYY-MM"`.
+    pub periode: String,
+    pub total_ms: i64,
+    pub jumlah_putar: i64,
+    pub lagu_unik: i64,
+    pub artis_unik: i64,
+    pub hari_aktif: i64,
+    /// Tanggal lokal paling aktif `"YYYY-MM-DD"`, atau `None` jika kosong.
+    pub hari_teraktif: Option<String>,
+    pub hari_teraktif_ms: i64,
+    /// Jam lokal paling aktif `0..=23`, atau `None` jika kosong.
+    pub jam_puncak: Option<u8>,
+    pub top_lagu: Vec<TopTrackStat>,
+    pub top_artis: Vec<TopArtistStat>,
+    /// Persentase perubahan `total_ms` dibanding bulan sebelumnya (jika bulan
+    /// sebelumnya memiliki data > 0).
+    pub delta_total_ms_persen: Option<f32>,
+}
+
+/// Nomor hari sejak 1970-01-01 menurut waktu LOKAL (offset dalam milidetik).
+fn hari_lokal_ms(ms_utc: i64, tz_offset_ms: i64) -> i64 {
+    ms_utc.saturating_add(tz_offset_ms).div_euclid(86_400_000)
+}
+
+/// Jam lokal 0-23 dari epoch ms UTC (offset dalam milidetik).
+fn jam_lokal_ms(ms_utc: i64, tz_offset_ms: i64) -> u8 {
+    let ms = ms_utc.saturating_add(tz_offset_ms);
+    (ms.rem_euclid(86_400_000) / 3_600_000) as u8
+}
+
+/// Algoritma civil-to-days (Howard Hinnant), kebalikan [`sipil_dari_hari`].
+/// Hari 0 = 1970-01-01.
+fn hari_dari_sipil(y: i32, m: u32, d: u32) -> i64 {
+    let y = i64::from(y) - if m <= 2 { 1 } else { 0 };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let m = i64::from(m);
+    let d = i64::from(d);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Batas `[mulai_utc_ms, akhir_eksklusif_utc_ms)` untuk satu bulan kalender
+/// dalam zona waktu `tz_offset_ms`.
+fn batas_bulan_utc_ms(tahun: i32, bulan: u32, tz_offset_ms: i64) -> (i64, i64) {
+    let hari_awal = hari_dari_sipil(tahun, bulan, 1);
+    let (tahun_berikut, bulan_berikut) = if bulan == 12 {
+        (tahun + 1, 1)
+    } else {
+        (tahun, bulan + 1)
+    };
+    let hari_akhir = hari_dari_sipil(tahun_berikut, bulan_berikut, 1);
+    let mulai = hari_awal
+        .saturating_mul(86_400_000)
+        .saturating_sub(tz_offset_ms);
+    let akhir = hari_akhir
+        .saturating_mul(86_400_000)
+        .saturating_sub(tz_offset_ms);
+    (mulai, akhir)
+}
+
+/// Kembalikan daftar bulan kalender lokal `"YYYY-MM"` (urut terbaru ke terlama)
+/// yang memiliki data valid di `listen_events`.
+pub fn daftar_bulan_arsip(
+    db: &crate::db::Db,
+    tz_offset_ms: i64,
+    sekarang_ms: i64,
+) -> AppResult<Vec<String>> {
+    let batas_atas = sekarang_ms.saturating_add(TOLERANSI_MASA_DEPAN_MS);
+    let mut bulan_unik: std::collections::BTreeSet<(i64, u32)> = Default::default();
+    db.with(|c| {
+        let mut stmt = c.prepare("SELECT started_at FROM listen_events WHERE started_at <= ?1")?;
+        let rows = stmt.query_map(rusqlite::params![batas_atas], |r| r.get::<_, i64>(0))?;
+        for r in rows {
+            let started_at = r?;
+            let (y, m, _) = sipil_dari_hari(hari_lokal_ms(started_at, tz_offset_ms));
+            bulan_unik.insert((y, m));
+        }
+        Ok(())
+    })?;
+    Ok(bulan_unik
+        .into_iter()
+        .rev()
+        .map(|(y, m)| format!("{y:04}-{m:02}"))
+        .collect())
+}
+
+/// Hitung rekap mendengar untuk satu bulan kalender lokal (`tahun`, `bulan` 1..=12).
+pub fn hitung_rekap_bulanan(
+    db: &crate::db::Db,
+    tahun: i32,
+    bulan: u32,
+    tz_offset_ms: i64,
+    sekarang_ms: i64,
+) -> AppResult<RekapBulanan> {
+    if !(1..=12).contains(&bulan) {
+        return Err(crate::error::AppError::invalid(format!(
+            "bulan tidak valid: {bulan} (harus 1..=12)"
+        )));
+    }
+
+    let periode = format!("{tahun:04}-{bulan:02}");
+    let batas_atas_global = sekarang_ms.saturating_add(TOLERANSI_MASA_DEPAN_MS);
+    let (mulai_utc, akhir_eksklusif_utc) = batas_bulan_utc_ms(tahun, bulan, tz_offset_ms);
+    let batas_atas_bulan = akhir_eksklusif_utc
+        .saturating_sub(1)
+        .min(batas_atas_global);
+
+    let sesi = if mulai_utc <= batas_atas_bulan {
+        ambil_sesi(db, Some(mulai_utc), batas_atas_bulan)?
+    } else {
+        Vec::new()
+    };
+
+    let mut total_ms = 0i64;
+    let mut jumlah_putar = 0i64;
+    let mut per_lagu_ms: std::collections::HashMap<&str, i64> = Default::default();
+    let mut per_lagu_putar: std::collections::HashMap<&str, i64> = Default::default();
+    let mut per_jam_ms = [0i64; 24];
+    let mut per_hari_ms: std::collections::BTreeMap<String, i64> = Default::default();
+
+    for s in &sesi {
+        total_ms += s.total_ms;
+        *per_lagu_ms.entry(s.video_id.as_str()).or_default() += s.total_ms;
+        if s.total_ms >= AMBANG_PUTAR_MS {
+            jumlah_putar += 1;
+            *per_lagu_putar.entry(s.video_id.as_str()).or_default() += 1;
+        }
+        per_jam_ms[usize::from(jam_lokal_ms(s.mulai, tz_offset_ms))] += s.total_ms;
+        let tgl = tanggal_dari_nomor(hari_lokal_ms(s.mulai, tz_offset_ms));
+        *per_hari_ms.entry(tgl).or_default() += s.total_ms;
+    }
+
+    let ids: Vec<&str> = per_lagu_ms.keys().copied().collect();
+    let meta = ambil_meta(db, &ids)?;
+
+    let mut top_lagu: Vec<TopTrackStat> = per_lagu_ms
+        .iter()
+        .filter_map(|(vid, ms)| {
+            let (judul, artis) = meta.get(*vid)?;
+            Some(TopTrackStat {
+                video_id: (*vid).to_string(),
+                judul: judul.clone(),
+                artis: artis.clone(),
+                total_ms: *ms,
+                putaran: per_lagu_putar.get(vid).copied().unwrap_or(0),
+            })
+        })
+        .collect();
+    top_lagu.sort_by_key(|l| std::cmp::Reverse(l.total_ms));
+    top_lagu.truncate(LIMIT_TOP_BULANAN);
+
+    let mut per_artis: std::collections::HashMap<
+        String,
+        (i64, i64, std::collections::HashSet<&str>),
+    > = Default::default();
+    for (vid, ms) in &per_lagu_ms {
+        if let Some((_, artis)) = meta.get(*vid) {
+            let e = per_artis
+                .entry(artis.clone())
+                .or_insert((0, 0, Default::default()));
+            e.0 += ms;
+            e.1 += per_lagu_putar.get(vid).copied().unwrap_or(0);
+            e.2.insert(*vid);
+        }
+    }
+    let artis_unik = per_artis.len() as i64;
+
+    let mut top_artis: Vec<TopArtistStat> = per_artis
+        .into_iter()
+        .map(|(artis, (total_ms, putaran, lagu))| TopArtistStat {
+            artis,
+            total_ms,
+            putaran,
+            jumlah_lagu: lagu.len() as i64,
+        })
+        .collect();
+    top_artis.sort_by_key(|a| std::cmp::Reverse(a.total_ms));
+    top_artis.truncate(LIMIT_TOP_BULANAN);
+
+    let (hari_teraktif, hari_teraktif_ms) = per_hari_ms
+        .iter()
+        .max_by_key(|(_, ms)| *ms)
+        .filter(|(_, ms)| **ms > 0)
+        .map(|(tgl, ms)| (Some(tgl.clone()), *ms))
+        .unwrap_or((None, 0));
+
+    let jam_puncak = per_jam_ms
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, ms)| *ms)
+        .filter(|(_, ms)| **ms > 0)
+        .map(|(j, _)| j as u8);
+
+    // Bandingkan total durasi bulan ini terhadap bulan sebelumnya.
+    let (tahun_prev, bulan_prev) = if bulan == 1 {
+        (tahun - 1, 12)
+    } else {
+        (tahun, bulan - 1)
+    };
+    let (prev_mulai, prev_akhir_eksklusif) = batas_bulan_utc_ms(tahun_prev, bulan_prev, tz_offset_ms);
+    let prev_batas_atas = prev_akhir_eksklusif
+        .saturating_sub(1)
+        .min(batas_atas_global);
+    let prev_total_ms: i64 = if prev_mulai <= prev_batas_atas {
+        db.with(|c| {
+            let mut st = c.prepare(
+                "SELECT COALESCE(SUM(delta_ms), 0) FROM listen_events
+                 WHERE started_at >= ?1 AND started_at <= ?2",
+            )?;
+            Ok(st.query_row(rusqlite::params![prev_mulai, prev_batas_atas], |r| {
+                r.get(0)
+            })?)
+        })?
+    } else {
+        0
+    };
+    let delta_total_ms_persen = if prev_total_ms > 0 {
+        Some(((total_ms - prev_total_ms) as f64 / prev_total_ms as f64 * 100.0) as f32)
+    } else {
+        None
+    };
+
+    Ok(RekapBulanan {
+        periode,
+        total_ms,
+        jumlah_putar,
+        lagu_unik: per_lagu_ms.len() as i64,
+        artis_unik,
+        hari_aktif: per_hari_ms.len() as i64,
+        hari_teraktif,
+        hari_teraktif_ms,
+        jam_puncak,
+        top_lagu,
+        top_artis,
+        delta_total_ms_persen,
+    })
+}
+
 /// Nomor hari sejak 1970-01-01 menurut waktu LOKAL.
 fn hari_lokal(ms_utc: i64, offset_min: i32) -> i64 {
     (ms_utc + i64::from(offset_min) * 60_000).div_euclid(86_400_000)
@@ -499,5 +748,124 @@ mod tests {
         assert_eq!(st.total_ms, 75_000, "baris masa depan tidak boleh ikut dijumlahkan");
         assert_eq!(st.event_rows, 2, "hanya 2 baris valid yang terhitung");
         assert_eq!(st.per_hari.len(), 1, "heatmap tidak boleh memuat tanggal masa depan");
+    }
+
+    fn seed_track(db: &crate::db::Db, id: &str, title: &str, artist: &str) {
+        let track = crate::models::Track {
+            video_id: id.into(),
+            title: title.into(),
+            artist: artist.into(),
+            album: None,
+            duration_ms: Some(180_000),
+            cover_key: crate::models::Track::cover_key_for(id),
+        };
+        crate::db::ensure_track(db, &track).unwrap();
+    }
+
+    fn utc_ms(y: i32, m: u32, d: u32, h: i64, min: i64) -> i64 {
+        hari_dari_sipil(y, m, d) * 86_400_000 + h * 3_600_000 + min * 60_000
+    }
+
+    #[test]
+    fn batas_bulan_arsip_mengikuti_tz_offset_wib() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        seed_track(&db, "v1", "Lagu Tengah Malam", "Artis A");
+
+        let wib_ms = 7 * 3_600_000_i64;
+        // 2026-10-31 18:00 UTC == 2026-11-01 01:00 WIB.
+        let t_tengah_malam_wib = utc_ms(2026, 10, 31, 18, 0);
+        // 2026-10-15 10:00 UTC == 2026-10-15 17:00 WIB.
+        let t_oktober = utc_ms(2026, 10, 15, 10, 0);
+        let sekarang = utc_ms(2026, 12, 1, 0, 0);
+
+        crate::db::listen::catat_delta(&db, "v1", 60_000, t_oktober).unwrap();
+        crate::db::listen::catat_delta(&db, "v1", 90_000, t_tengah_malam_wib).unwrap();
+
+        // Di UTC, kedua event masuk 2026-10.
+        assert_eq!(
+            daftar_bulan_arsip(&db, 0, sekarang).unwrap(),
+            vec!["2026-10".to_string()]
+        );
+        // Di WIB (+7h), event 31 Okt 18:00 UTC masuk 2026-11, urut terbaru ke terlama.
+        assert_eq!(
+            daftar_bulan_arsip(&db, wib_ms, sekarang).unwrap(),
+            vec!["2026-11".to_string(), "2026-10".to_string()]
+        );
+
+        let rekap_nov = hitung_rekap_bulanan(&db, 2026, 11, wib_ms, sekarang).unwrap();
+        assert_eq!(rekap_nov.periode, "2026-11");
+        assert_eq!(rekap_nov.total_ms, 90_000);
+        assert_eq!(rekap_nov.hari_teraktif.as_deref(), Some("2026-11-01"));
+        assert_eq!(rekap_nov.jam_puncak, Some(1));
+    }
+
+    #[test]
+    fn rekap_bulanan_hitung_metrik_top_dan_delta() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        seed_track(&db, "t1", "Lagu Satu", "Artis Alpha");
+        seed_track(&db, "t2", "Lagu Dua", "Artis Alpha");
+        seed_track(&db, "t3", "Lagu Tiga", "Artis Beta");
+
+        let wib_ms = 7 * 3_600_000_i64;
+        let sekarang = utc_ms(2026, 12, 10, 0, 0);
+
+        // Bulan sebelumnya (2026-10): total 100_000 ms.
+        crate::db::listen::catat_delta(&db, "t1", 100_000, utc_ms(2026, 10, 10, 5, 0)).unwrap();
+
+        // Bulan 2026-11 (WIB):
+        // Hari 2026-11-05 jam 21:00 WIB (14:00 UTC): t1 = 120_000 ms (1 putaran)
+        crate::db::listen::catat_delta(&db, "t1", 120_000, utc_ms(2026, 11, 5, 14, 0)).unwrap();
+        // Hari 2026-11-05 jam 21:30 WIB (14:30 UTC): t2 = 50_000 ms (1 putaran)
+        crate::db::listen::catat_delta(&db, "t2", 50_000, utc_ms(2026, 11, 5, 14, 30)).unwrap();
+        // Hari 2026-11-08 jam 08:00 WIB (01:00 UTC): t3 = 80_000 ms (1 putaran)
+        crate::db::listen::catat_delta(&db, "t3", 80_000, utc_ms(2026, 11, 8, 1, 0)).unwrap();
+
+        let r = hitung_rekap_bulanan(&db, 2026, 11, wib_ms, sekarang).unwrap();
+        assert_eq!(r.periode, "2026-11");
+        assert_eq!(r.total_ms, 250_000);
+        assert_eq!(r.jumlah_putar, 3);
+        assert_eq!(r.lagu_unik, 3);
+        assert_eq!(r.artis_unik, 2);
+        assert_eq!(r.hari_aktif, 2);
+        assert_eq!(r.hari_teraktif.as_deref(), Some("2026-11-05"));
+        assert_eq!(r.hari_teraktif_ms, 170_000);
+        assert_eq!(r.jam_puncak, Some(21));
+
+        assert_eq!(r.top_lagu.len(), 3);
+        assert_eq!(r.top_lagu[0].video_id, "t1");
+        assert_eq!(r.top_lagu[0].total_ms, 120_000);
+        assert_eq!(r.top_lagu[0].putaran, 1);
+
+        assert_eq!(r.top_artis.len(), 2);
+        assert_eq!(r.top_artis[0].artis, "Artis Alpha");
+        assert_eq!(r.top_artis[0].total_ms, 170_000);
+        assert_eq!(r.top_artis[0].putaran, 2);
+
+        // Delta vs Oktober (100_000 -> 250_000) = +150%.
+        let delta = r.delta_total_ms_persen.expect("harus ada delta");
+        assert!((delta - 150.0).abs() < 0.01, "delta={delta}");
+    }
+
+    #[test]
+    fn rekap_bulanan_abaikan_data_masa_depan() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        seed_track(&db, "v1", "Lagu", "Artis");
+
+        let wib_ms = 7 * 3_600_000_i64;
+        let sekarang = utc_ms(2026, 11, 15, 5, 0);
+        // Valid: 2026-11-15 04:00 UTC (11:00 WIB).
+        crate::db::listen::catat_delta(&db, "v1", 60_000, utc_ms(2026, 11, 15, 4, 0)).unwrap();
+        // Future-dated di bulan yang sama (+2 hari) -> HARUS diabaikan.
+        crate::db::listen::catat_delta(&db, "v1", 90_000, utc_ms(2026, 11, 17, 4, 0)).unwrap();
+        // Future-dated di bulan depan (2026-12) -> HARUS diabaikan.
+        crate::db::listen::catat_delta(&db, "v1", 90_000, utc_ms(2026, 12, 5, 4, 0)).unwrap();
+
+        assert_eq!(
+            daftar_bulan_arsip(&db, wib_ms, sekarang).unwrap(),
+            vec!["2026-11".to_string()]
+        );
+        let r = hitung_rekap_bulanan(&db, 2026, 11, wib_ms, sekarang).unwrap();
+        assert_eq!(r.total_ms, 60_000);
+        assert_eq!(r.jumlah_putar, 1);
     }
 }

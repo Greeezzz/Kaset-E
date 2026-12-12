@@ -434,8 +434,24 @@ impl KasetCoreHandle {
         let inner = InnerTubeResolver::new().map_err(FfiError::from)?;
         let resolver: Arc<dyn StreamResolver> = Arc::new(ResilientResolver::new(Box::new(inner)));
 
+        let state = Arc::new(state);
+        if let Some((base, key)) = supabase() {
+            let db_bg = Arc::clone(&state.db);
+            runtime.spawn(async move {
+                if let Ok(client) = kaset_core::http_client::new_client() {
+                    let _ = kaset_core::remote_config::fetch_dan_simpan_recap_config(
+                        &db_bg,
+                        &client,
+                        &base,
+                        &key,
+                    )
+                    .await;
+                }
+            });
+        }
+
         Ok(Arc::new(Self {
-            state: Arc::new(state),
+            state,
             resolver,
             runtime,
             batal_unduhan: Mutex::new(HashMap::new()),
@@ -2504,6 +2520,14 @@ impl KasetCoreHandle {
         let mut sesi =
             muat_sesi().ok_or_else(|| FfiError::baru("belum masuk dengan akun Google"))?;
         let client = klien_http()?;
+        let _ = self.runtime.block_on(
+            kaset_core::remote_config::fetch_dan_simpan_recap_config(
+                &self.state.db,
+                &client,
+                &base,
+                &key,
+            ),
+        );
         let hasil = self
             .runtime
             .block_on(sinkron(&self.state.db, &client, &base, &key, &mut sesi))
