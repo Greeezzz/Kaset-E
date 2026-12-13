@@ -1057,7 +1057,11 @@ mod tests {
             add_track(&db, p.id, &track(id, judul)).unwrap();
         }
         let urut = |db: &Db| -> Vec<String> {
-            tracks(db, p.id).unwrap().into_iter().map(|t| t.video_id).collect()
+            tracks(db, p.id)
+                .unwrap()
+                .into_iter()
+                .map(|t| t.video_id)
+                .collect()
         };
         // Hapus lagu di tengah lalu urungkan: harus kembali ke indeks 1.
         assert!(remove_track(&db, p.id, "b").unwrap());
@@ -1462,7 +1466,11 @@ mod tests {
         );
         assert_eq!(report.added, 1);
         assert_eq!(report.already_present, 1);
-        assert_eq!(list(&db).unwrap().len(), 1, "tidak boleh membuat playlist kedua");
+        assert_eq!(
+            list(&db).unwrap().len(),
+            1,
+            "tidak boleh membuat playlist kedua"
+        );
 
         let adopted = get(&db, pulled.id).unwrap();
         assert_eq!(adopted.source_id.as_deref(), Some("youtube:LL"));

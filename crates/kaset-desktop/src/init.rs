@@ -289,7 +289,10 @@ impl Root {
 
                 if status_changed {
                     if let PlaybackStatus::Error(err) = &next_snap.status {
-                        root.show_toast(format!("Playback gagal: {err}"), ToastKind::Danger);
+                        root.show_toast(
+                            format!("Playback gagal: {}", ringkas_galat(err)),
+                            ToastKind::Danger,
+                        );
                     }
                 }
 
@@ -618,6 +621,7 @@ impl Root {
             repeat_mode,
             search_focus: cx.focus_handle(),
             search_query: String::new(),
+            hasil_untuk: String::new(),
             search_caret: text_input::Caret::default(),
             search_state: SearchState::Idle,
             search_result: Arc::new(Mutex::new(None)),
@@ -755,6 +759,7 @@ impl Root {
             pulse_tick: 0,
             animations_enabled: anim_awal,
             anim_phase: 0.0,
+            reel: Default::default(),
             anim_loop_alive: false,
             right_now_playing: true,
             pl_filter: String::new(),
@@ -841,7 +846,12 @@ impl Root {
             playing,
             self.resolving_track_id.is_some(),
             self.auth.syncing,
-        )
+        ) || (self.animations_enabled && self.dek_terlihat() && self.reel.bergerak())
+    }
+
+    /// DEK KASET sedang tampil di jendela utama (bukan tertutup lirik / mode mini).
+    pub(crate) fn dek_terlihat(&self) -> bool {
+        self.view == ActiveView::Kaset && !self.lyrics_open && self.mini.is_none()
     }
 
     pub(crate) fn ensure_anim_loop(&mut self, cx: &mut Context<Self>) {
@@ -861,6 +871,12 @@ impl Root {
                         return false;
                     }
                     root.anim_phase = (root.anim_phase + 0.033).fract();
+                    if root.dek_terlihat() {
+                        let memutar = matches!(root.audio_snap.status, PlaybackStatus::Playing);
+                        root.reel.maju(memutar, anim::FRAME_MS as f32 / 1000.0);
+                    } else {
+                        root.reel.rem();
+                    }
                     cx.notify();
                     true
                 })
@@ -870,5 +886,32 @@ impl Root {
             }
         })
         .detach();
+    }
+}
+
+/// Galat resolver bisa memuat rincian per client yang sangat panjang (tetap
+/// tercatat di log); toast cukup menampilkan sebab utamanya.
+pub(crate) fn ringkas_galat(pesan: &str) -> String {
+    const MAKS: usize = 180;
+    let pokok = pesan.split(" Rincian:").next().unwrap_or(pesan).trim();
+    if pokok.chars().count() <= MAKS {
+        return pokok.to_string();
+    }
+    let potong: String = pokok.chars().take(MAKS).collect();
+    format!("{}…", potong.trim_end())
+}
+
+#[cfg(test)]
+mod tests_galat {
+    use super::ringkas_galat;
+
+    #[test]
+    fn toast_hanya_memuat_sebab_utama() {
+        let p = "semua client InnerTube gagal: [usia] dibatasi umur. Rincian: A: x | B: y";
+        assert_eq!(
+            ringkas_galat(p),
+            "semua client InnerTube gagal: [usia] dibatasi umur."
+        );
+        assert!(ringkas_galat(&"é".repeat(400)).chars().count() <= 181);
     }
 }

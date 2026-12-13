@@ -493,7 +493,10 @@ async fn layani(proxy: Arc<Proxy>, mut stream: TcpStream) -> std::io::Result<()>
             let tersedia = data.len() as u64;
             if cursor < tersedia {
                 let chunk_end = (cursor + 65536).min(target_end + 1).min(tersedia);
-                Some((data[cursor as usize..chunk_end as usize].to_vec(), chunk_end))
+                Some((
+                    data[cursor as usize..chunk_end as usize].to_vec(),
+                    chunk_end,
+                ))
             } else {
                 None
             }

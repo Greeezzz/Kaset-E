@@ -162,9 +162,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .font_family(theme::font_body())
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme::ink())
-                                        .whitespace_nowrap()
                                         .overflow_hidden()
                                         .text_ellipsis()
+                                        .line_clamp(1)
                                         .child(SharedString::from(pl.name.clone())),
                                 )
                                 .child(
@@ -172,11 +172,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .text_xs()
                                         .font_family(theme::font_mono())
                                         .text_color(theme::muted())
-                                        .whitespace_nowrap()
                                         .overflow_hidden()
                                         .text_ellipsis()
+                                        .line_clamp(1)
                                         .child(SharedString::from(format!(
-                                            "{} TRACKS",
+                                            "{} LAGU",
                                             pl.track_count
                                         ))),
                                 ),
@@ -254,8 +254,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .text_sm()
                                 .font_family(theme::font_body())
                                 .text_color(theme::ink())
-                                .whitespace_nowrap()
                                 .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
                                 .child(SharedString::from(trk.title.clone())),
                         )
                         .child(
@@ -263,8 +264,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .text_xs()
                                 .font_family(theme::font_body())
                                 .text_color(theme::muted())
-                                .whitespace_nowrap()
                                 .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
                                 .child(root.artis_dengan_penanda(trk)),
                         ),
                 )
@@ -317,8 +319,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .text_sm()
                                 .font_family(theme::font_body())
                                 .text_color(theme::ink())
-                                .whitespace_nowrap()
                                 .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
                                 .child(SharedString::from(trk.title.clone())),
                         )
                         .child(
@@ -326,8 +329,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .text_xs()
                                 .font_family(theme::font_body())
                                 .text_color(theme::muted())
-                                .whitespace_nowrap()
                                 .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
                                 .child(root.artis_dengan_penanda(trk)),
                         ),
                 )
@@ -391,7 +395,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .text_xs()
                         .font_family(theme::font_mono())
                         .text_color(theme::accent_text())
-                        .child("00 // HOME"),
+                        .child("00 // BERANDA"),
                 )
                 .child(
                     div()

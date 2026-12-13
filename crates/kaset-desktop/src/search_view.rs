@@ -7,7 +7,7 @@ use gpui::{div, prelude::*, px, Context, Div, KeyDownEvent, MouseButton, SharedS
 
 use kaset_core::db;
 
-use crate::model::{format_duration, SearchState, TrackRow};
+use crate::model::{format_duration, ActiveView, SearchState, TrackRow};
 use crate::{assets, covers, text_input, theme, ui, Root};
 
 impl Root {
@@ -21,6 +21,16 @@ impl Root {
             return;
         }
 
+        // Hasil cari harus terlihat: tutup lirik, dan keluar dari halaman yang
+        // tidak pernah menampilkan hasil (dek kaset, statistik, pengaturan).
+        self.lyrics_open = false;
+        if matches!(
+            self.view,
+            ActiveView::Kaset | ActiveView::Stats | ActiveView::Settings
+        ) {
+            self.view = ActiveView::Home;
+        }
+
         if let Err(e) = db::search_history::catat(&self.state.db, &query) {
             tracing::warn!(error = %e, "gagal menyimpan riwayat pencarian");
         }
@@ -29,6 +39,7 @@ impl Root {
 
         let gen = self.search_gen.fetch_add(1, Ordering::SeqCst) + 1;
         self.search_state = SearchState::Loading;
+        self.hasil_untuk = query.clone();
         cx.notify();
 
         let state = Arc::clone(&self.state);
@@ -300,9 +311,43 @@ impl Root {
                 );
             }
             SearchState::Ready(items) if items.is_empty() => {
-                return list.child(ui::empty_state("NO RESULTS", "Coba kata kunci lain."));
+                return list.child(ui::empty_state("TIDAK ADA HASIL", "Coba kata kunci lain."));
             }
             SearchState::Ready(items) => {
+                list = list.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .px_3()
+                        .pt_1()
+                        .pb_2()
+                        .mb_1()
+                        .border_b_1()
+                        .border_color(theme::line())
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_family(theme::font_mono())
+                                .text_color(theme::accent_text())
+                                .child("HASIL PENCARIAN"),
+                        )
+                        .child(
+                            div()
+                                .text_size(theme::ts_title())
+                                .font_family(theme::font_display())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme::ink())
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
+                                .child(SharedString::from(format!(
+                                    "“{}” · {} lagu",
+                                    self.hasil_untuk,
+                                    items.len()
+                                ))),
+                        ),
+                );
                 for trk in items {
                     let play_row = trk.clone();
                     let pick_row = trk.clone();
@@ -355,8 +400,9 @@ impl Root {
                                         div()
                                             .text_sm()
                                             .font_family(theme::font_body())
-                                            .whitespace_nowrap()
                                             .overflow_hidden()
+                                            .text_ellipsis()
+                                            .line_clamp(1)
                                             .text_color(if is_resolving {
                                                 theme::accent_text()
                                             } else {
@@ -376,8 +422,9 @@ impl Root {
                                                 .cursor_pointer()
                                                 .text_xs()
                                                 .font_family(theme::font_body())
-                                                .whitespace_nowrap()
                                                 .overflow_hidden()
+                                                .text_ellipsis()
+                                                .line_clamp(1)
                                                 .text_color(theme::muted())
                                                 .hover(|s| s.text_color(theme::accent_text()))
                                                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
@@ -447,7 +494,7 @@ impl Root {
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.open_picker(pick_row.clone(), window, cx)
                                     }))
-                                    .child("+PL"),
+                                    .child("+ PLAYLIST"),
                             )
                             .child(
                                 div()

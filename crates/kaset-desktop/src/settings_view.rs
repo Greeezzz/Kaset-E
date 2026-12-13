@@ -263,12 +263,13 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     ),
             ))
             .child(ui::card_rule())
-            .child(pref_row(
-                "YOUTUBE LIKED SYNC",
+            .child(pref_row_bawah(
+                "SINKRON YOUTUBE LIKED",
                 "Tarik video yang Anda Like di YouTube ke playlist khusus \"YouTube Liked\". Filter: klik untuk memutar MATI / SEIMBANG / KETAT; BERSIHKAN NON-MUSIK memindai ulang entri yang sudah tersimpan.",
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .child(
@@ -294,7 +295,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                             if root.yt_liked_syncing {
                                 "MENYINKRONKAN…"
                             } else {
-                                "SYNC YOUTUBE LIKED"
+                                "SINKRONKAN SEKARANG"
                             },
                         )
                         .on_click(cx.listener(|this, _, _window, cx| {
@@ -398,7 +399,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             .child(ui::card_rule())
             .child(diag_line("FOLDER DATA", diag.data_dir))
             .child(ui::card_rule())
-            .child(diag_line("COVER CACHE", diag.covers_dir))
+            .child(diag_line("CACHE COVER", diag.covers_dir))
             .child(ui::card_rule())
             .child(diag_line(
                 "RESOLVER",
@@ -521,10 +522,45 @@ fn group_label(title: &str, hint: &str) -> Div {
 }
 
 /// Satu baris preferensi di dalam `.surface-card`: judul + deskripsi, kontrol kanan.
+/// Seperti `pref_row`, tetapi kontrolnya di baris sendiri di bawah deskripsi;
+/// dipakai bila tombolnya terlalu banyak untuk berdampingan dengan teks.
+fn pref_row_bawah(judul: &str, desc: &str, kontrol: impl IntoElement) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .px_4()
+        .py_3()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(theme::ts_body())
+                        .font_family(theme::font_body())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme::ink())
+                        .child(SharedString::from(judul.to_string())),
+                )
+                .child(
+                    div()
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_body())
+                        .text_color(theme::muted())
+                        .child(SharedString::from(desc.to_string())),
+                ),
+        )
+        .child(kontrol)
+}
+
 fn pref_row(judul: &str, desc: &str, kontrol: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_row()
+        .flex_wrap()
         .items_center()
         .justify_between()
         .gap_4()
@@ -535,7 +571,7 @@ fn pref_row(judul: &str, desc: &str, kontrol: impl IntoElement) -> Div {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .min_w(px(0.0))
+                .min_w(px(240.0))
                 .flex_1()
                 .child(
                     div()

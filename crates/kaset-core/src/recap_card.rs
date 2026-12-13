@@ -89,16 +89,36 @@ pub fn render_recap_card_png(
     // Bingkai luar 1px
     let pad = 48i32;
     let inner_w = CARD_WIDTH as i32 - pad * 2;
-    stroke_rect(&mut img, pad, pad, inner_w, CARD_HEIGHT as i32 - pad * 2, LINE);
+    stroke_rect(
+        &mut img,
+        pad,
+        pad,
+        inner_w,
+        CARD_HEIGHT as i32 - pad * 2,
+        LINE,
+    );
 
     let x0 = pad + 32;
     let x1 = CARD_WIDTH as i32 - pad - 32;
     let content_w = x1 - x0;
 
     // 1. Header Strip
-    draw_text(&mut img, &font_mono, &fallbacks, 20.0, x0, 86, "KASET // ARSIP PITA", ACCENT);
+    draw_text(
+        &mut img,
+        &font_mono,
+        &fallbacks,
+        20.0,
+        x0,
+        86,
+        "KASET // ARSIP PITA",
+        ACCENT,
+    );
     let status_color = if rekap.sedang_berjalan { DANGER } else { MUTED };
-    let status_teks = if rekap.sedang_berjalan { "REC" } else { "ARCHIVED" };
+    let status_teks = if rekap.sedang_berjalan {
+        "REC"
+    } else {
+        "ARCHIVED"
+    };
     let dot_space = if rekap.sedang_berjalan { 16 } else { 0 };
     let status_w = measure_text(&font_mono, &fallbacks, 18.0, status_teks) as i32 + 24 + dot_space;
     let status_x = x1 - status_w;
@@ -185,8 +205,26 @@ pub fn render_recap_card_png(
     // 3. Hero Metrik
     let hero_y = 404;
     let durasi_str = fmt_durasi(rekap.total_ms);
-    draw_text(&mut img, &font_mono, &fallbacks, 16.0, x0, hero_y, "TOTAL WAKTU DENGAR", MUTED);
-    draw_text(&mut img, &font_display, &fallbacks, 84.0, x0, hero_y + 20, &durasi_str, INK);
+    draw_text(
+        &mut img,
+        &font_mono,
+        &fallbacks,
+        16.0,
+        x0,
+        hero_y,
+        "TOTAL WAKTU DENGAR",
+        MUTED,
+    );
+    draw_text(
+        &mut img,
+        &font_display,
+        &fallbacks,
+        84.0,
+        x0,
+        hero_y + 20,
+        &durasi_str,
+        INK,
+    );
 
     if let Some(delta) = rekap.delta_total_ms_persen {
         let naik = delta >= 0.0;
@@ -198,7 +236,14 @@ pub fn render_recap_card_png(
         let d_w = measure_text(&font_mono, &fallbacks, 18.0, &d_str) as i32 + 24;
         let d_x = x1 - d_w;
         fill_rect(&mut img, d_x, hero_y + 42, d_w, 36, PANEL_2);
-        stroke_rect(&mut img, d_x, hero_y + 42, d_w, 36, if naik { ACCENT } else { LINE });
+        stroke_rect(
+            &mut img,
+            d_x,
+            hero_y + 42,
+            d_w,
+            36,
+            if naik { ACCENT } else { LINE },
+        );
         draw_text(
             &mut img,
             &font_mono,
@@ -225,8 +270,26 @@ pub fn render_recap_card_png(
         let kx = x0 + (i as i32) * (kpi_w + gap);
         fill_rect(&mut img, kx, kpi_y, kpi_w, 84, PANEL);
         stroke_rect(&mut img, kx, kpi_y, kpi_w, 84, LINE);
-        draw_text(&mut img, &font_mono, &fallbacks, 15.0, kx + 14, kpi_y + 14, label, MUTED);
-        draw_text(&mut img, &font_display, &fallbacks, 38.0, kx + 14, kpi_y + 36, val, INK);
+        draw_text(
+            &mut img,
+            &font_mono,
+            &fallbacks,
+            15.0,
+            kx + 14,
+            kpi_y + 14,
+            label,
+            MUTED,
+        );
+        draw_text(
+            &mut img,
+            &font_display,
+            &fallbacks,
+            38.0,
+            kx + 14,
+            kpi_y + 36,
+            val,
+            INK,
+        );
     }
 
     // Persona Block
@@ -234,7 +297,16 @@ pub fn render_recap_card_png(
     fill_rect(&mut img, x0, per_y, content_w, 78, PANEL_2);
     stroke_rect(&mut img, x0, per_y, content_w, 78, LINE);
     let per_title = format!("{} // {}", rekap.persona_kode, rekap.persona_judul);
-    draw_text(&mut img, &font_mono, &fallbacks, 20.0, x0 + 18, per_y + 16, &per_title, ACCENT);
+    draw_text(
+        &mut img,
+        &font_mono,
+        &fallbacks,
+        20.0,
+        x0 + 18,
+        per_y + 16,
+        &per_title,
+        ACCENT,
+    );
     draw_text(
         &mut img,
         &font_mono,
@@ -242,16 +314,37 @@ pub fn render_recap_card_png(
         16.0,
         x0 + 18,
         per_y + 46,
-        &truncate_text(&font_mono, &fallbacks, 16.0, &rekap.persona_subjudul, (content_w - 36) as f32),
+        &truncate_text(
+            &font_mono,
+            &fallbacks,
+            16.0,
+            &rekap.persona_subjudul,
+            (content_w - 36) as f32,
+        ),
         MUTED,
     );
 
     // 4. Ritme 24 Jam
     let jam_y = per_y + 100;
-    draw_text(&mut img, &font_mono, &fallbacks, 16.0, x0, jam_y, "RITME 24 JAM", MUTED);
+    draw_text(
+        &mut img,
+        &font_mono,
+        &fallbacks,
+        16.0,
+        x0,
+        jam_y,
+        "RITME 24 JAM",
+        MUTED,
+    );
     let bar_top = jam_y + 28;
     let bar_max_h = 72;
-    let maks_jam = rekap.distribusi_jam.iter().copied().max().unwrap_or(0).max(1);
+    let maks_jam = rekap
+        .distribusi_jam
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(0)
+        .max(1);
     let bar_gap = 6;
     let bar_w = (content_w - bar_gap * 23) / 24;
     for j in 0..24usize {
@@ -275,13 +368,24 @@ pub fn render_recap_card_png(
     let scale_y = bar_top + bar_max_h + 10;
     for (idx, lbl) in [(0, "00"), (6, "06"), (12, "12"), (18, "18"), (23, "23")] {
         let bx = x0 + idx * (bar_w + bar_gap);
-        draw_text(&mut img, &font_mono, &fallbacks, 14.0, bx, scale_y, lbl, MUTED);
+        draw_text(
+            &mut img, &font_mono, &fallbacks, 14.0, bx, scale_y, lbl, MUTED,
+        );
     }
 
     // 5. SIDE A // TOP 5 LAGU
     let top_y = scale_y + 34;
     draw_hline(&mut img, x0, x1, top_y, LINE);
-    draw_text(&mut img, &font_mono, &fallbacks, 18.0, x0, top_y + 14, "SIDE A // TOP 5 LAGU", ACCENT);
+    draw_text(
+        &mut img,
+        &font_mono,
+        &fallbacks,
+        18.0,
+        x0,
+        top_y + 14,
+        "SIDE A // TOP 5 LAGU",
+        ACCENT,
+    );
 
     let mut row_y = top_y + 50;
     if rekap.top_lagu.is_empty() {
@@ -298,15 +402,63 @@ pub fn render_recap_card_png(
     } else {
         for (i, l) in rekap.top_lagu.iter().take(5).enumerate() {
             let rank = format!("{:02}", i + 1);
-            draw_text(&mut img, &font_mono, &fallbacks, 20.0, x0, row_y + 6, &rank, ACCENT);
+            draw_text(
+                &mut img,
+                &font_mono,
+                &fallbacks,
+                20.0,
+                x0,
+                row_y + 6,
+                &rank,
+                ACCENT,
+            );
             let meta_str = format!("{}x \u{00B7} {}", l.putaran, fmt_durasi(l.total_ms));
             let meta_w = measure_text(&font_mono, &fallbacks, 18.0, &meta_str);
             let max_title_w = (content_w as f32) - 56.0 - meta_w - 24.0;
-            let judul = truncate_text(&font_display, &fallbacks, 26.0, &l.judul, max_title_w.max(120.0));
-            let artis = truncate_text(&font_mono, &fallbacks, 15.5, &l.artis, max_title_w.max(120.0));
-            draw_text(&mut img, &font_display, &fallbacks, 26.0, x0 + 48, row_y, &judul, INK);
-            draw_text(&mut img, &font_mono, &fallbacks, 15.5, x0 + 48, row_y + 28, &artis, MUTED);
-            draw_text_right(&mut img, &font_mono, &fallbacks, 18.0, x1, row_y + 10, &meta_str, MUTED);
+            let judul = truncate_text(
+                &font_display,
+                &fallbacks,
+                26.0,
+                &l.judul,
+                max_title_w.max(120.0),
+            );
+            let artis = truncate_text(
+                &font_mono,
+                &fallbacks,
+                15.5,
+                &l.artis,
+                max_title_w.max(120.0),
+            );
+            draw_text(
+                &mut img,
+                &font_display,
+                &fallbacks,
+                26.0,
+                x0 + 48,
+                row_y,
+                &judul,
+                INK,
+            );
+            draw_text(
+                &mut img,
+                &font_mono,
+                &fallbacks,
+                15.5,
+                x0 + 48,
+                row_y + 28,
+                &artis,
+                MUTED,
+            );
+            draw_text_right(
+                &mut img,
+                &font_mono,
+                &fallbacks,
+                18.0,
+                x1,
+                row_y + 10,
+                &meta_str,
+                MUTED,
+            );
             row_y += 56;
         }
     }
@@ -318,12 +470,30 @@ pub fn render_recap_card_png(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("OPERATOR KASET");
-    draw_text(&mut img, &font_mono, &fallbacks, 18.0, x0, foot_y + 20, &profil.to_uppercase(), INK);
+    draw_text(
+        &mut img,
+        &font_mono,
+        &fallbacks,
+        18.0,
+        x0,
+        foot_y + 20,
+        &profil.to_uppercase(),
+        INK,
+    );
     let jam_puncak_str = match rekap.jam_puncak {
         Some(j) => format!("JAM PUNCAK {:02}:00 - {:02}:00", j, (j + 1) % 24),
         None => "JAM PUNCAK -".to_string(),
     };
-    draw_text(&mut img, &font_mono, &fallbacks, 16.0, x0, foot_y + 48, &jam_puncak_str, MUTED);
+    draw_text(
+        &mut img,
+        &font_mono,
+        &fallbacks,
+        16.0,
+        x0,
+        foot_y + 48,
+        &jam_puncak_str,
+        MUTED,
+    );
 
     // Minimalist geometric barcode di pojok kanan bawah
     let bc_bars = [4, 2, 6, 2, 3, 5, 2, 4, 2, 6, 3, 2, 5, 2, 4, 3, 2, 6];
@@ -407,12 +577,7 @@ fn pick_font_for_char<'a>(
     primary
 }
 
-fn measure_text(
-    font: &FontRef<'_>,
-    fallbacks: &[FontRef<'static>],
-    size: f32,
-    text: &str,
-) -> f32 {
+fn measure_text(font: &FontRef<'_>, fallbacks: &[FontRef<'static>], size: f32, text: &str) -> f32 {
     let scale = PxScale::from(size);
     let mut w = 0.0f32;
     for ch in text.chars() {
@@ -576,15 +741,13 @@ mod tests {
             persona_kode: "NIGHT OWL".into(),
             persona_judul: "PITA LARUT".into(),
             persona_subjudul: "Paling aktif memutar musik larut malam".into(),
-            top_lagu: vec![
-                TopTrackStat {
-                    video_id: "abc".into(),
-                    judul: "Lagu Malam yang Panjang Sekali Judulnya".into(),
-                    artis: "星街すいせい / 周杰倫".into(),
-                    total_ms: 3_600_000,
-                    putaran: 12,
-                },
-            ],
+            top_lagu: vec![TopTrackStat {
+                video_id: "abc".into(),
+                judul: "Lagu Malam yang Panjang Sekali Judulnya".into(),
+                artis: "星街すいせい / 周杰倫".into(),
+                total_ms: 3_600_000,
+                putaran: 12,
+            }],
             top_artis: vec![TopArtistStat {
                 artis: "Artis Malam".into(),
                 total_ms: 3_600_000,
@@ -595,7 +758,10 @@ mod tests {
         };
 
         let png = render_recap_card_png(&rekap, Some("Operator")).expect("render PNG");
-        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "harus memiliki header PNG valid");
+        assert!(
+            png.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "harus memiliki header PNG valid"
+        );
         let decoded = image::load_from_memory(&png).expect("decode PNG");
         assert_eq!(decoded.width(), 1080);
         assert_eq!(decoded.height(), 1350);

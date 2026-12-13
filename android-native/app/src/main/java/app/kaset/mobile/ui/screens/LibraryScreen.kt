@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -54,22 +55,22 @@ import app.kaset.mobile.ui.AccentHairline
 import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.Body13
 import app.kaset.mobile.ui.ChamferShape
-import app.kaset.mobile.ui.Divider
 import app.kaset.mobile.ui.Display20
 import app.kaset.mobile.ui.Display26
+import app.kaset.mobile.ui.Divider
 import app.kaset.mobile.ui.EmptyState
 import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.IconBtn
+import app.kaset.mobile.ui.ImportSheet
 import app.kaset.mobile.ui.KasetAppModel
-import app.kaset.mobile.ui.pasangMenu
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.KasetIcons
 import app.kaset.mobile.ui.KasetTextField
 import app.kaset.mobile.ui.KonfirmasiDialog
+import app.kaset.mobile.ui.LepaskanFokus
 import app.kaset.mobile.ui.LikedFilterPanel
-import app.kaset.mobile.ui.ImportSheet
 import app.kaset.mobile.ui.LoadingDot
 import app.kaset.mobile.ui.MixPlaylistSheet
 import app.kaset.mobile.ui.Mono10
@@ -82,15 +83,20 @@ import app.kaset.mobile.ui.SegTab
 import app.kaset.mobile.ui.TeksInputDialog
 import app.kaset.mobile.ui.TrackMenuSheet
 import app.kaset.mobile.ui.TrackRow
+import app.kaset.mobile.ui.labelModeCover
+import app.kaset.mobile.ui.pasangMenu
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentSoft
 import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetBg
+import app.kaset.mobile.ui.theme.KasetHuruf
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
+import app.kaset.mobile.ui.theme.KasetSudut
+import app.kaset.mobile.ui.theme.KasetTepi
 
 private const val SORT_TERBARU = "TERBARU"
 private const val SORT_NAMA = "NAMA A-Z"
@@ -136,22 +142,29 @@ fun LibraryScreen(
     ScreenFrame(
         header = {
             Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f)) {
-                    AccentHairline()
-                    Text("03 / ${I18n.t("Pustaka", "PUSTAKA").uppercase()}", style = Display20, color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        "${model.playlists.size} PLAYLIST · ${model.likedTracks.size} ${I18n.p("SUKA", "LIKES")}",
-                        style = Mono10,
-                        color = KasetInkMuted,
-                    )
-                }
-                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AccentHairline()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "03 / ${I18n.t("Pustaka", "PUSTAKA").uppercase()}",
+                    style = Display20,
+                    color = KasetInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     KasetButton("MIX", { mixBuka = true }, kecil = true)
                     KasetButton(I18n.p("IMPOR", "IMPORT"), { imporBuka = true }, kecil = true)
                     KasetButton(I18n.p("+ BARU", "+ NEW"), { buatBaru = true }, kecil = true, aksen = true)
                 }
             }
+            Text(
+                "${model.playlists.size} PLAYLIST · ${model.likedTracks.size} ${I18n.p("SUKA", "LIKES")}",
+                style = Mono10,
+                color = KasetInkMuted,
+                maxLines = 1,
+            )
             val galat = model.galatAksi
             if (galat != null) {
                 Spacer(Modifier.height(10.dp))
@@ -159,7 +172,7 @@ fun LibraryScreen(
             }
             Spacer(Modifier.height(14.dp))
             // Sleek Segmented Control (1:1 mockup)
-            val segShape = ChamferShape(10.dp)
+            val segShape = ChamferShape(KasetSudut.Sedang)
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -176,10 +189,11 @@ fun LibraryScreen(
                     "UNDUHAN" to I18n.p("Unduhan", "Offline"),
                 ).forEach { (id, label) ->
                     val aktif = tab == id
-                    val tabShape = ChamferShape(6.dp)
+                    val tabShape = ChamferShape(KasetSudut.Kecil)
                     Box(
                         Modifier
                             .weight(1f)
+                            .minimumInteractiveComponentSize()
                             .height(34.dp)
                             .clip(tabShape)
                             .background(if (aktif) KasetPanel else Color.Transparent)
@@ -200,7 +214,7 @@ fun LibraryScreen(
         },
     ) {
         when (tab) {
-            "PLAYLIST" -> Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            "PLAYLIST" -> Column(Modifier.fillMaxSize().padding(horizontal = KasetTepi.Layar)) {
                 KasetTextField(
                     nilai = filter,
                     onNilai = { filter = it },
@@ -236,7 +250,7 @@ fun LibraryScreen(
             "DISUKAI" -> if (model.likedTracks.isEmpty()) {
                 EmptyState("BELUM ADA FAVORIT", "Tandai hati pada lagu untuk mengumpulkannya di sini.")
             } else {
-                Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                Column(Modifier.fillMaxSize().padding(horizontal = KasetTepi.Layar)) {
                     KasetChip("PUTAR SEMUA", { model.putar(model.likedTracks, 0) })
                     Spacer(Modifier.height(6.dp))
                     LazyColumn(Modifier.fillMaxSize()) {
@@ -270,7 +284,7 @@ fun LibraryScreen(
             else -> if (model.recents.isEmpty()) {
                 EmptyState("BELUM ADA RIWAYAT", "Putar lagu untuk mengisi riwayat.")
             } else {
-                Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                Column(Modifier.fillMaxSize().padding(horizontal = KasetTepi.Layar)) {
                     KasetButton("HAPUS RIWAYAT", { hapusRiwayat = true }, kecil = true)
                     Spacer(Modifier.height(6.dp))
                     LazyColumn(Modifier.fillMaxSize()) {
@@ -301,8 +315,8 @@ fun LibraryScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(menu.name.uppercase(), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
-                Text("${menu.trackCount} LAGU · ${menu.coverMode.uppercase()}", style = Mono10, color = KasetInkMuted)
+                Text(menu.name.uppercase(), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${menu.trackCount} LAGU · ${labelModeCover(menu.coverMode)}", style = Mono10, color = KasetInkMuted)
                 Spacer(Modifier.height(4.dp))
                 KasetButton("EDIT DETAIL & COVER", { edit = menu; menuUntuk = null }, kecil = true, aksen = true)
                 KasetButton("GANTI NAMA", { gantiNama = menu; menuUntuk = null }, kecil = true)
@@ -314,14 +328,17 @@ fun LibraryScreen(
 
     val untukEdit = edit
     if (untukEdit != null) {
+        LepaskanFokus()
         PlaylistEditDialog(model, untukEdit) { edit = null }
     }
 
     if (mixBuka) {
+        LepaskanFokus()
         MixPlaylistSheet(model) { mixBuka = false }
     }
 
     if (imporBuka) {
+        LepaskanFokus()
         ImportSheet(model) { imporBuka = false }
     }
 
@@ -380,7 +397,7 @@ fun LibraryScreen(
 
 @Composable
 private fun PlaylistRow(pl: AndroidPlaylist, onOpen: () -> Unit, onMenu: () -> Unit) {
-    val cardShape = ChamferShape(12.dp)
+    val cardShape = ChamferShape(KasetSudut.Besar)
     val isCustom = pl.coverMode.equals("custom", ignoreCase = true)
     Row(
         Modifier
@@ -398,7 +415,7 @@ private fun PlaylistRow(pl: AndroidPlaylist, onOpen: () -> Unit, onMenu: () -> U
         Column(Modifier.weight(1f)) {
             Text(
                 pl.name,
-                style = Body13.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                style = Body13.copy(fontSize = KasetHuruf.Sub, fontWeight = FontWeight.SemiBold),
                 color = KasetInk,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -408,12 +425,12 @@ private fun PlaylistRow(pl: AndroidPlaylist, onOpen: () -> Unit, onMenu: () -> U
                 Text("${pl.trackCount} ${I18n.p("lagu", "tracks")}", style = Mono10, color = KasetInkMuted)
                 Box(
                     Modifier
-                        .clip(ChamferShape(4.dp))
+                        .clip(ChamferShape(KasetSudut.Kecil))
                         .background(if (isCustom) KasetAccentSoft else KasetPanel2)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
                     Text(
-                        pl.coverMode.uppercase(),
+                        labelModeCover(pl.coverMode),
                         style = Mono10,
                         color = if (isCustom) KasetAccentText else KasetInkMuted,
                     )
@@ -521,7 +538,7 @@ fun PlaylistDetailScreen(
                             Spacer(Modifier.height(12.dp))
                             Text(
                                 playlist.name,
-                                style = Display26.copy(fontSize = 22.sp),
+                                style = Display26.copy(fontSize = KasetHuruf.Tajuk),
                                 color = KasetInk,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -602,7 +619,6 @@ fun PlaylistDetailScreen(
                                     else model.offline.unduhPlaylist(penuh)
                                 },
                                 kecil = true,
-                                aksen = !p.selesai,
                                 enabled = p.total > 0,
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -681,6 +697,7 @@ fun PlaylistDetailScreen(
     val menu = menuTrack
     if (menu != null) {
         val (statusOffline, aksiUnduh, aksiBatal) = model.offline.pasangMenu(menu)
+        LepaskanFokus()
         TrackMenuSheet(
             track = menu,
             liked = model.likedIds.contains(menu.videoId),
@@ -726,8 +743,8 @@ fun PlaylistDetailScreen(
                 Modifier.fillMaxWidth().background(KasetPanel).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(playlist.name.uppercase(), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
-                Text("${tracks.size} LAGU · MODE COVER ${playlist.coverMode.uppercase()}", style = Mono10, color = KasetInkMuted)
+                Text(playlist.name.uppercase(), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${tracks.size} LAGU · MODE COVER ${labelModeCover(playlist.coverMode)}", style = Mono10, color = KasetInkMuted)
                 Spacer(Modifier.height(4.dp))
                 KasetButton("EDIT DETAIL & COVER", { editDetail = true; menuPlaylist = false }, kecil = true, aksen = true)
                 KasetButton("GANTI NAMA", { gantiNama = true; menuPlaylist = false }, kecil = true)
@@ -738,6 +755,7 @@ fun PlaylistDetailScreen(
     }
 
     if (editDetail) {
+        LepaskanFokus()
         PlaylistEditDialog(model, playlist) { editDetail = false }
     }
 
@@ -842,7 +860,7 @@ private fun OfflineLibraryTab(model: KasetAppModel, state: PlaybackUiState) {
             coverUrl = info.coverUrl,
         )
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = KasetTepi.Layar)) {
         Text(
             "${tracks.size} ${I18n.p("LAGU", "TRACKS")} · ${formatBytes(model.offline.stats.totalBytes)}",
             style = Mono10,

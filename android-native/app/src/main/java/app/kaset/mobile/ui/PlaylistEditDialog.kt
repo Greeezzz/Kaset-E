@@ -36,6 +36,7 @@ import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel
+import app.kaset.mobile.ui.theme.KasetSudut
 import kotlinx.coroutines.launch
 
 /**
@@ -75,7 +76,7 @@ fun PlaylistEditDialog(model: KasetAppModel, playlist: AndroidPlaylist, onDismis
     }
 
     Dialog(onDismissRequest = { if (!sibuk) onDismiss() }) {
-        val dlgShape = ChamferShape(12.dp)
+        val dlgShape = ChamferShape(KasetSudut.Besar)
         Column(
             Modifier
                 .fillMaxWidth()
@@ -105,7 +106,7 @@ fun PlaylistEditDialog(model: KasetAppModel, playlist: AndroidPlaylist, onDismis
             Text(I18n.t("ModeCover", "MODE COVER"), style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SegTab("AUTO", mode == "auto", {
+                SegTab(labelModeCover("auto"), mode == "auto", {
                     if (sibuk) return@SegTab
                     sibuk = true
                     model.gantiModeCover(playlist.id, "auto") { h ->
@@ -113,11 +114,11 @@ fun PlaylistEditDialog(model: KasetAppModel, playlist: AndroidPlaylist, onDismis
                         h.onSuccess { mode = "auto" }.onFailure { galat = model.pesanError(it) }
                     }
                 })
-                SegTab("CUSTOM", mode == "custom", {
+                SegTab(labelModeCover("custom"), mode == "custom", {
                     if (sibuk) return@SegTab
                     pemilihGambar.launch(arrayOf("image/*"))
                 })
-                SegTab("GENERATIF", mode == "generative", {
+                SegTab(labelModeCover("generative"), mode == "generative", {
                     if (sibuk) return@SegTab
                     sibuk = true
                     model.gantiModeCover(playlist.id, "generative") { h ->

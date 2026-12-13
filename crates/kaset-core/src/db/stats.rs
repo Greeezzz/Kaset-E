@@ -589,9 +589,7 @@ pub fn hitung_rekap_bulanan(
     let periode = format!("{tahun:04}-{bulan:02}");
     let batas_atas_global = sekarang_ms.saturating_add(TOLERANSI_MASA_DEPAN_MS);
     let (mulai_utc, akhir_eksklusif_utc) = batas_bulan_utc_ms(tahun, bulan, tz_offset_ms);
-    let batas_atas_bulan = akhir_eksklusif_utc
-        .saturating_sub(1)
-        .min(batas_atas_global);
+    let batas_atas_bulan = akhir_eksklusif_utc.saturating_sub(1).min(batas_atas_global);
 
     let sesi = if mulai_utc <= batas_atas_bulan {
         ambil_sesi(db, Some(mulai_utc), batas_atas_bulan)?
@@ -685,7 +683,8 @@ pub fn hitung_rekap_bulanan(
     } else {
         (tahun, bulan - 1)
     };
-    let (prev_mulai, prev_akhir_eksklusif) = batas_bulan_utc_ms(tahun_prev, bulan_prev, tz_offset_ms);
+    let (prev_mulai, prev_akhir_eksklusif) =
+        batas_bulan_utc_ms(tahun_prev, bulan_prev, tz_offset_ms);
     let prev_batas_atas = prev_akhir_eksklusif
         .saturating_sub(1)
         .min(batas_atas_global);
@@ -695,9 +694,7 @@ pub fn hitung_rekap_bulanan(
                 "SELECT COALESCE(SUM(delta_ms), 0) FROM listen_events
                  WHERE started_at >= ?1 AND started_at <= ?2",
             )?;
-            Ok(st.query_row(rusqlite::params![prev_mulai, prev_batas_atas], |r| {
-                r.get(0)
-            })?)
+            Ok(st.query_row(rusqlite::params![prev_mulai, prev_batas_atas], |r| r.get(0))?)
         })?
     } else {
         0
@@ -833,9 +830,16 @@ mod tests {
         crate::db::listen::catat_delta(&db, "vid1", 90_000, sekarang + 86_400_000).unwrap();
 
         let st = hitung(&db, Rentang::Semua, 420, sekarang, 10).unwrap();
-        assert_eq!(st.total_ms, 75_000, "baris masa depan tidak boleh ikut dijumlahkan");
+        assert_eq!(
+            st.total_ms, 75_000,
+            "baris masa depan tidak boleh ikut dijumlahkan"
+        );
         assert_eq!(st.event_rows, 2, "hanya 2 baris valid yang terhitung");
-        assert_eq!(st.per_hari.len(), 1, "heatmap tidak boleh memuat tanggal masa depan");
+        assert_eq!(
+            st.per_hari.len(),
+            1,
+            "heatmap tidak boleh memuat tanggal masa depan"
+        );
     }
 
     fn seed_track(db: &crate::db::Db, id: &str, title: &str, artist: &str) {
@@ -985,9 +989,18 @@ mod tests {
         assert_eq!(r_nov.kode_pita, "KST-2611");
 
         // Cek ambang tier pita & persona deterministik.
-        assert_eq!(tentukan_tier_pita(10 * 3_600_000), ("TYPE II", "C-90 CHROME"));
-        assert_eq!(tentukan_tier_pita(25 * 3_600_000), ("TYPE IV", "C-120 METAL"));
-        assert_eq!(tentukan_tier_pita(50 * 3_600_000), ("MASTER", "STUDIO REEL"));
+        assert_eq!(
+            tentukan_tier_pita(10 * 3_600_000),
+            ("TYPE II", "C-90 CHROME")
+        );
+        assert_eq!(
+            tentukan_tier_pita(25 * 3_600_000),
+            ("TYPE IV", "C-120 METAL")
+        );
+        assert_eq!(
+            tentukan_tier_pita(50 * 3_600_000),
+            ("MASTER", "STUDIO REEL")
+        );
 
         assert_eq!(tentukan_persona(Some(14), 21, 5, 10).0, "AUTO-REVERSE");
         assert_eq!(tentukan_persona(Some(14), 10, 5, 20).0, "DAILY DECK");

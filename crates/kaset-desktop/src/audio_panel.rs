@@ -523,7 +523,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             },
         ))
         .child(ui::tombol_kb(
-            ui::ghost("audio-eq-reset", "RESET"),
+            ui::ghost("audio-eq-reset", "ATUR ULANG"),
             root,
             ui::Lapisan::Modal,
             ui::Ukur::GHOST,
@@ -552,7 +552,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .gap_3()
         .child(judul_seksi(
             "SUARA MEKANIK DEK",
-            "KLIK KASET SAAT PLAY, NEXT, DAN BUKA/TUTUP DEK".to_string(),
+            "KLIK KASET SAAT PUTAR, LANJUT, DAN BUKA/TUTUP DEK".to_string(),
         ))
         .child(saklar("audio-sfx", cfg.deck_sfx, root, cx, |this, cx| {
             this.toggle_deck_sfx(cx)

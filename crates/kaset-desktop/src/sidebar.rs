@@ -308,7 +308,7 @@ impl Root {
                                 .child(if busy {
                                     "MENYINKRONKAN LIKED…"
                                 } else {
-                                    "SYNC YOUTUBE LIKED"
+                                    "SINKRONKAN YOUTUBE LIKED"
                                 }),
                         )
                         .child(
@@ -634,12 +634,12 @@ impl Root {
                     .p_4()
                     .text_xs()
                     .text_color(theme::danger())
-                    .child(SharedString::from(format!("DB error: {err}"))),
+                    .child(SharedString::from(format!("Gagal membaca database: {err}"))),
             ),
             None => {
                 if self.load.playlists.is_empty() {
                     panel.child(ui::empty_state(
-                        "NO PLAYLIST",
+                        "BELUM ADA PLAYLIST",
                         "Buat playlist baru atau impor dari YouTube.",
                     ))
                 } else {
@@ -693,7 +693,7 @@ impl Root {
                             div()
                                 .id(SharedString::from(format!("pl-{}", pl.id)))
                                 .mx_2()
-                                .mb_1()
+                                .mb_0p5()
                                 .relative()
                                 .flex()
                                 .flex_row()
@@ -707,9 +707,7 @@ impl Root {
                                 })
                                 .when(is_selected, |el| el.bg(theme::panel_2()))
                                 .when(!is_selected, |el| {
-                                    el.hover(|s| {
-                                        s.bg(theme::panel_2()).border_color(theme::line())
-                                    })
+                                    el.hover(|s| s.bg(theme::panel_2()).border_color(theme::line()))
                                 })
                                 .when(is_selected || source_playing, |el| {
                                     el.child(
@@ -743,7 +741,7 @@ impl Root {
                                         .min_w(px(0.0))
                                         .pl_3()
                                         .pr_1p5()
-                                        .py_2()
+                                        .py_1p5()
                                         .flex()
                                         .flex_row()
                                         .items_center()
@@ -759,7 +757,7 @@ impl Root {
                                                 .border_1()
                                                 .border_color(theme::line())
                                                 .child(covers::playlist_cover(
-                                                    38.0,
+                                                    34.0,
                                                     pl.id,
                                                     &pl.name,
                                                     pl.cover_path.as_deref(),
@@ -773,8 +771,8 @@ impl Root {
                                                 .flex_1()
                                                 .min_w(px(0.0))
                                                 .overflow_hidden()
-                                                .whitespace_nowrap()
                                                 .text_ellipsis()
+                                                .line_clamp(1)
                                                 .text_sm()
                                                 .font_family(theme::font_body())
                                                 .font_weight(if is_selected {

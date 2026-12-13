@@ -92,27 +92,33 @@ val KasetAccentText: Color get() = if (Tampilan.darkTheme) TacticalAccentDark el
 
 val KasetSegFill: Color get() = if (Tampilan.darkTheme) TacticalAccentDark else TacticalInk
 
-// ------------------------------------------------------ artwork kaset (statis)
-// Warna fisik kaset: sengaja TIDAK ikut tema supaya dek tetap terbaca sama di
-// Terminal Malam maupun Terminal Kertas.
+// ------------------------------------------------------------ dek kaset C-60
+// Bodi matte mengikuti tema (grafit di Terminal Malam, abu kertas di Terminal
+// Kertas); jendela pita selalu gelap. Nilai identik dengan `kaset_mode.rs`.
 
-val KasetTapeShellTop = Color(0xFF2A2C2E)
-val KasetTapeShellBottom = Color(0xFF1B1D1F)
-val KasetTapeLabelInk = Color(0xFFF2F3F6)
-val KasetTapeLabelMuted = Color(0xFF949BA6)
-val KasetTapeLabelBg = Color(0xFF0F1116)
-val KasetTapeScrimStrong = Color(0xCC0B0C0D)
-val KasetTapeScrimMedium = Color(0x990B0C0D)
-val KasetTapeScrimClear = Color(0x2E0B0C0D)
-val KasetTapeScrimSoft = Color(0x4D0B0C0D)
-val KasetReelWell = Color(0xFF141516)
-val KasetReelMetal = Color(0xFF3A3D40)
-val KasetReelSpoke = Color(0xFF202224)
-val KasetTapeBrown = Color(0xFF4A3B2C)
-val KasetTapeBrownRim = Color(0xFF6A543A)
-val KasetTapeWindow = Color(0xFF111213)
-val KasetScrewLine = Color(0xFF101112)
+private fun dek(gelap: Long, terang: Long): Color = Color(if (Tampilan.darkTheme) gelap else terang)
+
+val KasetDekShellTop: Color get() = dek(0xFF2A2D33, 0xFFE0DDD1)
+val KasetDekShellBottom: Color get() = dek(0xFF1C1E23, 0xFFCECBBE)
+val KasetDekShellLine: Color get() = dek(0xFF454A55, 0xFF8F8C7F)
+val KasetDekShellInk: Color get() = dek(0xFF9AA0AB, 0xFF45474E)
+val KasetDekLabel: Color get() = dek(0xFFE9E6DA, 0xFFFBFAF5)
+val KasetDekLabelInk = Color(0xFF15161A)
+val KasetDekLabelMuted = Color(0xFF4E5058)
+val KasetDekLabelRule = Color(0x3315161A)
+/** Pita judul stiker: kuning industrial / amber Terminal Kertas. */
+val KasetDekBand: Color get() = dek(0xFFF2C900, 0xFF6B5300)
+val KasetDekBandInk: Color get() = dek(0xFF111214, 0xFFFFFFFF)
+val KasetDekWindow = Color(0xFF0B0C0E)
+val KasetDekWindowInk = Color(0xFFB9BCC4)
+val KasetDekMarker = Color(0xFFF2C900)
+val KasetDekHub = Color(0xFFDCD9CE)
+val KasetDekTape = Color(0xFF3A2B1F)
+val KasetDekTapeRim = Color(0xFF6A503A)
+val KasetDekScrew: Color get() = dek(0xFF6A707B, 0xFF807D71)
+val KasetDekScrewSlot = Color(0xFF15161A)
 val KasetLcdBg = Color(0xFF0B0C0D)
+val KasetLcdMuted = Color(0xFF949BA6)
 val KasetVuPeak = Color(0xFFFF5C52)
 
 // ------------------------------------------------------------ panel lirik

@@ -356,8 +356,9 @@ impl Root {
                     .line_height(px(44.0))
                     .font_family(theme::font_display())
                     .text_color(theme::ink())
-                    .whitespace_nowrap()
                     .overflow_hidden()
+                    .text_ellipsis()
+                    .line_clamp(1)
                     .child(SharedString::from(nama.to_uppercase())),
             )
             .child(badge);
@@ -371,16 +372,17 @@ impl Root {
                     .child(SharedString::from(d)),
             );
         }
+        let ada_catatan = catatan.is_some();
         if let Some(c) = catatan {
             info = info.child(
                 div()
                     .text_xs()
                     .font_family(theme::font_mono())
                     .text_color(theme::muted())
-                    .child(SharedString::from(c)),
+                    .child(SharedString::from(catatan_ringkas(&c))),
             );
         }
-        if matches!(sumber, Some(SumberProfil::HanyaLokal)) && !memuat {
+        if matches!(sumber, Some(SumberProfil::HanyaLokal)) && !memuat && !ada_catatan {
             info = info.child(
                 div()
                     .text_xs()
@@ -410,6 +412,7 @@ impl Root {
             .w_full()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .child(ui::tombol_kb(
@@ -428,7 +431,7 @@ impl Root {
                 cx,
                 |this, _w, cx| this.artis_putar(true, cx),
             ))
-            .child(div().flex_1())
+            .child(div().w_full().h(px(0.0)))
             .child(pill_tab(
                 "artis-tab-pop",
                 format!("LAGU POPULER · {n_pop}"),
@@ -491,7 +494,7 @@ impl Root {
                         .text_xs()
                         .font_family(theme::font_mono())
                         .text_color(theme::danger())
-                        .child(SharedString::from(e)),
+                        .child(SharedString::from(crate::init::ringkas_galat(&e))),
                 );
             }
             return halaman;
@@ -567,8 +570,9 @@ impl Root {
                                     .text_sm()
                                     .font_family(theme::font_body())
                                     .text_color(theme::ink())
-                                    .whitespace_nowrap()
                                     .overflow_hidden()
+                                    .text_ellipsis()
+                                    .line_clamp(1)
                                     .child(SharedString::from(r.judul.clone())),
                             )
                             .child(
@@ -637,7 +641,7 @@ fn skeleton_baris(denyut: f32) -> Div {
         kolom = kolom.child(
             div()
                 .w_full()
-                .h(px(48.0))
+                .h(px(52.0))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -676,6 +680,15 @@ fn skeleton_baris(denyut: f32) -> Div {
         );
     }
     kolom
+}
+
+/// Catatan dari core bisa memuat alasan teknis dalam kurung; itu sudah tercatat
+/// di log, jadi di layar cukup kalimat utamanya.
+fn catatan_ringkas(catatan: &str) -> String {
+    match (catatan.find(" ("), catatan.rfind(')')) {
+        (Some(a), Some(b)) if b > a => format!("{}{}", &catatan[..a], &catatan[b + 1..]),
+        _ => catatan.to_string(),
+    }
 }
 
 #[cfg(test)]

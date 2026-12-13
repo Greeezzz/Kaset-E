@@ -33,7 +33,7 @@ impl Root {
                         .justify_center()
                         .gap_3()
                         .child(ui::empty_state(
-                            "NO DATA // STANDBY",
+                            "BELUM ADA DATA // SIAGA",
                             "Pilih playlist di sidebar, atau tekan Ctrl+K untuk mencari lagu.",
                         ))
                         .child(
@@ -42,9 +42,8 @@ impl Root {
                                 .font_family(theme::font_mono())
                                 .text_color(theme::muted())
                                 .child(SharedString::from(format!(
-                                    "{} PLAYLIST · DB {}",
-                                    self.load.playlists.len(),
-                                    self.load.db_path
+                                    "{} PLAYLIST",
+                                    self.load.playlists.len()
                                 ))),
                         );
                 }
@@ -68,7 +67,7 @@ impl Root {
                     offline_manager::format_ukuran(self.offline_snap.total_bytes)
                 )),
             ),
-            ActiveView::Home => ("HOME".to_string(), "HOME".to_string(), None),
+            ActiveView::Home => ("BERANDA".to_string(), "BERANDA".to_string(), None),
             // Halaman dengan render sendiri; ini hanya jaring aman.
             ActiveView::Settings => ("PENGATURAN".to_string(), "PENGATURAN".to_string(), None),
             ActiveView::Stats => ("STATISTIK".to_string(), "STATISTIK".to_string(), None),
@@ -103,6 +102,8 @@ impl Root {
             .border_color(theme::line())
             .child(
                 div()
+                    .flex_1()
+                    .min_w(px(0.0))
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -134,7 +135,7 @@ impl Root {
                                                 this.open_edit_playlist(id, window, cx);
                                             }
                                         }))
-                                        .child("EDIT"),
+                                        .child("UBAH"),
                                 )
                             }),
                     )
@@ -144,6 +145,9 @@ impl Root {
                             .line_height(px(44.0))
                             .font_family(theme::font_display())
                             .text_color(theme::ink())
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .line_clamp(2)
                             .child(SharedString::from(title.clone())),
                     )
                     .when(self.view.is_playlist() && pl_id.is_some(), |el| {
@@ -174,6 +178,7 @@ impl Root {
             )
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .flex_row()
                     .items_center()
@@ -263,6 +268,7 @@ impl Root {
                 .w_full()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .gap_2()
                 .child(
@@ -296,6 +302,7 @@ impl Root {
                 .child(
                     div()
                         .id("pl-shuffle-all")
+                        .flex_none()
                         .cursor_pointer()
                         .w(px(40.0))
                         .h(px(40.0))
@@ -383,7 +390,6 @@ impl Root {
                         .child(assets::icon("download", 13.0, theme::accent_text()))
                         .child(SharedString::from(prog_unduh.label())),
                 )
-                .child(div().flex_1())
                 .child({
                     let slot = self.sort_bounds.clone();
                     div()
@@ -440,7 +446,8 @@ impl Root {
                     div()
                         .id("track-filter")
                         .track_focus(&self.track_filter_focus)
-                        .w(px(240.0))
+                        .flex_1()
+                        .min_w(px(190.0))
                         .h(px(34.0))
                         .cursor_text()
                         .flex()
@@ -565,7 +572,7 @@ impl Root {
                     "Unduh lagu dari menu titik tiga agar bisa diputar tanpa internet.",
                 ),
                 _ => (
-                    "NO TRACKS // STANDBY",
+                    "BELUM ADA LAGU // SIAGA",
                     "Playlist ini masih kosong. Cari lagu (Ctrl+K) lalu tambahkan.",
                 ),
             };
@@ -597,10 +604,10 @@ impl Root {
                 .text_color(theme::muted())
                 .gap_3()
                 .child(div().w(px(32.0)).child("#"))
-                .child(div().flex_1().child("TITLE / ARTIST"))
+                .child(div().flex_1().child("JUDUL / ARTIS"))
                 .child(div().w(px(28.0)))
                 .child(div().w(px(28.0)))
-                .child(div().w(px(56.0)).text_right().child("TIME")),
+                .child(div().w(px(56.0)).text_right().child("DURASI")),
         );
 
         let tampil = self.track_indices();

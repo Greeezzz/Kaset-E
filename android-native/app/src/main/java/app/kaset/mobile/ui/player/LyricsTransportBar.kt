@@ -42,6 +42,8 @@ import app.kaset.mobile.ui.theme.KasetLirikAccent
 import app.kaset.mobile.ui.theme.KasetLirikBg
 import app.kaset.mobile.ui.theme.KasetLirikMuted
 import app.kaset.mobile.ui.theme.KasetLirikTrack
+import app.kaset.mobile.ui.theme.KasetSudut
+import app.kaset.mobile.ui.theme.KasetTepi
 
 /**
  * Mini transport di kaki panel lirik: tombol putar kotak kuning, seek tipis
@@ -67,13 +69,13 @@ internal fun LyricsTransportBar(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .padding(horizontal = KasetTepi.Layar, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier
                 .size(38.dp)
-                .clip(ChamferShape(6.dp))
+                .clip(ChamferShape(KasetSudut.Kecil))
                 .background(KasetLirikAccent)
                 // B5: ketukan ditangani `detectTapGestures` (tanpa ripple), jadi
                 // TalkBack butuh peran + aksi klik eksplisit. Label dari ikon.

@@ -14,8 +14,8 @@ android {
         applicationId = "app.kaset.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.3.0"
+        versionCode = 7
+        versionName = "1.3.1"
 
         // Satu ABI saja: APK tidak membawa empat salinan Rust/JNA.
         ndk {

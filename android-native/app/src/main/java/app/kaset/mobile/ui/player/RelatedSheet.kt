@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.kasetcore.AndroidTrack
@@ -47,8 +48,8 @@ fun RelatedSheet(
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(asal.title.ifBlank { "—" }, style = Body12, color = KasetInk)
-                    Text(asal.artist.ifBlank { "—" }, style = Mono10, color = KasetInkMuted)
+                    Text(asal.title.ifBlank { "—" }, style = Body12, color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(asal.artist.ifBlank { "—" }, style = Mono10, color = KasetInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Spacer(Modifier.height(4.dp))

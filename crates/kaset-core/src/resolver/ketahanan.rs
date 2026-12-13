@@ -150,15 +150,90 @@ pub(crate) enum KelasGalat {
     Lain,
 }
 
+/// Alasan YouTube menolak VIDEO-nya sendiri (bukan gangguan jaringan, token,
+/// atau versi client). Dipakai supaya pesan ke pengguna tidak menyamaratakan
+/// semua kegagalan sebagai "video diblokir".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TolakVideo {
+    Usia,
+    Privat,
+    Wilayah,
+    Dihapus,
+    Lain,
+}
+
+/// Baca penolakan tingkat video dari galat berbentuk
+/// `LABEL: status <STATUS> — <alasan>`. `None` bila galatnya bukan dari
+/// `playabilityStatus`, atau penolakannya soal client/bot (client lain masih
+/// bisa berhasil).
+pub(crate) fn tolakan_video(pesan: &str) -> Option<TolakVideo> {
+    // Penanda harus tepat sesudah label, supaya teks lain (body probe, URL)
+    // yang kebetulan memuat kata yang sama tidak ikut terbaca.
+    let (_, sisa) = pesan.split_once(": ")?;
+    let sisa = sisa.strip_prefix("status ")?;
+    let (status, alasan) = sisa.split_once(" — ").unwrap_or((sisa, ""));
+    let a = alasan.to_ascii_lowercase();
+    let ada = |daftar: &[&str]| daftar.iter().any(|m| a.contains(m));
+
+    // Client usang / tidak dikenali: itu vonis atas client-nya, bukan videonya.
+    if ada(&[
+        "on this app",
+        "no longer supported",
+        "latest version of youtube",
+        "update the app",
+    ]) {
+        return None;
+    }
+    let status_usia = matches!(
+        status,
+        "AGE_CHECK_REQUIRED" | "AGE_VERIFICATION_REQUIRED" | "CONTENT_CHECK_REQUIRED"
+    );
+    if status_usia
+        || ada(&[
+            "confirm your age",
+            "inappropriate for some",
+            "age-restricted",
+        ])
+    {
+        return Some(TolakVideo::Usia);
+    }
+    if ada(&["private"]) {
+        return Some(TolakVideo::Privat);
+    }
+    // `LOGIN_REQUIRED` selain usia/privat = bot-check.
+    if !matches!(status, "UNPLAYABLE" | "ERROR" | "LIVE_STREAM_OFFLINE") {
+        return None;
+    }
+    if ada(&["not a bot"]) {
+        return None;
+    }
+    if ada(&["country", "your region", "your location"]) {
+        return Some(TolakVideo::Wilayah);
+    }
+    if ada(&[
+        "removed",
+        "terminated",
+        "no longer available",
+        "does not exist",
+    ]) {
+        return Some(TolakVideo::Dihapus);
+    }
+    Some(TolakVideo::Lain)
+}
+
 /// Klasifikasi pesan galat satu client InnerTube.
 pub(crate) fn klasifikasi(pesan: &str) -> KelasGalat {
+    // Penolakan tingkat video dicek DULU: "Sign in to confirm your age" dan
+    // video privat datang sebagai `LOGIN_REQUIRED`, tapi bukan bot-check —
+    // kalau dianggap bot, satu video begitu membekukan semua client.
+    if tolakan_video(pesan).is_some() {
+        return KelasGalat::Permanen;
+    }
     if pesan.contains("LOGIN_REQUIRED") || pesan.contains("Sign in to confirm") {
         return KelasGalat::BotCheck;
     }
     let kecil = pesan.to_ascii_lowercase();
     const PERMANEN: &[&str] = &[
-        "status unplayable",
-        "status error",
         "video unavailable",
         "this video is private",
         "has been removed",
@@ -312,6 +387,43 @@ mod tests {
         assert_eq!(c.ambil("3", &now).as_deref(), Some("b"));
         c.kosongkan();
         assert_eq!(c.jumlah(), 0);
+    }
+
+    #[test]
+    fn tolakan_video_dibedakan_dari_bot_dan_client_usang() {
+        use TolakVideo::*;
+        let t = |s: &str| tolakan_video(s);
+        assert_eq!(
+            t("A: status LOGIN_REQUIRED — Sign in to confirm your age"),
+            Some(Usia)
+        );
+        assert_eq!(
+            t("A: status LOGIN_REQUIRED — This video is private"),
+            Some(Privat)
+        );
+        assert_eq!(t("A: status CONTENT_CHECK_REQUIRED — x"), Some(Usia));
+        assert_eq!(
+            t("A: status UNPLAYABLE — This video is not available"),
+            Some(Lain)
+        );
+        // Bot-check (apostrof lurus maupun miring) dan client usang bukan vonis video.
+        assert_eq!(
+            t("A: status LOGIN_REQUIRED — Sign in to confirm you’re not a bot"),
+            None
+        );
+        assert_eq!(
+            t("A: status UNPLAYABLE — The following content is not available on this app."),
+            None
+        );
+        // "status" di dalam body probe tidak ikut terbaca.
+        assert_eq!(
+            t("A: player=200 tapi semua format gagal probe [x: status ERROR — private]"),
+            None
+        );
+        assert_eq!(
+            klasifikasi("A: status LOGIN_REQUIRED — Sign in to confirm your age"),
+            KelasGalat::Permanen
+        );
     }
 
     #[test]

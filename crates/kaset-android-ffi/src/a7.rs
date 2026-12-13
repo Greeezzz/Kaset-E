@@ -250,7 +250,7 @@ impl KasetCoreHandle {
             kaset_core::clock::trusted_now_ms(&self.state.db),
             10,
         )
-            .map_err(FfiError::from)?;
+        .map_err(FfiError::from)?;
         Ok(peta_statistik(rentang, st))
     }
 
@@ -286,14 +286,9 @@ impl KasetCoreHandle {
     pub fn rekap_bulanan(&self, tahun: i32, bulan: u32) -> Result<MonthlyRecapDto, FfiError> {
         let tz_offset_ms = i64::from(chrono::Local::now().offset().local_minus_utc()) * 1_000;
         let sekarang_ms = kaset_core::clock::trusted_now_ms(&self.state.db);
-        let r = stats::hitung_rekap_bulanan(
-            &self.state.db,
-            tahun,
-            bulan,
-            tz_offset_ms,
-            sekarang_ms,
-        )
-        .map_err(FfiError::from)?;
+        let r =
+            stats::hitung_rekap_bulanan(&self.state.db, tahun, bulan, tz_offset_ms, sekarang_ms)
+                .map_err(FfiError::from)?;
         Ok(MonthlyRecapDto {
             periode: r.periode,
             total_ms: r.total_ms,

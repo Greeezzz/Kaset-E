@@ -36,13 +36,8 @@ internal fun indeksBarisAktif(lirik: AndroidLyrics?, positionMs: Long): Int {
     return baris.indexOfLast { it.timeMs > 0 && it.timeMs <= posisi }
 }
 
-/** Label chip kalibrasi (identik dengan versi lama). */
-internal fun labelOffset(offsetMs: Long): String =
-    if (offsetMs == 0L) {
-        "KALIBRASI"
-    } else {
-        "KALIBRASI (${if (offsetMs > 0) "+" else ""}${offsetMs}ms)"
-    }
+/** Besar offset kalibrasi, mis. "+500ms". */
+internal fun labelOffset(offsetMs: Long): String = "${if (offsetMs > 0) "+" else ""}${offsetMs}ms"
 
 /** Offset baru setelah digeser, dijepit ke ±60 dtk. */
 internal fun offsetBaru(offsetMs: Long, delta: Long): Long =

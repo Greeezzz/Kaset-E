@@ -53,6 +53,8 @@ import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetLineStrong
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetSegFill
+import app.kaset.mobile.ui.theme.KasetSudut
+import app.kaset.mobile.ui.theme.KasetTepi
 
 /** Tab bawah 58dp + safe area (1:1 mockup). */
 @Composable
@@ -147,7 +149,7 @@ fun MiniPlayerBar(
         animationSpec = KasetMotion.floatSpec(KasetMotion.MED_MS),
         label = "miniProgress",
     ).value
-    val cardShape = ChamferShape(12.dp)
+    val cardShape = ChamferShape(KasetSudut.Besar)
     val haptic = LocalHapticFeedback.current
 
     Box(
@@ -227,7 +229,7 @@ fun MiniPlayerBar(
                     Modifier
                         .tactilePress(scaleDown = 0.92f)
                         .size(40.dp)
-                        .clip(ChamferShape(7.dp))
+                        .clip(ChamferShape(KasetSudut.Kecil))
                         .background(KasetAccent)
                         .clickable(role = Role.Button) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -254,7 +256,7 @@ fun MiniPlayerBar(
 @Composable
 fun KasetSnackbarHost(hostState: SnackbarHostState, modifier: Modifier = Modifier) {
     SnackbarHost(hostState, modifier) { data ->
-        val shape = ChamferShape(10.dp)
+        val shape = ChamferShape(KasetSudut.Sedang)
         Row(
             Modifier
                 .padding(horizontal = 12.dp)
@@ -283,7 +285,7 @@ fun KasetSnackbarHost(hostState: SnackbarHostState, modifier: Modifier = Modifie
                     Modifier
                         .heightIn(min = 48.dp)
                         .clickable(role = Role.Button) { data.performAction() }
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = KasetTepi.Layar),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(aksi, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)

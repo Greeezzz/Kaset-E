@@ -47,10 +47,12 @@ import app.kaset.mobile.kasetcore.AndroidArtistProfile
 import app.kaset.mobile.kasetcore.AndroidArtistRelease
 import app.kaset.mobile.kasetcore.AndroidTrack
 import app.kaset.mobile.ui.theme.KasetAccentText
+import app.kaset.mobile.ui.theme.KasetHuruf
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel2
+import app.kaset.mobile.ui.theme.KasetSudut
 import coil.compose.AsyncImage
 
 /**
@@ -90,164 +92,180 @@ fun ArtistSheet(
     // Tab RILISAN bukan daftar lagu: PUTAR SEMUA / ACAK memakai daftar lagu terbaik.
     val daftarPutar = if (tab == "RILISAN") populer.ifEmpty { koleksi } else daftar
 
-    SheetPanel(judul = I18n.p("Profil Artis", "Artist Profile"), onTutup = onClose) {
-        LazyColumn(Modifier.fillMaxSize()) {
-            item(key = "artis_head") {
-                KepalaArtis(
-                    nama = nama,
-                    profil = profil,
-                    memuat = model.memuatArtis,
-                    deskripsiLuas = deskripsiLuas,
-                    onToggleDeskripsi = { deskripsiLuas = !deskripsiLuas },
-                )
+    SheetPanel(judul = I18n.p("Profil Artis", "Artist Profile"), onTutup = onClose, tanpaHeader = true) {
+        Column(Modifier.fillMaxSize()) {
+            // Kepala sama dengan Detail Playlist: panah kembali + judul mono di tengah.
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconBtn(KasetIcons.ArrowBack, I18n.p("Kembali", "Back"), onClose, size = 40.dp)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Text(
+                        I18n.p("PROFIL ARTIS", "ARTIST PROFILE"),
+                        style = Mono10.copy(letterSpacing = 1.2.sp),
+                        color = KasetInkMuted,
+                        maxLines = 1,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                }
+                Spacer(Modifier.width(MinTouchTarget))
             }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                item(key = "artis_head") {
+                    KepalaArtis(
+                        nama = nama,
+                        profil = profil,
+                        memuat = model.memuatArtis,
+                        deskripsiLuas = deskripsiLuas,
+                        onToggleDeskripsi = { deskripsiLuas = !deskripsiLuas },
+                    )
+                }
 
-            item(key = "artis_catatan") {
-                val catatan = profil?.note?.takeIf { it.isNotBlank() }
-                val galat = model.galatArtis
-                val perluCobaLagi = !model.memuatArtis && (galat != null || profil?.source == "local")
-                if (catatan != null || (galat != null && profil?.source != "catalog") || perluCobaLagi) {
-                    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                        if (catatan != null) {
-                            Text(catatan, style = Body12, color = KasetInkMuted)
+                item(key = "artis_catatan") {
+                    val catatan = profil?.note?.takeIf { it.isNotBlank() }
+                    val galat = model.galatArtis
+                    val perluCobaLagi = !model.memuatArtis && (galat != null || profil?.source == "local")
+                    if (catatan != null || (galat != null && profil?.source != "catalog") || perluCobaLagi) {
+                        Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                            if (catatan != null) {
+                                Text(catatan, style = Body12, color = KasetInkMuted)
+                            }
+                            if (galat != null && profil?.source != "catalog") {
+                                Spacer(Modifier.height(6.dp))
+                                ErrorBanner(galat)
+                            }
+                            if (perluCobaLagi) {
+                                Spacer(Modifier.height(6.dp))
+                                KasetButton(
+                                    I18n.p("COBA LAGI", "RETRY"),
+                                    { model.muatUlangArtis() },
+                                    kecil = true,
+                                )
+                            }
                         }
-                        if (galat != null && profil?.source != "catalog") {
-                            Spacer(Modifier.height(6.dp))
-                            ErrorBanner(galat)
-                        }
-                        if (perluCobaLagi) {
-                            Spacer(Modifier.height(6.dp))
-                            KasetButton(
-                                I18n.p("COBA LAGI", "RETRY"),
-                                { model.muatUlangArtis() },
-                                kecil = true,
+                    }
+                }
+
+                item(key = "artis_aksi") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        KasetButton(
+                            I18n.p("PUTAR SEMUA", "PLAY ALL"),
+                            { model.putar(daftarPutar, 0) },
+                            modifier = Modifier.weight(1f),
+                            aksen = true,
+                            enabled = daftarPutar.isNotEmpty(),
+                        )
+                        KasetButton(
+                            I18n.p("ACAK", "SHUFFLE"),
+                            { model.putar(daftarPutar.shuffled(), 0) },
+                            modifier = Modifier.weight(1f),
+                            enabled = daftarPutar.isNotEmpty(),
+                        )
+                    }
+                }
+
+                item(key = "artis_tab") {
+                    // Grup tab: TalkBack membacakan "tab, terpilih, n dari 3".
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 4.dp).selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        SlotPilihan(
+                            "${I18n.p("POPULER", "POPULAR")} ${populer.size}",
+                            tab == "POPULER",
+                            Modifier.weight(1f),
+                            peran = Role.Tab,
+                        ) { tabPilihan = "POPULER" }
+                        SlotPilihan(
+                            "${I18n.p("KOLEKSI", "LIBRARY")} ${koleksi.size}",
+                            tab == "KOLEKSI",
+                            Modifier.weight(1f),
+                            peran = Role.Tab,
+                        ) { tabPilihan = "KOLEKSI" }
+                        SlotPilihan(
+                            "${I18n.p("RILISAN", "RELEASES")} ${rilisan.size}",
+                            tab == "RILISAN",
+                            Modifier.weight(1f),
+                            peran = Role.Tab,
+                        ) { tabPilihan = "RILISAN" }
+                    }
+                }
+
+                when {
+                    tab == "RILISAN" && rilisan.isEmpty() -> item(key = "artis_kosong_rilisan") {
+                        if (model.memuatArtis) {
+                            SedangMemuat()
+                        } else {
+                            EmptyState(
+                                I18n.p("TIDAK ADA RILISAN", "NO RELEASES"),
+                                I18n.p(
+                                    "Katalog tidak mengirim daftar album/single untuk artis ini.",
+                                    "The catalog returned no albums/singles for this artist.",
+                                ),
                             )
                         }
                     }
-                }
-            }
 
-            item(key = "artis_aksi") {
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    KasetButton(
-                        I18n.p("PUTAR SEMUA", "PLAY ALL"),
-                        { model.putar(daftarPutar, 0) },
-                        modifier = Modifier.weight(1f),
-                        aksen = true,
-                        enabled = daftarPutar.isNotEmpty(),
-                    )
-                    KasetButton(
-                        I18n.p("ACAK", "SHUFFLE"),
-                        { model.putar(daftarPutar.shuffled(), 0) },
-                        modifier = Modifier.weight(1f),
-                        enabled = daftarPutar.isNotEmpty(),
-                    )
-                }
-            }
-
-            item(key = "artis_tab") {
-                // Grup tab: TalkBack membacakan "tab, terpilih, n dari 3".
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp).selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    SlotPilihan(
-                        "${I18n.p("POPULER", "POPULAR")} ${populer.size}",
-                        tab == "POPULER",
-                        Modifier.weight(1f),
-                        peran = Role.Tab,
-                    ) { tabPilihan = "POPULER" }
-                    SlotPilihan(
-                        "${I18n.p("KOLEKSI", "LIBRARY")} ${koleksi.size}",
-                        tab == "KOLEKSI",
-                        Modifier.weight(1f),
-                        peran = Role.Tab,
-                    ) { tabPilihan = "KOLEKSI" }
-                    SlotPilihan(
-                        "${I18n.p("RILISAN", "RELEASES")} ${rilisan.size}",
-                        tab == "RILISAN",
-                        Modifier.weight(1f),
-                        peran = Role.Tab,
-                    ) { tabPilihan = "RILISAN" }
-                }
-            }
-
-            when {
-                tab == "RILISAN" && rilisan.isEmpty() -> item(key = "artis_kosong_rilisan") {
-                    if (model.memuatArtis) {
-                        SedangMemuat()
-                    } else {
-                        EmptyState(
-                            I18n.p("TIDAK ADA RILISAN", "NO RELEASES"),
-                            I18n.p(
-                                "Katalog tidak mengirim daftar album/single untuk artis ini.",
-                                "The catalog returned no albums/singles for this artist.",
-                            ),
-                        )
+                    tab == "RILISAN" -> itemsIndexed(
+                        rilisan,
+                        key = { i, r -> "rilis_${i}_${r.id}_${r.title}" },
+                    ) { _, r ->
+                        BarisRilisan(r) { onCariRilisan("$nama ${r.title}") }
                     }
-                }
 
-                tab == "RILISAN" -> itemsIndexed(
-                    rilisan,
-                    key = { i, r -> "rilis_${i}_${r.id}_${r.title}" },
-                ) { _, r ->
-                    BarisRilisan(r) { onCariRilisan("$nama ${r.title}") }
-                }
-
-                daftar.isEmpty() -> item(key = "artis_kosong_lagu") {
-                    if (model.memuatArtis && tab == "POPULER") {
-                        SedangMemuat()
-                    } else if (tab == "KOLEKSI") {
-                        EmptyState(
-                            I18n.p("BELUM ADA DI KOLEKSI", "NOT IN YOUR LIBRARY YET"),
-                            I18n.p(
-                                "Lagu artis ini akan muncul di sini setelah masuk Favorit, playlist, atau unduhan offline.",
-                                "Tracks by this artist show up here once they are in Favorites, a playlist or offline.",
-                            ),
-                        )
-                    } else {
-                        EmptyState(
-                            I18n.p("TIDAK ADA LAGU POPULER", "NO POPULAR TRACKS"),
-                            I18n.p(
-                                "Data online belum tersedia. Coba lagi saat tersambung.",
-                                "Online data is not available. Try again when connected.",
-                            ),
-                        )
-                    }
-                }
-
-                else -> itemsIndexed(
-                    daftar,
-                    key = { i, t -> "artis_${tab}_${i}_${t.videoId}" },
-                ) { i, t ->
-                    TrackRow(
-                        index = i,
-                        track = t,
-                        aktif = state.videoId == t.videoId,
-                        isPlaying = state.isPlaying,
-                        onClick = { model.putar(daftar, i) },
-                        offline = t.videoId in model.offline.offlineIds,
-                        mengunduh = t.videoId in model.offline.downloadingIds ||
-                            t.videoId in model.offline.queuedDownloadIds,
-                        aksi = {
-                            IconBtn(
-                                KasetIcons.More,
-                                I18n.p("Aksi lagu ${t.title}", "Track actions ${t.title}"),
-                                { menuTrack = t },
-                                tint = KasetInkMuted,
-                                size = 40.dp,
-                                iconSize = 16.dp,
+                    daftar.isEmpty() -> item(key = "artis_kosong_lagu") {
+                        if (model.memuatArtis && tab == "POPULER") {
+                            SedangMemuat()
+                        } else if (tab == "KOLEKSI") {
+                            EmptyState(
+                                I18n.p("BELUM ADA DI KOLEKSI", "NOT IN YOUR LIBRARY YET"),
+                                I18n.p(
+                                    "Lagu artis ini akan muncul di sini setelah masuk Favorit, playlist, atau unduhan offline.",
+                                    "Tracks by this artist show up here once they are in Favorites, a playlist or offline.",
+                                ),
                             )
-                        },
-                    )
-                }
-            }
+                        } else {
+                            EmptyState(
+                                I18n.p("TIDAK ADA LAGU POPULER", "NO POPULAR TRACKS"),
+                                I18n.p(
+                                    "Data online belum tersedia. Coba lagi saat tersambung.",
+                                    "Online data is not available. Try again when connected.",
+                                ),
+                            )
+                        }
+                    }
 
-            item(key = "artis_bawah") {
-                Spacer(Modifier.navigationBarsPadding().height(24.dp))
+                    else -> itemsIndexed(
+                        daftar,
+                        key = { i, t -> "artis_${tab}_${i}_${t.videoId}" },
+                    ) { i, t ->
+                        TrackRow(
+                            index = i,
+                            track = t,
+                            aktif = state.videoId == t.videoId,
+                            isPlaying = state.isPlaying,
+                            onClick = { model.putar(daftar, i) },
+                            offline = t.videoId in model.offline.offlineIds,
+                            mengunduh = t.videoId in model.offline.downloadingIds ||
+                                t.videoId in model.offline.queuedDownloadIds,
+                            aksi = {
+                                IconBtn(
+                                    KasetIcons.More,
+                                    I18n.p("Aksi lagu ${t.title}", "Track actions ${t.title}"),
+                                    { menuTrack = t },
+                                    tint = KasetInkMuted,
+                                    size = 40.dp,
+                                    iconSize = 16.dp,
+                                )
+                            },
+                        )
+                    }
+                }
+
+                item(key = "artis_bawah") {
+                    Spacer(Modifier.navigationBarsPadding().height(24.dp))
+                }
             }
         }
     }
@@ -255,6 +273,7 @@ fun ArtistSheet(
     val menu = menuTrack
     if (menu != null) {
         val (statusOffline, aksiUnduh, aksiBatal) = model.offline.pasangMenu(menu)
+        LepaskanFokus()
         TrackMenuSheet(
             track = menu,
             liked = model.likedIds.contains(menu.videoId),
@@ -304,7 +323,7 @@ private fun KepalaArtis(
             Column(Modifier.weight(1f)) {
                 Text(
                     profil?.name ?: nama,
-                    style = Display26.copy(fontSize = 22.sp),
+                    style = Display26.copy(fontSize = KasetHuruf.Tajuk),
                     color = KasetInk,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -312,7 +331,7 @@ private fun KepalaArtis(
                 )
                 profil?.subscribers?.takeIf { it.isNotBlank() }?.let {
                     Spacer(Modifier.height(2.dp))
-                    Text(it, style = Mono10, color = KasetInkMuted, maxLines = 1)
+                    Text(labelPelanggan(it), style = Mono10, color = KasetInkMuted, maxLines = 1)
                 }
                 Spacer(Modifier.height(6.dp))
                 SumberChip(profil?.source, memuat)
@@ -357,7 +376,7 @@ private fun KepalaArtis(
 /** Badge sumber data + status memuat. Perubahan status dibacakan (live region). */
 @Composable
 private fun SumberChip(sumber: String?, memuat: Boolean) {
-    val shape = ChamferShape(6.dp)
+    val shape = ChamferShape(KasetSudut.Kecil)
     val teks = when {
         memuat -> I18n.p("MEMUAT DATA ONLINE…", "LOADING ONLINE DATA…")
         sumber == "catalog" -> "DATA: YOUTUBE MUSIC"
@@ -384,7 +403,7 @@ private fun SumberChip(sumber: String?, memuat: Boolean) {
 @Composable
 private fun AvatarArtis(url: String?, inisial: String, ukuran: Dp) {
     val context = LocalContext.current
-    val shape = ChamferShape(18.dp)
+    val shape = ChamferShape(KasetSudut.Besar)
     Box(
         Modifier
             .size(ukuran)
@@ -411,7 +430,7 @@ private fun AvatarArtis(url: String?, inisial: String, ukuran: Dp) {
 @Composable
 private fun BarisRilisan(r: AndroidArtistRelease, onClick: () -> Unit) {
     val context = LocalContext.current
-    val shape = ChamferShape(10.dp)
+    val shape = ChamferShape(KasetSudut.Sedang)
     val jenis = if (r.kind == "single") "SINGLE" else "ALBUM"
     val keterangan = listOfNotNull(jenis, r.year?.takeIf { it.isNotBlank() }).joinToString(" · ")
     val cover = r.coverUrl?.takeIf { it.isNotBlank() }
@@ -505,4 +524,11 @@ private fun formatDurasiDengar(ms: Long): String {
         menit >= 1L -> "$menit ${I18n.p("mnt", "min")}"
         else -> "<1 ${I18n.p("mnt", "min")}"
     }
+}
+
+/** YouTube kadang hanya mengirim angkanya ("4.54M") — beri satuan supaya terbaca. */
+private fun labelPelanggan(mentah: String): String {
+    val t = mentah.trim()
+    val cumaAngka = Regex("^\\d+([.,]\\d+)?\\s*([KMB]|rb|jt)?$", RegexOption.IGNORE_CASE).matches(t)
+    return if (cumaAngka) "$t ${I18n.p("subscriber", "subscribers")}" else t
 }

@@ -476,10 +476,7 @@ impl PagedSparseBuffer {
             st.urgent_page = Some(page_idx);
             st.reader_pos = *pos;
             self.downloader_notify.notify_one();
-            st = self
-                .reader_cv
-                .wait(st)
-                .unwrap_or_else(|e| e.into_inner());
+            st = self.reader_cv.wait(st).unwrap_or_else(|e| e.into_inner());
         }
     }
 
@@ -770,7 +767,11 @@ pub struct SplicedFmp4Source {
 }
 
 impl SplicedFmp4Source {
-    pub fn new(init_bytes: Arc<Vec<u8>>, buf: Arc<PagedSparseBuffer>, frag_byte_offset: u64) -> Self {
+    pub fn new(
+        init_bytes: Arc<Vec<u8>>,
+        buf: Arc<PagedSparseBuffer>,
+        frag_byte_offset: u64,
+    ) -> Self {
         Self {
             init_bytes,
             buf,
@@ -1885,7 +1886,10 @@ mod decode_probe {
         let st = buf.state.lock().unwrap();
         assert!(st.pages.len() <= super::MAX_CACHED_PAGES);
         assert!(st.pages.contains_key(&0), "halaman 0 wajib dipertahankan");
-        assert!(st.pages.contains_key(&45), "halaman aktif wajib dipertahankan");
+        assert!(
+            st.pages.contains_key(&45),
+            "halaman aktif wajib dipertahankan"
+        );
     }
 
     #[test]
@@ -1955,12 +1959,9 @@ mod decode_probe {
             buf.insert_page(0, vec![0u8; super::PAGE_SIZE]);
             // Simulasi abort tepat sebelum wait_for_demand().await
             buf.abort();
-            tokio::time::timeout(
-                std::time::Duration::from_millis(100),
-                buf.wait_for_demand(),
-            )
-            .await
-            .expect("wait_for_demand tidak boleh hang setelah abort");
+            tokio::time::timeout(std::time::Duration::from_millis(100), buf.wait_for_demand())
+                .await
+                .expect("wait_for_demand tidak boleh hang setelah abort");
         });
     }
 

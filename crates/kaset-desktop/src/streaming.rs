@@ -139,9 +139,7 @@ impl Root {
         self.lyrics_state = lyrics::LyricsState::Idle;
         self.lyrics_active = None;
         self.lyrics_user_scrolled = false;
-        if self.lyrics_open
-            || self.lyrics_fullscreen
-            || (self.panel_open && self.right_now_playing)
+        if self.lyrics_open || self.lyrics_fullscreen || (self.panel_open && self.right_now_playing)
         {
             self.muat_lirik(track, cx);
         }
@@ -1030,7 +1028,9 @@ mod tests_stream_url {
 
     #[test]
     fn deteksi_host_googlevideo() {
-        assert!(is_googlevideo_url("https://rr3---sn-4g5e6nsz.googlevideo.com/videoplayback?itag=140"));
+        assert!(is_googlevideo_url(
+            "https://rr3---sn-4g5e6nsz.googlevideo.com/videoplayback?itag=140"
+        ));
         assert!(is_googlevideo_url("https://googlevideo.com/videoplayback"));
         assert!(!is_googlevideo_url("https://example.com/audio.m4a"));
     }
@@ -1038,7 +1038,9 @@ mod tests_stream_url {
     #[test]
     fn ekstrak_clen_dari_url() {
         assert_eq!(
-            extract_clen_from_url("https://rr1.googlevideo.com/videoplayback?itag=140&clen=3449447&mime=audio%2Fmp4"),
+            extract_clen_from_url(
+                "https://rr1.googlevideo.com/videoplayback?itag=140&clen=3449447&mime=audio%2Fmp4"
+            ),
             Some(3_449_447)
         );
         assert_eq!(

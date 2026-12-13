@@ -116,12 +116,9 @@ pub fn muat(root: &mut Root) {
     }
 
     let raw_cfg = kaset_core::remote_config::muat_recap_config(&root.state.db);
-    root.stats_bulan_arsip = kaset_core::db::stats::daftar_bulan_arsip(
-        &root.state.db,
-        ofset_lokal_ms(),
-        sekarang_ms,
-    )
-    .unwrap_or_default();
+    root.stats_bulan_arsip =
+        kaset_core::db::stats::daftar_bulan_arsip(&root.state.db, ofset_lokal_ms(), sekarang_ms)
+            .unwrap_or_default();
     root.recap_remote_cfg = kaset_core::remote_config::resolve_recap_banner(
         &raw_cfg,
         &root.stats_bulan_arsip,
@@ -212,7 +209,7 @@ fn fmt_durasi(ms: i64) -> String {
 
 fn kartu(kode: &str, nilai: String, satuan: &str) -> Div {
     ui::surface_card()
-        .flex_none()
+        .flex_1()
         .min_w(px(150.0))
         .gap_1()
         .p_3()
@@ -331,11 +328,13 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_end()
                 .justify_between()
                 .gap_3()
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .flex_col()
                         .gap_2()
@@ -360,10 +359,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 )
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .flex_row()
                         .gap_2()
-                        .flex_wrap()
                         .child(
                             ui::ghost("stat-expor", "EKSPOR EVENT").on_click(cx.listener(
                                 |this, _, _w, cx| {
@@ -378,7 +377,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 cx.notify();
                             },
                         )))
-                        .child(ui::danger_ghost("stat-reset", "RESET STATISTIK").on_click(
+                        .child(ui::danger_ghost("stat-reset", "HAPUS STATISTIK").on_click(
                             cx.listener(|this, _, _w, cx| {
                                 this.stats_reset_open = true;
                                 cx.notify();
@@ -748,8 +747,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .text_sm()
                                         .font_family(theme::font_body())
                                         .text_color(theme::ink())
-                                        .whitespace_nowrap()
                                         .overflow_hidden()
+                                        .text_ellipsis()
+                                        .line_clamp(1)
                                         .child(SharedString::from(judul)),
                                 )
                                 .child(
@@ -757,8 +757,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .text_xs()
                                         .font_family(theme::font_body())
                                         .text_color(theme::muted())
-                                        .whitespace_nowrap()
                                         .overflow_hidden()
+                                        .text_ellipsis()
+                                        .line_clamp(1)
                                         .child(SharedString::from(artis)),
                                 ),
                         ),
@@ -821,8 +822,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .text_sm()
                                 .font_family(theme::font_body())
                                 .text_color(theme::ink())
-                                .whitespace_nowrap()
                                 .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
                                 .child(SharedString::from(a.artis.clone())),
                         ),
                 )
@@ -873,7 +875,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::muted())
-                                .child("TOP // LAGU"),
+                                .child("TERATAS // LAGU"),
                         )
                         .child(
                             div()
@@ -906,7 +908,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::muted())
-                                .child("TOP // ARTIS"),
+                                .child("TERATAS // ARTIS"),
                         )
                         .child(
                             div()
@@ -1030,8 +1032,8 @@ fn render_recap_banner(root: &Root, cx: &mut Context<Root>) -> Div {
         .or_else(|| root.stats_bulan_arsip.first().cloned());
     let kode_pita = target_bulan
         .as_deref()
-        .map(|m| format!("TAPE // {m}"))
-        .unwrap_or_else(|| "TAPE // ARSIP PITA".to_string());
+        .map(|m| format!("PITA // {m}"))
+        .unwrap_or_else(|| "PITA // ARSIP".to_string());
 
     div()
         .flex()
@@ -1111,7 +1113,13 @@ fn render_jcard_header(rekap: &kaset_core::db::stats::RekapBulanan) -> Div {
             .text_size(theme::ts_label())
             .font_family(theme::font_mono())
             .font_weight(gpui::FontWeight::BOLD)
-            .flex().flex_row().items_center().gap_1p5().text_color(theme::danger()).child(div().w(px(6.0)).h(px(6.0)).bg(theme::danger())).child("REC")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1p5()
+            .text_color(theme::danger())
+            .child(div().w(px(6.0)).h(px(6.0)).bg(theme::danger()))
+            .child("REC")
     } else {
         div()
             .px_2()
@@ -1346,8 +1354,9 @@ fn render_arsip_top_lists(
                                             .text_sm()
                                             .font_family(theme::font_body())
                                             .text_color(theme::ink())
-                                            .whitespace_nowrap()
                                             .overflow_hidden()
+                                            .text_ellipsis()
+                                            .line_clamp(1)
                                             .child(SharedString::from(l.judul.clone())),
                                     )
                                     .child(
@@ -1355,8 +1364,9 @@ fn render_arsip_top_lists(
                                             .text_xs()
                                             .font_family(theme::font_body())
                                             .text_color(theme::muted())
-                                            .whitespace_nowrap()
                                             .overflow_hidden()
+                                            .text_ellipsis()
+                                            .line_clamp(1)
                                             .child(SharedString::from(l.artis.clone())),
                                     ),
                             ),
@@ -1424,8 +1434,9 @@ fn render_arsip_top_lists(
                                             .text_sm()
                                             .font_family(theme::font_body())
                                             .text_color(theme::ink())
-                                            .whitespace_nowrap()
                                             .overflow_hidden()
+                                            .text_ellipsis()
+                                            .line_clamp(1)
                                             .child(SharedString::from(a.artis.clone())),
                                     )
                                     .child(
@@ -1477,7 +1488,7 @@ fn render_arsip_top_lists(
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::muted())
-                                .child("01 // TOP LAGU"),
+                                .child("01 // LAGU TERATAS"),
                         )
                         .child(
                             div()
@@ -1510,7 +1521,7 @@ fn render_arsip_top_lists(
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::muted())
-                                .child("02 // TOP ARTIS"),
+                                .child("02 // ARTIS TERATAS"),
                         )
                         .child(
                             div()
@@ -1545,7 +1556,7 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::accent_text())
-                        .child("TAPE // KOSONG"),
+                        .child("PITA // KOSONG"),
                 )
                 .child(
                     div()
@@ -1741,10 +1752,16 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                 .flex_row()
                 .gap_2()
                 .flex_wrap()
-                .child(kartu("PUTAR", format!("{}", rekap.jumlah_putar), "sesi lagu").rounded(px(2.0)))
+                .child(
+                    kartu("PUTAR", format!("{}", rekap.jumlah_putar), "sesi lagu").rounded(px(2.0)),
+                )
                 .child(kartu("LAGU UNIK", format!("{}", rekap.lagu_unik), "judul").rounded(px(2.0)))
-                .child(kartu("ARTIS UNIK", format!("{}", rekap.artis_unik), "artis").rounded(px(2.0)))
-                .child(kartu("HARI AKTIF", format!("{}", rekap.hari_aktif), "hari").rounded(px(2.0))),
+                .child(
+                    kartu("ARTIS UNIK", format!("{}", rekap.artis_unik), "artis").rounded(px(2.0)),
+                )
+                .child(
+                    kartu("HARI AKTIF", format!("{}", rekap.hari_aktif), "hari").rounded(px(2.0)),
+                ),
         )
         .child(ui::card_rule())
         .child(
@@ -1822,7 +1839,7 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                             .on_click(cx.listener(|this, _, _w, cx| {
                                 this.putar_top_arsip(cx);
                             }))
-                            .child("PUTAR TOP LAGU"),
+                            .child("PUTAR LAGU TERATAS"),
                     )
                     .child(
                         ui::ghost("arsip-simpan-pl", "SIMPAN PLAYLIST").on_click(cx.listener(
@@ -1832,12 +1849,14 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                         )),
                     );
             }
-            aksi.child(ui::ghost("arsip-export-png", "EXPORT PNG").on_click(
-                cx.listener(|this, _, _w, cx| {
-                    ekspor_kartu_png(this);
-                    cx.notify();
-                }),
-            ))
+            aksi.child(
+                ui::ghost("arsip-export-png", "EXPORT PNG").on_click(cx.listener(
+                    |this, _, _w, cx| {
+                        ekspor_kartu_png(this);
+                        cx.notify();
+                    },
+                )),
+            )
         });
 
     wrap = wrap.child(kartu_pita);

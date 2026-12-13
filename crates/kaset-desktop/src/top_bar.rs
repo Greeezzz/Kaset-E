@@ -287,9 +287,11 @@ fn baris(
         .cursor_pointer()
         .hover(|s| s.bg(theme::panel_2()))
         .on_click(cx.listener(move |this, _, _w, cx| aksi(this, cx)))
-        .child(assets::icon(nama, 15.0, theme::muted()))
+        .child(assets::icon(nama, 15.0, theme::muted()).flex_none())
         .child(
             div()
+                .flex_1()
+                .min_w(px(0.0))
                 .text_sm()
                 .font_family(theme::font_body())
                 .text_color(theme::ink())
@@ -378,7 +380,7 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 .child(baris(
                     "pm-sync",
                     "history",
-                    "SINKRONKAN SEKARANG",
+                    "Sinkronkan Sekarang",
                     cx,
                     |this, cx| {
                         this.sinkron_sekarang(cx);
@@ -387,7 +389,7 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 .child(baris(
                     "pm-avatar-pick",
                     "user",
-                    "GANTI FOTO PROFIL",
+                    "Ganti Foto Profil",
                     cx,
                     |this, cx| {
                         this.profile_menu = false;
@@ -398,7 +400,7 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 .child(baris(
                     "pm-avatar-reset",
                     "refresh",
-                    "RESET KE FOTO GOOGLE",
+                    "Pakai Foto Google",
                     cx,
                     |this, cx| {
                         this.profile_menu = false;
@@ -413,7 +415,7 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 .child(baris(
                     "pm-login",
                     "user",
-                    "MASUK DENGAN GOOGLE",
+                    "Masuk dengan Google",
                     cx,
                     |this, cx| {
                         this.mulai_login_google(cx);
@@ -422,7 +424,7 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 .child(baris(
                     "pm-otp",
                     "mail",
-                    "MASUK DENGAN EMAIL (KODE OTP)",
+                    "Masuk dengan Email (OTP)",
                     cx,
                     |this, cx| {
                         cx.stop_propagation();
@@ -431,14 +433,14 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 ))
                 .into_any_element()
         })
-        .child(baris("pm-stats", "stats", "STATISTIK", cx, |this, cx| {
+        .child(baris("pm-stats", "stats", "Statistik", cx, |this, cx| {
             this.profile_menu = false;
             this.set_view(ActiveView::Stats, cx);
         }))
         .child(baris(
             "pm-hist",
             "history",
-            "RIWAYAT PUTAR",
+            "Riwayat Putar",
             cx,
             |this, cx| {
                 this.profile_menu = false;
@@ -448,14 +450,14 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         .child(baris(
             "pm-offline",
             "download",
-            "UNDUHAN OFFLINE",
+            "Unduhan Offline",
             cx,
             |this, cx| {
                 this.profile_menu = false;
                 this.set_view(ActiveView::Offline, cx);
             },
         ))
-        .child(baris("pm-set", "settings", "PENGATURAN", cx, |this, cx| {
+        .child(baris("pm-set", "settings", "Pengaturan", cx, |this, cx| {
             this.profile_menu = false;
             this.set_view(ActiveView::Settings, cx);
         }))
@@ -464,9 +466,9 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
             "pm-tema",
             if gelap { "sun" } else { "moon" },
             if gelap {
-                "TEMA: TERMINAL KERTAS"
+                "Tema: Terminal Kertas"
             } else {
-                "TEMA: TERMINAL MALAM"
+                "Tema: Terminal Malam"
             },
             cx,
             |this, cx| this.toggle_theme(cx),
@@ -475,7 +477,7 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
             el.child(baris(
                 "pm-logout",
                 "close",
-                "KELUAR AKUN",
+                "Keluar Akun",
                 cx,
                 |this, cx| {
                     this.keluar_akun(cx);
@@ -496,6 +498,16 @@ pub fn menu_buat(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         .border_1()
         .border_color(theme::line())
         .shadow_lg()
+        .child(
+            div()
+                .px_2()
+                .py_2()
+                .text_xs()
+                .font_family(theme::font_mono())
+                .text_color(theme::accent_text())
+                .child("BUAT // AKSI"),
+        )
+        .child(ui::divider())
         .child(aksi_buat(
             "pc-baru",
             "Buat Playlist Baru",

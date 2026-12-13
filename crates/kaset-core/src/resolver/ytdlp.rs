@@ -38,7 +38,8 @@ pub(crate) fn tanpa_jendela(cmd: &mut Command) -> &mut Command {
 const TIMEOUT: Duration = Duration::from_secs(25);
 
 /// Client alternatif saat YouTube meminta login pada client web default.
-const PLAYER_CLIENT_FALLBACK: &str = "tv_embedded,android_vr,ios";
+/// (`tv_embedded` sudah tidak ada di yt-dlp; `android_vr` kini 403.)
+const PLAYER_CLIENT_FALLBACK: &str = "ios_producer,web_embedded,visionos";
 
 /// Deteksi gerbang login/age-gate dari stderr yt-dlp.
 fn perlu_signin(stderr: &str) -> bool {

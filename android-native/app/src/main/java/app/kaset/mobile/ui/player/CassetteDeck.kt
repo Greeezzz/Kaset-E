@@ -1,112 +1,134 @@
 package app.kaset.mobile.ui.player
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.runtime.DisposableEffect
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import app.kaset.mobile.audio.PlaybackUiState
-import app.kaset.mobile.ui.ChamferShape
-import app.kaset.mobile.ui.Display20
+import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.SegTab
 import app.kaset.mobile.ui.Tampilan
 import app.kaset.mobile.ui.formatWaktu
-import app.kaset.mobile.ui.theme.KasetAccent
-import app.kaset.mobile.ui.theme.KasetAccentInk
-import app.kaset.mobile.ui.theme.KasetBg
-import app.kaset.mobile.ui.theme.KasetInk
-import app.kaset.mobile.ui.theme.KasetInkMuted
-import app.kaset.mobile.ui.theme.KasetLine
-import app.kaset.mobile.ui.theme.KasetPanel
-import app.kaset.mobile.ui.theme.KasetPanel2
 import app.kaset.mobile.ui.theme.CassetteTitle
-import app.kaset.mobile.ui.theme.Lcd15
+import app.kaset.mobile.ui.theme.KasetDekBand
+import app.kaset.mobile.ui.theme.KasetDekBandInk
+import app.kaset.mobile.ui.theme.KasetDekHub
+import app.kaset.mobile.ui.theme.KasetDekLabel
+import app.kaset.mobile.ui.theme.KasetDekLabelInk
+import app.kaset.mobile.ui.theme.KasetDekLabelMuted
+import app.kaset.mobile.ui.theme.KasetDekLabelRule
+import app.kaset.mobile.ui.theme.KasetDekMarker
+import app.kaset.mobile.ui.theme.KasetDekScrew
+import app.kaset.mobile.ui.theme.KasetDekScrewSlot
+import app.kaset.mobile.ui.theme.KasetDekShellBottom
+import app.kaset.mobile.ui.theme.KasetDekShellInk
+import app.kaset.mobile.ui.theme.KasetDekShellLine
+import app.kaset.mobile.ui.theme.KasetDekShellTop
+import app.kaset.mobile.ui.theme.KasetDekTape
+import app.kaset.mobile.ui.theme.KasetDekTapeRim
+import app.kaset.mobile.ui.theme.KasetDekWindow
+import app.kaset.mobile.ui.theme.KasetDekWindowInk
 import app.kaset.mobile.ui.theme.KasetLcdBg
-import app.kaset.mobile.ui.theme.KasetReelMetal
-import app.kaset.mobile.ui.theme.KasetReelSpoke
-import app.kaset.mobile.ui.theme.KasetReelWell
-import app.kaset.mobile.ui.theme.KasetTapeBrown
-import app.kaset.mobile.ui.theme.KasetTapeBrownRim
-import app.kaset.mobile.ui.theme.KasetTapeLabelBg
-import app.kaset.mobile.ui.theme.KasetTapeLabelInk
-import app.kaset.mobile.ui.theme.KasetTapeLabelMuted
-import app.kaset.mobile.ui.theme.KasetTapeScrimClear
-import app.kaset.mobile.ui.theme.KasetTapeScrimMedium
-import app.kaset.mobile.ui.theme.KasetTapeScrimSoft
-import app.kaset.mobile.ui.theme.KasetTapeScrimStrong
-import app.kaset.mobile.ui.theme.KasetTapeShellBottom
-import app.kaset.mobile.ui.theme.KasetScrewLine
-import app.kaset.mobile.ui.theme.KasetTapeShellTop
-import app.kaset.mobile.ui.theme.KasetTapeWindow
+import app.kaset.mobile.ui.theme.KasetLcdMuted
+import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetVuPeak
+import app.kaset.mobile.ui.theme.Lcd15
 import coil.compose.AsyncImage
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
+
+// Geometri kaset dalam fraksi lebar (w) / tinggi (h) bodi. Angka yang sama
+// dipakai `kaset_mode.rs` supaya dek Android dan Desktop tampak satu keluarga.
+private const val RASIO_KASET = 1.58f
+private const val REEL_KIRI = 0.29f
+private const val REEL_KANAN = 0.71f
+private const val REEL_Y = 0.515f
+private const val PITA_MIN = 0.052f
+private const val PITA_MAKS = 0.090f
+private const val PUTARAN_DERAJAT_DTK = 120f
+
+/** Ruang di bawah bodi: LCD + pilihan label. */
+private val TINGGI_PELENGKAP = 136.dp
+
+/** Jari-jari gulungan sebanding luas pita (seperti kaset asli). */
+private fun jariPita(isi: Float): Float =
+    sqrt(PITA_MIN * PITA_MIN + (PITA_MAKS * PITA_MAKS - PITA_MIN * PITA_MIN) * isi.coerceIn(0f, 1f))
 
 /**
- * Dek kaset — port dari `src/features/player/KasetMode.tsx` + `KasetSvg.tsx`.
- *
- * Yang dibawa: shell kaset proporsional 1,58:1, empat sekrup, dua jendela
- * reel dengan gulungan yang menyusut/memanjang mengikuti progres lagu, gigi
- * hub yang berputar hanya saat `isPlaying`, jendela pita bawah, label dengan
- * SIDE A/B, kode tape deterministik dari `videoId`, nomor seri, pola garis
- * generatif (atau cover lagu), plus LCD stereo + VU meter dua kanal.
+ * Dek kaset C-60: bodi chamfer bersekrup, stiker label teknis, jendela dengan
+ * dua reel bergigi enam yang berputar saat memutar (melambat halus saat
+ * dijeda), gulungan pita mengikuti progres, dan takik head di bawah.
  */
 @Composable
 fun CassetteDeck(
     state: PlaybackUiState,
     modifier: Modifier = Modifier,
     tiltEnabled: Boolean = false,
+    indikator: List<String> = emptyList(),
+    tinggiTersedia: Dp = Dp.Unspecified,
+    onJudulTerpotong: (Boolean) -> Unit = {},
 ) {
     var pakaiCover by remember { mutableStateOf(true) }
     val animasiAktif = Tampilan.animasi
-    val aksenWarna = if (Tampilan.aksen) KasetAccent else KasetInk
-    val putar = rememberUpdatedState(state.isPlaying && animasiAktif)
 
     // Efek tilt 3D ringan: gravitasi → rotasi ±8°. Listener selalu dilepas
     // saat composable keluar atau toggle dimatikan.
@@ -139,246 +161,391 @@ fun CassetteDeck(
         }
     }
 
-    // Sudut reel diakumulasi per-frame; berhenti mulus saat dijeda (bukan
-    // melompat ke 0 seperti infiniteTransition yang dimatikan).
+    // Motor reel: kecepatan mengejar target, jadi mulai/berhenti terasa mekanis.
+    // Loop frame berhenti total begitu reel diam (tidak ada repaint saat jeda,
+    // dan composable ini tidak ada sama sekali di tampilan COVER).
     var sudut by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
+    var laju by remember { mutableFloatStateOf(0f) }
+    val jalan = state.isPlaying && animasiAktif
+    LaunchedEffect(jalan) {
         var terakhir = 0L
-        while (true) {
+        var diam = !jalan && laju <= 0f
+        while (!diam) {
             withFrameNanos { kini ->
-                if (terakhir != 0L && putar.value) {
-                    sudut = (sudut + (kini - terakhir) / 1_000_000_000f * 96f) % 360f
-                }
+                val dt = if (terakhir == 0L) 0f else ((kini - terakhir) / 1_000_000_000f).coerceAtMost(0.1f)
                 terakhir = kini
+                val target = if (jalan) PUTARAN_DERAJAT_DTK else 0f
+                laju += (target - laju) * (dt * 6f).coerceAtMost(1f)
+                sudut = (sudut + laju * dt) % 360f
+                if (!jalan && laju < 3f) {
+                    laju = 0f
+                    diam = true
+                }
             }
         }
     }
 
     val progress = if (state.durationMs > 0) {
         (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
+    } else {
+        0f
+    }
     val sisi = if (state.total > 1 && state.index >= (state.total + 1) / 2) "SIDE B" else "SIDE A"
     val kode = kodeTape(state.videoId.orEmpty())
 
-    Column(modifier.fillMaxWidth()) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(1.58f)
-                .graphicsLayer {
-                    rotationX = rotX
-                    rotationY = rotY
-                    cameraDistance = 12f * density
-                }
-                .clip(ChamferShape(10.dp))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(KasetTapeShellTop, KasetTapeShellBottom),
-                    ),
-                )
-                .border(1.dp, KasetLine, ChamferShape(10.dp)),
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val pas = if (tinggiTersedia.isSpecified) {
+            (tinggiTersedia - TINGGI_PELENGKAP) * RASIO_KASET
+        } else {
+            maxWidth
+        }
+        // Teks kaset butuh ±288dp; kalau layar terlalu pendek, kolomnya digulir.
+        val lebar = min(min(maxWidth, 440.dp), pas.coerceAtLeast(min(maxWidth, 288.dp)))
+        Column(
+            Modifier.verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Label kaset: selalu gelap seperti fisik kaset agar kontras di Terminal Malam & Terminal Kertas.
-            val labelText = KasetTapeLabelInk
-            val labelMuted = KasetTapeLabelMuted
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .clip(ChamferShape(6.dp))
-                    .background(KasetTapeLabelBg),
+            val kerapatan = LocalDensity.current
+            // Teks di atas "benda fisik": skala font dibatasi agar tetap di dalam label.
+            CompositionLocalProvider(
+                LocalDensity provides Density(kerapatan.density, kerapatan.fontScale.coerceAtMost(1.15f)),
             ) {
-                if (pakaiCover && !state.coverUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = state.coverUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        alpha = 0.42f,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    // Scrim gradien gelap halus di balik teks atas & bawah agar
-                    // tetap tajam terbaca pada cover terang maupun gelap.
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to KasetTapeScrimStrong,
-                                    0.36f to KasetTapeScrimMedium,
-                                    0.55f to KasetTapeScrimClear,
-                                    0.78f to KasetTapeScrimSoft,
-                                    1.0f to KasetTapeScrimStrong,
-                                ),
-                            ),
-                    )
-                } else {
-                    Canvas(Modifier.fillMaxSize()) {
-                        val lebar = size.width / 14f
-                        var x = 0f
-                        var i = 0
-                        while (x < size.width) {
-                            if (i % 2 == 0) {
-                                drawRect(
-                                    color = KasetAccent.copy(alpha = 0.10f),
-                                    topLeft = Offset(x, 0f),
-                                    size = Size(lebar * 0.55f, size.height),
-                                )
-                            }
-                            x += lebar
-                            i++
-                        }
-                    }
-                }
-
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                ) {
-                    // Zona teks atas: terpisah bersih di atas kedua gulungan pita.
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(sisi, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
-                        Spacer(Modifier.width(8.dp))
-                        Box(Modifier.width(18.dp).height(1.dp).background(labelMuted.copy(alpha = 0.5f)))
-                        Spacer(Modifier.width(8.dp))
-                        Text(kode, style = Mono10, color = labelMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            if (state.total > 0) "T${(state.index + 1).toString().padStart(2, '0')}/${state.total.toString().padStart(2, '0')}" else "T--/--",
-                            style = Mono10,
-                            color = labelText,
-                            maxLines = 1,
-                        )
-                    }
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        state.title.ifBlank { "KASET KOSONG" },
-                        style = CassetteTitle,
-                        color = labelText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        state.artist.ifBlank { "—" },
-                        style = Mono10.copy(lineHeight = 13.sp),
-                        color = labelMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    // Zona meta bawah: sejajar mengapit jendela pita bawah.
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("NR", style = Mono10, color = labelMuted)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            kode.filter { it.isDigit() }.padStart(6, '0').take(6),
-                            style = Mono10,
-                            color = labelMuted.copy(alpha = 0.85f),
-                        )
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            if (state.durationMs > 0) formatWaktu(state.durationMs) else "--:--",
-                            style = Mono10,
-                            color = labelText,
-                        )
-                    }
-                }
-            }
-
-            // Jendela reel + pita: ditempatkan di zona tengah (di bawah teks artis,
-            // di atas jendela pita trapezoid) agar tidak pernah menimpa teks.
-            Canvas(Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val cx1 = w * 0.31f
-                val cx2 = w * 0.69f
-                val cy = h * 0.585f
-                val r = w * 0.100f
-                val gelap = KasetReelWell
-                val logam = KasetReelMetal
-
-                // Dua jendela bundar.
-                listOf(cx1, cx2).forEach { cx ->
-                    val pusat = Offset(cx, cy)
-                    drawCircle(gelap, radius = r * 1.06f, center = pusat)
-                    drawCircle(KasetInk.copy(alpha = 0.12f), radius = r * 1.06f, center = pusat, style = Stroke(1.5f))
-                }
-
-                // Gulungan pita: A menyusut, B memanjang seiring progres.
-                val rA = r * (0.92f - 0.42f * progress)
-                val rB = r * (0.50f + 0.42f * progress)
-                listOf(cx1 to rA, cx2 to rB).forEach { (cx, rr) ->
-                    val pusat = Offset(cx, cy)
-                    drawCircle(KasetTapeBrown, radius = rr, center = pusat)
-                    drawCircle(KasetTapeBrownRim, radius = rr, center = pusat, style = Stroke(rr * 0.18f))
-                }
-
-                // Hub + gigi: berputar di tempat tepat pada pusat reel (pivot = Offset(cx, cy)).
-                listOf(cx1, cx2).forEach { cx ->
-                    val pusat = Offset(cx, cy)
-                    rotate(degrees = sudut, pivot = pusat) {
-                        drawCircle(logam, radius = r * 0.30f, center = pusat)
-                        repeat(6) { i ->
-                            val a = Math.toRadians((i * 60).toDouble())
-                            val dx = (cos(a) * r * 0.30f).toFloat()
-                            val dy = (sin(a) * r * 0.30f).toFloat()
-                            drawLine(
-                                KasetReelSpoke,
-                                pusat,
-                                Offset(cx + dx, cy + dy),
-                                strokeWidth = r * 0.10f,
-                            )
-                        }
-                        drawCircle(gelap, radius = r * 0.09f, center = pusat)
-                    }
-                }
-
-                // Jendela pita bawah (trapezoid).
-                val p = Path().apply {
-                    moveTo(w * 0.27f, h * 0.81f)
-                    lineTo(w * 0.73f, h * 0.81f)
-                    lineTo(w * 0.66f, h * 0.91f)
-                    lineTo(w * 0.34f, h * 0.91f)
-                    close()
-                }
-                drawPath(p, KasetTapeWindow)
-                drawLine(
-                    KasetTapeBrownRim,
-                    Offset(w * 0.34f, h * 0.86f),
-                    Offset(w * 0.66f, h * 0.86f),
-                    strokeWidth = h * 0.018f,
+                BadanKaset(
+                    state = state,
+                    sisi = sisi,
+                    kode = kode,
+                    indikator = indikator,
+                    pakaiCover = pakaiCover,
+                    progress = progress,
+                    sudut = { sudut },
+                    onJudulTerpotong = onJudulTerpotong,
+                    modifier = Modifier
+                        .size(lebar, lebar / RASIO_KASET)
+                        .graphicsLayer {
+                            rotationX = rotX
+                            rotationY = rotY
+                            cameraDistance = 12f * density
+                        },
                 )
+            }
 
-                // Empat sekrup sudut.
-                listOf(
-                    Offset(w * 0.035f, h * 0.06f),
-                    Offset(w * 0.965f, h * 0.06f),
-                    Offset(w * 0.035f, h * 0.94f),
-                    Offset(w * 0.965f, h * 0.94f),
-                ).forEach { o ->
-                    drawCircle(logam, radius = 3.2f, center = o)
-                    drawLine(KasetScrewLine, Offset(o.x - 2f, o.y), Offset(o.x + 2f, o.y), strokeWidth = 1.2f)
+            Spacer(Modifier.height(10.dp))
+            LcdStrip(state, progress, Modifier.width(lebar))
+
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SegTab("LABEL: COVER", pakaiCover, { pakaiCover = true })
+                SegTab("LABEL: PITA", !pakaiCover, { pakaiCover = false })
+            }
+        }
+    }
+}
+
+@Composable
+private fun BadanKaset(
+    state: PlaybackUiState,
+    sisi: String,
+    kode: String,
+    indikator: List<String>,
+    pakaiCover: Boolean,
+    progress: Float,
+    sudut: () -> Float,
+    onJudulTerpotong: (Boolean) -> Unit,
+    modifier: Modifier,
+) {
+    val judul = state.title.ifBlank { I18n.p("KASET KOSONG", "NO CASSETTE") }
+    val artis = state.artist.ifBlank { "—" }
+    val ringkasan = listOf(I18n.p("Dek kaset", "Cassette deck"), sisi, judul, artis) + indikator
+
+    BoxWithConstraints(
+        modifier.clearAndSetSemantics { contentDescription = ringkasan.joinToString(", ") },
+    ) {
+        val w = maxWidth
+        val h = maxHeight
+
+        // Lapisan diam: bodi, stiker, jendela, takik head.
+        Canvas(Modifier.fillMaxSize()) { gambarBadan(progress) }
+        // Lapisan bergerak: sudut hanya dibaca di fase gambar (tanpa rekomposisi).
+        Canvas(Modifier.fillMaxSize()) { gambarReel(progress, sudut()) }
+
+        // Pita judul stiker.
+        Kotak(w * 0.094f, h * 0.070f, w * 0.17f, h * 0.105f) {
+            TeksDek(sisi, Mono11.copy(fontWeight = FontWeight.Bold), KasetDekBandInk)
+        }
+        Kotak(w * 0.30f, h * 0.070f, w * 0.40f, h * 0.105f, Alignment.Center) {
+            TeksDek(kode, Mono10, KasetDekBandInk)
+        }
+        Kotak(w * 0.71f, h * 0.070f, w * 0.196f, h * 0.105f, Alignment.CenterEnd) {
+            TeksDek("C-60", Mono11.copy(fontWeight = FontWeight.Bold), KasetDekBandInk)
+        }
+
+        // Judul + artis di atas garis catatan.
+        val adaCover = pakaiCover && !state.coverUrl.isNullOrBlank()
+        val xTeks = if (adaCover) w * 0.094f + h * 0.155f + 8.dp else w * 0.094f
+        if (adaCover) {
+            AsyncImage(
+                model = state.coverUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .offset(w * 0.094f, h * 0.190f)
+                    .size(h * 0.155f, h * 0.155f)
+                    .border(1.dp, KasetDekLabelInk),
+            )
+        }
+        Kotak(xTeks, h * 0.176f, w * 0.906f - xTeks, h * 0.098f) {
+            TeksDek(judul, CassetteTitle.copy(fontSize = 17.sp, lineHeight = 19.sp), KasetDekLabelInk, onJudulTerpotong)
+        }
+        Kotak(xTeks, h * 0.276f, w * 0.906f - xTeks, h * 0.076f) {
+            TeksDek(artis, Mono10, KasetDekLabelMuted)
+        }
+
+        // Indikator Audio Engine yang sedang menyala.
+        Kotak(w * 0.094f, h * 0.672f, w * 0.812f, h * 0.072f, Alignment.Center) {
+            if (indikator.isEmpty()) {
+                TeksDek(
+                    "NR " + kode.filter { it.isDigit() }.padStart(6, '0').take(6) + " · TYPE I",
+                    Mono10,
+                    KasetDekLabelMuted,
+                )
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    indikator.forEach { chip ->
+                        Box(
+                            Modifier
+                                .border(1.dp, KasetDekLabelInk)
+                                .padding(horizontal = 4.dp),
+                        ) {
+                            TeksDek(chip, Mono10, KasetDekLabelInk)
+                        }
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(10.dp))
-        LcdStrip(state, progress)
-
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SegTab("LABEL: COVER", pakaiCover, { pakaiCover = true })
-            SegTab("LABEL: PITA", !pakaiCover, { pakaiCover = false })
+        // Skala ukuran pita di antara dua reel.
+        listOf("0" to 0.41f, "50" to 0.50f, "100" to 0.59f).forEach { (angka, x) ->
+            Kotak(w * x - 16.dp, h * 0.578f, 32.dp, h * 0.072f, Alignment.Center) {
+                TeksDek(angka, Mono10, KasetDekWindowInk)
+            }
         }
+
+        // Kaki bodi: nomor lagu & durasi mengapit takik head.
+        Kotak(w * 0.066f, h * 0.792f, w * 0.17f, h * 0.085f) {
+            TeksDek(
+                if (state.total > 0) {
+                    "T${(state.index + 1).toString().padStart(2, '0')}/${state.total.toString().padStart(2, '0')}"
+                } else {
+                    "T--/--"
+                },
+                Mono10,
+                KasetDekShellInk,
+            )
+        }
+        Kotak(w * 0.764f, h * 0.792f, w * 0.17f, h * 0.085f, Alignment.CenterEnd) {
+            TeksDek(
+                if (state.durationMs > 0) formatWaktu(state.durationMs) else "--:--",
+                Mono10,
+                KasetDekShellInk,
+            )
+        }
+    }
+}
+
+/** Kotak teks pada koordinat tetap di dalam bodi kaset. */
+@Composable
+private fun Kotak(
+    x: Dp,
+    y: Dp,
+    lebar: Dp,
+    tinggi: Dp,
+    rata: Alignment = Alignment.CenterStart,
+    isi: @Composable () -> Unit,
+) {
+    Box(Modifier.offset(x, y).size(lebar, tinggi), contentAlignment = rata) { isi() }
+}
+
+@Composable
+private fun TeksDek(
+    teks: String,
+    gaya: androidx.compose.ui.text.TextStyle,
+    warna: androidx.compose.ui.graphics.Color,
+    onTerpotong: ((Boolean) -> Unit)? = null,
+) {
+    Text(
+        teks,
+        style = gaya,
+        color = warna,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        // Slot boleh lebih pendek dari tinggi baris; jangan sampai barisnya dibuang.
+        modifier = Modifier.wrapContentHeight(unbounded = true),
+        onTextLayout = { hasil -> onTerpotong?.invoke(hasil.hasVisualOverflow || hasil.isLineEllipsized(0)) },
+    )
+}
+
+/** Persegi bersudut potong; `potong` berurutan kiri-atas, kanan-atas, kanan-bawah, kiri-bawah. */
+private fun jalurChamfer(
+    kiri: Float,
+    atas: Float,
+    kanan: Float,
+    bawah: Float,
+    potong: FloatArray,
+): Path = Path().apply {
+    val (ka, na, nb, kb) = potong
+    moveTo(kiri + ka, atas)
+    lineTo(kanan - na, atas)
+    lineTo(kanan, atas + na)
+    lineTo(kanan, bawah - nb)
+    lineTo(kanan - nb, bawah)
+    lineTo(kiri + kb, bawah)
+    lineTo(kiri, bawah - kb)
+    lineTo(kiri, atas + ka)
+    close()
+}
+
+private fun DrawScope.gambarBadan(progress: Float) {
+    val w = size.width
+    val h = size.height
+    val tipis = 1.dp.toPx()
+
+    // Bodi matte + garis kontur teknis.
+    val potong = w * 0.032f
+    val badan = jalurChamfer(0f, 0f, w, h, floatArrayOf(potong, potong, potong, potong))
+    drawPath(badan, Brush.verticalGradient(listOf(KasetDekShellTop, KasetDekShellBottom)))
+    drawPath(badan, KasetDekShellLine, style = Stroke(tipis * 1.5f))
+    val i = w * 0.016f
+    drawPath(
+        jalurChamfer(i, i, w - i, h - i, floatArrayOf(potong, potong, potong, potong)),
+        KasetDekShellLine.copy(alpha = 0.45f),
+        style = Stroke(tipis),
+    )
+    // Tab anti-rekam di tepi atas.
+    listOf(0.13f, 0.82f).forEach { x ->
+        drawRect(KasetDekScrewSlot.copy(alpha = 0.7f), Offset(w * x, 0f), Size(w * 0.05f, h * 0.024f))
+    }
+
+    // Stiker label + pita judul + garis catatan.
+    val label = jalurChamfer(
+        w * 0.072f,
+        h * 0.070f,
+        w * 0.928f,
+        h * 0.755f,
+        floatArrayOf(0f, w * 0.040f, 0f, 0f),
+    )
+    drawPath(label, KasetDekLabel)
+    clipPath(label) {
+        drawRect(KasetDekBand, Offset(0f, h * 0.070f), Size(w, h * 0.105f))
+        // Tiga garis miring penanda teknis.
+        repeat(3) { n ->
+            val x = w * 0.268f + n * w * 0.018f
+            drawLine(KasetDekBandInk, Offset(x, h * 0.150f), Offset(x + w * 0.014f, h * 0.095f), tipis * 2f)
+        }
+    }
+    listOf(0.272f, 0.354f).forEach { y ->
+        drawLine(KasetDekLabelRule, Offset(w * 0.094f, h * y), Offset(w * 0.906f, h * y), tipis)
+    }
+
+    // Jendela pita.
+    val jendela = jalurChamfer(
+        w * 0.165f,
+        h * 0.368f,
+        w * 0.835f,
+        h * 0.662f,
+        floatArrayOf(w * 0.022f, w * 0.022f, w * 0.022f, w * 0.022f),
+    )
+    drawPath(jendela, KasetDekWindow)
+    drawPath(jendela, KasetDekShellLine, style = Stroke(tipis))
+
+    // Skala 0‥100 + penanda posisi.
+    val x0 = w * 0.41f
+    val rentang = w * 0.18f
+    repeat(9) { n ->
+        val x = x0 + rentang * n / 8f
+        val panjang = if (n % 4 == 0) h * 0.036f else h * 0.018f
+        drawLine(KasetDekWindowInk.copy(alpha = 0.7f), Offset(x, h * 0.570f - panjang), Offset(x, h * 0.570f), tipis)
+    }
+    val xm = x0 + rentang * progress
+    drawPath(
+        Path().apply {
+            moveTo(xm - w * 0.013f, h * 0.455f)
+            lineTo(xm + w * 0.013f, h * 0.455f)
+            lineTo(xm, h * 0.495f)
+            close()
+        },
+        KasetDekMarker,
+    )
+    drawLine(KasetDekMarker, Offset(xm, h * 0.49f), Offset(xm, h * 0.57f), tipis)
+
+    // Takik trapesium: lubang capstan, pinch roller, jendela head, pita.
+    val takik = Path().apply {
+        moveTo(w * 0.245f, h * 0.785f)
+        lineTo(w * 0.755f, h * 0.785f)
+        lineTo(w * 0.81f, h)
+        lineTo(w * 0.19f, h)
+        close()
+    }
+    drawPath(takik, KasetDekShellBottom)
+    drawPath(takik, KasetDekShellLine, style = Stroke(tipis))
+    listOf(0.325f, 0.675f).forEach { x ->
+        drawCircle(KasetDekWindow, w * 0.022f, Offset(w * x, h * 0.895f))
+        drawCircle(KasetDekScrew, w * 0.022f, Offset(w * x, h * 0.895f), style = Stroke(tipis))
+    }
+    listOf(0.39f, 0.578f).forEach { x ->
+        drawRect(KasetDekWindow, Offset(w * x, h * 0.865f), Size(w * 0.032f, h * 0.052f))
+    }
+    drawRect(KasetDekWindow, Offset(w * 0.45f, h * 0.915f), Size(w * 0.10f, h * 0.060f))
+    drawLine(KasetDekTapeRim, Offset(w * 0.225f, h * 0.958f), Offset(w * 0.775f, h * 0.958f), h * 0.016f)
+
+    // Empat sekrup mikro.
+    listOf(0.038f to 0.060f, 0.962f to 0.060f, 0.038f to 0.940f, 0.962f to 0.940f).forEach { (x, y) ->
+        val c = Offset(w * x, h * y)
+        val r = w * 0.012f
+        drawCircle(KasetDekScrew, r, c)
+        drawLine(KasetDekScrewSlot, Offset(c.x - r * 0.6f, c.y - r * 0.6f), Offset(c.x + r * 0.6f, c.y + r * 0.6f), tipis)
+        drawLine(KasetDekScrewSlot, Offset(c.x - r * 0.6f, c.y + r * 0.6f), Offset(c.x + r * 0.6f, c.y - r * 0.6f), tipis)
+    }
+}
+
+private fun DrawScope.gambarReel(progress: Float, sudut: Float) {
+    val w = size.width
+    val h = size.height
+    val tipis = 1.dp.toPx()
+    listOf(REEL_KIRI to jariPita(1f - progress), REEL_KANAN to jariPita(progress)).forEach { (x, jari) ->
+        val c = Offset(w * x, h * REEL_Y)
+        // Gulungan pita magnetik: kiri menyusut, kanan membesar.
+        drawCircle(KasetDekTape, w * jari, c)
+        drawCircle(KasetDekTapeRim, w * jari - tipis, c, style = Stroke(tipis * 2f))
+        drawCircle(KasetDekTapeRim.copy(alpha = 0.35f), w * jari * 0.80f, c, style = Stroke(tipis))
+
+        // Spool: cincin terang, lubang gelap, enam gigi ke arah dalam.
+        drawCircle(KasetDekHub, w * 0.046f, c)
+        drawCircle(KasetDekWindow, w * 0.031f, c)
+        repeat(6) { n ->
+            val a = Math.toRadians((sudut + n * 60f).toDouble())
+            val ux = cos(a).toFloat()
+            val uy = sin(a).toFloat()
+            drawLine(
+                KasetDekHub,
+                Offset(c.x + ux * w * 0.033f, c.y + uy * w * 0.033f),
+                Offset(c.x + ux * w * 0.017f, c.y + uy * w * 0.017f),
+                strokeWidth = w * 0.012f,
+            )
+        }
+        val tanda = Math.toRadians((sudut + 30f).toDouble())
+        drawCircle(
+            KasetDekTape,
+            w * 0.0055f,
+            Offset(c.x + cos(tanda).toFloat() * w * 0.0385f, c.y + sin(tanda).toFloat() * w * 0.0385f),
+        )
     }
 }
 
 /** LCD dek: posisi/waktu, status, VU meter dua kanal. */
 @Composable
-private fun LcdStrip(state: PlaybackUiState, progress: Float) {
+private fun LcdStrip(state: PlaybackUiState, progress: Float, modifier: Modifier = Modifier) {
     Row(
-        Modifier
-            .fillMaxWidth()
+        modifier
             .clip(RoundedCornerShape(3.dp))
             .background(KasetLcdBg)
             .border(1.dp, KasetLine)
@@ -389,18 +556,18 @@ private fun LcdStrip(state: PlaybackUiState, progress: Float) {
                 Text(
                     "${formatWaktu(state.positionMs)} / ${if (state.durationMs > 0) formatWaktu(state.durationMs) else "--:--"}",
                     style = Lcd15,
-                    color = if (state.isPlaying && Tampilan.aksen) KasetAccent else KasetInkMuted,
+                    color = if (state.isPlaying && Tampilan.aksen) KasetDekMarker else KasetLcdMuted,
                 )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     when {
                         state.isResolving || state.isBuffering -> "MENCARI STREAM"
                         state.status == "error" -> "GAGAL"
-                        state.isPlaying -> "PLAY"
-                        else -> "PAUSE"
+                        state.isPlaying -> I18n.p("PUTAR", "PLAY")
+                        else -> I18n.p("JEDA", "PAUSE")
                     },
                     style = Mono10,
-                    color = KasetInkMuted,
+                    color = KasetLcdMuted,
                 )
                 // Ikon status (bukan glyph ▶ / ❚❚ yang bentuknya ikut font).
                 if (!(state.isResolving || state.isBuffering) && state.status != "error") {
@@ -408,7 +575,7 @@ private fun LcdStrip(state: PlaybackUiState, progress: Float) {
                     androidx.compose.material3.Icon(
                         if (state.isPlaying) app.kaset.mobile.ui.KasetIcons.Play else app.kaset.mobile.ui.KasetIcons.Pause,
                         contentDescription = null,
-                        tint = KasetInkMuted,
+                        tint = KasetLcdMuted,
                         modifier = Modifier.size(10.dp),
                     )
                 }
@@ -426,13 +593,13 @@ private fun LcdStrip(state: PlaybackUiState, progress: Float) {
                                 i.toFloat() / segmen <= (0.55f + 0.45f * kotak(progress * 6f + kanal * 2.1f))
                             drawRect(
                                 color = if (!aktif) {
-                                    KasetInkMuted.copy(alpha = 0.16f)
+                                    KasetLcdMuted.copy(alpha = 0.18f)
                                 } else if (i >= segmen - 2) {
                                     KasetVuPeak
                                 } else if (Tampilan.aksen) {
-                                    KasetAccent
+                                    KasetDekMarker
                                 } else {
-                                    KasetInk
+                                    KasetDekWindowInk
                                 },
                                 topLeft = Offset(0f, size.height - (i + 1) * tinggi + 1f),
                                 size = Size(size.width, tinggi - 2f),

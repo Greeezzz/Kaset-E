@@ -63,10 +63,7 @@ pub async fn upload_user_media(
 }
 
 /// Unduh byte gambar dari URL HTTPS (maks. 2 MB) untuk avatar / cover playlist.
-pub async fn download_image_bytes(
-    client: &reqwest::Client,
-    url: &str,
-) -> Result<Vec<u8>, String> {
+pub async fn download_image_bytes(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
         return Err("URL media harus https".into());
     }

@@ -260,7 +260,8 @@ impl MusicCatalog for YouTubeMusicCatalog {
         };
 
         let ytm_both_failed = ytm_err.is_some() && !ytm_videos_ok && songs.is_empty();
-        let need_fallback = ytm_both_failed || should_trigger_youtube_fallback(query, &songs, &ytm_videos);
+        let need_fallback =
+            ytm_both_failed || should_trigger_youtube_fallback(query, &songs, &ytm_videos);
 
         let yt_fallback = if need_fallback {
             match youtube_search::search_youtube_videos(&self.http, query).await {
@@ -434,13 +435,13 @@ mod tests {
         assert_eq!(
             ids,
             vec![
-                "s_rel",   // Tier 1: Song strong match
-                "v_rel",   // Tier 2: YTM Video strong match
-                "fb_rel",  // Tier 3: YT Fallback strong match
-                "s_irr1",  // Tier 4: remaining Songs (order preserved)
-                "s_irr2",  // Tier 4: remaining Songs
-                "v_irr",   // Tier 5: remaining YTM Videos
-                "fb_irr",  // Tier 5: remaining YT Fallback
+                "s_rel",  // Tier 1: Song strong match
+                "v_rel",  // Tier 2: YTM Video strong match
+                "fb_rel", // Tier 3: YT Fallback strong match
+                "s_irr1", // Tier 4: remaining Songs (order preserved)
+                "s_irr2", // Tier 4: remaining Songs
+                "v_irr",  // Tier 5: remaining YTM Videos
+                "fb_irr", // Tier 5: remaining YT Fallback
             ]
         );
     }

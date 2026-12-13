@@ -44,12 +44,15 @@ import app.kaset.mobile.ui.KasetIcons
 import app.kaset.mobile.ui.KasetMotion
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
+import app.kaset.mobile.ui.theme.BarlowCondensed
+import app.kaset.mobile.ui.theme.KasetHuruf
 import app.kaset.mobile.ui.theme.KasetLirikAccent
 import app.kaset.mobile.ui.theme.KasetLirikBorder
 import app.kaset.mobile.ui.theme.KasetLirikMuted
 import app.kaset.mobile.ui.theme.KasetLirikPill
 import app.kaset.mobile.ui.theme.KasetLirikText
-import app.kaset.mobile.ui.theme.IbmPlexMono
+import app.kaset.mobile.ui.theme.KasetSudut
+import app.kaset.mobile.ui.theme.KasetTepi
 
 /** URL KasetLyric — satu-satunya salinan di Android (parity `src/lib/kasetlyric.ts`). */
 private const val URL_KASETLYRIC = "https://arimakaori.github.io/kasetlyric/"
@@ -74,9 +77,9 @@ internal fun LyricsStatusLabel(memuat: Boolean, adaLirik: Boolean, sinkron: Bool
 private fun LirikChip(label: String, onClick: () -> Unit, aktif: Boolean = false) {
     Box(
         Modifier
-            .clip(ChamferShape(6.dp))
+            .clip(ChamferShape(KasetSudut.Kecil))
             .background(if (aktif) KasetLirikAccent else KasetLirikPill)
-            .border(1.dp, if (aktif) KasetLirikAccent else KasetLirikBorder, ChamferShape(6.dp))
+            .border(1.dp, if (aktif) KasetLirikAccent else KasetLirikBorder, ChamferShape(KasetSudut.Kecil))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 6.dp),
     ) {
@@ -137,8 +140,8 @@ internal fun LyricsHeader(
         Column(Modifier.weight(1f).padding(start = 4.dp)) {
             Text(
                 state.title.ifBlank { "Belum ada lagu" },
-                fontFamily = IbmPlexMono,
-                fontSize = 17.sp,
+                fontFamily = BarlowCondensed,
+                fontSize = KasetHuruf.Judul,
                 fontWeight = FontWeight.Bold,
                 color = KasetLirikText,
                 maxLines = 1,
@@ -157,11 +160,12 @@ internal fun LyricsHeader(
                 LyricsStatusLabel(memuat, adaLirik, sinkron)
                 // Offset hanya relevan untuk lirik tersinkron; lirik polos cukup
                 // menampilkan status supaya tidak dobel dengan pil KALIBRASI.
-                if (sinkron && adaLirik) {
+                if (sinkron && adaLirik && offset != 0L) {
                     Text(
                         "· ${labelOffset(offset)}",
                         style = Mono10,
                         color = KasetLirikMuted,
+                        maxLines = 1,
                     )
                 }
             }
@@ -169,12 +173,12 @@ internal fun LyricsHeader(
         Spacer(Modifier.width(8.dp))
         Row(
             Modifier
-                .clip(ChamferShape(6.dp))
+                .clip(ChamferShape(KasetSudut.Kecil))
                 .background(if (kalibrasiBuka) KasetLirikAccent else KasetLirikPill)
                 .border(
                     1.dp,
                     if (kalibrasiBuka) KasetLirikAccent else KasetLirikBorder,
-                    ChamferShape(6.dp),
+                    ChamferShape(KasetSudut.Kecil),
                 )
                 // B5: laci kalibrasi buka/tutup → Role.Switch + status.
                 .toggleable(value = kalibrasiBuka, role = Role.Switch, onValueChange = { onToggleKalibrasi() })
@@ -213,11 +217,11 @@ internal fun LyricsHeader(
         exit = shrinkVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) +
             fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Column(Modifier.padding(horizontal = KasetTepi.Layar, vertical = 10.dp)) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 item { LirikChip("−1 dtk", { onOffset(-1000) }) }
                 item { LirikChip("−100ms", { onOffset(-100) }) }
-                item { LirikChip("RESET", { onOffset(-offset) }, aktif = offset != 0L) }
+                item { LirikChip(I18n.p("ATUR ULANG", "RESET"), { onOffset(-offset) }, aktif = offset != 0L) }
                 item { LirikChip("+100ms", { onOffset(100) }) }
                 item { LirikChip("+1 dtk", { onOffset(1000) }) }
             }
@@ -235,7 +239,7 @@ internal fun LyricsHeader(
                         when (modeTerjemah) {
                             "id" -> "TERJEMAH: ID"
                             "en" -> "TERJEMAH: EN"
-                            else -> "TERJEMAH: OFF"
+                            else -> "TERJEMAH: MATI"
                         },
                         onCycleTerjemah,
                         aktif = modeTerjemah != "off",

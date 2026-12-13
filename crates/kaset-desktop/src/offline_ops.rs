@@ -117,7 +117,8 @@ impl Root {
                 div()
                     .min_w(px(0.0))
                     .overflow_hidden()
-                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .line_clamp(1)
                     .child(SharedString::from(trk.artist.clone())),
             )
             .when_some(self.penanda_offline(&trk.video_id, 11.0), |el, ikon| {

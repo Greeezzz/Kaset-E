@@ -216,13 +216,13 @@ fun ImportSheet(model: KasetAppModel, onTutup: () -> Unit) {
                     Divider()
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "YOUTUBE LIKED SYNC",
+                        I18n.p("SINKRON YOUTUBE LIKED", "YOUTUBE LIKED SYNC"),
                         style = Mono10.copy(fontWeight = FontWeight.Bold),
                         color = KasetAccentText,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Tarik video YouTube yang Anda Like ke playlist \"YouTube Liked\" tanpa menyalin tautan.",
+                        "Tarik video YouTube yang kamu Like ke playlist \"YouTube Liked\" tanpa menyalin tautan.",
                         style = Body12,
                         color = KasetInkMuted,
                     )
@@ -235,7 +235,7 @@ fun ImportSheet(model: KasetAppModel, onTutup: () -> Unit) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         KasetButton(
-                            if (model.isSyncingYouTubeLiked) "MENYINKRONKAN…" else "SYNC YOUTUBE LIKED",
+                            if (model.isSyncingYouTubeLiked) "MENYINKRONKAN…" else I18n.p("SINKRONKAN LIKED", "SYNC LIKED"),
                             {
                                 model.mulaiSyncYoutubeLiked("kaset://auth/callback") { authUrl ->
                                     bukaOAuth(context, authUrl)

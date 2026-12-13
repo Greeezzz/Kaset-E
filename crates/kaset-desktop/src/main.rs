@@ -21,6 +21,7 @@ mod files;
 mod home_view;
 mod import_dialog;
 mod init;
+mod kaset_deck;
 mod kaset_mode;
 mod keybindings;
 mod library_view;
@@ -120,6 +121,8 @@ struct Root {
     /// Fokus keyboard untuk bar pencarian (GPUI 0.2.2 belum punya widget teks).
     search_focus: gpui::FocusHandle,
     search_query: String,
+    /// Kata kunci milik hasil yang sedang tampil (judul halaman hasil).
+    hasil_untuk: String,
     /// Caret + anchor seleksi untuk input teks universal.
     search_caret: text_input::Caret,
     search_state: SearchState,
@@ -314,6 +317,8 @@ struct Root {
     /// Animasi taktis Endfield (Tahap 7C).
     animations_enabled: bool,
     anim_phase: f32,
+    /// Sudut + kecepatan reel DEK KASET.
+    reel: kaset_deck::MotorReel,
     anim_loop_alive: bool,
     /// Panel kanan menampilkan NOW PLAYING (bukan antrean/lirik).
     right_now_playing: bool,
@@ -510,16 +515,13 @@ impl Render for Root {
                                     cx.notify();
                                 }),
                             )
-                            .child(
-                                div()
-                                    .w(px(if menyala { 2.0 } else { 1.0 }))
-                                    .h_full()
-                                    .bg(if menyala {
-                                        theme::accent()
-                                    } else {
-                                        theme::line()
-                                    }),
-                            )
+                            .child(div().w(px(if menyala { 2.0 } else { 1.0 })).h_full().bg(
+                                if menyala {
+                                    theme::accent()
+                                } else {
+                                    theme::line()
+                                },
+                            ))
                             .into_any_element()
                     })
                     .child(
@@ -557,7 +559,8 @@ impl Render for Root {
                                     {
                                         home_view::render(self, cx).into_any_element()
                                     } else if self.view == ActiveView::Kaset {
-                                        kaset_mode::render(self, cx).into_any_element()
+                                        kaset_mode::render(self, window.viewport_size(), cx)
+                                            .into_any_element()
                                     } else if self.view == ActiveView::Stats {
                                         stats_view::render(self, cx).into_any_element()
                                     } else if self.view == ActiveView::Settings {
@@ -573,6 +576,8 @@ impl Render for Root {
                                             .id("search-results-scroll")
                                             .flex_1()
                                             .min_h(px(0.0))
+                                            .flex()
+                                            .flex_col()
                                             .overflow_y_scroll()
                                             .child(self.render_search_results(cx))
                                             .into_any_element()
@@ -765,6 +770,7 @@ impl Render for Root {
                 .clamp(0.0, 1.0);
             let ada_urungkan = t.urungkan.is_some();
             let kartu = ui::toast(&t.message, color)
+                .max_w(px(520.0))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -798,7 +804,8 @@ impl Render for Root {
                         .w(gpui::relative(sisa))
                         .bg(color),
                 );
-            root = root.child(div().absolute().bottom(px(12.0)).right(px(12.0)).child(
+            // Di atas player bar, supaya tidak menutupi volume & tombol panel.
+            root = root.child(div().absolute().bottom(px(88.0)).right(px(12.0)).child(
                 anim::enter(
                     kartu,
                     SharedString::from("toast-in"),
@@ -1009,7 +1016,9 @@ fn main() {
                             let now = Instant::now();
                             let boleh = this
                                 .last_focus_sync
-                                .map(|t| now.saturating_duration_since(t) >= Duration::from_secs(60))
+                                .map(|t| {
+                                    now.saturating_duration_since(t) >= Duration::from_secs(60)
+                                })
                                 .unwrap_or(true);
                             if boleh {
                                 this.last_focus_sync = Some(now);

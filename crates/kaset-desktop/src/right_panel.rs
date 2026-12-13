@@ -13,7 +13,9 @@ use crate::model::format_duration;
 use crate::{anim, assets, covers, theme, ui, Root};
 
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
-    if !root.panel_open {
+    // Di Dek Kaset, tab DIPUTAR hanya mengulang judul & cover yang sudah ada di
+    // dek, jadi disembunyikan. Tab ANTREAN tetap bisa dibuka dari player bar.
+    if !root.panel_open || (root.dek_terlihat() && root.right_now_playing) {
         return div().w(px(0.0)).h_full();
     }
     let jumlah = root.queue_items.len();
@@ -40,7 +42,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
             this.right_now_playing = true;
             cx.notify();
         }))
-        .child("NOW PLAYING");
+        .child("DIPUTAR");
 
     let tab_queue = div()
         .id("np-tab-queue")
@@ -99,30 +101,10 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 .child(tab_queue),
         )
         .child(div().flex_1())
-        .when(!np && jumlah > 0, |el| {
-            el.child(
-                div()
-                    .id("np-bersihkan")
-                    .cursor_pointer()
-                    .h(px(24.0))
-                    .px_2p5()
-                    .flex()
-                    .items_center()
-                    .rounded(theme::r_micro())
-                    .border_1()
-                    .border_color(theme::line_strong())
-                    .text_size(theme::ts_label())
-                    .font_family(theme::font_mono())
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(theme::muted())
-                    .hover(|s| s.border_color(theme::danger()).text_color(theme::danger()))
-                    .on_click(cx.listener(|this, _, _w, cx| this.queue_clear(cx)))
-                    .child("BERSIHKAN"),
-            )
-        })
         .child(
             div()
                 .id("np-close")
+                .flex_none()
                 .w(px(24.0))
                 .h(px(24.0))
                 .flex()
@@ -170,7 +152,7 @@ fn mode_chip(id: &'static str, label: &'static str, on: bool) -> gpui::Stateful<
         .font_family(theme::font_mono())
         .font_weight(gpui::FontWeight::BOLD)
         .when(on, |el| {
-            el.bg(theme::accent()).text_color(theme::accent_ink())
+            el.bg(theme::panel_3()).text_color(theme::accent_text())
         })
         .when(!on, |el| {
             el.text_color(theme::muted())
@@ -184,7 +166,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         .selected_track
         .as_ref()
         .map(|t| (t.title.clone(), t.artist.clone()))
-        .unwrap_or_else(|| ("STANDBY".into(), "Belum ada lagu diputar".into()));
+        .unwrap_or_else(|| ("SIAGA".into(), "Belum ada lagu diputar".into()));
     let memuat = root
         .selected_track
         .as_ref()
@@ -201,9 +183,9 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         match root.audio_snap.status {
             PlaybackStatus::Playing => "PLAYING",
             PlaybackStatus::Paused => "PAUSED",
-            PlaybackStatus::Loading => "LOADING",
-            PlaybackStatus::Error(_) => "ERROR",
-            PlaybackStatus::Idle => "STANDBY",
+            PlaybackStatus::Loading => "MEMUAT",
+            PlaybackStatus::Error(_) => "GAGAL",
+            PlaybackStatus::Idle => "SIAGA",
         }
         .to_string()
     };
@@ -240,7 +222,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     .font_family(theme::font_mono())
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(theme::accent_text())
-                    .child("STANDBY // SIAP MEMUTAR"),
+                    .child("SIAGA // SIAP MEMUTAR"),
             )
             .child(
                 div()
@@ -398,8 +380,9 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                         .font_family(theme::font_display())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::ink())
-                        .whitespace_nowrap()
                         .overflow_hidden()
+                        .text_ellipsis()
+                        .line_clamp(1)
                         .child(SharedString::from(judul)),
                 )
                 .child(
@@ -407,8 +390,9 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                         .text_size(theme::ts_meta())
                         .font_family(theme::font_body())
                         .text_color(theme::muted())
-                        .whitespace_nowrap()
                         .overflow_hidden()
+                        .text_ellipsis()
+                        .line_clamp(1)
                         .child(SharedString::from(artis)),
                 ),
         )
@@ -424,7 +408,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::muted())
-                        .child("TAPE //"),
+                        .child("PITA //"),
                 )
                 .child(div().flex_1().h(px(1.0)).bg(theme::line()))
                 .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(if aktif {
@@ -553,8 +537,9 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
                         gpui::FontWeight::NORMAL
                     })
                     .text_color(warna)
-                    .whitespace_nowrap()
                     .overflow_hidden()
+                    .text_ellipsis()
+                    .line_clamp(1)
                     .child(SharedString::from(line.text.clone())),
             );
         }
@@ -647,8 +632,9 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .font_family(theme::font_body())
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme::ink())
-                                .whitespace_nowrap()
                                 .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
                                 .child(SharedString::from(trk.title.clone())),
                         )
                         .child(
@@ -656,8 +642,9 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .text_size(theme::ts_label())
                                 .font_family(theme::font_body())
                                 .text_color(theme::muted())
-                                .whitespace_nowrap()
                                 .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
                                 .child(SharedString::from(trk.artist.clone())),
                         ),
                 )

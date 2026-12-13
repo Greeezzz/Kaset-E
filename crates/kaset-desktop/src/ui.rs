@@ -373,6 +373,27 @@ pub fn switch(id: impl Into<SharedString>, on: bool) -> Stateful<Div> {
         )
 }
 
+/// Kotak centang Endfield: siku tajam, terisi aksen saat aktif.
+pub fn kotak_centang(aktif: bool) -> Div {
+    div()
+        .flex_none()
+        .w(px(16.0))
+        .h(px(16.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_color(if aktif {
+            theme::accent()
+        } else {
+            theme::line_strong()
+        })
+        .when(aktif, |el| {
+            el.bg(theme::accent())
+                .child(crate::assets::icon("check", 12.0, theme::accent_ink()))
+        })
+}
+
 /// Empty state gaya terminal: judul mono + instruksi.
 pub fn empty_state(title: &str, hint: &str) -> Div {
     div()
@@ -382,6 +403,8 @@ pub fn empty_state(title: &str, hint: &str) -> Div {
         .justify_center()
         .gap_2()
         .py_12()
+        .px_4()
+        .text_center()
         .child(
             div()
                 .text_sm()

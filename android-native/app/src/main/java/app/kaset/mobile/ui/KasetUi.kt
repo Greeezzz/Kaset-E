@@ -12,10 +12,10 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +36,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,14 +47,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -60,6 +62,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -92,6 +96,7 @@ import app.kaset.mobile.ui.theme.KasetAccentSoft
 import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetDanger
+import app.kaset.mobile.ui.theme.KasetHuruf
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
@@ -99,6 +104,8 @@ import app.kaset.mobile.ui.theme.KasetLineStrong
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
 import app.kaset.mobile.ui.theme.KasetSegFill
+import app.kaset.mobile.ui.theme.KasetSudut
+import app.kaset.mobile.ui.theme.KasetTepi
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 
@@ -107,18 +114,18 @@ import coil.request.ImageRequest
 // Skala tipografi (POLISH-UIUX B1): 11 / 12 / 13 / 15 / 20 / 28 sp, minimum 11.
 // `Mono10` nama historis: sekarang 11 sp (label mono terkecil yang masih
 // terbaca), letter-spacing diturunkan supaya lebar label nyaris tak berubah.
-val Mono10 = TextStyle(fontFamily = IbmPlexMono, fontSize = 11.sp, letterSpacing = 0.8.sp)
-val Mono11 = TextStyle(fontFamily = IbmPlexMono, fontSize = 11.sp, letterSpacing = 0.8.sp)
-val Mono12 = TextStyle(fontFamily = IbmPlexMono, fontSize = 12.sp, letterSpacing = 0.4.sp)
-val Display20 = TextStyle(fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = 0.3.sp)
-val Display26 = TextStyle(fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold, fontSize = 26.sp, letterSpacing = 0.4.sp)
-val Body13 = TextStyle(fontFamily = IbmPlexSans, fontSize = 13.sp)
-val Body12 = TextStyle(fontFamily = IbmPlexSans, fontSize = 12.sp)
+val Mono10 = TextStyle(fontFamily = IbmPlexMono, fontSize = KasetHuruf.Label, letterSpacing = 0.8.sp)
+val Mono11 = TextStyle(fontFamily = IbmPlexMono, fontSize = KasetHuruf.Label, letterSpacing = 0.8.sp)
+val Mono12 = TextStyle(fontFamily = IbmPlexMono, fontSize = KasetHuruf.Kecil, letterSpacing = 0.4.sp)
+val Display20 = TextStyle(fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold, fontSize = KasetHuruf.Judul, letterSpacing = 0.3.sp)
+val Display26 = TextStyle(fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold, fontSize = KasetHuruf.Besar, letterSpacing = 0.4.sp)
+val Body13 = TextStyle(fontFamily = IbmPlexSans, fontSize = KasetHuruf.Isi)
+val Body12 = TextStyle(fontFamily = IbmPlexSans, fontSize = KasetHuruf.Kecil)
 
 // ------------------------------------------------------------------ bentuk
 
 /** Chamfer Endfield: sudut terpotong, bukan radius. */
-class ChamferShape(private val cut: Dp = 10.dp) : Shape {
+class ChamferShape(private val cut: Dp = KasetSudut.Sedang) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val c = with(density) { cut.toPx() }.coerceAtMost(minOf(size.width, size.height) / 2f)
         val p = Path().apply {
@@ -195,11 +202,7 @@ fun KasetButton(
     kecil: Boolean = false,
 ) {
     val isPrimary = aksen || aktif
-    val shape: Shape = if (isPrimary) {
-        ChamferShape(if (kecil) 7.dp else 10.dp)
-    } else {
-        ChamferShape(if (kecil) 7.dp else 10.dp)
-    }
+    val shape: Shape = ChamferShape(if (kecil) KasetSudut.Kecil else KasetSudut.Sedang)
     val bg = when {
         !enabled -> KasetPanel2.copy(alpha = 0.5f)
         isPrimary -> KasetAccent
@@ -254,9 +257,10 @@ fun KasetButton(
 
 @Composable
 fun KasetChip(teks: String, onClick: () -> Unit = {}, modifier: Modifier = Modifier, aktif: Boolean = false) {
-    val shape = ChamferShape(6.dp)
+    val shape = ChamferShape(KasetSudut.Kecil)
     Box(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .height(32.dp)
             .clip(shape)
             .background(if (aktif) KasetAccent else KasetPanel)
@@ -289,8 +293,9 @@ fun SegTab(
     modifier: Modifier = Modifier,
     peran: Role = Role.Tab,
     keadaan: String? = null,
+    padatSamping: Dp = 12.dp,
 ) {
-    val shape = ChamferShape(6.dp)
+    val shape = ChamferShape(KasetSudut.Kecil)
     val bg by animateColorAsState(
         targetValue = if (aktif) KasetAccentSoft else Color.Transparent,
         animationSpec = KasetMotion.colorSpec(KasetMotion.FAST_MS),
@@ -308,6 +313,7 @@ fun SegTab(
     )
     Box(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .tactilePress(scaleDown = 0.96f)
             .height(30.dp)
             .clip(shape)
@@ -321,7 +327,7 @@ fun SegTab(
                 },
             )
             .then(if (keadaan != null) Modifier.semantics { stateDescription = keadaan } else Modifier)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = padatSamping),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -336,27 +342,36 @@ fun SegTab(
 
 /** Kepala sistem: `01  JUDUL ───────── META` */
 @Composable
-fun SysHead(judul: String, modifier: Modifier = Modifier, meta: String? = null, nomor: String? = null) {
+fun SysHead(
+    judul: String,
+    modifier: Modifier = Modifier,
+    meta: String? = null,
+    nomor: String? = null,
+    jarakBawah: Dp = 10.dp,
+) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(bottom = 10.dp),
+            .padding(bottom = jarakBawah),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (nomor != null) {
             Text(nomor, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
             Spacer(Modifier.width(8.dp))
         }
-        Text(
-            judul.uppercase(),
-            style = Mono11.copy(fontWeight = FontWeight.SemiBold),
-            color = KasetInk,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        Spacer(Modifier.width(10.dp))
-        Box(Modifier.weight(1f).height(1.dp).background(KasetLine))
+        // Baris dalam: judul diukur lebih dulu dengan seluruh sisa lebar, garis
+        // hanya mengisi yang tersisa — judul tidak lagi terpotong di setengah.
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                judul.uppercase(),
+                style = Mono11.copy(fontWeight = FontWeight.SemiBold),
+                color = KasetInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.weight(1f).height(1.dp).background(KasetLine))
+        }
         if (meta != null) {
             Spacer(Modifier.width(10.dp))
             Text(meta.uppercase(), style = Mono10, color = KasetInkMuted, maxLines = 1)
@@ -403,7 +418,11 @@ fun CoverArt(
 ) {
     val context = LocalContext.current
     // Cover: chamfer proporsional (bahasa bentuk Endfield), bukan sudut bulat.
-    val shape: Shape = if (radius > 0.dp) ChamferShape(radius * 0.6f) else RectangleShape
+    val shape: Shape = if (radius > 0.dp) {
+        ChamferShape(if (size > 80.dp) KasetSudut.Besar else KasetSudut.Kecil)
+    } else {
+        RectangleShape
+    }
     // Coba maxres dulu; Coil melaporkan error bila 404 → turun ke sddefault.
     var hd by remember(url) { mutableStateOf(true) }
     // Cover permanen hasil unduhan offline: menang atas URL apa pun & tidak
@@ -480,7 +499,7 @@ fun KasetTextField(
     imeAction: androidx.compose.ui.text.input.ImeAction = androidx.compose.ui.text.input.ImeAction.Search,
     onIme: () -> Unit = {},
 ) {
-    val shape = ChamferShape(10.dp)
+    val shape = ChamferShape(KasetSudut.Sedang)
     BasicTextField(
         value = nilai,
         onValueChange = onNilai,
@@ -490,7 +509,7 @@ fun KasetTextField(
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = imeAction),
         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onIme() }, onDone = { onIme() }),
         modifier = modifier
-            .height(44.dp)
+            .height(48.dp)
             .clip(shape)
             .background(KasetPanel2)
             .border(1.dp, KasetLine, shape)
@@ -513,6 +532,7 @@ fun KasetSeekBar(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
     onSeekFinished: () -> Unit = {},
+    tampilWaktu: Boolean = true,
 ) {
     // Selama drag hanya pratinjau lokal yang berubah; `onSeek` dipanggil SEKALI
     // saat jari dilepas (atau saat tap). Seek tiap frame drag membanjiri stream
@@ -576,7 +596,12 @@ fun KasetSeekBar(
                     .background(KasetSegFill),
             )
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        // Disembunyikan lewat alpha (bukan dibuang) supaya tinggi tidak loncat
+        // saat angka muncul sebagai pratinjau selama digeser.
+        Row(
+            Modifier.fillMaxWidth().graphicsLayer { alpha = if (tampilWaktu || dragging) 1f else 0f },
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
             Text(formatWaktu(posisiTampil), style = Mono10, color = if (dragging) KasetInk else KasetInkMuted)
             Text(formatWaktu(durationMs), style = Mono10, color = KasetInkMuted)
         }
@@ -732,7 +757,7 @@ fun TrackRow(
     mengunduh: Boolean = false,
     aksi: (@Composable () -> Unit)? = null,
 ) {
-    val rowShape = ChamferShape(10.dp)
+    val rowShape = ChamferShape(KasetSudut.Sedang)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -778,13 +803,21 @@ fun TrackRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(2.dp))
-            Text(
-                track.artist.ifBlank { "—" },
-                style = Body12,
-                color = KasetInkMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // Durasi ikut baris artis supaya judul dapat lebar penuh.
+            val durasi = track.durationMs
+            Row {
+                Text(
+                    track.artist.ifBlank { "—" },
+                    style = Body12,
+                    color = KasetInkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (durasi != null && durasi > 0) {
+                    Text(" · ${formatWaktu(durasi)}", style = Body12, color = KasetInkMuted, maxLines = 1)
+                }
+            }
         }
         if (offline || mengunduh) {
             Spacer(Modifier.width(6.dp))
@@ -798,11 +831,6 @@ fun TrackRow(
             } else {
                 LoadingDot()
             }
-        }
-        val durasi = track.durationMs
-        if (durasi != null && durasi > 0) {
-            Spacer(Modifier.width(6.dp))
-            Text(formatWaktu(durasi), style = Mono10, color = KasetInkMuted)
         }
         if (aksi != null) {
             Spacer(Modifier.width(4.dp))
@@ -864,7 +892,7 @@ fun SheetPanel(
                 .fillMaxSize()
                 .background(KasetBg)
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = KasetTepi.Layar),
         ) {
             if (!tanpaHeader) {
                 Row(
@@ -944,7 +972,7 @@ fun ScreenFrame(
                 Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = KasetTepi.Layar),
                 content = header,
             )
             isi()
@@ -954,7 +982,7 @@ fun ScreenFrame(
 
 @Composable
 fun PanelBox(modifier: Modifier = Modifier, isi: @Composable () -> Unit) {
-    val shape = ChamferShape(12.dp)
+    val shape = ChamferShape(KasetSudut.Besar)
     Box(
         modifier = modifier
             .clip(shape)
@@ -962,4 +990,21 @@ fun PanelBox(modifier: Modifier = Modifier, isi: @Composable () -> Unit) {
             .border(1.dp, KasetLine, shape)
             .padding(14.dp),
     ) { isi() }
+}
+
+/**
+ * Lepaskan fokus & tutup keyboard saat overlay muncul (atau [kunci] berubah).
+ *
+ * Tanpa ini `TextField` di belakang sheet tetap fokus, dan selection handle-nya
+ * (popup milik sistem) mengambang di atas sheet. Panggil dari jendela yang sama
+ * dengan field-nya (bukan dari dalam `Dialog`).
+ */
+@Composable
+fun LepaskanFokus(kunci: Any? = Unit) {
+    val fokus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(kunci) {
+        fokus.clearFocus(force = true)
+        keyboard?.hide()
+    }
 }
