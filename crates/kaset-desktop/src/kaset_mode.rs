@@ -1,11 +1,14 @@
-//! Mode Kaset: dek kaset visual penuh (adaptasi ringan `KasetMode.tsx`).
-//! Tanpa SVG runtime — bodi, jendela pita, dan LCD disusun dari elemen GPUI.
+//! Mode Kaset: halaman DEK KASET — bodi C-60 ([`crate::kaset_deck`]), LCD
+//! status, dan seek bersegmen.
 
 use gpui::{div, prelude::*, px, Context, Div, SharedString};
+use kaset_core::audio_dsp::{AudioSettings, KODE_TAPE_WARMTH};
+use kaset_core::audio_transisi::ModeTransisi;
+use kaset_core::models::RepeatMode;
 
 use crate::audio::{AudioSnapshot, PlaybackStatus};
+use crate::kaset_deck::{self, DataDek};
 use crate::{theme, ui, Root};
-use kaset_core::models::RepeatMode;
 
 /// Kode seri generatif dari `video_id` (4 pasang heksadesimal).
 fn kode_seri(video_id: &str) -> String {
@@ -22,50 +25,32 @@ fn mmss(ms: u64) -> String {
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
-fn reel(angle: f32, aktif: bool) -> Div {
-    const R: f32 = 26.0;
-    let mut dots = div().relative().w(px(72.0)).h(px(72.0));
-    for i in 0..4 {
-        let a = angle + i as f32 * std::f32::consts::FRAC_PI_2;
-        let x = 36.0 + R * a.cos() - 3.0;
-        let y = 36.0 + R * a.sin() - 3.0;
-        dots = dots.child(
-            div()
-                .absolute()
-                .left(px(x))
-                .top(px(y))
-                .w(px(6.0))
-                .h(px(6.0))
-                .rounded_full()
-                .bg(if aktif {
-                    theme::accent()
-                } else {
-                    theme::line_strong()
-                }),
-        );
+/// Chip status untuk label kaset, dari preferensi Audio Engine.
+fn indikator(cfg: &AudioSettings) -> Vec<SharedString> {
+    let mut chip = Vec::new();
+    if cfg.eq.enabled {
+        chip.push(if cfg.eq.preset == KODE_TAPE_WARMTH {
+            "TAPE WARMTH".into()
+        } else {
+            "EQ".into()
+        });
     }
-    div()
-        .w(px(72.0))
-        .h(px(72.0))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(theme::panel_2())
-        .border_1()
-        .border_color(theme::line_strong())
-        .child(dots)
-        .child(
-            div()
-                .absolute()
-                .w(px(12.0))
-                .h(px(12.0))
-                .rounded_full()
-                .bg(theme::line_strong()),
-        )
+    if cfg.normalisasi {
+        chip.push("-14 LUFS".into());
+    }
+    match cfg.transisi {
+        ModeTransisi::Gapless => chip.push("GAPLESS".into()),
+        ModeTransisi::Crossfade => chip.push(format!("XFADE {}s", cfg.crossfade_dtk).into()),
+        ModeTransisi::Mati => {}
+    }
+    chip
 }
 
-pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
+pub fn render(
+    root: &Root,
+    jendela: gpui::Size<gpui::Pixels>,
+    cx: &mut Context<Root>,
+) -> gpui::Stateful<Div> {
     let snap: &AudioSnapshot = &root.audio_snap;
     let trk = root.selected_track.clone();
     let durasi = trk.as_ref().and_then(|t| t.duration_ms).unwrap_or(0).max(1);
@@ -89,11 +74,12 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
 
     // LED status.
     let (led, led_warna) = if playing {
-        ("PLAY", theme::ok())
+        ("PLAY", theme::lcd_ink())
     } else if paused {
-        ("PAUSE", theme::accent())
+        ("PAUSE", gpui::rgb(0xF2C900).into())
     } else {
-        ("STOP", theme::muted())
+        // LCD selalu gelap di kedua tema: pakai abu terang, bukan `muted`.
+        ("STOP", gpui::rgb(0x949BA6).into())
     };
     let mode_badge = if root.shuffle_pintar {
         "SMART"
@@ -112,83 +98,25 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         _ => "SIDE A",
     };
 
-    let sudut = if playing {
-        (snap.position_ms as f32 / 900.0) * std::f32::consts::TAU
-    } else {
-        0.0
+    let (nomor, total) = (root.queue_active, root.queue_items.len());
+    let data = DataDek {
+        judul: judul.clone().into(),
+        artis: artis.clone().into(),
+        kode: seri.into(),
+        sisi,
+        nomor: match nomor {
+            Some(i) if total > 0 => format!("T{:02}/{total:02}", i + 1).into(),
+            _ => "T--/--".into(),
+        },
+        durasi: if trk.is_some() {
+            mmss(durasi).into()
+        } else {
+            "--:--".into()
+        },
+        indikator: indikator(&root.audio_cfg),
+        progres: frac,
+        sudut: root.reel.sudut,
     };
-
-    // Strip label atas.
-    let label = div()
-        .w_full()
-        .px_3()
-        .py_2()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .bg(theme::panel_2())
-        .border_b_1()
-        .border_color(theme::line())
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_family(theme::font_display())
-                        .text_color(theme::ink())
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .child(SharedString::from(judul.clone())),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::accent_text())
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .child(SharedString::from(artis.clone())),
-                ),
-        )
-        .child(
-            div()
-                .text_xs()
-                .font_family(theme::font_mono())
-                .text_color(theme::muted())
-                .child(SharedString::from(seri.clone())),
-        );
-
-    // Jendela pita: dua reel + pita progres di tengah.
-    let mut pita = div()
-        .w_full()
-        .h(px(4.0))
-        .flex()
-        .flex_row()
-        .bg(theme::seg_empty());
-    let segmen = 40usize;
-    let isi = ((frac * segmen as f32).round() as usize).min(segmen);
-    for i in 0..segmen {
-        pita = pita.child(div().flex_1().when(i < isi, |el| el.bg(theme::seg_fill())));
-    }
-    let tape = div()
-        .w_full()
-        .px_6()
-        .py_4()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_4()
-        .bg(theme::bg())
-        .border_1()
-        .border_color(theme::line())
-        .child(reel(sudut, playing))
-        .child(div().flex_1().flex().flex_col().gap_2().child(pita))
-        .child(reel(sudut + std::f32::consts::FRAC_PI_2, playing));
 
     // Panel LCD.
     let lcd = div()
@@ -205,6 +133,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
+                .gap_2()
                 .justify_between()
                 .items_center()
                 .child(
@@ -236,7 +166,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                             div()
                                 .px_2()
                                 .border_1()
-                                .border_color(theme::line_strong())
+                                .border_color(gpui::rgba(0xFFFFFF40))
                                 .text_xs()
                                 .font_family(theme::font_mono())
                                 .text_color(theme::lcd_ink())
@@ -258,13 +188,15 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .text_xs()
                 .font_family(theme::font_mono())
                 .text_color(theme::lcd_ink())
-                .whitespace_nowrap()
+                .w_full()
                 .overflow_hidden()
+                .text_ellipsis()
+                .line_clamp(1)
                 .child(SharedString::from(format!("{judul} — {artis}"))),
         );
 
     // Seek bersegmen (klik = lompat).
-    let mut seek = div().w_full().h(px(8.0)).flex().flex_row();
+    let mut seek = div().w_full().h(px(10.0)).flex().flex_row().gap(px(2.0));
     let sseg = 48usize;
     let sfill = ((frac * sseg as f32).round() as usize).min(sseg);
     for i in 0..sseg {
@@ -280,32 +212,27 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         );
     }
 
-    let dek = div()
-        .w(px(560.0))
+    // Kontrol di bawah kaset: LCD + seek. Lebarnya mengikuti bodi kaset, yang
+    // di jendela pendek dibatasi oleh tinggi (lihat `kaset_deck::lebar_muat`).
+    let panel = div()
+        .w_full()
+        .max_w(px(kaset_deck::lebar_muat(f32::from(jendela.height))))
+        .flex_none()
         .flex()
         .flex_col()
-        .bg(theme::panel())
-        .border_1()
-        .border_color(theme::accent())
-        .child(label)
-        .child(
-            div()
-                .p_4()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(tape)
-                .child(lcd)
-                .child(seek),
-        );
+        .gap_3()
+        .child(lcd)
+        .child(seek);
 
     div()
         .id("kaset-mode")
         .flex_1()
+        .min_h(px(0.0))
         .flex()
         .flex_col()
         .child(
             div()
+                .flex_none()
                 .px_6()
                 .py_3()
                 .flex()
@@ -329,9 +256,20 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .child(
             div()
                 .flex_1()
+                .min_h(px(0.0))
                 .flex()
+                .flex_col()
                 .items_center()
-                .justify_center()
-                .child(dek),
+                .gap_4()
+                .px_6()
+                .py_4()
+                .child(
+                    div()
+                        .w_full()
+                        .flex_1()
+                        .min_h(px(180.0))
+                        .child(kaset_deck::kaset(data)),
+                )
+                .child(panel),
         )
 }

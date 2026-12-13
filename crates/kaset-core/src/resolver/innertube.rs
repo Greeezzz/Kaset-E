@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::ketahanan::{
-    klasifikasi, layak_retry_penuh, perlu_visitor_baru, CacheVisitor, KelasGalat, Tenggat, Waktu,
-    PULIHKAN_MIN_JEDA, VISITOR_TTL,
+    klasifikasi, layak_retry_penuh, perlu_visitor_baru, tolakan_video, CacheVisitor, KelasGalat,
+    Tenggat, TolakVideo, Waktu, PULIHKAN_MIN_JEDA, VISITOR_TTL,
 };
 use crate::catalog::StreamResolver;
 use crate::error::{AppError, AppResult};
@@ -103,25 +103,27 @@ struct ClientProfil {
     context: serde_json::Value,
 }
 
-/// Urutan client InnerTube yang TERVERIFIKASI (probe live 8 Des 2026):
+/// Urutan client InnerTube. Probe live 8 Des 2026 + data klien yt-dlp
+/// 2026.12.12:
 ///
-/// 1) VISIONOS (1.02)      — direct `url` + HLS, **Range tail 206** (seluruh file)
-/// 2) IOS (20.10.4)        — direct `url`, Range 206 hanya jendela awal (~1 MB)
-/// 3) ANDROID (20.10.38)   — sama seperti IOS: tail 403 karena pagar PO Token
-/// 4) ANDROID_VR (1.65.10) — sama, dan di sebagian IP kena `LOGIN_REQUIRED`
+/// 1) VISIONOS (1.02)     — direct `url` + HLS, **Range tail 206** (seluruh
+///    file). Satu-satunya client utama yang utuh, tapi menolak sebagian video
+///    (mis. "made for kids", sebagian rilisan distributor).
+/// 2) IOS_PRODUCER        — tidak kena kebijakan PO Token, hanya H.264 + AAC;
+///    cadangan utuh ketika VISIONOS menolak.
+/// 3) VISIONOS_26         — nama & versi sama, identitas perangkat/UA terbaru.
+/// 4) IOS (20.10.4)       — direct `url`, tapi Range tail 403 (pagar PO Token).
+/// 5) ANDROID (20.10.38)  — sama seperti IOS.
+/// 6) ANDROID_VR (1.65.10)— dilaporkan 403 untuk semua format sejak Agu 2026;
+///    dipertahankan paling akhir kalau pagar itu dicabut.
 ///
-/// **VISIONOS wajib `visitorData`**: tanpa visitor ia menjawab
-/// `LOGIN_REQUIRED`; dengan `visitorData` (tanpa cookie/HTML) ia
-/// `playabilityStatus=OK`, memberi direct `url` yang lolos probe tail 64 KB di
-/// ujung file, plus `hlsManifestUrl`. Client lain tetap dicoba sebagai cadangan
-/// karena jendela awal ~1 MB masih bisa diputar walau tail gagal.
+/// Client 1 & 4–6 **wajib lolos probe tail**: stream yang hanya berisi ~1 MB
+/// awal tidak pernah dianggap berhasil.
 ///
-/// Versi lebih baru SENGAJA tidak dipakai: IOS 21.x, ANDROID 21.x, dan
-/// ANDROID_VR 1.71+ hanya mengembalikan `signatureCipher` tanpa `url`, jadi
-/// butuh JS player / PO token yang tidak ada di resolver Rust ini.
-/// Client lama yang sudah mati juga dibuang: ANDROID_VR 1.60.19 / 1.56.21
-/// (LOGIN_REQUIRED bot-check), TVHTML5_SIMPLY_EMBEDDED_PLAYER 2.0
-/// ("no longer supported"), WEB_EMBEDDED_PLAYER (video unavailable).
+/// Versi lebih baru SENGAJA tidak dipakai untuk IOS/ANDROID/ANDROID_VR: 21.x /
+/// 1.71+ cenderung hanya mengembalikan `signatureCipher` tanpa `url`, yang
+/// butuh JS player yang tidak ada di resolver Rust ini. Client yang sudah mati
+/// juga dibuang: TVHTML5_SIMPLY_EMBEDDED_PLAYER 2.0, WEB_EMBEDDED_PLAYER.
 fn profil_client() -> Vec<ClientProfil> {
     vec![
         ClientProfil {
@@ -138,6 +140,40 @@ fn profil_client() -> Vec<ClientProfil> {
                 "deviceModel": "RealityDevice14,1",
                 "osName": "visionOS",
                 "osVersion": "1.0.21O209",
+                "hl": "en"
+            }),
+        },
+        ClientProfil {
+            label: "IOS_PRODUCER",
+            header_nama: "92",
+            client_version: "0.147.945",
+            user_agent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            pakai_visitor_data: true,
+            context_client_name: "IOS_PRODUCER",
+            context: serde_json::json!({
+                "clientName": "IOS_PRODUCER",
+                "clientVersion": "0.147.945",
+                "deviceMake": "Apple",
+                "deviceModel": "iPhone16,2",
+                "osName": "iPhone",
+                "osVersion": "18.3.2.22D82",
+                "hl": "en"
+            }),
+        },
+        ClientProfil {
+            label: "VISIONOS_26",
+            header_nama: "101",
+            client_version: "1.02",
+            user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            pakai_visitor_data: true,
+            context_client_name: "VISIONOS",
+            context: serde_json::json!({
+                "clientName": "VISIONOS",
+                "clientVersion": "1.02",
+                "deviceMake": "Apple",
+                "deviceModel": "RealityDevice17,1",
+                "osName": "visionOS",
+                "osVersion": "26.5.23O471",
                 "hl": "en"
             }),
         },
@@ -215,6 +251,9 @@ struct PlayerResponse {
     playability_status: Option<PlayabilityStatus>,
     #[serde(rename = "playerConfig")]
     player_config: Option<serde_json::Value>,
+    /// JSON longgar: hanya `videoId` yang dibaca.
+    #[serde(rename = "videoDetails")]
+    video_details: Option<serde_json::Value>,
 }
 
 /// `playerConfig.audioConfig.loudnessDb`, dengan `loudnessDb` milik format
@@ -579,6 +618,21 @@ impl InnerTubeResolver {
             }
         }
 
+        // YouTube kadang menjawab dengan video lain (mis. video pengganti
+        // "tidak tersedia di aplikasi ini"). Jangan pernah memutar lagu yang salah.
+        if let Some(id_lain) = player_res
+            .video_details
+            .as_ref()
+            .and_then(|d| d.get("videoId"))
+            .and_then(|v| v.as_str())
+            .filter(|id| *id != video_id)
+        {
+            return Err(format!(
+                "{}: response berisi video lain ({id_lain})",
+                profil.label
+            ));
+        }
+
         let streaming_data = player_res
             .streaming_data
             .ok_or_else(|| format!("{}: streamingData tidak ada pada response", profil.label))?;
@@ -702,23 +756,74 @@ fn sisa_anggaran(terpakai: Duration) -> Option<Duration> {
         .filter(|sisa| *sisa >= SISA_MINIMAL_PERCOBAAN)
 }
 
-/// Apakah rantai kegagalan mengandung bot-check.
+/// Apakah rantai kegagalan mengandung bot-check. Video privat / berbatas
+/// umur juga datang sebagai `LOGIN_REQUIRED`, jadi klasifikasinya yang dipakai,
+/// bukan pencarian kata "bot" (yang bisa muncul di body halaman galat).
 fn ada_bot_check(alasan: &[String]) -> bool {
-    alasan.iter().any(|a| {
-        a.contains("LOGIN_REQUIRED") || a.contains("Sign in to confirm") || a.contains("bot")
-    })
+    alasan
+        .iter()
+        .any(|a| klasifikasi(a) == KelasGalat::BotCheck || a.contains("not a bot"))
 }
 
-/// Pesan akhir yang ringkas + actionable.
-fn pesan_gagal(alasan: &[String]) -> String {
-    let inti = format!("semua client InnerTube gagal: {}", alasan.join(" | "));
+/// Kode penyebab + penjelasan satu kalimat untuk seluruh rantai. Kodenya dibaca
+/// UI (`PesanGalat.kt`, desktop) untuk memilih pesan yang jujur.
+fn diagnosa(alasan: &[String]) -> (&'static str, &'static str) {
     if ada_bot_check(alasan) {
+        return ("[bot]", "YouTube meminta verifikasi bot");
+    }
+    let tolakan: Vec<TolakVideo> = alasan.iter().filter_map(|a| tolakan_video(a)).collect();
+    let ada = |t: TolakVideo| tolakan.contains(&t);
+    // "Videonya memang ditolak" hanya bila SEMUA client yang dicoba bilang begitu.
+    if !tolakan.is_empty() && tolakan.len() == alasan.len() {
+        return if ada(TolakVideo::Usia) {
+            ("[usia]", "video dibatasi umur, butuh login YouTube")
+        } else if ada(TolakVideo::Privat) {
+            ("[privat]", "video ini privat")
+        } else if ada(TolakVideo::Wilayah) {
+            ("[wilayah]", "video tidak tersedia di wilayah ini")
+        } else if ada(TolakVideo::Dihapus) {
+            ("[dihapus]", "video sudah dihapus dari YouTube")
+        } else {
+            ("[ditolak]", "semua client ditolak YouTube untuk video ini")
+        };
+    }
+    let soal_jaringan =
+        |a: &String| klasifikasi(a) == KelasGalat::Jaringan || a.contains("waktu resolve habis");
+    if !alasan.is_empty() && alasan.iter().all(soal_jaringan) {
+        return ("[jaringan]", "jaringan ke YouTube gagal");
+    }
+    if tolakan.is_empty() {
+        (
+            "[sumber]",
+            "tidak ada client yang memberi tautan audio utuh",
+        )
+    } else {
+        (
+            "[sumber]",
+            "sebagian client menolak video ini dan cadangannya tidak memberi audio utuh",
+        )
+    }
+}
+
+/// Pesan akhir: penyebab dulu, rincian per client sesudahnya.
+fn pesan_gagal(alasan: &[String]) -> String {
+    let (kode, sebab) = diagnosa(alasan);
+    let inti = format!(
+        "semua client InnerTube gagal: {kode} {sebab}. Rincian: {}",
+        alasan.join(" | ")
+    );
+    if kode == "[bot]" {
         format!(
-            "{inti} — YouTube meminta verifikasi bot. Ganti jaringan/IP (mis. WiFi lain atau hotspot) lalu coba lagi; hindari resolve berulang cepat."
+            "{inti} — Ganti jaringan/IP (mis. WiFi lain atau hotspot) lalu coba lagi; hindari resolve berulang cepat."
         )
     } else {
         inti
     }
+}
+
+/// Apakah semua client menolak videonya sendiri (mencoba ulang sia-sia).
+fn ditolak_permanen(alasan: &[String]) -> bool {
+    !alasan.is_empty() && alasan.iter().all(|a| tolakan_video(a).is_some())
 }
 
 /// Ambil bagian query string setelah `?` dan sebelum `#`.
@@ -926,6 +1031,9 @@ impl StreamResolver for InnerTubeResolver {
             }
         }
 
+        // Vonis atas videonya sendiri tidak boleh diulang resolver luar, dan
+        // tidak boleh ikut membuka circuit breaker.
+        let permanen = ditolak_permanen(&alasan);
         let semua_gagal = if alasan.is_empty() {
             self.last_failure_reason
                 .read()
@@ -939,7 +1047,7 @@ impl StreamResolver for InnerTubeResolver {
             *sink.write() = Some(semua_gagal.clone());
         }
         self.catat_gagal();
-        Err(AppError::stream(semua_gagal, false))
+        Err(AppError::stream(semua_gagal, permanen))
     }
 
     fn is_live(&self) -> bool {
@@ -1102,7 +1210,17 @@ mod tests {
     fn profil_client_berurutan_sesuai_prioritas() {
         let p = profil_client();
         let label: Vec<&str> = p.iter().map(|c| c.label).collect();
-        assert_eq!(label, vec!["VISIONOS", "IOS", "ANDROID", "ANDROID_VR"]);
+        assert_eq!(
+            label,
+            vec![
+                "VISIONOS",
+                "IOS_PRODUCER",
+                "VISIONOS_26",
+                "IOS",
+                "ANDROID",
+                "ANDROID_VR"
+            ]
+        );
         assert!(
             p.iter().all(|c| !c.label.contains("EMBEDDED")),
             "client embedded lama sudah mati, jangan dikembalikan"
@@ -1110,7 +1228,7 @@ mod tests {
     }
 
     /// Versi client di-pin persis. Versi lebih baru (IOS 21.x / ANDROID 21.x /
-    /// ANDROID_VR 1.71+) hanya memberi `signatureCipher` tanpa direct URL.
+    /// ANDROID_VR 1.71+) cenderung hanya memberi `signatureCipher`.
     #[test]
     fn versi_client_dipin_persis() {
         let p = profil_client();
@@ -1119,6 +1237,8 @@ mod tests {
             pasangan,
             vec![
                 ("VISIONOS", "1.02"),
+                ("IOS_PRODUCER", "0.147.945"),
+                ("VISIONOS_26", "1.02"),
                 ("IOS", "20.10.4"),
                 ("ANDROID", "20.10.38"),
                 ("ANDROID_VR", "1.65.10"),
@@ -1131,7 +1251,7 @@ mod tests {
     #[test]
     fn cooldown_per_client_bukan_global() {
         let r = InnerTubeResolver::new().unwrap();
-        assert_eq!(profil_client().len(), 4, "4 client berurutan");
+        assert_eq!(profil_client().len(), 6, "6 client berurutan");
         let now = Waktu::sekarang();
         r.cooldown
             .write()
@@ -1281,8 +1401,8 @@ mod tests {
                 p.header_nama
             );
             assert!(!p.client_version.is_empty());
-            // Client embedded memakai UA browser; versinya tidak muncul di UA.
-            if !p.label.contains("EMBEDDED") {
+            // UA browser (VISIONOS_26) tidak memuat versi client InnerTube.
+            if !p.user_agent.starts_with("Mozilla/") {
                 assert!(
                     p.user_agent.contains(p.client_version),
                     "UA {} harus memuat versi {}",
@@ -1543,6 +1663,16 @@ mod tests {
         bot_check: AtomicBool,
         hit_player: AtomicU32,
         hit_visitor: AtomicU32,
+        /// Jawaban `/player` khusus per `X-YouTube-Client-Name`.
+        jawaban: Mutex<HashMap<&'static str, String>>,
+        /// Tolak probe media dengan 403 (meniru pagar PO Token).
+        probe_403: AtomicBool,
+    }
+
+    /// Body `/player` yang menolak video dengan status + alasan tertentu.
+    fn tolak(status: &str, alasan: &str) -> String {
+        serde_json::json!({ "playabilityStatus": { "status": status, "reason": alasan } })
+            .to_string()
     }
 
     async fn jalankan_palsu(palsu: Arc<Palsu>) -> String {
@@ -1601,7 +1731,18 @@ mod tests {
                         if n < palsu.putus_player.load(Ordering::SeqCst) {
                             return; // soket zombie: tutup tanpa jawaban
                         }
-                        if palsu.bot_check.load(Ordering::SeqCst) {
+                        let nama_client = kepala
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("x-youtube-client-name:")
+                                    .map(|v| v.trim().to_string())
+                            })
+                            .unwrap_or_default();
+                        let khusus = palsu.jawaban.lock().get(nama_client.as_str()).cloned();
+                        if let Some(body) = khusus {
+                            ("200 OK", body)
+                        } else if palsu.bot_check.load(Ordering::SeqCst) {
                             (
                                 "200 OK",
                                 r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you're not a bot"}}"#.to_string(),
@@ -1614,6 +1755,8 @@ mod tests {
                                 ),
                             )
                         }
+                    } else if palsu.probe_403.load(Ordering::SeqCst) {
+                        ("403 Forbidden", "pagar".to_string())
                     } else {
                         // /media (probe Range)
                         ("206 Partial Content", "abcd".to_string())
@@ -1725,6 +1868,141 @@ mod tests {
         assert!(!r.sedang_cooldown());
         let ok = r.resolve("vid-bot", Quality::High).await.expect("pulih");
         assert_eq!(ok.client.as_deref(), Some("VISIONOS"));
+    }
+
+    /// Atur jawaban yang sama untuk semua client.
+    fn semua_client(palsu: &Palsu, body: &str) {
+        let mut j = palsu.jawaban.lock();
+        for p in profil_client() {
+            j.insert(p.header_nama, body.to_string());
+        }
+    }
+
+    #[tokio::test]
+    async fn unplayable_di_client_utama_jatuh_ke_ios_producer() {
+        for status in ["UNPLAYABLE", "LOGIN_REQUIRED"] {
+            let palsu = Arc::new(Palsu::default());
+            palsu
+                .jawaban
+                .lock()
+                .insert("101", tolak(status, "This video is not available"));
+            let base = jalankan_palsu(palsu.clone()).await;
+            let r = InnerTubeResolver::untuk_uji(&base);
+            let stream = r.resolve("vid-topic", Quality::High).await.unwrap();
+            assert_eq!(stream.client.as_deref(), Some("IOS_PRODUCER"), "{status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn stream_kosong_jatuh_ke_client_berikutnya() {
+        let palsu = Arc::new(Palsu::default());
+        palsu.jawaban.lock().insert(
+            "101",
+            r#"{"playabilityStatus":{"status":"OK"},"streamingData":{"adaptiveFormats":[]}}"#
+                .into(),
+        );
+        let base = jalankan_palsu(palsu.clone()).await;
+        let r = InnerTubeResolver::untuk_uji(&base);
+        let stream = r.resolve("vid-kosong", Quality::High).await.unwrap();
+        assert_eq!(stream.client.as_deref(), Some("IOS_PRODUCER"));
+    }
+
+    #[tokio::test]
+    async fn response_video_lain_ditolak() {
+        let palsu = Arc::new(Palsu::default());
+        palsu.jawaban.lock().insert(
+            "101",
+            r#"{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"videoLain"}}"#
+                .into(),
+        );
+        let base = jalankan_palsu(palsu.clone()).await;
+        let r = InnerTubeResolver::untuk_uji(&base);
+        let stream = r.resolve("vid-asli", Quality::High).await.unwrap();
+        assert_eq!(stream.client.as_deref(), Some("IOS_PRODUCER"));
+    }
+
+    #[tokio::test]
+    async fn semua_client_menolak_video_jadi_permanen_tanpa_cooldown() {
+        for (status, alasan, kode) in [
+            ("UNPLAYABLE", "This video is not available", "[ditolak]"),
+            ("LOGIN_REQUIRED", "Sign in to confirm your age", "[usia]"),
+            ("LOGIN_REQUIRED", "This video is private", "[privat]"),
+            (
+                "UNPLAYABLE",
+                "The uploader has not made this video available in your country",
+                "[wilayah]",
+            ),
+            (
+                "ERROR",
+                "This video has been removed by the uploader",
+                "[dihapus]",
+            ),
+        ] {
+            let palsu = Arc::new(Palsu::default());
+            semua_client(&palsu, &tolak(status, alasan));
+            let base = jalankan_palsu(palsu.clone()).await;
+            let r = InnerTubeResolver::untuk_uji(&base);
+            let err = r.resolve("vid-tolak", Quality::High).await.unwrap_err();
+            assert!(err.to_string().contains(kode), "{kode}: {err}");
+            assert!(
+                matches!(
+                    err,
+                    AppError::Stream {
+                        permanent: true,
+                        ..
+                    }
+                ),
+                "{kode}: harus permanen"
+            );
+            assert!(!r.sedang_cooldown(), "{kode}: bukan bot-check");
+            assert_eq!(
+                palsu.hit_player.load(Ordering::SeqCst),
+                profil_client().len() as u32,
+                "{kode}: tiap client dicoba tepat sekali"
+            );
+        }
+    }
+
+    /// Kasus yang dulu tampil sebagai "video diblokir": client utama menolak,
+    /// cadangan cuma memberi stream yang kena pagar PO Token.
+    #[tokio::test]
+    async fn campuran_penolakan_dan_probe_403_bukan_vonis_diblokir() {
+        let palsu = Arc::new(Palsu::default());
+        palsu
+            .jawaban
+            .lock()
+            .insert("101", tolak("UNPLAYABLE", "This video is not available"));
+        palsu.probe_403.store(true, Ordering::SeqCst);
+        let base = jalankan_palsu(palsu.clone()).await;
+        let r = InnerTubeResolver::untuk_uji(&base);
+        let err = r.resolve("vid-campur", Quality::High).await.unwrap_err();
+        let teks = err.to_string();
+        assert!(teks.contains("[sumber]"), "{teks}");
+        assert!(!teks.contains("[ditolak]"), "{teks}");
+        assert!(matches!(
+            err,
+            AppError::Stream {
+                permanent: false,
+                ..
+            }
+        ));
+    }
+
+    /// Penolakan karena client usang bukan penolakan videonya.
+    #[tokio::test]
+    async fn client_usang_bukan_video_ditolak() {
+        let palsu = Arc::new(Palsu::default());
+        semua_client(
+            &palsu,
+            &tolak(
+                "UNPLAYABLE",
+                "The following content is not available on this app.",
+            ),
+        );
+        let base = jalankan_palsu(palsu.clone()).await;
+        let r = InnerTubeResolver::untuk_uji(&base);
+        let err = r.resolve("vid-usang", Quality::High).await.unwrap_err();
+        assert!(err.to_string().contains("[sumber]"), "{err}");
     }
 
     #[tokio::test]

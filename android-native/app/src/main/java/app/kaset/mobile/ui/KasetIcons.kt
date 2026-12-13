@@ -136,23 +136,20 @@ object KasetIcons {
         }
     }
 
-    val Repeat: ImageVector by lazy {
-        garis("repeat") {
-            moveTo(5f, 8f); lineTo(19f, 8f); lineTo(19f, 12f)
-            moveTo(16f, 5f); lineTo(19f, 8f); lineTo(22f, 11f)
-            moveTo(19f, 16f); lineTo(5f, 16f); lineTo(5f, 12f)
-            moveTo(8f, 13f); lineTo(5f, 16f); lineTo(2f, 19f)
-        }
+    /** Lingkar ulang berchamfer, simetris putar 180° (selaras dengan [Shuffle]). */
+    private fun PathBuilder.lingkarUlang() {
+        moveTo(3f, 12f); lineTo(3f, 9f); lineTo(6f, 6f); lineTo(20f, 6f)
+        moveTo(17f, 3f); lineTo(20f, 6f); lineTo(17f, 9f)
+        moveTo(21f, 12f); lineTo(21f, 15f); lineTo(18f, 18f); lineTo(4f, 18f)
+        moveTo(7f, 21f); lineTo(4f, 18f); lineTo(7f, 15f)
     }
 
-    val RepeatOne: ImageVector by lazy {
-        garis("repeat-one") {
-            moveTo(5f, 8f); lineTo(19f, 8f); lineTo(19f, 12f)
-            moveTo(16f, 5f); lineTo(19f, 8f); lineTo(22f, 11f)
-            moveTo(19f, 16f); lineTo(5f, 16f); lineTo(5f, 12f)
-            moveTo(8f, 13f); lineTo(5f, 16f); lineTo(2f, 19f)
-            moveTo(11f, 11f); lineTo(12.5f, 10f); lineTo(12.5f, 15f)
-        }
+    /**
+     * Dipakai untuk ulangi mati/semua/satu — angka "1" digambar sebagai badge
+     * terpisah oleh pemanggil (`TombolUlangi`).
+     */
+    val Repeat: ImageVector by lazy {
+        garis("repeat") { lingkarUlang() }
     }
 
     val HeartOutline: ImageVector by lazy {

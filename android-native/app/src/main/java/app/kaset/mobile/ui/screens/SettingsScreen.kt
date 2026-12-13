@@ -1,5 +1,7 @@
 package app.kaset.mobile.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -49,37 +51,36 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import kotlinx.coroutines.launch
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.data.bacaBytes
 import app.kaset.mobile.data.bacaTeks
-import app.kaset.mobile.data.ekstensiBerkas
 import app.kaset.mobile.data.bukaOAuth
+import app.kaset.mobile.data.ekstensiBerkas
 import app.kaset.mobile.ui.AccentHairline
-import app.kaset.mobile.ui.Divider
-import app.kaset.mobile.ui.ErrorBanner
-import app.kaset.mobile.ui.CoverArt
-import app.kaset.mobile.ui.Display20
-import app.kaset.mobile.ui.I18n
-import app.kaset.mobile.ui.ImportSheet
-import app.kaset.mobile.ui.Tampilan
-import app.kaset.mobile.ui.KasetAppModel
-import app.kaset.mobile.ui.KasetButton
-import app.kaset.mobile.ui.KasetMotion
-import app.kaset.mobile.ui.OtpDialog
-import app.kaset.mobile.ui.KasetChip
-import app.kaset.mobile.ui.Mono10
-import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.Body13
 import app.kaset.mobile.ui.ChamferShape
+import app.kaset.mobile.ui.CoverArt
+import app.kaset.mobile.ui.Display20
+import app.kaset.mobile.ui.Display26
+import app.kaset.mobile.ui.Divider
+import app.kaset.mobile.ui.ErrorBanner
+import app.kaset.mobile.ui.I18n
+import app.kaset.mobile.ui.ImportSheet
+import app.kaset.mobile.ui.KasetAppModel
+import app.kaset.mobile.ui.KasetButton
+import app.kaset.mobile.ui.KasetChip
+import app.kaset.mobile.ui.KasetMotion
+import app.kaset.mobile.ui.LepaskanFokus
+import app.kaset.mobile.ui.LikedFilterPanel
+import app.kaset.mobile.ui.Mono10
+import app.kaset.mobile.ui.Mono11
+import app.kaset.mobile.ui.OtpDialog
 import app.kaset.mobile.ui.PanelBox
 import app.kaset.mobile.ui.ScreenFrame
 import app.kaset.mobile.ui.SegTab
 import app.kaset.mobile.ui.SysHead
-import app.kaset.mobile.ui.Display26
+import app.kaset.mobile.ui.Tampilan
 import app.kaset.mobile.ui.formatTanggal
 import app.kaset.mobile.ui.formatTimer
 import app.kaset.mobile.ui.theme.KasetAccent
@@ -97,7 +98,7 @@ import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
 import app.kaset.mobile.ui.theme.KasetPanel3
 import app.kaset.mobile.ui.theme.KasetSegFill
-import app.kaset.mobile.ui.LikedFilterPanel
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(
@@ -399,6 +400,8 @@ fun SettingsScreen(
                 auth.name ?: "Akun Google",
                 style = Body13.copy(fontWeight = FontWeight.SemiBold),
                 color = KasetInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(auth.email ?: auth.userId.orEmpty(), style = Mono10, color = KasetInkMuted)
             Spacer(Modifier.height(6.dp))
@@ -717,8 +720,14 @@ fun SettingsScreen(
             dismissButton = { TextButton(onClick = { hapusOfflineBuka = false }) { Text("BATAL") } },
         )
     }
-    if (otpBuka) OtpDialog(model) { otpBuka = false }
-    if (imporBuka) ImportSheet(model) { imporBuka = false }
+    if (otpBuka) {
+        LepaskanFokus()
+        OtpDialog(model) { otpBuka = false }
+    }
+    if (imporBuka) {
+        LepaskanFokus()
+        ImportSheet(model) { imporBuka = false }
+    }
 }
 
 @Composable

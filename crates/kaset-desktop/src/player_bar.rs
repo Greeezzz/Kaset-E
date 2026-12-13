@@ -53,7 +53,7 @@ fn round_btn(
         .justify_center()
         .rounded(theme::r_micro())
         .cursor_pointer()
-        .when(aktif, |el| el.bg(theme::panel_2()))
+        .when(aktif, |el| el.bg(theme::accent_soft()))
         .hover(|s| s.bg(theme::panel_2()))
         .tooltip(ui::tip(tip, kunci))
         .child(assets::icon(
@@ -141,8 +141,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .text_sm()
                         .font_family(theme::font_body())
                         .text_color(theme::ink())
-                        .whitespace_nowrap()
                         .overflow_hidden()
+                        .text_ellipsis()
+                        .line_clamp(1)
                         .child(SharedString::from(judul)),
                 )
                 .child(if root.selected_track.is_some() {
@@ -186,8 +187,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .text_xs()
                         .font_family(theme::font_body())
                         .text_color(theme::muted())
-                        .whitespace_nowrap()
                         .overflow_hidden()
+                        .text_ellipsis()
+                        .line_clamp(1)
                         .child(SharedString::from(artis))
                         .into_any_element()
                 }),

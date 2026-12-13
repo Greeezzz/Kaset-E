@@ -398,8 +398,9 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                         .font_family(theme::font_display())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::ink())
-                        .whitespace_nowrap()
                         .overflow_hidden()
+                        .text_ellipsis()
+                        .line_clamp(1)
                         .child(SharedString::from(judul)),
                 )
                 .child(
@@ -407,8 +408,9 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                         .text_size(theme::ts_meta())
                         .font_family(theme::font_body())
                         .text_color(theme::muted())
-                        .whitespace_nowrap()
                         .overflow_hidden()
+                        .text_ellipsis()
+                        .line_clamp(1)
                         .child(SharedString::from(artis)),
                 ),
         )
@@ -553,8 +555,9 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
                         gpui::FontWeight::NORMAL
                     })
                     .text_color(warna)
-                    .whitespace_nowrap()
                     .overflow_hidden()
+                    .text_ellipsis()
+                    .line_clamp(1)
                     .child(SharedString::from(line.text.clone())),
             );
         }
@@ -647,8 +650,9 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .font_family(theme::font_body())
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme::ink())
-                                .whitespace_nowrap()
                                 .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
                                 .child(SharedString::from(trk.title.clone())),
                         )
                         .child(
@@ -656,8 +660,9 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .text_size(theme::ts_label())
                                 .font_family(theme::font_body())
                                 .text_color(theme::muted())
-                                .whitespace_nowrap()
                                 .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
                                 .child(SharedString::from(trk.artist.clone())),
                         ),
                 )

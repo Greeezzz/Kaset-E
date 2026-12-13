@@ -12,10 +12,10 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +36,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,14 +47,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -60,6 +62,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -257,6 +261,7 @@ fun KasetChip(teks: String, onClick: () -> Unit = {}, modifier: Modifier = Modif
     val shape = ChamferShape(6.dp)
     Box(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .height(32.dp)
             .clip(shape)
             .background(if (aktif) KasetAccent else KasetPanel)
@@ -308,6 +313,7 @@ fun SegTab(
     )
     Box(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .tactilePress(scaleDown = 0.96f)
             .height(30.dp)
             .clip(shape)
@@ -490,7 +496,7 @@ fun KasetTextField(
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = imeAction),
         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onIme() }, onDone = { onIme() }),
         modifier = modifier
-            .height(44.dp)
+            .height(48.dp)
             .clip(shape)
             .background(KasetPanel2)
             .border(1.dp, KasetLine, shape)
@@ -962,4 +968,21 @@ fun PanelBox(modifier: Modifier = Modifier, isi: @Composable () -> Unit) {
             .border(1.dp, KasetLine, shape)
             .padding(14.dp),
     ) { isi() }
+}
+
+/**
+ * Lepaskan fokus & tutup keyboard saat overlay muncul (atau [kunci] berubah).
+ *
+ * Tanpa ini `TextField` di belakang sheet tetap fokus, dan selection handle-nya
+ * (popup milik sistem) mengambang di atas sheet. Panggil dari jendela yang sama
+ * dengan field-nya (bukan dari dalam `Dialog`).
+ */
+@Composable
+fun LepaskanFokus(kunci: Any? = Unit) {
+    val fokus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(kunci) {
+        fokus.clearFocus(force = true)
+        keyboard?.hide()
+    }
 }

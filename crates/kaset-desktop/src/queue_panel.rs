@@ -71,8 +71,9 @@ impl Render for DragGhost {
                             .text_sm()
                             .font_family(theme::font_body())
                             .text_color(theme::ink())
-                            .whitespace_nowrap()
                             .overflow_hidden()
+                            .text_ellipsis()
+                            .line_clamp(1)
                             .child(SharedString::from(self.title.clone())),
                     )
                     .child(
@@ -80,8 +81,9 @@ impl Render for DragGhost {
                             .text_xs()
                             .font_family(theme::font_body())
                             .text_color(theme::muted())
-                            .whitespace_nowrap()
                             .overflow_hidden()
+                            .text_ellipsis()
+                            .line_clamp(1)
                             .child(SharedString::from(self.artist.clone())),
                     ),
             )
@@ -203,8 +205,9 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .font_family(theme::font_body())
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme::ink())
-                                .whitespace_nowrap()
                                 .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
                                 .child(SharedString::from(trk.title.clone())),
                         )
                         .child(
@@ -212,8 +215,9 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .text_size(theme::ts_label())
                                 .font_family(theme::font_body())
                                 .text_color(theme::muted())
-                                .whitespace_nowrap()
                                 .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
                                 .child(root.artis_dengan_penanda(trk)),
                         ),
                 ),
@@ -303,8 +307,9 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                     .font_family(theme::font_body())
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(theme::ink())
-                                    .whitespace_nowrap()
                                     .overflow_hidden()
+                                    .text_ellipsis()
+                                    .line_clamp(1)
                                     .child(SharedString::from(title)),
                             )
                             .child(
@@ -312,8 +317,9 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                     .text_size(theme::ts_label())
                                     .font_family(theme::font_body())
                                     .text_color(theme::muted())
-                                    .whitespace_nowrap()
                                     .overflow_hidden()
+                                    .text_ellipsis()
+                                    .line_clamp(1)
                                     .child(artist),
                             ),
                     )
@@ -460,8 +466,9 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                         .text_size(theme::ts_meta())
                                         .font_family(theme::font_body())
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .whitespace_nowrap()
                                         .overflow_hidden()
+                                        .text_ellipsis()
+                                        .line_clamp(1)
                                         .text_color(if is_active {
                                             theme::accent_text()
                                         } else {
@@ -480,8 +487,9 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                                 .text_size(theme::ts_label())
                                                 .font_family(theme::font_body())
                                                 .text_color(theme::muted())
-                                                .whitespace_nowrap()
                                                 .overflow_hidden()
+                                                .text_ellipsis()
+                                                .line_clamp(1)
                                                 .child(this.artis_dengan_penanda(trk)),
                                         )
                                         .when(is_saran, |el| {

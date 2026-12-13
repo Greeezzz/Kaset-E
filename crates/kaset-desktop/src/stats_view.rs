@@ -212,7 +212,7 @@ fn fmt_durasi(ms: i64) -> String {
 
 fn kartu(kode: &str, nilai: String, satuan: &str) -> Div {
     ui::surface_card()
-        .flex_none()
+        .flex_1()
         .min_w(px(150.0))
         .gap_1()
         .p_3()
@@ -331,11 +331,13 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_end()
                 .justify_between()
                 .gap_3()
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .flex_col()
                         .gap_2()
@@ -360,10 +362,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 )
                 .child(
                     div()
+                        .flex_none()
                         .flex()
                         .flex_row()
                         .gap_2()
-                        .flex_wrap()
                         .child(
                             ui::ghost("stat-expor", "EKSPOR EVENT").on_click(cx.listener(
                                 |this, _, _w, cx| {
@@ -748,8 +750,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .text_sm()
                                         .font_family(theme::font_body())
                                         .text_color(theme::ink())
-                                        .whitespace_nowrap()
                                         .overflow_hidden()
+                                        .text_ellipsis()
+                                        .line_clamp(1)
                                         .child(SharedString::from(judul)),
                                 )
                                 .child(
@@ -757,8 +760,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .text_xs()
                                         .font_family(theme::font_body())
                                         .text_color(theme::muted())
-                                        .whitespace_nowrap()
                                         .overflow_hidden()
+                                        .text_ellipsis()
+                                        .line_clamp(1)
                                         .child(SharedString::from(artis)),
                                 ),
                         ),
@@ -821,8 +825,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .text_sm()
                                 .font_family(theme::font_body())
                                 .text_color(theme::ink())
-                                .whitespace_nowrap()
                                 .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
                                 .child(SharedString::from(a.artis.clone())),
                         ),
                 )
@@ -1346,8 +1351,9 @@ fn render_arsip_top_lists(
                                             .text_sm()
                                             .font_family(theme::font_body())
                                             .text_color(theme::ink())
-                                            .whitespace_nowrap()
                                             .overflow_hidden()
+                                            .text_ellipsis()
+                                            .line_clamp(1)
                                             .child(SharedString::from(l.judul.clone())),
                                     )
                                     .child(
@@ -1355,8 +1361,9 @@ fn render_arsip_top_lists(
                                             .text_xs()
                                             .font_family(theme::font_body())
                                             .text_color(theme::muted())
-                                            .whitespace_nowrap()
                                             .overflow_hidden()
+                                            .text_ellipsis()
+                                            .line_clamp(1)
                                             .child(SharedString::from(l.artis.clone())),
                                     ),
                             ),
@@ -1424,8 +1431,9 @@ fn render_arsip_top_lists(
                                             .text_sm()
                                             .font_family(theme::font_body())
                                             .text_color(theme::ink())
-                                            .whitespace_nowrap()
                                             .overflow_hidden()
+                                            .text_ellipsis()
+                                            .line_clamp(1)
                                             .child(SharedString::from(a.artis.clone())),
                                     )
                                     .child(

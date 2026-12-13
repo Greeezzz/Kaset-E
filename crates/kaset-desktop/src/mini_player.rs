@@ -488,8 +488,9 @@ pub(crate) fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                         .font_family(theme::font_body())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme::ink())
-                        .whitespace_nowrap()
                         .overflow_hidden()
+                        .text_ellipsis()
+                        .line_clamp(1)
                         .child(SharedString::from(judul)),
                 )
                 .child(div().flex().flex_row().min_w(px(0.0)).child(nama_artis)),

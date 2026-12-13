@@ -1,5 +1,6 @@
 package app.kaset.mobile.ui.screens
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,8 +39,6 @@ import androidx.compose.ui.unit.sp
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidTrack
-import androidx.compose.animation.core.Animatable
-import androidx.compose.ui.graphics.graphicsLayer
 import app.kaset.mobile.ui.AccentHairline
 import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.Body13
@@ -46,24 +47,24 @@ import app.kaset.mobile.ui.CoverArt
 import app.kaset.mobile.ui.Display20
 import app.kaset.mobile.ui.Display26
 import app.kaset.mobile.ui.EmptyState
+import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetAppModel
-import app.kaset.mobile.ui.pasangMenu
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.KasetIcons
 import app.kaset.mobile.ui.KasetMotion
+import app.kaset.mobile.ui.LepaskanFokus
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.PilihPlaylistDialog
 import app.kaset.mobile.ui.PlaylistArt
-import androidx.compose.ui.platform.LocalContext
-import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.ScreenFrame
 import app.kaset.mobile.ui.SysHead
 import app.kaset.mobile.ui.Tampilan
 import app.kaset.mobile.ui.TrackMenuSheet
 import app.kaset.mobile.ui.TrackRow
+import app.kaset.mobile.ui.pasangMenu
 import app.kaset.mobile.ui.tactilePress
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
@@ -387,6 +388,7 @@ fun HomeScreen(
     val menu = menuTrack
     if (menu != null) {
         val (statusOffline, aksiUnduh, aksiBatal) = model.offline.pasangMenu(menu)
+        LepaskanFokus()
         TrackMenuSheet(
             track = menu,
             liked = model.likedIds.contains(menu.videoId),

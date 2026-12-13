@@ -38,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -91,6 +92,7 @@ import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetLineStrong
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
+import kotlinx.coroutines.delay
 
 @Composable
 fun WalkmanSheet(
@@ -116,12 +118,29 @@ fun WalkmanSheet(
     // v1.3.0: tombol EQ di header → sheet Audio Engine.
     onAudio: () -> Unit = {},
     eqAktif: Boolean = false,
+    // v1.3.1: chip status di label Dek Kaset (TAPE WARMTH, -14 LUFS, GAPLESS, …).
+    indikator: List<String> = emptyList(),
 ) {
     val haptic = LocalHapticFeedback.current
     fun ketuk() = haptic.performHapticFeedback(HapticFeedbackType.LongPress)
     var detailGalat by remember { mutableStateOf<String?>(null) }
     var galatDitutup by remember(state.videoId, state.errorDetail) { mutableStateOf(false) }
     var sleepBuka by remember { mutableStateOf(false) }
+    // Umpan balik singkat tombol acak/ulangi: pill melayang, tidak menggeser layout.
+    var teksUmpan by remember { mutableStateOf("") }
+    var urutanUmpan by remember { mutableIntStateOf(0) }
+    var tampilUmpan by remember { mutableStateOf(false) }
+    fun umpan(teks: String) {
+        teksUmpan = teks
+        urutanUmpan++
+    }
+    LaunchedEffect(urutanUmpan) {
+        if (urutanUmpan > 0) {
+            tampilUmpan = true
+            delay(1_500)
+            tampilUmpan = false
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         // Perisai sentuh (touch-blocker): `.clickable(indication = null, onClick = {})`
@@ -293,6 +312,7 @@ fun WalkmanSheet(
                 ) {
                     val stageSize = minOf(maxWidth, maxHeight, 280.dp).coerceAtLeast(112.dp)
                     val artSize = (stageSize - 12.dp).coerceAtLeast(100.dp)
+                    val tinggiPanggung = maxHeight
                     AnimatedContent(
                         targetState = tampilan,
                         transitionSpec = {
@@ -306,7 +326,12 @@ fun WalkmanSheet(
                         label = "walkmanStage",
                     ) { mode ->
                         if (mode == "KASET") {
-                            CassetteDeck(state, tiltEnabled = tiltEnabled)
+                            CassetteDeck(
+                                state,
+                                tiltEnabled = tiltEnabled,
+                                indikator = indikator,
+                                tinggiTersedia = tinggiPanggung,
+                            )
                         } else {
                             val boxMod = Modifier.size(stageSize)
                             val coverContent: @Composable () -> Unit = {
@@ -335,59 +360,43 @@ fun WalkmanSheet(
                         }
                     }
 
-                    val galat = state.errorDetail
-                    if (galat != null && !galatDitutup) {
-                        val errShape = ChamferShape(10.dp)
-                        Row(
-                            Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = tampilUmpan,
+                        enter = fadeIn(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
+                        exit = fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    ) {
+                        val pill = ChamferShape(8.dp)
+                        Text(
+                            teksUmpan,
+                            style = Mono11.copy(fontWeight = FontWeight.Bold),
+                            color = KasetInk,
+                            maxLines = 1,
+                            modifier = Modifier
+                                // TalkBack sudah membacakan status dari tombolnya.
+                                .clearAndSetSemantics {}
                                 .padding(bottom = 4.dp)
-                                .clip(errShape)
-                                .background(KasetBg.copy(alpha = 0.94f))
-                                .border(1.dp, KasetDanger.copy(alpha = 0.7f), errShape)
-                                .clickable(role = Role.Button, onClickLabel = I18n.p("Lihat detail", "Show details")) { detailGalat = galat }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                ringkasPesanGalat(galat),
-                                style = Mono10,
-                                color = KasetInk,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Box(
-                                Modifier
-                                    .clip(ChamferShape(6.dp))
-                                    .background(KasetAccent)
-                                    .clickable(role = Role.Button) {
-                                        ketuk()
-                                        onToggle()
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                            ) {
-                                Text(
-                                    "COBA LAGI",
-                                    style = Mono10.copy(fontWeight = FontWeight.Bold),
-                                    color = KasetAccentInk,
-                                )
-                            }
-                            Box(
-                                Modifier
-                                    .clip(ChamferShape(6.dp))
-                                    .background(KasetPanel2)
-                                    // "×" dibaca "kali" oleh TalkBack → label eksplisit.
-                                    .semantics { contentDescription = I18n.p("Tutup pesan galat", "Dismiss error") }
-                                    .clickable(role = Role.Button) { galatDitutup = true }
-                                    .padding(horizontal = 7.dp, vertical = 5.dp),
-                            ) {
-                                Text("×", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInkMuted)
-                            }
-                        }
+                                .clip(pill)
+                                .background(KasetPanel.copy(alpha = 0.97f))
+                                .border(1.dp, KasetLineStrong, pill)
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
                     }
+                }
+
+                // Banner galat punya barisnya sendiri di bawah panggung: tidak
+                // menabrak bracket cover, teks selebar layar (tak terpotong).
+                val galat = state.errorDetail
+                if (galat != null && !galatDitutup) {
+                    BannerGalat(
+                        pesan = ringkasPesanGalat(galat),
+                        onDetail = { detailGalat = galat },
+                        onCobaLagi = {
+                            ketuk()
+                            onToggle()
+                        },
+                        onTutup = { galatDitutup = true },
+                    )
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -460,28 +469,31 @@ fun WalkmanSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // B5: toggle bersiklus → Role.Switch, label tetap, status di stateDescription.
-                    IconBtn(
-                        if (state.shuffleMode == "smart") KasetIcons.Sparkle else KasetIcons.Shuffle,
-                        I18n.p("Acak", "Shuffle"),
-                        {
-                            ketuk()
-                            onShuffleMode(
-                                when (state.shuffleMode) {
-                                    "off" -> "acak"
-                                    "acak" -> "smart"
-                                    else -> "off"
-                                },
-                            )
-                        },
-                        tint = if (state.shuffleMode != "off") KasetAccentText else KasetInkMuted,
-                        size = 44.dp,
-                        peran = Role.Switch,
+                    TombolMode(
+                        ikon = if (state.shuffleMode == "smart") KasetIcons.Sparkle else KasetIcons.Shuffle,
+                        label = I18n.p("Acak", "Shuffle"),
+                        aktif = state.shuffleMode != "off",
                         keadaan = when (state.shuffleMode) {
                             "smart" -> I18n.p("Pintar", "Smart")
                             "acak" -> I18n.p("Nyala", "On")
                             else -> I18n.p("Mati", "Off")
                         },
-                    )
+                    ) {
+                        ketuk()
+                        val berikut = when (state.shuffleMode) {
+                            "off" -> "acak"
+                            "acak" -> "smart"
+                            else -> "off"
+                        }
+                        onShuffleMode(berikut)
+                        umpan(
+                            when (berikut) {
+                                "acak" -> I18n.p("ACAK: NYALA", "SHUFFLE: ON")
+                                "smart" -> I18n.p("ACAK: PINTAR", "SHUFFLE: SMART")
+                                else -> I18n.p("ACAK: MATI", "SHUFFLE: OFF")
+                            },
+                        )
+                    }
                     IconBtn(KasetIcons.Previous, "Lagu sebelumnya", { ketuk(); onPrev() }, size = 48.dp, iconSize = 24.dp)
                     Box(
                         Modifier
@@ -508,37 +520,32 @@ fun WalkmanSheet(
                         }
                     }
                     IconBtn(KasetIcons.Next, "Lagu berikutnya", { ketuk(); onNext() }, size = 48.dp, iconSize = 24.dp)
-                    IconBtn(
-                        if (state.repeatMode == "one") KasetIcons.RepeatOne else KasetIcons.Repeat,
-                        I18n.p("Ulangi", "Repeat"),
-                        {
-                            ketuk()
-                            onRepeat(
-                                when (state.repeatMode) {
-                                    "off" -> "all"
-                                    "all" -> "one"
-                                    else -> "off"
-                                },
-                            )
-                        },
-                        tint = if (state.repeatMode != "off") KasetAccentText else KasetInkMuted,
-                        size = 44.dp,
-                        peran = Role.Switch,
+                    TombolMode(
+                        ikon = KasetIcons.Repeat,
+                        label = I18n.p("Ulangi", "Repeat"),
+                        aktif = state.repeatMode != "off",
                         keadaan = when (state.repeatMode) {
                             "one" -> I18n.p("Satu lagu", "One track")
                             "all" -> I18n.p("Semua", "All")
                             else -> I18n.p("Mati", "Off")
                         },
-                    )
-                }
-                if (state.repeatMode != "off") {
-                    Text(
-                        if (state.repeatMode == "one") "ULANGI: SATU LAGU" else "ULANGI: SEMUA",
-                        style = Mono10,
-                        color = KasetAccentText,
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = TextAlign.Center,
-                    )
+                        angka = if (state.repeatMode == "one") "1" else null,
+                    ) {
+                        ketuk()
+                        val berikut = when (state.repeatMode) {
+                            "off" -> "all"
+                            "all" -> "one"
+                            else -> "off"
+                        }
+                        onRepeat(berikut)
+                        umpan(
+                            when (berikut) {
+                                "all" -> I18n.p("ULANGI: SEMUA", "REPEAT: ALL")
+                                "one" -> I18n.p("ULANGI: SATU LAGU", "REPEAT: ONE")
+                                else -> I18n.p("ULANGI: MATI", "REPEAT: OFF")
+                            },
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -556,7 +563,7 @@ fun WalkmanSheet(
                 Box(
                     Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .height(48.dp)
                         .clip(btnShape)
                         .background(KasetPanel)
                         .border(1.dp, KasetLineStrong, btnShape)
@@ -568,7 +575,7 @@ fun WalkmanSheet(
                 Box(
                     Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .height(48.dp)
                         .clip(btnShape)
                         .background(KasetAccentSoft)
                         .border(1.dp, KasetAccent, btnShape)
@@ -634,6 +641,126 @@ fun WalkmanSheet(
                 TextButton(onClick = { detailGalat = null }) { Text("TUTUP") }
             },
         )
+    }
+}
+
+/**
+ * Tombol acak/ulangi: status terbaca dari tombolnya sendiri (mati = abu,
+ * aktif = aksen berlatar chamfer, ulangi satu = badge "1" di sudut).
+ */
+@Composable
+private fun TombolMode(
+    ikon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    aktif: Boolean,
+    keadaan: String,
+    angka: String? = null,
+    onClick: () -> Unit,
+) {
+    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        if (aktif) {
+            val bentuk = ChamferShape(8.dp)
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(bentuk)
+                    .background(KasetAccentSoft)
+                    .border(1.dp, KasetAccentText.copy(alpha = 0.55f), bentuk),
+            )
+        }
+        IconBtn(
+            ikon,
+            label,
+            onClick,
+            tint = if (aktif) KasetAccentText else KasetInkMuted,
+            size = 48.dp,
+            iconSize = 22.dp,
+            peran = Role.Switch,
+            keadaan = keadaan,
+        )
+        if (angka != null) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 1.dp, end = 1.dp)
+                    .background(KasetAccent, ChamferShape(4.dp))
+                    .padding(horizontal = 4.dp)
+                    // Sudah disebut lewat stateDescription tombol.
+                    .clearAndSetSemantics {},
+            ) {
+                Text(angka, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccentInk)
+            }
+        }
+    }
+}
+
+/** Banner galat pemutaran: pesan penuh di atas, aksi ber-target 48dp di bawah. */
+@Composable
+private fun BannerGalat(
+    pesan: String,
+    onDetail: () -> Unit,
+    onCobaLagi: () -> Unit,
+    onTutup: () -> Unit,
+) {
+    val bentuk = ChamferShape(10.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .clip(bentuk)
+            .background(KasetPanel)
+            .border(1.dp, KasetDanger.copy(alpha = 0.7f), bentuk)
+            .padding(start = 12.dp, end = 4.dp, top = 8.dp),
+    ) {
+        Text(
+            pesan,
+            style = Mono11,
+            color = KasetInk,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(end = 8.dp),
+        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClick = onDetail),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    "DETAIL",
+                    style = Mono11.copy(textDecoration = TextDecoration.Underline),
+                    color = KasetInkMuted,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClick = onCobaLagi)
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    I18n.p("COBA LAGI", "RETRY"),
+                    style = Mono11.copy(fontWeight = FontWeight.Bold),
+                    color = KasetAccentInk,
+                    modifier = Modifier
+                        .background(KasetAccent, ChamferShape(6.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+            Box(
+                Modifier
+                    .size(48.dp)
+                    // "×" dibaca "kali" oleh TalkBack → label eksplisit.
+                    .semantics { contentDescription = I18n.p("Tutup pesan galat", "Dismiss error") }
+                    .clickable(role = Role.Button, onClick = onTutup),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("×", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInkMuted)
+            }
+        }
     }
 }
 

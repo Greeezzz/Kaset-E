@@ -382,6 +382,8 @@ pub fn empty_state(title: &str, hint: &str) -> Div {
         .justify_center()
         .gap_2()
         .py_12()
+        .px_4()
+        .text_center()
         .child(
             div()
                 .text_sm()

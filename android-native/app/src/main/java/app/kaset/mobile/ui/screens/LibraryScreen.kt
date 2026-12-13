@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -54,22 +55,22 @@ import app.kaset.mobile.ui.AccentHairline
 import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.Body13
 import app.kaset.mobile.ui.ChamferShape
-import app.kaset.mobile.ui.Divider
 import app.kaset.mobile.ui.Display20
 import app.kaset.mobile.ui.Display26
+import app.kaset.mobile.ui.Divider
 import app.kaset.mobile.ui.EmptyState
 import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.IconBtn
+import app.kaset.mobile.ui.ImportSheet
 import app.kaset.mobile.ui.KasetAppModel
-import app.kaset.mobile.ui.pasangMenu
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.KasetIcons
 import app.kaset.mobile.ui.KasetTextField
 import app.kaset.mobile.ui.KonfirmasiDialog
+import app.kaset.mobile.ui.LepaskanFokus
 import app.kaset.mobile.ui.LikedFilterPanel
-import app.kaset.mobile.ui.ImportSheet
 import app.kaset.mobile.ui.LoadingDot
 import app.kaset.mobile.ui.MixPlaylistSheet
 import app.kaset.mobile.ui.Mono10
@@ -82,6 +83,7 @@ import app.kaset.mobile.ui.SegTab
 import app.kaset.mobile.ui.TeksInputDialog
 import app.kaset.mobile.ui.TrackMenuSheet
 import app.kaset.mobile.ui.TrackRow
+import app.kaset.mobile.ui.pasangMenu
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentSoft
 import app.kaset.mobile.ui.theme.KasetAccentText
@@ -180,6 +182,7 @@ fun LibraryScreen(
                     Box(
                         Modifier
                             .weight(1f)
+                            .minimumInteractiveComponentSize()
                             .height(34.dp)
                             .clip(tabShape)
                             .background(if (aktif) KasetPanel else Color.Transparent)
@@ -301,7 +304,7 @@ fun LibraryScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(menu.name.uppercase(), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+                Text(menu.name.uppercase(), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${menu.trackCount} LAGU · ${menu.coverMode.uppercase()}", style = Mono10, color = KasetInkMuted)
                 Spacer(Modifier.height(4.dp))
                 KasetButton("EDIT DETAIL & COVER", { edit = menu; menuUntuk = null }, kecil = true, aksen = true)
@@ -314,14 +317,17 @@ fun LibraryScreen(
 
     val untukEdit = edit
     if (untukEdit != null) {
+        LepaskanFokus()
         PlaylistEditDialog(model, untukEdit) { edit = null }
     }
 
     if (mixBuka) {
+        LepaskanFokus()
         MixPlaylistSheet(model) { mixBuka = false }
     }
 
     if (imporBuka) {
+        LepaskanFokus()
         ImportSheet(model) { imporBuka = false }
     }
 
@@ -681,6 +687,7 @@ fun PlaylistDetailScreen(
     val menu = menuTrack
     if (menu != null) {
         val (statusOffline, aksiUnduh, aksiBatal) = model.offline.pasangMenu(menu)
+        LepaskanFokus()
         TrackMenuSheet(
             track = menu,
             liked = model.likedIds.contains(menu.videoId),
@@ -726,7 +733,7 @@ fun PlaylistDetailScreen(
                 Modifier.fillMaxWidth().background(KasetPanel).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(playlist.name.uppercase(), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+                Text(playlist.name.uppercase(), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${tracks.size} LAGU · MODE COVER ${playlist.coverMode.uppercase()}", style = Mono10, color = KasetInkMuted)
                 Spacer(Modifier.height(4.dp))
                 KasetButton("EDIT DETAIL & COVER", { editDetail = true; menuPlaylist = false }, kecil = true, aksen = true)
@@ -738,6 +745,7 @@ fun PlaylistDetailScreen(
     }
 
     if (editDetail) {
+        LepaskanFokus()
         PlaylistEditDialog(model, playlist) { editDetail = false }
     }
 

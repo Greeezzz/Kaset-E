@@ -189,8 +189,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .font_family(theme::font_body())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::lirik_putih())
-                                .whitespace_nowrap()
                                 .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
                                 .child(SharedString::from(title)),
                         )
                         .child(

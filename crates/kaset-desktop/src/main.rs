@@ -21,6 +21,7 @@ mod files;
 mod home_view;
 mod import_dialog;
 mod init;
+mod kaset_deck;
 mod kaset_mode;
 mod keybindings;
 mod library_view;
@@ -314,6 +315,8 @@ struct Root {
     /// Animasi taktis Endfield (Tahap 7C).
     animations_enabled: bool,
     anim_phase: f32,
+    /// Sudut + kecepatan reel DEK KASET.
+    reel: kaset_deck::MotorReel,
     anim_loop_alive: bool,
     /// Panel kanan menampilkan NOW PLAYING (bukan antrean/lirik).
     right_now_playing: bool,
@@ -557,7 +560,8 @@ impl Render for Root {
                                     {
                                         home_view::render(self, cx).into_any_element()
                                     } else if self.view == ActiveView::Kaset {
-                                        kaset_mode::render(self, cx).into_any_element()
+                                        kaset_mode::render(self, window.viewport_size(), cx)
+                                            .into_any_element()
                                     } else if self.view == ActiveView::Stats {
                                         stats_view::render(self, cx).into_any_element()
                                     } else if self.view == ActiveView::Settings {
@@ -765,6 +769,7 @@ impl Render for Root {
                 .clamp(0.0, 1.0);
             let ada_urungkan = t.urungkan.is_some();
             let kartu = ui::toast(&t.message, color)
+                .max_w(px(520.0))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -798,7 +803,8 @@ impl Render for Root {
                         .w(gpui::relative(sisa))
                         .bg(color),
                 );
-            root = root.child(div().absolute().bottom(px(12.0)).right(px(12.0)).child(
+            // Di atas player bar, supaya tidak menutupi volume & tombol panel.
+            root = root.child(div().absolute().bottom(px(88.0)).right(px(12.0)).child(
                 anim::enter(
                     kartu,
                     SharedString::from("toast-in"),

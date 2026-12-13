@@ -7,7 +7,7 @@ use gpui::{div, prelude::*, px, Context, Div, KeyDownEvent, MouseButton, SharedS
 
 use kaset_core::db;
 
-use crate::model::{format_duration, SearchState, TrackRow};
+use crate::model::{format_duration, ActiveView, SearchState, TrackRow};
 use crate::{assets, covers, text_input, theme, ui, Root};
 
 impl Root {
@@ -19,6 +19,16 @@ impl Root {
             self.search_state = SearchState::Idle;
             cx.notify();
             return;
+        }
+
+        // Hasil cari harus terlihat: tutup lirik, dan keluar dari halaman yang
+        // tidak pernah menampilkan hasil (dek kaset, statistik, pengaturan).
+        self.lyrics_open = false;
+        if matches!(
+            self.view,
+            ActiveView::Kaset | ActiveView::Stats | ActiveView::Settings
+        ) {
+            self.view = ActiveView::Home;
         }
 
         if let Err(e) = db::search_history::catat(&self.state.db, &query) {
@@ -355,8 +365,9 @@ impl Root {
                                         div()
                                             .text_sm()
                                             .font_family(theme::font_body())
-                                            .whitespace_nowrap()
                                             .overflow_hidden()
+                                            .text_ellipsis()
+                                            .line_clamp(1)
                                             .text_color(if is_resolving {
                                                 theme::accent_text()
                                             } else {
@@ -376,8 +387,9 @@ impl Root {
                                                 .cursor_pointer()
                                                 .text_xs()
                                                 .font_family(theme::font_body())
-                                                .whitespace_nowrap()
                                                 .overflow_hidden()
+                                                .text_ellipsis()
+                                                .line_clamp(1)
                                                 .text_color(theme::muted())
                                                 .hover(|s| s.text_color(theme::accent_text()))
                                                 .on_mouse_down(MouseButton::Left, |_, _, cx| {

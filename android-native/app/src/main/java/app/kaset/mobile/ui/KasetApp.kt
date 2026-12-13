@@ -41,6 +41,7 @@ import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.data.AuthCallbackBus
 import app.kaset.mobile.data.KasetPrefs
 import app.kaset.mobile.data.KasetRepository
+import app.kaset.mobile.kasetcore.AndroidAudioSettings
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidTrack
 import app.kaset.mobile.ui.player.LyricsPanel
@@ -187,6 +188,11 @@ fun KasetApp() {
             }
         }
     }
+
+    // Ganti tab atau buka/tutup overlay → lepas fokus field di belakangnya.
+    LepaskanFokus(
+        listOf(tab, detail?.id, walkman, antrean, terkait?.videoId, lirik, audioEngine, model.artisDibuka),
+    )
 
     // Back sistem: tutup lapisan paling atas dulu, baru keluar aplikasi.
     BackHandler(
@@ -342,6 +348,7 @@ fun KasetApp() {
                     onArtist = { model.bukaArtis(it) },
                     onAudio = { audioEngine = true },
                     eqAktif = model.audio?.eqEnabled == true,
+                    indikator = indikatorKaset(model.audio),
                 )
             }
         }
@@ -537,6 +544,19 @@ fun KasetApp() {
                 .navigationBarsPadding()
                 .padding(bottom = 72.dp),
         )
+    }
+}
+
+/** Chip status untuk label Dek Kaset, dari preferensi Audio Engine. */
+private fun indikatorKaset(audio: AndroidAudioSettings?): List<String> {
+    if (audio == null) return emptyList()
+    return buildList {
+        if (audio.eqEnabled) add(if (audio.preset == "tape_warmth") "TAPE WARMTH" else "EQ")
+        if (audio.normalize) add("-14 LUFS")
+        when (audio.transitionMode) {
+            "gapless" -> add("GAPLESS")
+            "crossfade" -> add("XFADE ${audio.crossfadeSecs}s")
+        }
     }
 }
 

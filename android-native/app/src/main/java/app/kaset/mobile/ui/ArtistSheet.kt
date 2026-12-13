@@ -255,6 +255,7 @@ fun ArtistSheet(
     val menu = menuTrack
     if (menu != null) {
         val (statusOffline, aksiUnduh, aksiBatal) = model.offline.pasangMenu(menu)
+        LepaskanFokus()
         TrackMenuSheet(
             track = menu,
             liked = model.likedIds.contains(menu.videoId),

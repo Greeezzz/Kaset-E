@@ -113,8 +113,9 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .font_family(theme::font_body())
                                 .text_color(theme::lirik_putih())
-                                .whitespace_nowrap()
                                 .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
                                 .child(SharedString::from(judul)),
                         )
                         .child(

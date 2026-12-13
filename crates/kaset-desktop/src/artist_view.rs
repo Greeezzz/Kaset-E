@@ -356,8 +356,9 @@ impl Root {
                     .line_height(px(44.0))
                     .font_family(theme::font_display())
                     .text_color(theme::ink())
-                    .whitespace_nowrap()
                     .overflow_hidden()
+                    .text_ellipsis()
+                    .line_clamp(1)
                     .child(SharedString::from(nama.to_uppercase())),
             )
             .child(badge);
@@ -567,8 +568,9 @@ impl Root {
                                     .text_sm()
                                     .font_family(theme::font_body())
                                     .text_color(theme::ink())
-                                    .whitespace_nowrap()
                                     .overflow_hidden()
+                                    .text_ellipsis()
+                                    .line_clamp(1)
                                     .child(SharedString::from(r.judul.clone())),
                             )
                             .child(

@@ -37,11 +37,11 @@ import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetAppModel
-import app.kaset.mobile.ui.pasangMenu
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.KasetIcons
 import app.kaset.mobile.ui.KasetTextField
+import app.kaset.mobile.ui.LepaskanFokus
 import app.kaset.mobile.ui.LoadingDot
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
@@ -50,6 +50,7 @@ import app.kaset.mobile.ui.ScreenFrame
 import app.kaset.mobile.ui.SysHead
 import app.kaset.mobile.ui.TrackMenuSheet
 import app.kaset.mobile.ui.TrackRow
+import app.kaset.mobile.ui.pasangMenu
 import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
@@ -284,6 +285,7 @@ fun SearchScreen(
     val menu = menuTrack
     if (menu != null) {
         val (statusOffline, aksiUnduh, aksiBatal) = model.offline.pasangMenu(menu)
+        LepaskanFokus()
         TrackMenuSheet(
             track = menu,
             liked = model.likedIds.contains(menu.videoId),
