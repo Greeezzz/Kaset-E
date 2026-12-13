@@ -204,7 +204,8 @@ fun MiniPlayerBar(
                         )
                     } else if (state.status == "error") {
                         Text(
-                            state.errorDetail ?: I18n.p("GAGAL MEMUTAR", "PLAYBACK ERROR"),
+                            state.errorDetail?.let(::ringkasPesanGalat)
+                                ?: I18n.p("GAGAL MEMUTAR", "PLAYBACK ERROR"),
                             style = Mono10,
                             color = KasetDanger,
                             maxLines = 1,

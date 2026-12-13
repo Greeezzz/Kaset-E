@@ -76,6 +76,7 @@ import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.SegTab
 import app.kaset.mobile.ui.Tampilan
 import app.kaset.mobile.ui.formatTimer
+import app.kaset.mobile.ui.ringkasPesanGalat
 import app.kaset.mobile.ui.tactilePress
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
@@ -318,7 +319,7 @@ fun WalkmanSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                galat,
+                                ringkasPesanGalat(galat),
                                 style = Mono10,
                                 color = KasetInk,
                                 maxLines = 2,

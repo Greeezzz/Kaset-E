@@ -10,6 +10,15 @@
 //!    (`clock_hwm_ms`). Saat offline / belum ada jangkar server, waktu dari
 //!    `SystemTime::now()` tidak boleh mundur di bawah HWM (dengan toleransi
 //!    wajar 60 detik untuk NTP drift).
+//!
+//! **Tidur HP.** `Instant` memakai `CLOCK_MONOTONIC` yang berhenti selama
+//! perangkat suspend/Doze. Jangkar yang dipasang sore hari lalu dibaca pagi
+//! berikutnya akan tertinggal sebanyak lamanya HP tidur, sehingga `played_at`
+//! dan peristiwa dengar berlabel jam-jam di masa lalu (riwayat dan statistik
+//! salah hari/jam). Jangkar karena itu juga mencatat `CLOCK_BOOTTIME`
+//! (ikut berjalan saat tidur) dan selisih yang terbesar dari keduanya yang
+//! dipakai. `CLOCK_BOOTTIME` tidak bisa dimanipulasi lewat pengaturan jam OS,
+//! jadi perlindungan terhadap manipulasi waktu tetap utuh.
 
 use std::sync::OnceLock;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -29,8 +38,70 @@ const HWM_WRITE_THROTTLE_MS: i64 = 60_000;
 
 #[derive(Debug, Default)]
 struct ClockState {
-    /// Jangkar waktu server: `(saat_diterima_monotonik, waktu_server_epoch_ms)`.
-    anchor: Option<(Instant, i64)>,
+    /// Jangkar waktu server.
+    anchor: Option<Anchor>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Anchor {
+    instant: Instant,
+    /// `CLOCK_BOOTTIME` (ms) saat jangkar dipasang; `None` di platform tanpa
+    /// jam itu atau pada jangkar buatan tes.
+    boot_ms: Option<i64>,
+    server_ms: i64,
+}
+
+/// Lama waktu yang berlalu sejak jangkar, memakai yang lebih besar dari jam
+/// monotonik dan `CLOCK_BOOTTIME` (selisih keduanya = lamanya perangkat tidur).
+/// Selisih boottime negatif/tak masuk akal diabaikan.
+fn elapsed_sejak_jangkar_ms(mono_ms: i64, boot_delta_ms: Option<i64>) -> i64 {
+    let mono_ms = mono_ms.max(0);
+    match boot_delta_ms {
+        Some(b) if b > mono_ms => b,
+        _ => mono_ms,
+    }
+}
+
+/// `CLOCK_BOOTTIME` dalam ms: waktu sejak boot **termasuk** saat suspend.
+// `c_long` selebar 32 bit di Android armv7 dan 64 bit di arm64/x86_64, jadi
+// `i64::from` perlu di satu target dan "sia-sia" di target lain.
+#[allow(clippy::useless_conversion)]
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn boottime_ms() -> Option<i64> {
+    use std::os::raw::{c_int, c_long};
+
+    #[repr(C)]
+    struct Timespec {
+        tv_sec: c_long,
+        tv_nsec: c_long,
+    }
+    extern "C" {
+        fn clock_gettime(clk_id: c_int, tp: *mut Timespec) -> c_int;
+    }
+    const CLOCK_BOOTTIME: c_int = 7;
+
+    let mut ts = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `clock_gettime` hanya menulis ke `ts`, struct dengan tata letak
+    // `timespec` Linux/Android (dua `long`) yang hidup sepanjang pemanggilan.
+    // Fungsi libc ini sudah ditautkan oleh std.
+    let rc = unsafe { clock_gettime(CLOCK_BOOTTIME, &mut ts) };
+    if rc != 0 {
+        return None;
+    }
+    let ms = i64::from(ts.tv_sec)
+        .checked_mul(1_000)?
+        .checked_add(i64::from(ts.tv_nsec) / 1_000_000)?;
+    Some(ms)
+}
+
+/// Platform lain (Windows/macOS): tidak ada jam boottime yang dipakai; jam
+/// monotonik bawaan sistem dipakai apa adanya.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn boottime_ms() -> Option<i64> {
+    None
 }
 
 /// Sumber waktu tepercaya berbasis jangkar server + high-water mark SQLite.
@@ -56,13 +127,26 @@ impl TrustedClock {
     /// Mengembalikan `Some(server_ms)` jika header berhasil diparsing.
     pub fn sync_from_http_date(&self, date_header: &str) -> Option<i64> {
         let server_ms = parse_http_date_ms(date_header)?;
-        self.set_anchor(Instant::now(), server_ms);
+        self.state.lock().anchor = Some(Anchor {
+            instant: Instant::now(),
+            boot_ms: boottime_ms(),
+            server_ms,
+        });
         Some(server_ms)
     }
 
     /// Set jangkar secara eksplisit (berguna untuk pengujian deterministik).
     pub fn set_anchor(&self, instant: Instant, server_ms: i64) {
-        self.state.lock().anchor = Some((instant, server_ms));
+        self.set_anchor_boot(instant, None, server_ms);
+    }
+
+    /// Seperti [`Self::set_anchor`] dengan `CLOCK_BOOTTIME` (ms) saat jangkar.
+    pub fn set_anchor_boot(&self, instant: Instant, boot_ms: Option<i64>, server_ms: i64) {
+        self.state.lock().anchor = Some(Anchor {
+            instant,
+            boot_ms,
+            server_ms,
+        });
     }
 
     /// Ambil waktu tepercaya (epoch ms) menggunakan `SystemTime::now()` dan
@@ -72,20 +156,34 @@ impl TrustedClock {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
-        self.now_ms_at(db, sys_ms, Instant::now())
+        self.now_ms_at_boot(db, sys_ms, Instant::now(), boottime_ms())
     }
 
     /// Versi deterministik dari [`Self::now_ms`] yang menerima `system_now_ms`
     /// dan `now_instant` dari pemanggil.
     pub fn now_ms_at(&self, db: &Db, system_now_ms: i64, now_instant: Instant) -> i64 {
+        self.now_ms_at_boot(db, system_now_ms, now_instant, None)
+    }
+
+    /// [`Self::now_ms_at`] dengan pembacaan `CLOCK_BOOTTIME` (ms) dari pemanggil.
+    pub fn now_ms_at_boot(
+        &self,
+        db: &Db,
+        system_now_ms: i64,
+        now_instant: Instant,
+        now_boot_ms: Option<i64>,
+    ) -> i64 {
         let anchor = self.state.lock().anchor;
         let stored_hwm = read_hwm(db);
 
-        let trusted = if let Some((anchor_instant, anchor_server_ms)) = anchor {
-            let elapsed_ms = now_instant
-                .saturating_duration_since(anchor_instant)
-                .as_millis() as i64;
-            anchor_server_ms.saturating_add(elapsed_ms)
+        let trusted = if let Some(a) = anchor {
+            let mono_ms = now_instant.saturating_duration_since(a.instant).as_millis() as i64;
+            let boot_delta = match (a.boot_ms, now_boot_ms) {
+                (Some(awal), Some(kini)) => Some(kini.saturating_sub(awal)),
+                _ => None,
+            };
+            a.server_ms
+                .saturating_add(elapsed_sejak_jangkar_ms(mono_ms, boot_delta))
         } else if let Some(hwm) = stored_hwm {
             if system_now_ms < hwm.saturating_sub(NTP_DRIFT_TOLERANCE_MS) {
                 hwm
@@ -260,5 +358,73 @@ mod tests {
 
         // HWM juga ikut maju karena selisih >= 60 detik.
         assert_eq!(read_hwm(&db), Some(server_ms + 90_000));
+    }
+
+    #[test]
+    fn elapsed_memilih_yang_terbesar_dan_mengabaikan_nilai_aneh() {
+        // Tanpa pembacaan boottime: jam monotonik apa adanya.
+        assert_eq!(elapsed_sejak_jangkar_ms(5_000, None), 5_000);
+        // HP tidur 8 jam: monotonik hanya maju 3 dtk, boottime 8 jam + 3 dtk.
+        let delapan_jam = 8 * 3_600_000;
+        assert_eq!(
+            elapsed_sejak_jangkar_ms(3_000, Some(delapan_jam + 3_000)),
+            delapan_jam + 3_000
+        );
+        // Boottime tidak pernah mengecilkan hasil (selisih kecil karena
+        // pembulatan ms) dan tidak boleh negatif.
+        assert_eq!(elapsed_sejak_jangkar_ms(5_000, Some(4_999)), 5_000);
+        assert_eq!(elapsed_sejak_jangkar_ms(5_000, Some(-10)), 5_000);
+        assert_eq!(elapsed_sejak_jangkar_ms(-1, None), 0);
+    }
+
+    /// Bug asli: jangkar server dipasang sore, HP tidur semalaman (jam
+    /// monotonik berhenti), pagi harinya `updated_at` berlabel sore kemarin.
+    #[test]
+    fn jam_tepercaya_ikut_maju_saat_hp_tidur() {
+        let db = Db::open_in_memory().expect("db in-memory");
+        let clock = TrustedClock::new();
+        let t0 = Instant::now();
+        let server_ms = 1_797_000_000_000_i64;
+        let boot0 = 500_000_i64;
+        clock.set_anchor_boot(t0, Some(boot0), server_ms);
+
+        // Pagi: monotonik hanya maju 2 menit, boottime maju 9 jam.
+        let t1 = t0 + Duration::from_secs(120);
+        let sembilan_jam = 9 * 3_600_000;
+        let pagi = clock.now_ms_at_boot(
+            &db,
+            1_580_000_000_000, // jam OS ngawur tidak berpengaruh
+            t1,
+            Some(boot0 + sembilan_jam),
+        );
+        assert_eq!(pagi, server_ms + sembilan_jam);
+
+        // Tanpa boottime (jangkar/tes lama) perilaku lama tidak berubah.
+        let c2 = TrustedClock::new();
+        c2.set_anchor(t0, server_ms);
+        assert_eq!(
+            c2.now_ms_at_boot(&db, 0, t1, Some(boot0 + sembilan_jam)),
+            server_ms + 120_000
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn boottime_nyata_terbaca_dan_tidak_pernah_mundur() {
+        let a = boottime_ms().expect("CLOCK_BOOTTIME tersedia di Linux/Android");
+        let b = boottime_ms().expect("CLOCK_BOOTTIME tersedia di Linux/Android");
+        assert!(a > 0);
+        assert!(b >= a);
+    }
+
+    #[test]
+    fn jam_global_sinkron_dari_header_memasang_jangkar() {
+        let db = Db::open_in_memory().expect("db in-memory");
+        let clock = TrustedClock::new();
+        let server = clock
+            .sync_from_http_date("Fri, 11 Dec 2026 08:23:14 GMT")
+            .unwrap();
+        let sekarang = clock.now_ms(&db);
+        assert!(sekarang >= server && sekarang - server < 5_000);
     }
 }

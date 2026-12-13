@@ -2,6 +2,8 @@ package app.kaset.mobile.audio
 
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
@@ -60,6 +62,12 @@ private const val PREFETCH_JEDA_MS = 8_000L
 
 /** Umur maksimal hasil resolve yang boleh dipakai ulang (URL googlevideo). */
 private const val PREFETCH_TTL_MS = 5 * 60_000L
+
+/** Lanjut putar dalam jarak ini dari kedaluwarsa URL = resolve ulang dulu. */
+private const val STREAM_MARGIN_KEDALUWARSA_MS = 2 * 60_000L
+
+/** Tanpa info kedaluwarsa: jeda selama ini dianggap cukup untuk mematikan URL/soket. */
+private const val JEDA_LAMA_TANPA_KEDALUWARSA_MS = 30 * 60_000L
 
 /** Key extras MediaMetadata: daftar URL cover cadangan untuk BitmapLoader. */
 private const val KUNCI_COVER_FALLBACK = "kaset_cover_fallbacks"
@@ -158,6 +166,28 @@ class KasetMediaService : MediaSessionService() {
     private var sleepEndOfTrack = false
     private var retried = false
 
+    /** Epoch ms kedaluwarsa URL lagu yang sedang dimuat (0 = tidak diketahui). */
+    private var streamKedaluwarsaMs = 0L
+    /** `true` bila lagu aktif dimuat dari URL jaringan (bukan berkas offline). */
+    private var streamOnline = false
+    /**
+     * Naik setiap jaringan default berganti atau hilang (Wi-Fi <-> data).
+     * URL googlevideo terikat IP, jadi stream yang dimuat pada generasi lama
+     * tidak boleh dipakai lagi tanpa resolve ulang.
+     */
+    private var generasiJaringan = 0
+    private var generasiJaringanSaatMuat = 0
+    private var jaringanAktif: Network? = null
+    private var callbackJaringan: ConnectivityManager.NetworkCallback? = null
+    /** `elapsedRealtime` (ikut tidur) saat pemutaran terakhir berhenti; 0 = sedang jalan. */
+    private var jedaSejakMs = 0L
+    /**
+     * Sinyal berhenti (headset dicabut / fokus audio hilang) yang tiba saat
+     * resolve berjalan. Player sedang kosong waktu itu, jadi `play()` di ujung
+     * resolve akan menimpa keputusan tersebut dan memutar lewat speaker.
+     */
+    private var dihentikanSaatResolve = false
+
     // Prefetch ringan: maksimal 3 URL, dibuang saat kedaluwarsa.
     private val prefetch = LinkedHashMap<String, PrefetchedStream>()
     private var prefetchJob: Job? = null
@@ -200,6 +230,7 @@ class KasetMediaService : MediaSessionService() {
 
         startTicker()
         restoreQueue()
+        pantauJaringan()
     }
 
     /**
@@ -215,6 +246,15 @@ class KasetMediaService : MediaSessionService() {
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS)
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                     .build()
+
+            /**
+             * Play dari notifikasi/headset/Bluetooth tidak lewat [toggle]. Tanpa
+             * ini, Play setelah jeda panjang (URL mati/jaringan berganti) atau
+             * setelah error hanya memutar ulang item yang sudah tidak berguna.
+             */
+            override fun play() {
+                if (!pulihkanSaatLanjut()) super.play()
+            }
 
             override fun hasNextMediaItem(): Boolean = queue.isNotEmpty()
             override fun hasPreviousMediaItem(): Boolean = queue.isNotEmpty()
@@ -258,6 +298,7 @@ class KasetMediaService : MediaSessionService() {
         prefetchJob?.cancel()
         saveQueueJob?.cancel()
         lepasTransisiLock()
+        hentikanPantauJaringan()
         scope.cancel()
         session?.release()
         session = null
@@ -542,12 +583,19 @@ class KasetMediaService : MediaSessionService() {
         isRetry: Boolean = false,
         /** Siapkan lagu tanpa autoplay (URUNGKAN antrean yang tadinya dijeda). */
         tanpaPutar: Boolean = false,
+        /**
+         * Bersihkan keadaan gagal resolver (cooldown/breaker/sesi mati) sebelum
+         * resolve. `true` untuk tindakan pengguna; auto-next dan retry otomatis
+         * mengirim `false` agar tidak menembak YouTube berulang.
+         */
+        pulihkan: Boolean = true,
     ) {
         if (!isRetry) flushListen(minMs = 1_000L, resetTrack = true)
         bersihkanPartYatimSekali()
         val track = queue.getOrNull(currentIndex) ?: return
         val reqId = playRequestSeq.incrementAndGet()
         resolveJob?.cancel()
+        dihentikanSaatResolve = false
         // Kosongkan ExoPlayer segera agar lagu lama tidak tertinggal di player/notifikasi
         // bila resolve lagu baru lambat atau gagal timeout.
         loadedVideoId = null
@@ -584,6 +632,10 @@ class KasetMediaService : MediaSessionService() {
             try {
                 val handle = coreHandle()
                 var galat: String? = null
+                // Dicatat SEBELUM resolve: URL terikat jaringan tempat ia diminta.
+                val generasiSaatMulai = generasiJaringan
+                var kedaluwarsaStream = 0L
+                var streamDariJaringan = false
                 // Local-first: file offline diputar tanpa satu pun request audio.
                 val lokal = withContext(Dispatchers.IO) { infoOffline(handle, track.videoId) }
                 if (reqId != playRequestSeq.get() || queue.getOrNull(currentIndex)?.videoId != track.videoId) {
@@ -595,7 +647,10 @@ class KasetMediaService : MediaSessionService() {
                 } else {
                     val stream = withContext(Dispatchers.IO) {
                         ambilPrefetch(track.videoId)
-                            ?: runCatching { handle?.resolveStream(track.videoId) }
+                            ?: runCatching {
+                                if (pulihkan) handle?.pulihkanResolver()
+                                handle?.resolveStream(track.videoId)
+                            }
                                 .onFailure { galat = pesanError(it) }
                                 .getOrNull()
                     }
@@ -614,6 +669,8 @@ class KasetMediaService : MediaSessionService() {
                         return@launch
                     }
                     durasiStream = stream.durationMs
+                    kedaluwarsaStream = stream.expiresAtMs.coerceAtLeast(0L)
+                    streamDariJaringan = true
                     runCatching { buatSumberMedia(track, stream) }.getOrNull()
                 }
                 // Guard: user sudah pindah lagu saat resolve berjalan.
@@ -634,12 +691,17 @@ class KasetMediaService : MediaSessionService() {
 
                 // Timer sleep bisa habis saat resolve: siapkan lagu tanpa autoplay.
                 val dijedaTimer = PlaybackStateHolder.state.value.status == "sleep"
+                // Headset dicabut / fokus hilang selama resolve: tetap jeda.
+                val menunggu = dijedaTimer || tanpaPutar || dihentikanSaatResolve
                 val siap = runCatching {
                     player.setMediaSource(source)
                     loadedVideoId = track.videoId
+                    streamKedaluwarsaMs = kedaluwarsaStream
+                    streamOnline = streamDariJaringan
+                    generasiJaringanSaatMuat = generasiSaatMulai
                     player.prepare()
                     if (startPositionMs > 0L) player.seekTo(startPositionMs)
-                    if (dijedaTimer || tanpaPutar) player.pause() else player.play()
+                    if (menunggu) player.pause() else player.play()
                 }
                 if (siap.isFailure) {
                     loadedVideoId = null
@@ -657,9 +719,13 @@ class KasetMediaService : MediaSessionService() {
 
                 PlaybackStateHolder.edit {
                     it.copy(
-                        status = if (dijedaTimer) "sleep" else "playing",
+                        status = when {
+                            dijedaTimer -> "sleep"
+                            menunggu -> "paused"
+                            else -> "playing"
+                        },
                         isBuffering = false,
-                        isPlaying = !dijedaTimer,
+                        isPlaying = !menunggu,
                         durationMs = durasiStream ?: track.durationMs,
                     )
                 }
@@ -798,7 +864,7 @@ class KasetMediaService : MediaSessionService() {
             bersihkanAntreanTerjadwal()
         }
         if (auto && repeatMode == "one") {
-            playCurrent(0L)
+            playCurrent(0L, pulihkan = false)
             return
         }
         when {
@@ -820,7 +886,7 @@ class KasetMediaService : MediaSessionService() {
             }
         }
         syncQueueState()
-        playCurrent(0L)
+        playCurrent(0L, pulihkan = !auto)
     }
 
     private fun previous() {
@@ -1230,10 +1296,109 @@ class KasetMediaService : MediaSessionService() {
         return ok
     }
 
-    /** Pesan asli dari UniFFI/ExoPlayer, dipotong agar muat di UI. */
+    /**
+     * Pesan asli dari UniFFI/ExoPlayer. Dipotong longgar (480): banner memakai
+     * `ringkasPesanGalat` dan dialog "Lihat detail" butuh penyebab per-client
+     * yang pada pesan InnerTube bisa jauh melewati 140 karakter.
+     */
     private fun pesanError(t: Throwable): String {
         val mentah = (t as? FfiException.Core)?.detail ?: t.message ?: "gagal resolve stream"
-        return mentah.removePrefix("detail=").take(140)
+        return mentah.removePrefix("detail=").take(480)
+    }
+
+    // ------------------------------------------------- lanjut setelah jeda
+
+    /**
+     * `true` bila stream yang sedang dimuat tak layak dipakai lagi: URL hampir/sudah
+     * kedaluwarsa, jaringan default berganti sejak dimuat, atau (tanpa info
+     * kedaluwarsa) sudah dijeda sangat lama. Berkas offline tidak pernah basi.
+     */
+    private fun streamPerluDisegarkan(): Boolean {
+        if (!streamOnline) return false
+        val aktif = queue.getOrNull(currentIndex) ?: return false
+        if (loadedVideoId != aktif.videoId) return false
+        val habis = streamKedaluwarsaMs
+        if (habis > 0L) {
+            if (System.currentTimeMillis() >= habis - STREAM_MARGIN_KEDALUWARSA_MS) return true
+        } else if (jedaSejakMs > 0L &&
+            SystemClock.elapsedRealtime() - jedaSejakMs >= JEDA_LAMA_TANPA_KEDALUWARSA_MS
+        ) {
+            return true
+        }
+        return generasiJaringan != generasiJaringanSaatMuat
+    }
+
+    /**
+     * Pintu Play dari luar aplikasi (notifikasi, headset, Bluetooth). `true` =
+     * sudah ditangani dengan resolve ulang dari posisi terakhir; `false` =
+     * biarkan ExoPlayer memutar seperti biasa.
+     */
+    private fun pulihkanSaatLanjut(): Boolean {
+        val aktif = queue.getOrNull(currentIndex) ?: return false
+        if (player.isPlaying) return false
+        val ui = PlaybackStateHolder.state.value
+        if (player.mediaItemCount == 0) {
+            // Player kosong (resolve gagal / antrean dipulihkan): jalur yang sama
+            // dengan tombol di aplikasi. Selama resolve berjalan, jangan restart.
+            if (ui.isResolving) return false
+            toggle()
+            return true
+        }
+        val galat = ui.status == "error" || player.playerError != null
+        if (!galat && !streamPerluDisegarkan()) return false
+        val pos = if (loadedVideoId == aktif.videoId) {
+            player.currentPosition.coerceAtLeast(0L)
+        } else {
+            ui.positionMs.coerceAtLeast(0L)
+        }
+        retried = false
+        playCurrent(pos, isRetry = true)
+        return true
+    }
+
+    // ------------------------------------------------------------ jaringan
+
+    /**
+     * Pantau jaringan default. Pergantian Wi-Fi <-> data mengubah IP publik dan
+     * mematikan URL googlevideo yang terikat IP; kita hanya mencatatnya dan
+     * resolve ulang saat pengguna melanjutkan putar (tidak menyentuh lagu yang
+     * sedang berbunyi).
+     */
+    private fun pantauJaringan() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                scope.launch { catatJaringanTersedia(network) }
+            }
+
+            override fun onLost(network: Network) {
+                scope.launch { catatJaringanHilang(network) }
+            }
+        }
+        runCatching { cm.registerDefaultNetworkCallback(cb) }
+            .onSuccess { callbackJaringan = cb }
+            .onFailure { Log.w("KasetService", "pantau jaringan gagal", it) }
+    }
+
+    private fun catatJaringanTersedia(network: Network) {
+        val sebelumnya = jaringanAktif
+        jaringanAktif = network
+        if (sebelumnya != null && sebelumnya != network) generasiJaringan++
+    }
+
+    private fun catatJaringanHilang(network: Network) {
+        if (jaringanAktif == network) {
+            jaringanAktif = null
+            generasiJaringan++
+        }
+    }
+
+    private fun hentikanPantauJaringan() {
+        val cb = callbackJaringan ?: return
+        callbackJaringan = null
+        runCatching {
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
+        }
     }
 
     private fun toggle() {
@@ -1241,7 +1406,15 @@ class KasetMediaService : MediaSessionService() {
         if (player.mediaItemCount == 0 || aktif == null) {
             if (queue.isNotEmpty()) {
                 if (currentIndex !in queue.indices) currentIndex = 0
-                playCurrent(0L)
+                // Resolve yang gagal meninggalkan player kosong: COBA LAGI harus
+                // kembali ke posisi terakhir, bukan memulai ulang dari 0.
+                val ui = PlaybackStateHolder.state.value
+                val lanjutDari = if (ui.status == "error" && ui.videoId == queue[currentIndex].videoId) {
+                    ui.positionMs.coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+                playCurrent(lanjutDari)
             }
             return
         }
@@ -1257,7 +1430,14 @@ class KasetMediaService : MediaSessionService() {
             player.playerError != null ||
             player.playbackState == Player.STATE_IDLE
         ) {
-            val pos = if (mediaCocok) player.currentPosition.coerceAtLeast(0L) else 0L
+            val pos = when {
+                mediaCocok -> player.currentPosition.coerceAtLeast(0L)
+                // Item sudah dibuang saat resolve gagal: ingat posisi terakhir.
+                uiState.videoId == aktif.videoId -> uiState.positionMs.coerceAtLeast(0L)
+                else -> 0L
+            }
+            // Tindakan manual: beri jatah retry otomatis yang baru.
+            retried = false
             playCurrent(pos, isRetry = true)
             return
         }
@@ -1265,6 +1445,14 @@ class KasetMediaService : MediaSessionService() {
         // apa pun. Mulai ulang lagu dari awal lewat jalur resolve.
         if (player.playbackState == Player.STATE_ENDED || status == "ended") {
             playCurrent(0L)
+            return
+        }
+        // Lanjut dari jeda dengan URL yang sudah tak layak (kedaluwarsa atau
+        // jaringan berganti): resolve ulang dari posisi terakhir sekarang, bukan
+        // menunggu buffer habis lalu kena 403.
+        if (!player.isPlaying && streamPerluDisegarkan()) {
+            retried = false
+            playCurrent(player.currentPosition.coerceAtLeast(0L), isRetry = true)
             return
         }
         // Timer tidur durasi hanya mem-pause di tengah lagu: lanjutkan dari
@@ -1313,6 +1501,11 @@ class KasetMediaService : MediaSessionService() {
 
             val berikut = queue.getOrNull(currentIndex)
             loadedVideoId = berikut?.videoId
+            // Lagu hasil pre-queue: batas kedaluwarsa dibaca dari jadwal antrean
+            // (sudah dibatasi TTL prefetch); berkas offline tidak bisa basi.
+            streamOnline = antreanBerikutnyaKedaluwarsaMs != Long.MAX_VALUE
+            streamKedaluwarsaMs = if (streamOnline) antreanBerikutnyaKedaluwarsaMs else 0L
+            generasiJaringanSaatMuat = generasiJaringan
             if (berikut != null) {
                 PlaybackStateHolder.edit {
                     it.copy(
@@ -1345,7 +1538,27 @@ class KasetMediaService : MediaSessionService() {
             syncQueueState()
         }
 
+        /**
+         * Headset dicabut (`ACTION_AUDIO_BECOMING_NOISY`) atau fokus audio hilang
+         * ditangani ExoPlayer, tapi hanya selama ia punya item. Saat resolve
+         * berjalan player kosong; catat sinyalnya supaya lagu yang baru selesai
+         * di-resolve disiapkan dalam keadaan jeda, tidak langsung bersuara.
+         */
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (playWhenReady || !sedangTransisi) return
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY ||
+                reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
+            ) {
+                dihentikanSaatResolve = true
+            }
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                jedaSejakMs = 0L
+            } else if (jedaSejakMs == 0L) {
+                jedaSejakMs = SystemClock.elapsedRealtime()
+            }
             val aktifId = queue.getOrNull(currentIndex)?.videoId
             if (isPlaying && player.currentMediaItem?.mediaId != aktifId) return
             PlaybackStateHolder.edit { it.copy(isPlaying = isPlaying) }
@@ -1404,8 +1617,11 @@ class KasetMediaService : MediaSessionService() {
                     syncQueueState()
                 }
                 val pos = player.currentPosition.coerceAtLeast(0L)
+                // Hanya lanjut bersuara bila tadinya memang sedang/akan memutar;
+                // URL yang mati saat dijeda tidak boleh membangunkan musik.
+                val tanpaPutar = !player.playWhenReady
                 PlaybackStateHolder.edit { it.copy(status = "retry", isBuffering = true) }
-                playCurrent(pos, isRetry = true)
+                playCurrent(pos, isRetry = true, tanpaPutar = tanpaPutar, pulihkan = false)
                 return
             }
             PlaybackStateHolder.edit {

@@ -2,9 +2,15 @@ use async_trait::async_trait;
 use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
+use super::ketahanan::{Waktu, PULIHKAN_MIN_JEDA};
 use crate::catalog::StreamResolver;
 use crate::error::{AppError, AppResult};
 use crate::models::{Quality, ResolvedStream};
+
+/// Setelah satu `resolve()` berjalan selama ini, tidak ada retry lagi: waktunya
+/// sudah habis dan jembatan FFI memotong di 25 dtk, sehingga retry berikutnya
+/// hanya akan mengubah galat asli menjadi "resolve stream timeout".
+const ANGGARAN_RETRY: Duration = Duration::from_secs(12);
 
 /// Kebijakan backoff & circuit breaker untuk resolver. Lihat docs/RESILIENCE.md.
 ///
@@ -57,7 +63,10 @@ pub enum BreakerStatus {
 struct BreakerState {
     status: BreakerStatus,
     consecutive_failures: u32,
-    opened_at: Option<Instant>,
+    /// Kapan breaker dibuka. Memakai jam monotonik + jam dinding: `Instant`
+    /// saja berhenti saat HP tidur, sehingga breaker yang terbuka sebelum
+    /// Doze masih "terbuka" berjam-jam kemudian.
+    opened_at: Option<Waktu>,
     last_request_at: Option<Instant>,
 }
 
@@ -148,7 +157,7 @@ impl ResilientResolver {
                 || st.status == BreakerStatus::HalfOpen
             {
                 st.status = BreakerStatus::Open;
-                st.opened_at = Some(Instant::now());
+                st.opened_at = Some(Waktu::sekarang());
             }
         }
         st.status
@@ -157,12 +166,20 @@ impl ResilientResolver {
     /// Cek breaker: kalau Open dan cooldown belum lewat, gagal cepat tanpa
     /// menyentuh jaringan. Kalau cooldown lewat, izinkan 1 percobaan (HalfOpen).
     fn gate(&self) -> Result<(), AppError> {
+        self.gate_pada(&Waktu::sekarang())
+    }
+
+    /// [`Self::gate`] dengan waktu yang bisa disuntik (tes).
+    fn gate_pada(&self, sekarang: &Waktu) -> Result<(), AppError> {
         let mut st = self.state.lock();
         match st.status {
             BreakerStatus::Closed => Ok(()),
             BreakerStatus::HalfOpen => Ok(()),
             BreakerStatus::Open => {
-                let elapsed = st.opened_at.map(|t| t.elapsed()).unwrap_or(Duration::ZERO);
+                let elapsed = st
+                    .opened_at
+                    .map(|t| sekarang.umur_sejak(&t))
+                    .unwrap_or(Duration::ZERO);
                 if elapsed >= self.policy.cooldown {
                     st.status = BreakerStatus::HalfOpen;
                     Ok(())
@@ -181,15 +198,47 @@ impl ResilientResolver {
     }
 }
 
+impl ResilientResolver {
+    /// Isi [`StreamResolver::pulihkan`] dengan waktu yang bisa disuntik (tes).
+    ///
+    /// Breaker yang baru saja dibuka (< [`PULIHKAN_MIN_JEDA`]) dibiarkan:
+    /// menekan "coba lagi" beruntun tidak boleh meniadakan perlindungannya.
+    fn pulihkan_pada(&self, sekarang: &Waktu) {
+        {
+            let mut st = self.state.lock();
+            let baru_dibuka = st.status == BreakerStatus::Open
+                && st
+                    .opened_at
+                    .is_some_and(|t| sekarang.umur_sejak(&t) < PULIHKAN_MIN_JEDA);
+            if !baru_dibuka && (st.status != BreakerStatus::Closed || st.consecutive_failures > 0) {
+                tracing::info!(
+                    status = ?st.status,
+                    gagal_beruntun = st.consecutive_failures,
+                    "breaker direset atas permintaan manual"
+                );
+                st.status = BreakerStatus::Closed;
+                st.consecutive_failures = 0;
+                st.opened_at = None;
+            }
+        }
+        self.inner.pulihkan();
+    }
+}
+
 #[async_trait]
 impl StreamResolver for ResilientResolver {
     fn sedang_cooldown(&self) -> bool {
         self.inner.sedang_cooldown()
     }
 
+    fn pulihkan(&self) {
+        self.pulihkan_pada(&Waktu::sekarang());
+    }
+
     async fn resolve(&self, video_id: &str, quality: Quality) -> AppResult<ResolvedStream> {
         self.gate()?;
 
+        let mulai = Instant::now();
         let mut attempt: u32 = 0;
         loop {
             attempt += 1;
@@ -224,7 +273,10 @@ impl StreamResolver for ResilientResolver {
                     }
 
                     let status = self.on_failure(false);
-                    if attempt > self.policy.max_retries || status == BreakerStatus::Open {
+                    if attempt > self.policy.max_retries
+                        || status == BreakerStatus::Open
+                        || mulai.elapsed() >= ANGGARAN_RETRY
+                    {
                         return Err(e);
                     }
 
@@ -255,6 +307,7 @@ mod tests {
         calls: std::sync::Arc<AtomicU32>,
         permanent: bool,
         cooldown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        dipulihkan: std::sync::Arc<AtomicU32>,
     }
 
     impl ScriptedResolver {
@@ -264,6 +317,7 @@ mod tests {
                 calls: std::sync::Arc::new(AtomicU32::new(0)),
                 permanent,
                 cooldown: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                dipulihkan: std::sync::Arc::new(AtomicU32::new(0)),
             }
         }
 
@@ -278,6 +332,10 @@ mod tests {
     impl StreamResolver for ScriptedResolver {
         fn sedang_cooldown(&self) -> bool {
             self.cooldown.load(Ordering::SeqCst)
+        }
+
+        fn pulihkan(&self) {
+            self.dipulihkan.fetch_add(1, Ordering::SeqCst);
         }
 
         async fn resolve(&self, _id: &str, _q: Quality) -> AppResult<ResolvedStream> {
@@ -415,5 +473,85 @@ mod tests {
             inner.calls.load(Ordering::SeqCst) > 3,
             "cooldown harus mengizinkan percobaan"
         );
+    }
+
+    fn maju(w: &Waktu, d: Duration) -> Waktu {
+        Waktu {
+            mono: w.mono + d,
+            dinding_ms: w.dinding_ms + d.as_millis() as i64,
+        }
+    }
+
+    #[tokio::test]
+    async fn breaker_terbuka_dipulihkan_manual_lalu_resolve_jalan_lagi() {
+        let inner = Box::new(ScriptedResolver::new(999, false));
+        let r = ResilientResolver::with_policy(inner.clone(), fast_policy());
+        let _ = r.resolve("x", Quality::High).await;
+        assert_eq!(r.status(), BreakerStatus::Open);
+
+        // Jaringan membaik; user menekan COBA LAGI setelah membaca galatnya.
+        inner.fail_times.store(0, Ordering::SeqCst);
+        r.pulihkan_pada(&maju(&Waktu::sekarang(), Duration::from_secs(5)));
+        assert_eq!(r.status(), BreakerStatus::Closed);
+        assert_eq!(
+            inner.dipulihkan.load(Ordering::SeqCst),
+            1,
+            "pemulihan harus diteruskan ke resolver dalam"
+        );
+        assert!(r.resolve("x", Quality::High).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn pulihkan_beruntun_tepat_setelah_breaker_dibuka_diabaikan() {
+        let inner = Box::new(ScriptedResolver::new(999, false));
+        let r = ResilientResolver::with_policy(inner, fast_policy());
+        let _ = r.resolve("x", Quality::High).await;
+        assert_eq!(r.status(), BreakerStatus::Open);
+
+        r.pulihkan_pada(&maju(&Waktu::sekarang(), Duration::from_secs(1)));
+        assert_eq!(
+            r.status(),
+            BreakerStatus::Open,
+            "breaker baru dibuka: jangan dibuka lagi oleh ketukan beruntun"
+        );
+        r.pulihkan_pada(&maju(
+            &Waktu::sekarang(),
+            PULIHKAN_MIN_JEDA + Duration::from_secs(1),
+        ));
+        assert_eq!(r.status(), BreakerStatus::Closed);
+    }
+
+    #[test]
+    fn pulihkan_saat_sehat_tidak_mengubah_apa_pun() {
+        let inner = Box::new(ScriptedResolver::new(0, false));
+        let r = ResilientResolver::with_policy(inner.clone(), fast_policy());
+        r.pulihkan();
+        assert_eq!(r.status(), BreakerStatus::Closed);
+        assert_eq!(inner.dipulihkan.load(Ordering::SeqCst), 1);
+    }
+
+    /// Bug asli: breaker diukur dengan `Instant` yang berhenti saat HP tidur,
+    /// jadi sesudah semalaman pesan "dijeda sementara, coba lagi dalam N
+    /// detik" masih muncul padahal waktunya sudah lewat berjam-jam.
+    #[test]
+    fn breaker_terbuka_tidak_menahan_setelah_tidur_panjang() {
+        let inner = Box::new(ScriptedResolver::new(0, false));
+        let r = ResilientResolver::with_policy(inner, Policy::default());
+        let t0 = Waktu::sekarang();
+        {
+            let mut st = r.state.lock();
+            st.status = BreakerStatus::Open;
+            st.consecutive_failures = 5;
+            st.opened_at = Some(t0);
+        }
+        // 5 dtk kemudian di kedua jam: masih ditahan.
+        assert!(r.gate_pada(&maju(&t0, Duration::from_secs(5))).is_err());
+        // Jam monotonik hanya maju 3 dtk, jam dinding 8 jam: lolos (HalfOpen).
+        let pagi = Waktu {
+            mono: t0.mono + Duration::from_secs(3),
+            dinding_ms: t0.dinding_ms + 8 * 3_600_000,
+        };
+        assert!(r.gate_pada(&pagi).is_ok());
+        assert_eq!(r.status(), BreakerStatus::HalfOpen);
     }
 }

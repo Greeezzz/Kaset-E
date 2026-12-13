@@ -347,6 +347,91 @@ pub fn hapus_permanen_favorit(db: &Db, video_id: &str) -> AppResult<usize> {
     )?))
 }
 
+/// Terapkan tombstone playlist dari cloud dengan aturan last-write-wins.
+///
+/// `dihapus_ms` adalah waktu penghapusan di cloud. Playlist lokal dihapus
+/// permanen hanya bila TIDAK lebih baru dari penghapusan itu; kalau lokal
+/// diubah/dibuat ulang sesudahnya, lokal menang dan push berikutnya
+/// menegaskannya ke cloud. Baris lokal yang masih hidup di-soft-delete dulu
+/// (lihat [`hapus_permanen_playlist`]): memanggil `playlist::hard_delete_by_uuid`
+/// langsung tidak menghapus apa pun dari baris hidup, lalu push menghidupkan
+/// kembali playlist yang sudah dihapus di perangkat lain.
+///
+/// `true` kalau baris lokal benar-benar dihapus.
+pub fn terapkan_tombstone_playlist(db: &Db, uuid: &str, dihapus_ms: i64) -> AppResult<bool> {
+    let uuid = uuid.trim();
+    let Some(id) = playlist::id_by_uuid(db, uuid)? else {
+        return Ok(false);
+    };
+    let lokal_ts: i64 = db.with(|c| {
+        Ok(c.query_row(
+            "SELECT MAX(COALESCE(updated_at, 0), COALESCE(deleted_at, 0))
+             FROM playlists WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )?)
+    })?;
+    if lokal_ts > dihapus_ms {
+        return Ok(false);
+    }
+    Ok(hapus_permanen_playlist(db, uuid)? > 0)
+}
+
+/// Seperti [`terapkan_tombstone_playlist`], untuk satu lagu playlist.
+pub fn terapkan_tombstone_track(
+    db: &Db,
+    playlist_uuid: &str,
+    video_id: &str,
+    dihapus_ms: i64,
+) -> AppResult<bool> {
+    let Some(pl_id) = playlist::id_by_uuid(db, playlist_uuid.trim())? else {
+        return Ok(false);
+    };
+    let lokal_ts: Option<i64> = db.with(|c| {
+        let mut stmt = c.prepare(
+            "SELECT MAX(COALESCE(updated_at, 0), COALESCE(deleted_at, 0))
+             FROM playlist_tracks WHERE playlist_id = ?1 AND video_id = ?2",
+        )?;
+        let mut rows = stmt.query(params![pl_id, video_id])?;
+        Ok(rows.next()?.map(|r| r.get(0)).transpose()?)
+    })?;
+    match lokal_ts {
+        Some(ts) if ts <= dihapus_ms => Ok(hapus_permanen_track(db, playlist_uuid, video_id)? > 0),
+        _ => Ok(false),
+    }
+}
+
+/// Seperti [`terapkan_tombstone_playlist`], untuk satu favorit.
+pub fn terapkan_tombstone_favorit(db: &Db, video_id: &str, dihapus_ms: i64) -> AppResult<bool> {
+    let lokal_ts: Option<i64> = db.with(|c| {
+        let mut stmt = c.prepare(
+            "SELECT MAX(COALESCE(updated_at, 0), COALESCE(deleted_at, 0))
+             FROM favorites WHERE video_id = ?1",
+        )?;
+        let mut rows = stmt.query([video_id])?;
+        Ok(rows.next()?.map(|r| r.get(0)).transpose()?)
+    })?;
+    match lokal_ts {
+        Some(ts) if ts <= dihapus_ms => Ok(hapus_permanen_favorit(db, video_id)? > 0),
+        _ => Ok(false),
+    }
+}
+
+/// Batas bawah `deleted_at` tombstone lokal yang masih harus dikirim ke cloud.
+///
+/// Tombstone lebih tua dari `umur_ms` tidak perlu dikirim ulang **kalau sudah
+/// pernah terkirim**. Tombstone yang dibuat sesudah sync sukses terakhir belum
+/// pernah terkirim, jadi harus tetap dikirim berapa pun umurnya — kalau tidak,
+/// perangkat yang offline lebih lama dari `umur_ms` kehilangan penghapusannya
+/// dan item yang sudah dibuang hidup lagi dari cloud.
+///
+/// `sync_terakhir_ms` = 0 (belum pernah sync) berarti semua tombstone dikirim.
+pub fn batas_tombstone_ms(sekarang_ms: i64, umur_ms: i64, sync_terakhir_ms: i64) -> i64 {
+    sekarang_ms
+        .saturating_sub(umur_ms)
+        .min(sync_terakhir_ms.max(0))
+}
+
 /// Timestamp sinkron terakhir yang disimpan di `settings` (0 = belum pernah).
 const SETTING_SYNC_TERAKHIR: &str = "sync_terakhir_ms";
 
@@ -458,11 +543,10 @@ mod tests {
         assert_eq!(playlist::tracks(&db, id).unwrap().len(), 1);
         let synced = tracks(&db).unwrap();
         assert_eq!(synced.len(), 1);
-        assert!(synced[0].position >= 0, "position harus non-negatif setelah pulih");
-    }
-
-    fn sync_tracks_count(db: &Db) -> usize {
-        tracks(db).unwrap().len()
+        assert!(
+            synced[0].position >= 0,
+            "position harus non-negatif setelah pulih"
+        );
     }
 
     #[test]
@@ -576,7 +660,15 @@ mod tests {
         assert!(playlist::list(&db).unwrap().is_empty());
 
         // Simulasikan playlist baru dibuat di Android dan ditarik ke Desktop.
-        assert!(apply_playlist(&db, "android-uuid-1", "Mix HP", Some("Dari Android"), "auto", 5_000).unwrap());
+        assert!(apply_playlist(
+            &db,
+            "android-uuid-1",
+            "Mix HP",
+            Some("Dari Android"),
+            "auto",
+            5_000
+        )
+        .unwrap());
         assert!(apply_track(
             &db,
             &BarisTrackSync {
@@ -619,5 +711,225 @@ mod tests {
         let daftar = playlist::list(&db).unwrap();
         assert_eq!(daftar.len(), 1);
         assert_eq!(daftar[0].name, "Hidup Lagi");
+    }
+
+    // ---- Ronde 2: tombstone vs buat-ulang, offline lama, idempotensi ------
+
+    fn baris<'a>(uuid: &'a str, vid: &'a str, up: i64) -> BarisTrackSync<'a> {
+        BarisTrackSync {
+            playlist_uuid: uuid,
+            video_id: vid,
+            title: "Judul",
+            artist: "Artis",
+            album: None,
+            duration_ms: 1_000,
+            position: -1,
+            updated_at: up,
+        }
+    }
+
+    fn jumlah_baris(db: &Db, sql: &str) -> i64 {
+        db.with(|c| Ok(c.query_row(sql, [], |r| r.get(0))?))
+            .unwrap()
+    }
+
+    #[test]
+    fn tombstone_cloud_menghapus_playlist_hidup_yang_tidak_lebih_baru() {
+        let db = db();
+        apply_playlist(&db, "u-t1", "Lama", None, "auto", 1_000).unwrap();
+        assert!(playlist::id_by_uuid(&db, "u-t1").unwrap().is_some());
+
+        // Dihapus di perangkat lain pada t=2000, lokal terakhir diubah t=1000.
+        assert!(terapkan_tombstone_playlist(&db, "u-t1", 2_000).unwrap());
+        assert!(
+            playlist::id_by_uuid(&db, "u-t1").unwrap().is_none(),
+            "baris hidup harus ikut hilang, bukan menunggu hard_delete yang tak berefek"
+        );
+        // Tidak ada sisa tombstone lokal yang akan dipush balik.
+        assert!(playlist::list_tombstones(&db).unwrap().is_empty());
+        // Idempoten: panggilan kedua tidak melakukan apa-apa.
+        assert!(!terapkan_tombstone_playlist(&db, "u-t1", 2_000).unwrap());
+    }
+
+    #[test]
+    fn tombstone_cloud_tidak_menghapus_playlist_yang_diubah_sesudahnya() {
+        let db = db();
+        apply_playlist(&db, "u-t2", "Dibuat ulang", None, "auto", 5_000).unwrap();
+        assert!(!terapkan_tombstone_playlist(&db, "u-t2", 2_000).unwrap());
+        assert!(playlist::id_by_uuid(&db, "u-t2").unwrap().is_some());
+        // Tombstone dengan waktu tak terbaca (0) tidak boleh menghapus apa pun.
+        assert!(!terapkan_tombstone_playlist(&db, "u-t2", 0).unwrap());
+        assert!(playlist::id_by_uuid(&db, "u-t2").unwrap().is_some());
+        // UUID yang tidak ada: bukan galat.
+        assert!(!terapkan_tombstone_playlist(&db, "tidak-ada", 9_999).unwrap());
+    }
+
+    #[test]
+    fn tombstone_playlist_lokal_yang_lebih_baru_dipertahankan_untuk_dipush() {
+        let db = db();
+        apply_playlist(&db, "u-t3", "X", None, "auto", 1_000).unwrap();
+        playlist::soft_delete_by_uuid(&db, "u-t3").unwrap();
+        let hapus_lokal = playlist::list_tombstones(&db).unwrap()[0].deleted_at;
+
+        // Tombstone cloud lebih tua dari penghapusan lokal: lokal menang.
+        assert!(!terapkan_tombstone_playlist(&db, "u-t3", hapus_lokal - 1).unwrap());
+        assert_eq!(playlist::list_tombstones(&db).unwrap().len(), 1);
+        // Tombstone cloud yang sama/lebih baru: baris lokal boleh dibuang.
+        assert!(terapkan_tombstone_playlist(&db, "u-t3", hapus_lokal).unwrap());
+        assert!(playlist::list_tombstones(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn tombstone_track_menghapus_baris_hidup_lama_tapi_tidak_yang_dibuat_ulang() {
+        let db = db();
+        apply_playlist(&db, "u-t4", "Mix", None, "auto", 500).unwrap();
+        apply_track(&db, &baris("u-t4", "lama", 1_000)).unwrap();
+        apply_track(&db, &baris("u-t4", "baru", 3_000)).unwrap();
+        let id = playlist::id_by_uuid(&db, "u-t4").unwrap().unwrap();
+        assert_eq!(playlist::tracks(&db, id).unwrap().len(), 2);
+
+        // Perangkat lain menghapus keduanya pada t=2000.
+        assert!(terapkan_tombstone_track(&db, "u-t4", "lama", 2_000).unwrap());
+        assert!(
+            !terapkan_tombstone_track(&db, "u-t4", "baru", 2_000).unwrap(),
+            "'baru' ditambahkan lagi sesudah penghapusan: lokal menang"
+        );
+        let sisa = playlist::tracks(&db, id).unwrap();
+        assert_eq!(sisa.len(), 1);
+        assert_eq!(sisa[0].video_id, "baru");
+        // Posisi tetap rapat tanpa lubang.
+        let synced = tracks(&db).unwrap();
+        assert_eq!(synced.len(), 1);
+        assert_eq!(synced[0].position, 0);
+        // Lagu yang sudah hilang / playlist yang tidak ada → false, bukan galat.
+        assert!(!terapkan_tombstone_track(&db, "u-t4", "lama", 2_000).unwrap());
+        assert!(!terapkan_tombstone_track(&db, "tidak-ada", "x", 2_000).unwrap());
+    }
+
+    #[test]
+    fn tombstone_favorit_menghapus_baris_hidup_lama_tapi_tidak_yang_lebih_baru() {
+        let db = db();
+        apply_favorite(&db, "f-lama", "A", "B", None, Some(1), 1_000).unwrap();
+        apply_favorite(&db, "f-baru", "A", "B", None, Some(1), 3_000).unwrap();
+
+        assert!(terapkan_tombstone_favorit(&db, "f-lama", 2_000).unwrap());
+        assert!(!terapkan_tombstone_favorit(&db, "f-baru", 2_000).unwrap());
+        assert!(!crate::db::library::is_favorite(&db, "f-lama").unwrap());
+        assert!(crate::db::library::is_favorite(&db, "f-baru").unwrap());
+        // Tidak ada tombstone yang tertinggal untuk dipush balik.
+        assert!(crate::db::library::list_tombstones(&db).unwrap().is_empty());
+        assert!(!terapkan_tombstone_favorit(&db, "f-lama", 2_000).unwrap());
+        assert!(!terapkan_tombstone_favorit(&db, "tidak-ada", 2_000).unwrap());
+    }
+
+    /// Skenario laporan: perangkat B offline lama memegang item lama, perangkat
+    /// A sudah menghapusnya. Sesudah B online, penghapusan HARUS menang dan
+    /// tidak boleh dipush balik sebagai item hidup.
+    #[test]
+    fn offline_lama_lalu_online_penghapusan_perangkat_lain_tidak_dihidupkan_lagi() {
+        let b = db();
+        apply_playlist(&b, "u-off", "Mix", None, "auto", 1_000).unwrap();
+        apply_track(&b, &baris("u-off", "t-hapus", 1_100)).unwrap();
+        apply_track(&b, &baris("u-off", "t-tetap", 1_200)).unwrap();
+        apply_favorite(&b, "f-hapus", "A", "B", None, Some(1), 1_300).unwrap();
+        apply_playlist(&b, "u-hapus-pl", "Akan hilang", None, "auto", 1_400).unwrap();
+
+        // --- B online: tarik tombstone cloud (A menghapus pada t=50_000).
+        assert!(terapkan_tombstone_playlist(&b, "u-hapus-pl", 50_000).unwrap());
+        assert!(terapkan_tombstone_track(&b, "u-off", "t-hapus", 50_000).unwrap());
+        assert!(terapkan_tombstone_favorit(&b, "f-hapus", 50_000).unwrap());
+
+        // --- Fase push B: daftar yang akan dikirim.
+        let push_trk: Vec<String> = tracks(&b)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.video_id)
+            .collect();
+        assert_eq!(push_trk, vec!["t-tetap".to_string()]);
+        assert!(favorites(&b).unwrap().is_empty());
+        let uuid_push: Vec<String> = playlist::list(&b)
+            .unwrap()
+            .into_iter()
+            .filter_map(|p| p.uuid)
+            .collect();
+        assert_eq!(uuid_push, vec!["u-off".to_string()]);
+        // Dan B tidak membuat tombstone baru yang tidak perlu.
+        assert!(playlist::list_track_tombstones(&b).unwrap().is_empty());
+        assert!(crate::db::library::list_tombstones(&b).unwrap().is_empty());
+    }
+
+    #[test]
+    fn menerapkan_snapshot_cloud_yang_sama_dua_kali_tidak_mengubah_apa_pun() {
+        let db = db();
+        let putaran = |db: &Db| -> usize {
+            let mut n = 0;
+            n +=
+                usize::from(apply_playlist(db, "u-idem", "Mix", Some("d"), "auto", 7_000).unwrap());
+            n += usize::from(apply_track(db, &baris("u-idem", "v1", 7_100)).unwrap());
+            n += usize::from(apply_favorite(db, "f-idem", "A", "B", None, Some(1), 7_200).unwrap());
+            n += usize::from(terapkan_tombstone_track(db, "u-idem", "v-x", 9_000).unwrap());
+            n += usize::from(terapkan_tombstone_favorit(db, "f-x", 9_000).unwrap());
+            n += usize::from(terapkan_tombstone_playlist(db, "u-x", 9_000).unwrap());
+            n
+        };
+        assert_eq!(putaran(&db), 3, "putaran pertama: tiga baris baru");
+        assert_eq!(
+            putaran(&db),
+            0,
+            "putaran kedua harus nol, kalau tidak sync berputar tanpa henti"
+        );
+        assert_eq!(jumlah_baris(&db, "SELECT COUNT(*) FROM playlist_tracks"), 1);
+    }
+
+    #[test]
+    fn baris_cloud_yang_lebih_baru_mengalahkan_tombstone_lokal_lalu_stabil() {
+        let db = db();
+        apply_playlist(&db, "u-ulang", "Mix", None, "auto", 1_000).unwrap();
+        apply_track(&db, &baris("u-ulang", "v", 1_100)).unwrap();
+        let id = playlist::id_by_uuid(&db, "u-ulang").unwrap().unwrap();
+        playlist::remove_track(&db, id, "v").unwrap();
+        assert_eq!(playlist::list_track_tombstones(&db).unwrap().len(), 1);
+
+        // Perangkat lain menambahkan lagi jauh sesudah penghapusan lokal.
+        assert!(apply_track(&db, &baris("u-ulang", "v", i64::MAX - 1)).unwrap());
+        assert_eq!(playlist::tracks(&db, id).unwrap().len(), 1);
+        // Tidak ada baris kedua dan tombstone lama hilang dari daftar push.
+        assert_eq!(jumlah_baris(&db, "SELECT COUNT(*) FROM playlist_tracks"), 1);
+        assert!(playlist::list_track_tombstones(&db).unwrap().is_empty());
+        // Terapkan lagi: stabil.
+        assert!(!apply_track(&db, &baris("u-ulang", "v", i64::MAX - 1)).unwrap());
+    }
+
+    #[test]
+    fn batas_tombstone_mengirim_yang_belum_pernah_terkirim_berapa_pun_umurnya() {
+        let hari = 24 * 60 * 60 * 1000_i64;
+        let umur = 30 * hari;
+        let sekarang = 1_000 * hari;
+
+        // Belum pernah sync: kirim SEMUA tombstone.
+        assert_eq!(batas_tombstone_ms(sekarang, umur, 0), 0);
+
+        // Sync kemarin: jendela normal 30 hari.
+        assert_eq!(
+            batas_tombstone_ms(sekarang, umur, sekarang - hari),
+            sekarang - umur
+        );
+
+        // Offline 40 hari: tombstone yang dibuat setelah sync terakhir
+        // (termasuk yang berumur 35 hari) HARUS ikut, yang lebih lama dari sync
+        // terakhir (sudah pernah terkirim) boleh dibuang.
+        let sync_terakhir = sekarang - 40 * hari;
+        let batas = batas_tombstone_ms(sekarang, umur, sync_terakhir);
+        assert_eq!(batas, sync_terakhir);
+        assert!(sekarang - 35 * hari >= batas, "tombstone 35 hari ikut");
+        assert!(sekarang - 50 * hari < batas, "tombstone 50 hari tidak ikut");
+
+        // Jam sync terakhir di masa depan (jam bergeser): tetap jendela umur.
+        assert_eq!(
+            batas_tombstone_ms(sekarang, umur, sekarang + hari),
+            sekarang - umur
+        );
+        // Nilai negatif dianggap belum pernah sync.
+        assert_eq!(batas_tombstone_ms(sekarang, umur, -5), 0);
     }
 }
