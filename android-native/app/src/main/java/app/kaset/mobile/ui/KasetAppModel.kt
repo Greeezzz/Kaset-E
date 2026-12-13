@@ -223,6 +223,19 @@ class KasetAppModel(
     fun setDeckSfx(aktif: Boolean) =
         ubahAudio({ it.audioSetDeckSfx(aktif) }, sesudah = { DeckSfx.mainkan(DeckSfx.PUTAR) })
 
+    fun setModeTransisi(kode: String) = ubahAudio({ it.audioSetTransitionMode(kode) })
+
+    /** Selama diseret: hanya tampilan; disimpan saat dilepas. */
+    fun geserCrossfade(detik: Int) {
+        val kini = audio ?: return
+        audio = kini.copy(crossfadeSecs = detik.toUInt())
+    }
+
+    fun simpanCrossfade(detik: Int) {
+        geserCrossfade(detik)
+        ubahAudio({ it.audioSetCrossfadeSecs(detik.toUInt()) })
+    }
+
     /** Selama diseret: terapkan ke prosesor tanpa menulis DB. */
     fun geserBand(indeks: Int, db: Float) {
         val kini = audio ?: return

@@ -37,6 +37,14 @@ object KasetAudioBus {
     @Volatile
     var deckSfx: Boolean = false
 
+    /** Transisi lagu: `off` | `gapless` | `crossfade`. */
+    @Volatile
+    var modeTransisi: String = "gapless"
+
+    /** Durasi crossfade tersimpan, detik. */
+    @Volatile
+    var crossfadeDtk: Int = 4
+
     fun baca(): Param = param.get()
 
     /** `gainEq` = gain efektif (nol semua bila EQ mati). */
@@ -69,4 +77,6 @@ object KasetAudioBus {
 fun KasetAudioBus.terapkan(setelan: AndroidAudioSettings) {
     atur(setelan.normalize, setelan.effectiveBands.toFloatArray())
     deckSfx = setelan.deckSfx
+    modeTransisi = setelan.transitionMode
+    crossfadeDtk = setelan.crossfadeSecs.toInt()
 }

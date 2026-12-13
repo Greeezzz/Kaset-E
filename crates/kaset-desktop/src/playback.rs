@@ -217,6 +217,8 @@ impl Root {
                 tracing::info!("keluar dari tray — aplikasi ditutup");
                 cx.quit();
             }
+            E::SeekKe(ms) => self.seek_to_ms(ms.max(0), cx),
+            E::Geser(delta) => self.seek_delta(delta, cx),
         }
     }
 

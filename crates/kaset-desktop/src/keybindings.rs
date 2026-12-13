@@ -87,6 +87,12 @@ impl Root {
     ) {
         let ks = &ev.keystroke;
 
+        // Mode mini punya shortcut sendiri; `Tab` tetap berpindah tombol.
+        if self.mini.is_some() && ks.key != "tab" {
+            self.tombol_mini(ev, window, cx);
+            return;
+        }
+
         if ks.key == "f11" || (ks.modifiers.alt && ks.key == "enter") {
             window.toggle_fullscreen();
             return;
@@ -252,6 +258,12 @@ impl Root {
             return;
         }
 
+        if ks.modifiers.control && ks.key == "m" {
+            if !typing {
+                self.masuk_mini(window, cx);
+            }
+            return;
+        }
         if ks.modifiers.control && ks.key == "q" {
             self.toggle_queue_panel(cx);
             return;

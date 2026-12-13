@@ -3,6 +3,7 @@ package app.kaset.mobile.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -68,6 +69,7 @@ private val LABEL_BAND = listOf("32", "64", "125", "250", "500", "1K", "2K", "4K
 private const val MAKS = KasetDsp.GAIN_MAKS_DB
 private const val KODE_TAPE = "tape_warmth"
 private const val KODE_CUSTOM = "custom"
+private const val CROSSFADE_MAKS = 12
 
 /** Di bawah lebar ini slider dibagi dua baris (tiap kolom tetap ≥ 48dp). */
 private val LEBAR_SATU_BARIS = 520.dp
@@ -167,6 +169,13 @@ fun AudioEngineSheet(
                     KasetButton("RESET EQ", { model.resetEq() }, kecil = true)
                     Spacer(Modifier.height(6.dp))
                     Divider()
+                    SeksiTransisi(
+                        setelan = setelan,
+                        onMode = { model.setModeTransisi(it) },
+                        onGeser = { model.geserCrossfade(it) },
+                        onSelesai = { model.simpanCrossfade(it) },
+                    )
+                    Divider()
                     BarisSakelar(
                         judul = I18n.p("SUARA MEKANIK DEK", "DECK SFX"),
                         keterangan = I18n.p(
@@ -222,6 +231,169 @@ private fun BarisSakelar(
             )
         }
     }
+}
+
+/** Transisi antarlagu: MATI / GAPLESS / CROSSFADE + durasi. */
+@Composable
+private fun SeksiTransisi(
+    setelan: AndroidAudioSettings,
+    onMode: (String) -> Unit,
+    onGeser: (Int) -> Unit,
+    onSelesai: (Int) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Text(
+            I18n.p("TRANSISI LAGU", "TRACK TRANSITION"),
+            style = Mono11.copy(fontWeight = FontWeight.Bold),
+            color = KasetInk,
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ChipPilihan(
+                label = I18n.p("MATI", "OFF"),
+                dipilih = setelan.transitionMode == "off",
+                onClick = { onMode("off") },
+            )
+            ChipPilihan(
+                label = "GAPLESS",
+                dipilih = setelan.transitionMode == "gapless",
+                onClick = { onMode("gapless") },
+            )
+            ChipPilihan(
+                label = "CROSSFADE",
+                dipilih = setelan.transitionMode == "crossfade",
+                onClick = { onMode("crossfade") },
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            when (setelan.transitionMode) {
+                "crossfade" -> I18n.p(
+                    "Lagu memudar keluar lalu lagu berikutnya memudar masuk (tanpa " +
+                        "tumpang tindih). Skip manual tetap instan.",
+                    "The track fades out, then the next one fades in (no overlap). " +
+                        "Manual skips stay instant.",
+                )
+                "off" -> I18n.p(
+                    "Tanpa efek transisi. Android tetap menyiapkan lagu berikutnya di " +
+                        "belakang layar agar pemutaran tidak diputus sistem.",
+                    "No transition effect. Android still preloads the next track so the " +
+                        "system does not stop background playback.",
+                )
+                else -> I18n.p(
+                    "Lagu berikutnya disambung langsung tanpa jeda bila sudah siap.",
+                    "The next track follows without a gap when it is ready.",
+                )
+            },
+            style = Mono10,
+            color = KasetInkMuted,
+        )
+        if (setelan.transitionMode == "crossfade") {
+            Spacer(Modifier.height(8.dp))
+            SliderDurasi(setelan.crossfadeSecs.toInt(), onGeser, onSelesai)
+        }
+    }
+}
+
+@Composable
+private fun ChipPilihan(label: String, dipilih: Boolean, onClick: () -> Unit) {
+    val bentuk = ChamferShape(6.dp)
+    Box(
+        Modifier
+            .heightIn(min = 48.dp)
+            .selectable(selected = dipilih, role = Role.RadioButton, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .height(34.dp)
+                .clip(bentuk)
+                .background(if (dipilih) KasetAccent else KasetPanel)
+                .border(1.dp, if (dipilih) KasetAccent else KasetLine, bentuk)
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                style = Mono10.copy(fontWeight = if (dipilih) FontWeight.Bold else FontWeight.Medium),
+                color = if (dipilih) KasetAccentInk else KasetInkMuted,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** Slider 12 segmen (1–12 detik): ketuk atau seret; TalkBack lewat usap. */
+@Composable
+private fun SliderDurasi(detik: Int, onGeser: (Int) -> Unit, onSelesai: (Int) -> Unit) {
+    val geser by rememberUpdatedState(onGeser)
+    val selesai by rememberUpdatedState(onSelesai)
+    val nilai by rememberUpdatedState(detik)
+    val warnaIsi = KasetSegFill
+    val warnaRel = KasetPanel3
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Canvas(
+            Modifier
+                .weight(1f)
+                .height(48.dp)
+                .clearAndSetSemantics {
+                    contentDescription = I18n.p("Durasi crossfade", "Crossfade duration")
+                    stateDescription = "$nilai " + I18n.p("detik", "seconds")
+                    progressBarRangeInfo =
+                        ProgressBarRangeInfo(nilai.toFloat(), 1f..CROSSFADE_MAKS.toFloat(), 10)
+                    setProgress { target ->
+                        selesai(target.roundToInt().coerceIn(1, CROSSFADE_MAKS))
+                        true
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures { posisi ->
+                        selesai(detikDariPosisi(posisi.x, size.width.toFloat()))
+                    }
+                }
+                .pointerInput(Unit) {
+                    var terakhir = 1
+                    detectHorizontalDragGestures(
+                        onDragStart = { posisi ->
+                            terakhir = detikDariPosisi(posisi.x, size.width.toFloat())
+                            geser(terakhir)
+                        },
+                        onDragEnd = { selesai(terakhir) },
+                        onDragCancel = { selesai(terakhir) },
+                        onHorizontalDrag = { perubahan, _ ->
+                            perubahan.consume()
+                            terakhir = detikDariPosisi(perubahan.position.x, size.width.toFloat())
+                            geser(terakhir)
+                        },
+                    )
+                },
+        ) {
+            val celah = 3.dp.toPx()
+            val lebar = (size.width - celah * (CROSSFADE_MAKS - 1)) / CROSSFADE_MAKS
+            val tinggi = 12.dp.toPx()
+            for (i in 0 until CROSSFADE_MAKS) {
+                drawRect(
+                    if (i < detik) warnaIsi else warnaRel,
+                    Offset(i * (lebar + celah), (size.height - tinggi) / 2f),
+                    Size(lebar, tinggi),
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            "$detik " + I18n.p("DTK", "SEC"),
+            style = Mono11.copy(fontWeight = FontWeight.Bold),
+            color = KasetAccentText,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
+    }
+}
+
+/** Posisi horizontal → detik `1..=12`. */
+private fun detikDariPosisi(x: Float, lebar: Float): Int {
+    if (lebar <= 1f) return 1
+    return ((x / lebar).coerceIn(0f, 0.999f) * CROSSFADE_MAKS).toInt() + 1
 }
 
 @Composable

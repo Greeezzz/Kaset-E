@@ -15,22 +15,77 @@ use crate::audio::PlaybackStatus;
 use crate::model::{muat_recent, ActiveView, TrackRow};
 use crate::{audio, lyrics, Root};
 
+/// Ambil satu rentang; mengembalikan (status, total_len, body, via_query_range).
+pub(crate) async fn ambil_rentang(
+    client: &reqwest::Client,
+    url: &str,
+    ua: Option<&str>,
+    start: u64,
+    end: u64,
+) -> Result<(reqwest::StatusCode, Option<u64>, Vec<u8>, bool), String> {
+    if is_googlevideo_url(url) {
+        let ranged_url = with_range_query(url, start, end);
+        let mut req = client.get(&ranged_url);
+        if let Some(ua) = ua {
+            req = req.header(reqwest::header::USER_AGENT, ua);
+        }
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| format!("koneksi gagal: {e}"))?;
+        let status = resp.status();
+        if status != reqwest::StatusCode::NOT_FOUND && status != reqwest::StatusCode::BAD_REQUEST {
+            let total = extract_clen_from_url(url);
+            let bytes = if status.is_success() {
+                resp.bytes()
+                    .await
+                    .map(|b| b.to_vec())
+                    .map_err(|e| format!("baca potongan terputus: {e}"))?
+            } else {
+                Vec::new()
+            };
+            return Ok((status, total, bytes, true));
+        }
+    }
+
+    let mut req = client
+        .get(url)
+        .header(reqwest::header::RANGE, format!("bytes={start}-{end}"));
+    if let Some(ua) = ua {
+        req = req.header(reqwest::header::USER_AGENT, ua);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("koneksi gagal: {e}"))?;
+    let status = resp.status();
+    let total = if status == reqwest::StatusCode::PARTIAL_CONTENT {
+        resp.headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|cr| cr.rsplit('/').next())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .filter(|t| *t > 0)
+    } else {
+        resp.content_length().filter(|cl| *cl > 0)
+    };
+    let bytes = if status.is_success() {
+        resp.bytes()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(|e| format!("baca potongan terputus: {e}"))?
+    } else {
+        Vec::new()
+    };
+    Ok((status, total, bytes, false))
+}
+
 impl Root {
     /// Mulai memutar `track`. Tidak menyentuh cursor antrean — pemanggil yang
     /// mengatur, supaya navigasi NEXT/PREV dari QueueManager tidak di-jump ulang.
     pub(crate) fn start_playback(&mut self, track: TrackRow, cx: &mut Context<Self>) {
         let gen = self.play_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        self.current_index = self
-            .tracks
-            .iter()
-            .position(|t| t.video_id == track.video_id);
-        self.selected_track = Some(track.clone());
-        self.resolving_track_id = Some(track.video_id.clone());
-        // Prefetch berlaku per lagu aktif; lagu baru boleh memicu prefetch lagi
-        // setelah jeda 8 detik, dan hasil prefetch yang masih terbang dibuang.
-        self.prefetch_id = None;
-        self.prefetch_siap_pada = Some(Instant::now() + kaset_core::prefetch::JEDA_PREFETCH);
-        self.prefetch_gen.fetch_add(1, Ordering::SeqCst);
+        self.transisi.lepas();
         // URL lagu ini mungkin sudah disiapkan prefetch — pakai kalau masih valid
         // supaya perpindahan lagu tidak menunggu InnerTube.
         let prefetched = self
@@ -38,6 +93,48 @@ impl Root {
             .lock()
             .ok()
             .and_then(|mut c| c.ambil(&track.video_id, db::now_ms()));
+        self.resolving_track_id = Some(track.video_id.clone());
+        self.tampilkan_lagu(&track, cx);
+        self.audio.set_loading(gen);
+        self.audio.set_durasi(gen, track.duration_ms.unwrap_or(0));
+        self.audio_snap = self.audio.snapshot();
+        cx.notify();
+
+        let state = Arc::clone(&self.state);
+        let audio = Arc::clone(&self.audio);
+        let play_gen = Arc::clone(&self.play_gen);
+        let client = self.http_client.clone();
+        let video_id = track.video_id.clone();
+        let title = track.title.clone();
+        let artist = track.artist.clone();
+        let durasi_asli = track.duration_ms;
+        self.unduh_dan_putar(
+            gen,
+            state,
+            audio,
+            play_gen,
+            client,
+            video_id,
+            title,
+            artist,
+            durasi_asli,
+            prefetched,
+        );
+    }
+
+    /// Jadikan `track` lagu aktif di seluruh UI (tanpa menyentuh mesin audio).
+    /// Dipakai `start_playback` dan sambungan gapless/crossfade.
+    pub(crate) fn tampilkan_lagu(&mut self, track: &TrackRow, cx: &mut Context<Self>) {
+        self.current_index = self
+            .tracks
+            .iter()
+            .position(|t| t.video_id == track.video_id);
+        self.selected_track = Some(track.clone());
+        // Prefetch berlaku per lagu aktif; lagu baru boleh memicu prefetch lagi
+        // setelah jeda 8 detik, dan hasil prefetch yang masih terbang dibuang.
+        self.prefetch_id = None;
+        self.prefetch_siap_pada = Some(Instant::now() + kaset_core::prefetch::JEDA_PREFETCH);
+        self.prefetch_gen.fetch_add(1, Ordering::SeqCst);
         // Ganti lagu = lirik lama tidak berlaku.
         self.lyrics_state = lyrics::LyricsState::Idle;
         self.lyrics_active = None;
@@ -46,7 +143,7 @@ impl Root {
             || self.lyrics_fullscreen
             || (self.panel_open && self.right_now_playing)
         {
-            self.muat_lirik(&track, cx);
+            self.muat_lirik(track, cx);
         }
 
         if let ActiveView::Playlist(id) = self.view {
@@ -63,19 +160,23 @@ impl Root {
         if self.view.is_history() {
             self.load_collection(cx);
         }
-        self.audio.set_loading(gen);
-        self.audio_snap = self.audio.snapshot();
-        cx.notify();
+    }
 
-        let state = Arc::clone(&self.state);
-        let audio = Arc::clone(&self.audio);
-        let play_gen = Arc::clone(&self.play_gen);
-        let client = self.http_client.clone();
-        let video_id = track.video_id.clone();
-        let title = track.title.clone();
-        let artist = track.artist.clone();
-        let durasi_asli = track.duration_ms;
-
+    /// Resolve + unduh progresif lagu yang baru diminta lalu putar.
+    #[allow(clippy::too_many_arguments)]
+    fn unduh_dan_putar(
+        &self,
+        gen: u64,
+        state: Arc<AppState>,
+        audio: Arc<audio::AudioEngine>,
+        play_gen: Arc<AtomicU64>,
+        client: reqwest::Client,
+        video_id: String,
+        title: String,
+        artist: String,
+        durasi_asli: Option<u64>,
+        prefetched: Option<kaset_core::models::ResolvedStream>,
+    ) {
         self.rt.spawn(async move {
             // Local-first: file unduhan diputar langsung dari disk (0 request
             // audio), tetap jalan saat PC offline / mode pesawat.
@@ -179,73 +280,6 @@ impl Root {
                 bitrate = ?resolved.bitrate_kbps,
                 "mengunduh stream audio (sliding window 3 menit + sparse seek)"
             );
-
-            /// Ambil satu rentang; mengembalikan (status, total_len, body, via_query_range).
-            async fn ambil_rentang(
-                client: &reqwest::Client,
-                url: &str,
-                ua: Option<&str>,
-                start: u64,
-                end: u64,
-            ) -> Result<(reqwest::StatusCode, Option<u64>, Vec<u8>, bool), String> {
-                if is_googlevideo_url(url) {
-                    let ranged_url = with_range_query(url, start, end);
-                    let mut req = client.get(&ranged_url);
-                    if let Some(ua) = ua {
-                        req = req.header(reqwest::header::USER_AGENT, ua);
-                    }
-                    let resp = req
-                        .send()
-                        .await
-                        .map_err(|e| format!("koneksi gagal: {e}"))?;
-                    let status = resp.status();
-                    if status != reqwest::StatusCode::NOT_FOUND
-                        && status != reqwest::StatusCode::BAD_REQUEST
-                    {
-                        let total = extract_clen_from_url(url);
-                        let bytes = if status.is_success() {
-                            resp.bytes()
-                                .await
-                                .map(|b| b.to_vec())
-                                .map_err(|e| format!("baca potongan terputus: {e}"))?
-                        } else {
-                            Vec::new()
-                        };
-                        return Ok((status, total, bytes, true));
-                    }
-                }
-
-                let mut req = client
-                    .get(url)
-                    .header(reqwest::header::RANGE, format!("bytes={start}-{end}"));
-                if let Some(ua) = ua {
-                    req = req.header(reqwest::header::USER_AGENT, ua);
-                }
-                let resp = req
-                    .send()
-                    .await
-                    .map_err(|e| format!("koneksi gagal: {e}"))?;
-                let status = resp.status();
-                let total = if status == reqwest::StatusCode::PARTIAL_CONTENT {
-                    resp.headers()
-                        .get(reqwest::header::CONTENT_RANGE)
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(|cr| cr.rsplit('/').next())
-                        .and_then(|s| s.trim().parse::<u64>().ok())
-                        .filter(|t| *t > 0)
-                } else {
-                    resp.content_length().filter(|cl| *cl > 0)
-                };
-                let bytes = if status.is_success() {
-                    resp.bytes()
-                        .await
-                        .map(|b| b.to_vec())
-                        .map_err(|e| format!("baca potongan terputus: {e}"))?
-                } else {
-                    Vec::new()
-                };
-                Ok((status, total, bytes, false))
-            }
 
             enum PageFetchOutcome {
                 Complete(Vec<u8>),
@@ -905,7 +939,7 @@ async fn resolve_mirror(
         .map_err(|e| e.to_string())
 }
 
-fn is_googlevideo_url(url_str: &str) -> bool {
+pub(crate) fn is_googlevideo_url(url_str: &str) -> bool {
     url::Url::parse(url_str)
         .ok()
         .and_then(|u| {
@@ -916,7 +950,7 @@ fn is_googlevideo_url(url_str: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn extract_clen_from_url(url_str: &str) -> Option<u64> {
+pub(crate) fn extract_clen_from_url(url_str: &str) -> Option<u64> {
     let u = url::Url::parse(url_str).ok()?;
     u.query_pairs()
         .find(|(k, _)| k == "clen")

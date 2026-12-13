@@ -12,6 +12,7 @@ use kaset_core::db;
 use kaset_core::state::AppState;
 
 use crate::audio::{AudioEngine, AudioSnapshot, PlaybackStatus};
+use crate::media_controls;
 use crate::model::{
     muat_playlist, muat_recent, parse_sidebar_sort, parse_sidebar_width, ActiveView, LoadResult,
     SearchState, SidebarForm, ToastKind, TrackRow, TrackSort, SETTING_SIDEBAR_WIDTH,
@@ -153,7 +154,7 @@ impl Root {
                     root.tangani_os_event(ev, cx);
                 }
 
-                // Sinkron metadata ke tray/SMTC hanya saat berubah.
+                // Sinkron metadata ke tray/SMTC saat berubah / seek / berkala.
                 let playback = match root.audio_snap.status {
                     PlaybackStatus::Playing => os_integration::OsPlayback::Playing,
                     PlaybackStatus::Paused => os_integration::OsPlayback::Paused,
@@ -164,30 +165,48 @@ impl Root {
                     .as_ref()
                     .map(|t| (t.title.clone(), t.artist.clone()))
                     .unwrap_or_else(|| ("Standby".into(), "Kaset".into()));
-                let tooltip = match playback {
-                    os_integration::OsPlayback::Stopped => "Kaset — Standby".to_string(),
-                    _ => format!("Kaset — {judul} - {artis}"),
+                let album = root
+                    .playing_source
+                    .and_then(|id| root.load.playlists.iter().find(|p| p.id == id))
+                    .map_or_else(|| "Kaset".to_string(), |p| p.name.clone());
+                let kunci = media_controls::Kunci {
+                    judul,
+                    artis,
+                    album,
+                    durasi_ms: root.selected_track.as_ref().and_then(|t| t.duration_ms),
+                    playback,
                 };
-                let kunci = (judul.clone(), artis.clone(), playback);
-                if root.os_last.as_ref() != Some(&kunci) {
+                let posisi_ms = root.audio_snap.position_ms;
+                if root
+                    .os_pelacak
+                    .perlu_kirim(&kunci, posisi_ms, Instant::now())
+                {
                     if let Some(os) = &root.os {
-                        let cover = root.selected_track.as_ref().and_then(|t| {
-                            let dir = kaset_core::paths::covers_dir()?;
-                            let p = dir.join(format!("{}.jpg", t.video_id));
-                            p.exists()
-                                .then(|| format!("file:///{}", p.display()).replace('\\', "/"))
-                        });
+                        let video_id = root
+                            .selected_track
+                            .as_ref()
+                            .map(|t| t.video_id.as_str())
+                            .unwrap_or_default();
+                        let cover = kaset_core::paths::covers_dir()
+                            .map(|dir| dir.join(format!("{video_id}.jpg")))
+                            .filter(|p| !video_id.is_empty() && p.exists())
+                            .map(|p| media_controls::cover_lokal(&p));
+                        let tooltip = match playback {
+                            os_integration::OsPlayback::Stopped => "Kaset — Standby".to_string(),
+                            _ => format!("Kaset — {} - {}", kunci.judul, kunci.artis),
+                        };
                         os.send(os_integration::OsUpdate {
-                            title: judul,
-                            artist: artis,
+                            title: kunci.judul.clone(),
+                            artist: kunci.artis.clone(),
+                            album: kunci.album.clone(),
                             cover_path: cover,
-                            duration_ms: root.selected_track.as_ref().and_then(|t| t.duration_ms),
+                            cover_url: media_controls::cover_daring(video_id),
+                            duration_ms: kunci.durasi_ms,
                             playback,
-                            position_ms: root.audio_snap.position_ms,
+                            position_ms: posisi_ms,
                             tooltip,
                         });
                     }
-                    root.os_last = Some(kunci);
                 }
 
                 // Discord Rich Presence: worker thread, non-blocking. Worker
@@ -247,6 +266,9 @@ impl Root {
 
                 root.poll_artis(cx);
 
+                // Gapless/crossfade: mesin audio sudah pindah lagu sendiri.
+                root.tangani_sambungan(cx);
+
                 let next_snap = root.audio.snapshot();
                 // Resolving selesai saat audio benar-benar mulai (Playing),
                 // gagal, atau kembali idle — bukan saat resolve selesai.
@@ -290,6 +312,7 @@ impl Root {
 
                 // Prefetch URL lagu berikutnya saat ambang tercapai.
                 root.maybe_prefetch();
+                root.kelola_transisi();
 
                 // Hasil pencarian datang dari thread tokio; buang yang sudah usang.
                 let outcome = root.search_result.lock().ok().and_then(|mut g| g.take());
@@ -689,7 +712,8 @@ impl Root {
             listen_id: None,
             listen_last: Instant::now(),
             os: os_integration::start(),
-            os_last: None,
+            os_pelacak: Default::default(),
+            mini: None,
             rpc,
             rpc_enabled: rpc_awal,
             profile_menu: false,
@@ -713,6 +737,7 @@ impl Root {
             lyrics_open: false,
             vol_drag: false,
             audio_cfg,
+            transisi: Default::default(),
             audio_panel_open: false,
             eq_drag: None,
             eq_bounds: crate::audio_panel::batas_rel_baru(),

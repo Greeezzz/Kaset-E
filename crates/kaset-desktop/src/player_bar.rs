@@ -767,6 +767,26 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     )
                 }),
         )
+        .child(ui::tombol_kb(
+            div()
+                .id("pb-mini")
+                .flex_none()
+                .w(px(32.0))
+                .h(px(32.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme::r_micro())
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::panel_2()))
+                .tooltip(ui::tip("MODE MINI", Some("CTRL+M")))
+                .child(assets::icon("mini", 17.0, theme::muted())),
+            root,
+            ui::Lapisan::Dasar,
+            ui::Ukur::Tetap,
+            cx,
+            |this, window, cx| this.masuk_mini(window, cx),
+        ))
         .child(round_btn(
             "pb-mute",
             if muted { "volume-mute" } else { "volume" },

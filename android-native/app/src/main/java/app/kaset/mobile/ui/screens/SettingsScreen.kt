@@ -115,6 +115,7 @@ fun SettingsScreen(
     var hapusOfflineBuka by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { model.muatDiagnostik() }
+    LaunchedEffect(Unit) { model.muatAudio() }
 
     val pilihAvatar = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -297,12 +298,25 @@ fun SettingsScreen(
         SysHead("Audio Engine", meta = "DSP · -14 LUFS")
         Text(
             I18n.p(
-                "Normalisasi volume, EQ grafis 10-band (termasuk Tape Warmth), dan suara mekanik dek.",
-                "Volume normalization, 10-band graphic EQ (incl. Tape Warmth), and deck SFX.",
+                "Normalisasi volume, EQ grafis 10-band (termasuk Tape Warmth), transisi lagu, dan suara mekanik dek.",
+                "Volume normalization, 10-band graphic EQ (incl. Tape Warmth), track transitions, and deck SFX.",
             ),
             style = Body12,
             color = KasetInkMuted,
         )
+        model.audio?.let { a ->
+            Spacer(Modifier.height(4.dp))
+            val transisi = when (a.transitionMode) {
+                "off" -> I18n.p("MATI", "OFF")
+                "crossfade" -> "CROSSFADE ${a.crossfadeSecs} " + I18n.p("DTK", "SEC")
+                else -> "GAPLESS"
+            }
+            Text(
+                I18n.p("TRANSISI", "TRANSITION") + ": " + transisi,
+                style = Mono10,
+                color = KasetAccentText,
+            )
+        }
         Spacer(Modifier.height(6.dp))
         KasetButton(I18n.p("BUKA AUDIO ENGINE", "OPEN AUDIO ENGINE"), onAudio, kecil = true)
 

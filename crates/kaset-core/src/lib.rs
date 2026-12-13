@@ -28,6 +28,7 @@
 
 pub mod audio_dsp;
 pub mod audio_proxy;
+pub mod audio_transisi;
 pub mod auth;
 pub mod catalog;
 pub mod clock;

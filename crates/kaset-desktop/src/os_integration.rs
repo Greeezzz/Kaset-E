@@ -14,6 +14,10 @@ pub enum OsEvent {
     Stop,
     ShowWindow,
     Quit,
+    /// Lompat ke posisi absolut (milidetik), mis. dari slider overlay Windows.
+    SeekKe(i64),
+    /// Geser relatif (milidetik).
+    Geser(i64),
 }
 
 /// Status playback ringkas untuk tray/SMTC.
@@ -24,12 +28,18 @@ pub enum OsPlayback {
     Stopped,
 }
 
-/// Pembaruan dari UI ke OS. Dikirim hanya saat lagu/status berubah.
+/// Pembaruan dari UI ke OS. Dikirim saat lagu/status berubah, saat seek, dan
+/// berkala selama berputar (lihat `media_controls::Pelacak`).
 #[derive(Debug, Clone)]
 pub struct OsUpdate {
     pub title: String,
     pub artist: String,
+    /// Playlist sumber (atau "Kaset").
+    pub album: String,
+    /// Cover lokal (`file://…`), kalau sudah tersimpan.
     pub cover_path: Option<String>,
+    /// Cover daring sebagai cadangan.
+    pub cover_url: Option<String>,
     pub duration_ms: Option<u64>,
     pub playback: OsPlayback,
     pub position_ms: u64,
@@ -173,39 +183,7 @@ mod windows_impl {
         };
 
         // SMTC memakai HWND milik tray (window tersembunyi di thread ini).
-        let mut smtc = match souvlaki::MediaControls::new(souvlaki::PlatformConfig {
-            display_name: "Kaset",
-            dbus_name: "kaset",
-            hwnd: Some(tray.window_handle()),
-        }) {
-            Ok(mut c) => {
-                let tx = event_tx.clone();
-                if let Err(e) = c.attach(move |ev| {
-                    use souvlaki::MediaControlEvent as M;
-                    let mapped = match ev {
-                        M::Play => Some(OsEvent::Play),
-                        M::Pause => Some(OsEvent::Pause),
-                        M::Toggle => Some(OsEvent::PlayPause),
-                        M::Next => Some(OsEvent::Next),
-                        M::Previous => Some(OsEvent::Previous),
-                        M::Stop => Some(OsEvent::Stop),
-                        M::Raise => Some(OsEvent::ShowWindow),
-                        M::Quit => Some(OsEvent::Quit),
-                        _ => None,
-                    };
-                    if let Some(m) = mapped {
-                        let _ = tx.send(m);
-                    }
-                }) {
-                    tracing::warn!(error = %e, "SMTC attach gagal");
-                }
-                Some(c)
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "SMTC tidak tersedia — media keys tetap via tray");
-                None
-            }
-        };
+        let mut smtc = crate::media_controls::Sesi::baru(tray.window_handle(), event_tx.clone());
 
         let mut msg: MSG = unsafe { std::mem::zeroed() };
         let mut jalan = true;
@@ -249,28 +227,7 @@ mod windows_impl {
                     Ok(upd) => {
                         let _ = tray.set_tooltip(Some(&upd.tooltip));
                         if let Some(c) = smtc.as_mut() {
-                            let cover = upd.cover_path.as_deref();
-                            let _ = c.set_metadata(souvlaki::MediaMetadata {
-                                title: Some(&upd.title),
-                                artist: Some(&upd.artist),
-                                cover_url: cover,
-                                duration: upd.duration_ms.map(Duration::from_millis),
-                                ..Default::default()
-                            });
-                            let playback = match upd.playback {
-                                OsPlayback::Playing => souvlaki::MediaPlayback::Playing {
-                                    progress: Some(souvlaki::MediaPosition(Duration::from_millis(
-                                        upd.position_ms,
-                                    ))),
-                                },
-                                OsPlayback::Paused => souvlaki::MediaPlayback::Paused {
-                                    progress: Some(souvlaki::MediaPosition(Duration::from_millis(
-                                        upd.position_ms,
-                                    ))),
-                                },
-                                OsPlayback::Stopped => souvlaki::MediaPlayback::Stopped,
-                            };
-                            let _ = c.set_playback(playback);
+                            c.terapkan(&upd);
                         }
                     }
                     Err(TryRecvError::Empty) => break,

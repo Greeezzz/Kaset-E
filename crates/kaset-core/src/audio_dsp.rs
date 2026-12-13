@@ -11,6 +11,7 @@
 //! Saat tidak ada yang perlu diubah, sampel dikembalikan apa adanya
 //! (*bit-clean*).
 
+use crate::audio_transisi::{jepit_crossfade, ModeTransisi, CROSSFADE_AWAL_DTK};
 use crate::db::{get_setting, set_setting, Db};
 use crate::error::AppResult;
 
@@ -193,6 +194,10 @@ pub struct AudioSettings {
     pub eq: EqConfig,
     /// Suara mekanik dek (opsional, default mati).
     pub deck_sfx: bool,
+    /// Cara berpindah lagu (v1.3.0 Batch 3).
+    pub transisi: ModeTransisi,
+    /// Durasi crossfade `1..=12` detik.
+    pub crossfade_dtk: u8,
 }
 
 impl Default for AudioSettings {
@@ -201,6 +206,8 @@ impl Default for AudioSettings {
             normalisasi: true,
             eq: EqConfig::default(),
             deck_sfx: false,
+            transisi: ModeTransisi::default(),
+            crossfade_dtk: CROSSFADE_AWAL_DTK,
         }
     }
 }
@@ -211,6 +218,8 @@ const KEY_EQ_PRESET: &str = "audio.eq.preset";
 const KEY_EQ_BANDS: &str = "audio.eq.bands";
 const KEY_EQ_CUSTOM: &str = "audio.eq.custom";
 const KEY_DECK_SFX: &str = "audio.deck_sfx";
+const KEY_TRANSISI: &str = "audio.transition_mode";
+const KEY_CROSSFADE: &str = "audio.crossfade_secs";
 
 fn bands_ke_teks(b: &[f32; BAND]) -> String {
     b.iter()
@@ -260,6 +269,12 @@ pub fn muat(db: &Db) -> AudioSettings {
     if let Some(v) = baca(KEY_DECK_SFX) {
         s.deck_sfx = v == "1";
     }
+    if let Some(m) = baca(KEY_TRANSISI).and_then(|v| ModeTransisi::dari_kode(&v)) {
+        s.transisi = m;
+    }
+    if let Some(d) = baca(KEY_CROSSFADE).and_then(|v| v.trim().parse::<u32>().ok()) {
+        s.crossfade_dtk = jepit_crossfade(d);
+    }
     s
 }
 
@@ -272,6 +287,9 @@ pub fn simpan(db: &Db, s: &AudioSettings) -> AppResult<()> {
     set_setting(db, KEY_EQ_BANDS, &bands_ke_teks(&s.eq.bands))?;
     set_setting(db, KEY_EQ_CUSTOM, &bands_ke_teks(&s.eq.custom))?;
     set_setting(db, KEY_DECK_SFX, biner(s.deck_sfx))?;
+    set_setting(db, KEY_TRANSISI, s.transisi.kode())?;
+    let detik = jepit_crossfade(u32::from(s.crossfade_dtk));
+    set_setting(db, KEY_CROSSFADE, &detik.to_string())?;
     Ok(())
 }
 
@@ -389,6 +407,17 @@ pub fn preamp_db(gain: &[f32; BAND], normalisasi_db: f32, sample_rate: u32) -> f
     -perlu.max(0.0)
 }
 
+/// Gain datar (linear) untuk satu lagu: normalisasi + auto-preamp. Dipakai
+/// saat crossfade supaya tiap lagu dinormalisasi **sebelum** dicampur.
+pub fn gain_lagu_linear(gain_eq: &[f32; BAND], normalisasi_db: f32, sample_rate: u32) -> f32 {
+    let db = normalisasi_db + preamp_db(gain_eq, normalisasi_db, sample_rate);
+    if db == 0.0 {
+        1.0
+    } else {
+        db_ke_linear(db)
+    }
+}
+
 /// Soft-knee tanpa memori: linear sampai [`AMBANG_LIMITER`], lalu melengkung
 /// menuju 1.0. Tanpa state, jadi citra stereo tidak bergeser.
 pub fn batasi(x: f32) -> f32 {
@@ -425,6 +454,8 @@ pub struct Prosesor {
     alfa_blok: f32,
     hitung_blok: u32,
     eq_aktif: bool,
+    /// Limiter selalu aktif (dua lagu dicampur bisa melewati 0 dBFS).
+    jaga_puncak: bool,
 }
 
 impl Prosesor {
@@ -443,6 +474,7 @@ impl Prosesor {
             alfa_blok: 1.0,
             hitung_blok: 0,
             eq_aktif: false,
+            jaga_puncak: false,
         };
         p.atur_format(sample_rate, channels);
         p
@@ -494,9 +526,14 @@ impl Prosesor {
         }
     }
 
+    /// Paksa soft-limiter aktif selama sinyal masukan adalah hasil campuran.
+    pub fn jaga_puncak(&mut self, aktif: bool) {
+        self.jaga_puncak = aktif;
+    }
+
     /// `true` bila keluaran identik dengan masukan.
     pub fn bypass(&self) -> bool {
-        !self.eq_aktif && self.kini_gain == 1.0 && self.target_gain == 1.0
+        !self.jaga_puncak && !self.eq_aktif && self.kini_gain == 1.0 && self.target_gain == 1.0
     }
 
     fn hitung_target_gain(&mut self) {
@@ -582,7 +619,7 @@ impl Prosesor {
             return 0.0;
         }
         // Redaman murni tidak mungkin clipping: jangan sentuh bentuk gelombang.
-        if self.eq_aktif || self.kini_gain > 1.0 {
+        if self.eq_aktif || self.kini_gain > 1.0 || self.jaga_puncak {
             batasi(out)
         } else {
             out
@@ -811,6 +848,8 @@ pub(crate) mod tests {
         let mut s = AudioSettings {
             normalisasi: false,
             deck_sfx: true,
+            transisi: ModeTransisi::Crossfade,
+            crossfade_dtk: 9,
             ..Default::default()
         };
         s.eq.atur_band(3, -4.5);
@@ -819,6 +858,15 @@ pub(crate) mod tests {
         s.eq.pilih_preset(KODE_TAPE_WARMTH);
         simpan(&db, &s).unwrap();
         assert_eq!(muat(&db), s);
+        set_setting(&db, KEY_CROSSFADE, "400").unwrap();
+        assert_eq!(muat(&db).crossfade_dtk, 12);
+        set_setting(&db, KEY_CROSSFADE, "x").unwrap();
+        set_setting(&db, KEY_TRANSISI, "aneh").unwrap();
+        let rusak = muat(&db);
+        assert_eq!(
+            (rusak.transisi, rusak.crossfade_dtk),
+            (ModeTransisi::Gapless, CROSSFADE_AWAL_DTK)
+        );
         set_setting(&db, KEY_EQ_BANDS, "rusak,,").unwrap();
         set_setting(&db, KEY_EQ_PRESET, KODE_CUSTOM).unwrap();
         assert_eq!(muat(&db).eq.bands, s.eq.custom);

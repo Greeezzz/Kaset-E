@@ -167,6 +167,13 @@ class KasetMediaService : MediaSessionService() {
     private var sleepEndOfTrack = false
     private var retried = false
 
+    // Transisi "crossfade" (fade berurutan lewat volume player).
+    private val amplop = AmplopTransisi()
+    private var fadeJob: Job? = null
+    private var kunciFade: String? = null
+    /** Panjang tiap sisi fade untuk pasangan [kunciFade]. */
+    private var sisiFadeMs = 0L
+
     /** Epoch ms kedaluwarsa URL lagu yang sedang dimuat (0 = tidak diketahui). */
     private var streamKedaluwarsaMs = 0L
     /** `true` bila lagu aktif dimuat dari URL jaringan (bukan berkas offline). */
@@ -222,6 +229,7 @@ class KasetMediaService : MediaSessionService() {
             .build()
         player.addListener(playerListener)
         player.addListener(loudnessListener)
+        player.addListener(fadeListener)
         muatPreferensiAudio()
 
         session = MediaSession.Builder(this, sessionPlayer)
@@ -233,6 +241,7 @@ class KasetMediaService : MediaSessionService() {
             .build()
 
         startTicker()
+        startPemudar()
         restoreQueue()
         pantauJaringan()
     }
@@ -298,6 +307,7 @@ class KasetMediaService : MediaSessionService() {
         flushListen(minMs = 1_000L, resetTrack = true)
         sleepJob?.cancel()
         tickerJob?.cancel()
+        fadeJob?.cancel()
         resolveJob?.cancel()
         prefetchJob?.cancel()
         saveQueueJob?.cancel()
@@ -343,6 +353,91 @@ class KasetMediaService : MediaSessionService() {
                 )
             ) {
                 terapkanLoudness()
+            }
+        }
+    }
+
+    // ------------------------------------------------------- transisi lagu
+
+    private val fadeListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                amplop.transisiOtomatis()
+            } else {
+                amplop.reset()
+            }
+            terapkanVolumeTransisi()
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason != Player.DISCONTINUITY_REASON_SEEK &&
+                reason != Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT
+            ) {
+                return
+            }
+            amplop.reset()
+            terapkanVolumeTransisi()
+        }
+    }
+
+    /** Panjang fade per sisi untuk lagu aktif → pre-queue; 0 = tanpa fade. */
+    private fun sisiFade(): Long {
+        if (KasetAudioBus.modeTransisi != "crossfade") return 0L
+        if (sleepEndOfTrack || repeatMode == "one") return 0L
+        val idx = player.currentMediaItemIndex
+        if (idx + 1 >= player.mediaItemCount) return 0L
+        val durasi = player.duration.takeIf { it > 0L } ?: return 0L
+        val kini = player.currentMediaItem?.mediaId ?: return 0L
+        val berikut = player.getMediaItemAt(idx + 1).mediaId
+        val durasiBerikut = antreanBerikutnyaIndex
+            ?.let { queue.getOrNull(it) }
+            ?.takeIf { it.videoId == berikut }
+            ?.durationMs
+            ?: return 0L
+        val kunci = "$kini|$berikut|$durasi|${KasetAudioBus.crossfadeDtk}"
+        if (kunci != kunciFade) {
+            kunciFade = kunci
+            sisiFadeMs = 0L
+            // Aturan (termasuk penolakan lagu pendek) milik kaset-core.
+            scope.launch {
+                val handle = coreHandle() ?: return@launch
+                val total = withContext(Dispatchers.IO) {
+                    runCatching {
+                        handle.audioFadeMs(
+                            durasi.toULong(),
+                            durasiBerikut.coerceAtLeast(0L).toULong(),
+                        ).toLong()
+                    }.getOrDefault(0L)
+                }
+                if (kunciFade == kunci) sisiFadeMs = total / 2L
+            }
+        }
+        return sisiFadeMs
+    }
+
+    /** Hanya mengatur volume; tidak pernah memulai atau melanjutkan pemutaran. */
+    private fun terapkanVolumeTransisi(sisi: Long = sisiFade()) {
+        val target = amplop.volume(
+            player.currentPosition.coerceAtLeast(0L),
+            player.duration,
+            sisi,
+        )
+        if (player.volume != target) player.volume = target
+    }
+
+    private fun startPemudar() {
+        fadeJob = scope.launch {
+            while (isActive) {
+                val sisi = sisiFade()
+                terapkanVolumeTransisi(sisi)
+                // Rapat hanya di sekitar jendela fade; selebihnya santai.
+                val dekat = amplop.sedangMasuk ||
+                    (sisi > 0L && player.duration - player.currentPosition < sisi + 600L)
+                delay(if (dekat && player.isPlaying) 40L else 300L)
             }
         }
     }

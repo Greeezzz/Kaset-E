@@ -202,18 +202,24 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     // ---- AUDIO ENGINE
     page = page.child(group_label(
         "AUDIO ENGINE",
-        "Normalisasi volume, EQ 10-band, & suara dek",
+        "Normalisasi volume, EQ 10-band, transisi lagu, & suara dek",
     ));
     page = page.child(ui::surface_card().gap_0().p_0().child(pref_row(
-        "NORMALISASI · EQ · DECK SFX",
+        "NORMALISASI · EQ · TRANSISI · DECK SFX",
         &format!(
-            "Normalisasi {} · EQ {} · Suara mekanik dek {}.",
+            "Normalisasi {} · EQ {} · Transisi {} · Suara mekanik dek {}.",
             root.info_normalisasi(),
             if root.audio_cfg.eq.enabled {
                 kaset_core::audio_dsp::preset(&root.audio_cfg.eq.preset)
                     .map_or("CUSTOM", |p| p.label)
             } else {
                 "NONAKTIF"
+            },
+            match root.audio_cfg.transisi {
+                kaset_core::audio_transisi::ModeTransisi::Crossfade => {
+                    format!("CROSSFADE {} DTK", root.audio_cfg.crossfade_dtk)
+                }
+                m => m.label().to_string(),
             },
             if root.audio_cfg.deck_sfx {
                 "NYALA"

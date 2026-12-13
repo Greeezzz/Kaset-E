@@ -15,6 +15,9 @@ use kaset_core::audio_dsp::{
     self, gain_normalisasi_db, AudioSettings, BAND, GAIN_MAKS_DB, KODE_CUSTOM, KODE_TAPE_WARMTH,
     LABEL_FREKUENSI, PRESET,
 };
+use kaset_core::audio_transisi::{
+    jepit_crossfade, ModeTransisi, CROSSFADE_MAKS_DTK, CROSSFADE_MIN_DTK,
+};
 use kaset_core::deck_sfx::SfxDek;
 
 use crate::{theme, ui, Root};
@@ -116,6 +119,31 @@ impl Root {
         if self.eq_drag.take().is_some() {
             self.simpan_audio();
         }
+    }
+
+    fn atur_crossfade(&mut self, detik: u32, cx: &mut Context<Self>) {
+        let detik = jepit_crossfade(detik);
+        if self.audio_cfg.crossfade_dtk != detik {
+            self.ubah_audio(|c| c.crossfade_dtk = detik, cx);
+        }
+    }
+
+    fn tombol_crossfade(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let m = &ev.keystroke.modifiers;
+        if m.control || m.alt || m.platform {
+            return;
+        }
+        let kini = u32::from(self.audio_cfg.crossfade_dtk);
+        let baru = match ev.keystroke.key.as_str() {
+            "right" | "up" => kini + 1,
+            "left" | "down" => kini.saturating_sub(1),
+            "home" => u32::from(CROSSFADE_MIN_DTK),
+            "end" => u32::from(CROSSFADE_MAKS_DTK),
+            _ => return,
+        };
+        // Jangan sampai ke shortcut root (←/→ = seek, ↑/↓ = volume).
+        cx.stop_propagation();
+        self.atur_crossfade(baru, cx);
     }
 
     fn tombol_slider(&mut self, i: usize, ev: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -333,6 +361,108 @@ fn slider(i: usize, root: &Root, cx: &mut Context<Root>) -> Div {
         .child(label(LABEL_FREKUENSI[i].to_string(), theme::ink()))
 }
 
+/// Keterangan singkat mode transisi.
+pub(crate) fn keterangan_transisi(cfg: &AudioSettings) -> String {
+    match cfg.transisi {
+        ModeTransisi::Mati => "LAGU BERIKUTNYA DIMUAT SETELAH LAGU HABIS".to_string(),
+        ModeTransisi::Gapless => "DISAMBUNG TANPA JEDA BILA SUDAH TERUNDUH".to_string(),
+        ModeTransisi::Crossfade => format!(
+            "BERTUMPUK {} DTK · SKIP MANUAL TETAP LANGSUNG",
+            cfg.crossfade_dtk
+        ),
+    }
+}
+
+/// Slider durasi crossfade: 12 segmen; klik/seret, atau fokus lalu `←`/`→`.
+fn slider_crossfade(root: &Root, cx: &mut Context<Root>) -> Div {
+    let kini = root.audio_cfg.crossfade_dtk;
+    let mut rel = div()
+        .id("crossfade-slider")
+        .tab_index(0)
+        .tab_stop(true)
+        .flex()
+        .flex_row()
+        .gap(px(2.0))
+        .p_1()
+        .border_2()
+        .border_color(gpui::transparent_black())
+        .cursor_pointer()
+        .when(root.fokus_kb, |el| {
+            el.focus(|s| s.border_color(theme::focus_ring()))
+        })
+        .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _w, cx| {
+            this.tombol_crossfade(ev, cx);
+        }));
+    for d in CROSSFADE_MIN_DTK..=CROSSFADE_MAKS_DTK {
+        rel = rel.child(
+            div()
+                .id(("crossfade-seg", usize::from(d)))
+                .w(px(24.0))
+                .h(px(18.0))
+                .bg(if d <= kini {
+                    theme::seg_fill()
+                } else {
+                    theme::seg_empty()
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, _w, cx| {
+                        this.fokus_kb = false;
+                        this.atur_crossfade(u32::from(d), cx);
+                    }),
+                )
+                .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _w, cx| {
+                    if ev.pressed_button == Some(MouseButton::Left) {
+                        this.atur_crossfade(u32::from(d), cx);
+                    }
+                })),
+        );
+    }
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .child(rel)
+        .child(
+            div()
+                .text_size(theme::ts_label())
+                .font_family(theme::font_mono())
+                .text_color(theme::accent_text())
+                .child(SharedString::from(format!("{kini} DTK"))),
+        )
+}
+
+fn seksi_transisi(root: &Root, cx: &mut Context<Root>) -> Div {
+    let cfg = &root.audio_cfg;
+    let mut mode = div().flex().flex_row().gap_2();
+    for m in ModeTransisi::SEMUA {
+        let pil = ui::pill(
+            SharedString::from(format!("transisi-{}", m.kode())),
+            m.label(),
+            cfg.transisi == m,
+        );
+        mode = mode.child(ui::tombol_kb(
+            pil,
+            root,
+            ui::Lapisan::Modal,
+            ui::Ukur::Tetap,
+            cx,
+            move |this, _w, cx| this.ubah_audio(|c| c.transisi = m, cx),
+        ));
+    }
+    let mut el = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(judul_seksi("TRANSISI LAGU", keterangan_transisi(cfg)))
+        .child(mode);
+    if cfg.transisi == ModeTransisi::Crossfade {
+        el = el.child(slider_crossfade(root, cx));
+    }
+    el
+}
+
 /// Lapisan modal panel audio.
 pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     let cfg = &root.audio_cfg;
@@ -479,6 +609,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .child(kepala_eq)
                         .child(chips)
                         .child(deret)
+                        .child(ui::divider())
+                        .child(seksi_transisi(root, cx))
                         .child(ui::divider())
                         .child(sfx),
                 ),

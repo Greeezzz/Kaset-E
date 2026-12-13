@@ -7,6 +7,7 @@
 use super::*;
 
 use kaset_core::audio_dsp::{self, AudioSettings, PRESET};
+use kaset_core::audio_transisi::{self, ModeTransisi};
 use kaset_core::deck_sfx::{self, SfxDek};
 
 /// Laju PCM suara mekanik dek (dipakai `DeckSfx.kt`).
@@ -24,6 +25,10 @@ pub struct AndroidAudioSettings {
     /// Gain yang harus diterapkan (nol semua saat EQ mati).
     pub effective_bands: Vec<f32>,
     pub deck_sfx: bool,
+    /// `off` | `gapless` | `crossfade`.
+    pub transition_mode: String,
+    /// Durasi crossfade `1..=12` detik.
+    pub crossfade_secs: u32,
 }
 
 /// Satu preset EQ bawaan.
@@ -41,6 +46,8 @@ fn peta_audio(s: &AudioSettings) -> AndroidAudioSettings {
         bands: s.eq.bands.to_vec(),
         effective_bands: s.eq.gain_efektif().to_vec(),
         deck_sfx: s.deck_sfx,
+        transition_mode: s.transisi.kode().to_string(),
+        crossfade_secs: u32::from(s.crossfade_dtk),
     }
 }
 
@@ -101,6 +108,35 @@ impl KasetCoreHandle {
         self.ubah_audio(|s| s.deck_sfx = on)
     }
 
+    /// `off` | `gapless` | `crossfade`; kode lain diabaikan.
+    pub fn audio_set_transition_mode(
+        &self,
+        mode: String,
+    ) -> Result<AndroidAudioSettings, FfiError> {
+        self.ubah_audio(|s| {
+            if let Some(m) = ModeTransisi::dari_kode(&mode) {
+                s.transisi = m;
+            }
+        })
+    }
+
+    /// Dijepit ke `1..=12` detik.
+    pub fn audio_set_crossfade_secs(&self, secs: u32) -> Result<AndroidAudioSettings, FfiError> {
+        self.ubah_audio(|s| s.crossfade_dtk = audio_transisi::jepit_crossfade(secs))
+    }
+
+    /// Durasi transisi (ms) yang boleh dipakai untuk `lagu aktif → berikutnya`
+    /// menurut setelan tersimpan; `0` = tanpa fade (mode lain / lagu pendek).
+    pub fn audio_fade_ms(&self, current_duration_ms: u64, next_duration_ms: u64) -> u64 {
+        let s = audio_dsp::muat(&self.state.db);
+        audio_transisi::fade_ms(
+            s.transisi,
+            s.crossfade_dtk,
+            current_duration_ms,
+            next_duration_ms,
+        )
+    }
+
     /// `loudnessDb` tersimpan untuk satu lagu (dipakai file offline).
     pub fn audio_loudness_db(&self, video_id: String) -> Option<f32> {
         kaset_core::db::loudness::ambil(&self.state.db, video_id.trim())
@@ -145,6 +181,19 @@ mod tests {
         assert!(h.audio_set_deck_sfx(true).unwrap().deck_sfx);
         assert!(!h.audio_set_normalize(false).unwrap().normalize);
         assert_eq!(h.audio_settings().preset, "flat");
+
+        let awal = h.audio_settings();
+        assert_eq!(
+            (awal.transition_mode.as_str(), awal.crossfade_secs),
+            ("gapless", 4)
+        );
+        assert_eq!(h.audio_fade_ms(200_000, 200_000), 0);
+        h.audio_set_transition_mode("crossfade".into()).unwrap();
+        assert_eq!(h.audio_set_crossfade_secs(50).unwrap().crossfade_secs, 12);
+        assert_eq!(h.audio_fade_ms(200_000, 200_000), 12_000);
+        assert_eq!(h.audio_fade_ms(200_000, 20_000), 0);
+        let tetap = h.audio_set_transition_mode("aneh".into()).unwrap();
+        assert_eq!(tetap.transition_mode, "crossfade");
 
         assert_eq!(h.audio_loudness_db("tidak-ada".into()), None);
         assert!(!h.deck_sfx_pcm("play".into()).is_empty());
