@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,8 +41,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.kaset.mobile.audio.PlaybackUiState
@@ -56,6 +61,7 @@ import app.kaset.mobile.ui.AccentHairline
 import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.Body13
 import app.kaset.mobile.ui.ChamferShape
+import app.kaset.mobile.ui.Display20
 import app.kaset.mobile.ui.Display26
 import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.I18n
@@ -73,6 +79,7 @@ import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetDanger
+import app.kaset.mobile.ui.theme.KasetHuruf
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
@@ -80,6 +87,11 @@ import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
 import app.kaset.mobile.ui.theme.KasetPanel3
 import app.kaset.mobile.ui.theme.KasetSegFill
+import app.kaset.mobile.ui.theme.KasetSudut
+import app.kaset.mobile.ui.theme.KasetTepi
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 @Composable
@@ -111,7 +123,7 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
         bacaTeks(context, uri)
             .onSuccess { teks ->
                 model.imporStatistik(teks) {
-                    it.onSuccess { n -> model.laporPesan("$n event statistik diimpor") }
+                    it.onSuccess { n -> model.laporPesan("$n catatan putar diimpor") }
                         .onFailure { e -> model.laporGalat(model.pesanError(e)) }
                 }
             }
@@ -124,7 +136,7 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
             AccentHairline()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "05 / ${I18n.t("Statistik", "STATISTIK").uppercase()}",
+                    "04 / ${I18n.t("Statistik", "STATISTIK").uppercase()}",
                     style = app.kaset.mobile.ui.Display20,
                     color = KasetInk,
                     maxLines = 1,
@@ -132,7 +144,12 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("TELEMETRY", style = Mono10, color = KasetInkMuted, maxLines = 1)
+                SegTab(
+                    I18n.p("ARSIP PITA", "TAPE ARCHIVE"),
+                    modeArsip,
+                    onClick = { modeArsip = !modeArsip },
+                    peran = Role.Switch,
+                )
             }
             Spacer(Modifier.height(10.dp))
         },
@@ -141,7 +158,7 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = KasetTepi.Layar),
         ) {
             val pesan = model.pesanAksi
             if (pesan != null) {
@@ -187,18 +204,24 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
             }
 
             val st = model.stats
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-            ) {
-                SegTab(I18n.t("HariIni", "HARI INI"), !modeArsip && model.statsRentang == "today", onClick = { modeArsip = false; model.muatStatistik("today") })
-                SegTab(I18n.t("Minggu", "MINGGU"), !modeArsip && model.statsRentang == "week", onClick = { modeArsip = false; model.muatStatistik("week") })
-                SegTab(I18n.t("Bulan", "BULAN"), !modeArsip && model.statsRentang == "month", onClick = { modeArsip = false; model.muatStatistik("month") })
-                SegTab(I18n.t("Tahun", "TAHUN"), !modeArsip && model.statsRentang == "year", onClick = { modeArsip = false; model.muatStatistik("year") })
-                SegTab(I18n.t("Semua", "SEMUA"), !modeArsip && model.statsRentang == "all", onClick = { modeArsip = false; model.muatStatistik("all") })
-                SegTab("ARSIP PITA", modeArsip, onClick = { modeArsip = true })
+            // Lima rentang selalu muat selebar layar; lebar mengikuti panjang label.
+            val rentang = listOf(
+                "today" to I18n.t("HariIni", "HARI INI"),
+                "week" to I18n.t("Minggu", "MINGGU"),
+                "month" to I18n.t("Bulan", "BULAN"),
+                "year" to I18n.t("Tahun", "TAHUN"),
+                "all" to I18n.t("Semua", "SEMUA"),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                rentang.forEach { (kode, label) ->
+                    SegTab(
+                        label,
+                        !modeArsip && model.statsRentang == kode,
+                        onClick = { modeArsip = false; model.muatStatistik(kode) },
+                        modifier = Modifier.weight(label.length + 2f),
+                        padatSamping = 4.dp,
+                    )
+                }
             }
             Spacer(Modifier.height(14.dp))
 
@@ -214,7 +237,10 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
                     Heatmap(st)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "TOTAL ${fmtDur(st.totalMs)} · ${st.eventRows} baris event",
+                        "TOTAL ${fmtDur(st.totalMs)} · " + I18n.p(
+                            "${st.heatmap.count { it.totalMs > 0 }} hari aktif",
+                            "${st.heatmap.count { it.totalMs > 0 }} active days",
+                        ),
                         style = Mono10,
                         color = KasetInkMuted,
                     )
@@ -247,9 +273,9 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
             Spacer(Modifier.height(18.dp))
             SysHead(I18n.t("DataBackup", "STATISTIK"), nomor = "05", meta = "JSON")
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                KasetButton("EKSPOR", { ekspor.launch("kaset-statistik.json") }, kecil = true, aksen = true)
+                KasetButton("EKSPOR", { ekspor.launch("kaset-statistik.json") }, kecil = true)
                 KasetButton("IMPOR", { impor.launch(arrayOf("application/json", "text/*", "*/*")) }, kecil = true)
-                KasetButton("RESET", { konfirmReset = true }, kecil = true)
+                KasetButton(I18n.p("ATUR ULANG", "RESET"), { konfirmReset = true }, kecil = true)
             }
             Spacer(Modifier.height(28.dp))
         }
@@ -258,7 +284,7 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
     if (konfirmReset) {
         AlertDialog(
             onDismissRequest = { konfirmReset = false },
-            title = { Text("Reset statistik?") },
+            title = { Text("Atur ulang statistik?") },
             text = { Text("Seluruh riwayat mendengar di perangkat ini dihapus permanen.") },
             confirmButton = {
                 TextButton(onClick = {
@@ -295,11 +321,11 @@ private fun KpiGrid(st: AndroidListeningStats) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Kpi("ARTIS", "${st.artisUnik}", Modifier.weight(1f))
-            Kpi("STREAK", "${st.streakHari}H", Modifier.weight(1f))
+            Kpi("STREAK", I18n.p("${st.streakHari} hari", "${st.streakHari} days"), Modifier.weight(1f))
             Kpi("RATA/HARI", fmtDur(st.rataHarianMs), Modifier.weight(1f))
         }
         Text(
-            "HARI TERAKTIF · ${st.hariTeraktif ?: "—"}",
+            I18n.p("HARI TERAKTIF", "MOST ACTIVE DAY") + " · " + (st.hariTeraktif?.let { fmtTanggal(it) } ?: "—"),
             style = Mono10,
             color = KasetAccentText,
         )
@@ -308,7 +334,7 @@ private fun KpiGrid(st: AndroidListeningStats) {
 
 @Composable
 private fun Kpi(label: String, nilai: String, modifier: Modifier = Modifier) {
-    val shape = ChamferShape(12.dp)
+    val shape = ChamferShape(KasetSudut.Besar)
     Column(
         modifier
             .clip(shape)
@@ -318,34 +344,69 @@ private fun Kpi(label: String, nilai: String, modifier: Modifier = Modifier) {
     ) {
         Text(label, style = Mono10, color = KasetInkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(4.dp))
-        Text(nilai, style = Display26.copy(fontSize = 20.sp), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(nilai, style = Display20, color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 private fun Heatmap(st: AndroidListeningStats) {
+    // Kolom = minggu kalender Senin–Minggu, kolom terakhir = minggu ini.
+    // Data dipetakan lewat tanggalnya: hari tanpa putaran tetap jadi sel kosong.
+    val hariIni = LocalDate.now()
+    val awal = hariIni.minusDays((hariIni.dayOfWeek.value - 1).toLong()).minusWeeks((MINGGU_HEATMAP - 1).toLong())
+    val perTanggal = st.heatmap.associate { it.tanggal to it.totalMs }
     val max = st.heatmap.maxOfOrNull { it.totalMs }?.coerceAtLeast(1) ?: 1
-    val sel = st.heatmap.takeLast(84)
-    Canvas(Modifier.fillMaxWidth().height(84.dp)) {
-        val kolom = 12
-        val baris = 7
-        val celah = 3.dp.toPx()
-        val w = (size.width - celah * (kolom - 1)) / kolom
-        val h = (size.height - celah * (baris - 1)) / baris
-        for (i in 0 until kolom * baris) {
-            val c = i / baris
-            val r = i % baris
-            val data = sel.getOrNull(c * baris + r)
-            val intensitas = data?.let { (it.totalMs.toFloat() / max).coerceIn(0f, 1f) } ?: 0f
-            val warna = if (intensitas <= 0f) KasetPanel2 else KasetAccent.copy(alpha = 0.18f + intensitas * 0.82f)
-            drawRect(
-                color = warna,
-                topLeft = Offset(c * (w + celah), r * (h + celah)),
-                size = Size(w, h),
-            )
+    val hariAktif = (0 until MINGGU_HEATMAP * 7).count { i ->
+        (perTanggal[awal.plusDays(i.toLong()).toString()] ?: 0L) > 0L
+    }
+    val keterangan = I18n.p(
+        "Heatmap $MINGGU_HEATMAP minggu, $hariAktif hari ada putaran",
+        "$MINGGU_HEATMAP week heatmap, $hariAktif days with plays",
+    )
+    val labelHari = if (I18n.code == "en") {
+        listOf("MON", "", "WED", "", "FRI", "", "SUN")
+    } else {
+        listOf("SEN", "", "RAB", "", "JUM", "", "MIN")
+    }
+    val tinggiSel = 14.dp
+    val celahSel = 3.dp
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(tinggiSel * 7 + celahSel * 6)
+            .clearAndSetSemantics { contentDescription = keterangan },
+    ) {
+        Column(Modifier.width(28.dp), verticalArrangement = Arrangement.spacedBy(celahSel)) {
+            labelHari.forEach { label ->
+                Box(Modifier.height(tinggiSel), contentAlignment = Alignment.CenterStart) {
+                    Text(label, style = Mono10.copy(lineHeight = KasetHuruf.Label), color = KasetInkMuted, maxLines = 1)
+                }
+            }
+        }
+        Spacer(Modifier.width(6.dp))
+        Canvas(Modifier.weight(1f).fillMaxHeight()) {
+            val celah = celahSel.toPx()
+            val w = (size.width - celah * (MINGGU_HEATMAP - 1)) / MINGGU_HEATMAP
+            val h = tinggiSel.toPx()
+            for (c in 0 until MINGGU_HEATMAP) {
+                for (r in 0 until 7) {
+                    val tanggal = awal.plusDays((c * 7 + r).toLong())
+                    if (tanggal.isAfter(hariIni)) continue
+                    val ms = perTanggal[tanggal.toString()] ?: 0L
+                    val intensitas = (ms.toFloat() / max).coerceIn(0f, 1f)
+                    val warna = if (intensitas <= 0f) KasetPanel2 else KasetAccent.copy(alpha = 0.18f + intensitas * 0.82f)
+                    drawRect(
+                        color = warna,
+                        topLeft = Offset(c * (w + celah), r * (h + celah)),
+                        size = Size(w, h),
+                    )
+                }
+            }
         }
     }
 }
+
+private const val MINGGU_HEATMAP = 12
 
 @Composable
 private fun JamBars(st: AndroidListeningStats) {
@@ -376,12 +437,23 @@ private fun JamBars(st: AndroidListeningStats) {
         }
     }
     Spacer(Modifier.height(6.dp))
-    Row(Modifier.fillMaxWidth()) {
-        Text("00", style = Mono10, color = KasetInkMuted, modifier = Modifier.weight(1f))
-        Text("06", style = Mono10, color = KasetInkMuted, modifier = Modifier.weight(1f))
-        Text("12", style = Mono10, color = KasetInkMuted, modifier = Modifier.weight(1f))
-        Text("18", style = Mono10, color = KasetInkMuted, modifier = Modifier.weight(1f))
-        Text("23", style = Mono10, color = KasetInkMuted, modifier = Modifier.weight(1f))
+    LabelJam(celah = 0.dp)
+}
+
+/**
+ * Label jam di bawah grafik 24 batang. Empat kelompok sama lebar, jadi 00/06/12/18
+ * jatuh tepat di tepi kiri batangnya; 23 menempel di ujung kanan.
+ */
+@Composable
+private fun LabelJam(celah: Dp) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(celah)) {
+        listOf("00", "06", "12").forEach {
+            Text(it, style = Mono10, color = KasetInkMuted, maxLines = 1, modifier = Modifier.weight(1f))
+        }
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("18", style = Mono10, color = KasetInkMuted, maxLines = 1)
+            Text("23", style = Mono10, color = KasetInkMuted, maxLines = 1)
+        }
     }
 }
 
@@ -581,8 +653,8 @@ private fun MonthlyRecapSection(model: KasetAppModel) {
             Column(Modifier.weight(1f)) {
                 Text("HARI TERAKTIF", style = Mono10, color = KasetInkMuted)
                 Spacer(Modifier.height(2.dp))
-                val hariTeks = rekap.hariTeraktif?.let { "$it · ${fmtDur(rekap.hariTeraktifMs)}" } ?: "—"
-                Text(hariTeks, style = Mono11, color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val hariTeks = rekap.hariTeraktif?.let { "${fmtTanggal(it)} · ${fmtDur(rekap.hariTeraktifMs)}" } ?: "—"
+                Text(hariTeks, style = Mono11, color = KasetInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Column(Modifier.weight(1f)) {
                 Text("JAM PUNCAK", style = Mono10, color = KasetInkMuted)
@@ -749,16 +821,7 @@ private fun RecapHourlyBars(distribusiJam: List<Long>, jamPuncak: Int?) {
             }
         }
         Spacer(Modifier.height(4.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("00", style = Mono10, color = KasetInkMuted)
-            Text("06", style = Mono10, color = KasetInkMuted)
-            Text("12", style = Mono10, color = KasetInkMuted)
-            Text("18", style = Mono10, color = KasetInkMuted)
-            Text("23", style = Mono10, color = KasetInkMuted)
-        }
+        LabelJam(celah = 2.dp)
     }
 }
 
@@ -814,8 +877,16 @@ private fun fmtDur(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
     val j = s / 3600
     val m = (s % 3600) / 60
-    return if (j > 0) "${j}J ${m}M" else "${m}M ${s % 60}D"
+    val jam = I18n.p("j", "h")
+    val detik = I18n.p("dtk", "s")
+    return if (j > 0) "${j}$jam ${m}m" else "${m}m ${s % 60}$detik"
 }
+
+/** "2026-12-11" → "Jum, 11 Des 2026". */
+private fun fmtTanggal(iso: String): String = runCatching {
+    val lokal = Locale.forLanguageTag(if (I18n.code == "en") "en-US" else "id-ID")
+    LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("EEE, d MMM yyyy", lokal))
+}.getOrDefault(iso)
 
 private suspend fun <T> withContextIo(blok: suspend () -> T): T =
     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { blok() }

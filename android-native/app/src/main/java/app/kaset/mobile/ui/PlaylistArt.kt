@@ -32,6 +32,7 @@ import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel2
+import app.kaset.mobile.ui.theme.KasetSudut
 import coil.compose.AsyncImage
 
 /**
@@ -50,7 +51,7 @@ fun PlaylistArt(pl: AndroidPlaylist, size: Dp, modifier: Modifier = Modifier) {
         return
     }
     val urls = pl.coverUrls.filter { it.isNotBlank() }
-    val sudut = ChamferShape(if (size > 80.dp) 12.dp else 8.dp)
+    val sudut = ChamferShape(if (size > 80.dp) KasetSudut.Besar else KasetSudut.Kecil)
     Box(
         modifier = modifier
             .size(size)
@@ -111,7 +112,7 @@ private fun warnaHex(hex: String): Color = runCatching {
  */
 @Composable
 private fun GenerativeArt(spec: AndroidGenerativeCover, nama: String, size: Dp, modifier: Modifier) {
-    val sudut = ChamferShape(if (size > 80.dp) 12.dp else 8.dp)
+    val sudut = ChamferShape(if (size > 80.dp) KasetSudut.Besar else KasetSudut.Kecil)
     Box(
         modifier = modifier
             .size(size)
@@ -190,4 +191,12 @@ private fun GenerativeArt(spec: AndroidGenerativeCover, nama: String, size: Dp, 
             )
         }
     }
+}
+
+/** Nama mode cover untuk ditampilkan (nilai tersimpannya tetap bahasa Inggris). */
+fun labelModeCover(mode: String): String = when (mode.lowercase()) {
+    "auto" -> I18n.p("OTOMATIS", "AUTO")
+    "custom" -> I18n.p("KUSTOM", "CUSTOM")
+    "generative" -> I18n.p("GENERATIF", "GENERATIVE")
+    else -> mode.uppercase()
 }

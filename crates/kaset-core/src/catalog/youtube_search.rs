@@ -4,7 +4,8 @@ use super::youtube_music::parse_duration_ms;
 use crate::error::{AppError, AppResult};
 use crate::models::Track;
 
-const YT_SEARCH_ENDPOINT: &str = "https://youtubei.googleapis.com/youtubei/v1/search?prettyPrint=false";
+const YT_SEARCH_ENDPOINT: &str =
+    "https://youtubei.googleapis.com/youtubei/v1/search?prettyPrint=false";
 
 /// Batas maksimal durasi video (30 menit) untuk menyaring podcast/kompilasi panjang.
 pub(crate) const MAX_VIDEO_DURATION_MS: u64 = 1_800_000;
@@ -95,10 +96,7 @@ pub fn parse_youtube_search_json(val: &Value) -> Vec<Track> {
 
 /// Pencarian fallback ke YouTube biasa (`/youtubei/v1/search`, client `WEB`)
 /// untuk menangkap artis/rilisan indie yang belum masuk indeks YouTube Music.
-pub async fn search_youtube_videos(
-    client: &reqwest::Client,
-    query: &str,
-) -> AppResult<Vec<Track>> {
+pub async fn search_youtube_videos(client: &reqwest::Client, query: &str) -> AppResult<Vec<Track>> {
     let body = json!({
         "context": {
             "client": {

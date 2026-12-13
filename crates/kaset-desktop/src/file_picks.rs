@@ -62,7 +62,8 @@ impl Root {
                     if let Err(e) = auth_sync::simpan_avatar_lokal(&jpeg_bytes) {
                         self.show_toast(format!("Gagal simpan avatar: {e}"), ToastKind::Danger);
                     } else {
-                        let _ = db::set_setting(&self.state.db, "profil_avatar_pending_upload", "1");
+                        let _ =
+                            db::set_setting(&self.state.db, "profil_avatar_pending_upload", "1");
                         let _ = db::set_setting(&self.state.db, "profil_avatar_reset_google", "0");
                         self.jadwalkan_auto_sync();
                         self.show_toast("Foto profil diperbarui", ToastKind::Ok);

@@ -98,6 +98,8 @@ import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
 import app.kaset.mobile.ui.theme.KasetPanel3
 import app.kaset.mobile.ui.theme.KasetSegFill
+import app.kaset.mobile.ui.theme.KasetSudut
+import app.kaset.mobile.ui.theme.KasetTepi
 import kotlinx.coroutines.launch
 
 @Composable
@@ -181,7 +183,7 @@ fun SettingsScreen(
             AccentHairline()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "04 / ${I18n.t("Setelan", "SETELAN").uppercase()}",
+                    "05 / ${I18n.t("Setelan", "SETELAN").uppercase()}",
                     style = Display20,
                     color = KasetInk,
                     maxLines = 1,
@@ -191,7 +193,7 @@ fun SettingsScreen(
                 Spacer(Modifier.width(8.dp))
                 Box(
                     Modifier
-                        .clip(ChamferShape(6.dp))
+                        .clip(ChamferShape(KasetSudut.Kecil))
                         .background(KasetAccentSoft)
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
@@ -210,7 +212,7 @@ fun SettingsScreen(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = KasetTepi.Layar),
         ) {
 
         val pesan = model.pesanAksi
@@ -235,7 +237,7 @@ fun SettingsScreen(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .clip(ChamferShape(10.dp))
+                        .clip(ChamferShape(KasetSudut.Sedang))
                         .background(KasetPanel2)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
@@ -248,7 +250,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     if (model.auth?.loggedIn == true) {
-                        "Mesin audio Media3 + kaset-core (Rust). Playlist disalin ke cloud setelah sync."
+                        "Mesin audio Media3 + kaset-core (Rust). Playlist disalin ke cloud setelah sinkron."
                     } else {
                         "Mesin audio Media3 + kaset-core (Rust). Semua pustaka tersimpan lokal."
                     },
@@ -357,7 +359,7 @@ fun SettingsScreen(
         }
 
         Spacer(Modifier.height(22.dp))
-        SysHead("Waktu Tidur", nomor = "01", meta = if (state.sleepRemainingMs != 0L) formatTimer(state.sleepRemainingMs).ifEmpty { "AKHIR LAGU" } else "OFF")
+        SysHead(I18n.p("Timer Tidur", "Sleep Timer"), nomor = "01", meta = if (state.sleepRemainingMs != 0L) formatTimer(state.sleepRemainingMs).ifEmpty { "AKHIR LAGU" } else I18n.p("MATI", "OFF"))
         Text(
             "Musik berhenti otomatis. Pilihan \"Akhir Lagu\" menunggu trek aktif selesai.",
             style = Body12,
@@ -365,7 +367,7 @@ fun SettingsScreen(
         )
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-            SegTab("OFF", state.sleepChoiceMs == 0L, { model.playback.setSleepTimer(0L) })
+            SegTab(I18n.p("MATI", "OFF"), state.sleepChoiceMs == 0L, { model.playback.setSleepTimer(0L) })
             SegTab("15m", state.sleepChoiceMs == 900_000L, { model.playback.setSleepTimer(900L) })
             SegTab("30m", state.sleepChoiceMs == 1_800_000L, { model.playback.setSleepTimer(1_800L) })
             SegTab("60m", state.sleepChoiceMs == 3_600_000L, { model.playback.setSleepTimer(3_600L) })
@@ -383,7 +385,7 @@ fun SettingsScreen(
             meta = when {
                 auth?.loggedIn == true -> "AKTIF"
                 auth == null -> "MEMERIKSA…"
-                else -> "OFF"
+                else -> I18n.p("MATI", "OFF")
             },
         )
         if (auth == null) {
@@ -391,7 +393,7 @@ fun SettingsScreen(
         } else if (!auth.supabaseConfigured) {
             Text(
                 "Build ini belum membawa KASET_SUPABASE_URL / KASET_SUPABASE_ANON_KEY, " +
-                    "jadi login Google dan cloud sync dimatikan. Aplikasi tetap berjalan penuh secara offline.",
+                    "jadi login Google dan sinkron cloud dimatikan. Aplikasi tetap berjalan penuh secara offline.",
                 style = Body12,
                 color = KasetInkMuted,
             )
@@ -406,7 +408,7 @@ fun SettingsScreen(
             Text(auth.email ?: auth.userId.orEmpty(), style = Mono10, color = KasetInkMuted)
             Spacer(Modifier.height(6.dp))
             Text(
-                "SYNC TERAKHIR · ${formatTanggal(auth.lastSyncMs)}",
+                "SINKRON TERAKHIR · ${formatTanggal(auth.lastSyncMs)}",
                 style = Mono10,
                 color = KasetAccentText,
             )
@@ -452,14 +454,13 @@ fun SettingsScreen(
             PanelBox(Modifier.fillMaxWidth()) {
                 Column {
                     Text(
-                        "YOUTUBE LIKED SYNC",
+                        I18n.p("SINKRON YOUTUBE LIKED", "YOUTUBE LIKED SYNC"),
                         style = Mono10.copy(fontWeight = FontWeight.Bold),
                         color = KasetAccentText,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Tarik lagu yang Anda Like di YouTube ke playlist khusus \"YouTube Liked\". " +
-                            "Atur filter non-musik di bawah; MATI menyertakan lagu indie yang tidak berkategori Musik.",
+                        "Tarik lagu yang kamu Like di YouTube ke playlist \"YouTube Liked\".",
                         style = Body12,
                         color = KasetInkMuted,
                     )
@@ -472,14 +473,13 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         KasetButton(
-                            if (model.isSyncingYouTubeLiked) "MENYINKRONKAN…" else "SYNC YOUTUBE LIKED",
+                            if (model.isSyncingYouTubeLiked) "MENYINKRONKAN…" else I18n.p("SINKRONKAN LIKED", "SYNC LIKED"),
                             {
                                 model.mulaiSyncYoutubeLiked("kaset://auth/callback") { url ->
                                     bukaOAuth(context, url)
                                 }
                             },
                             kecil = true,
-                            aksen = true,
                             enabled = !model.isSyncingYouTubeLiked && !model.sibukAuth,
                         )
                         if (model.isSyncingYouTubeLiked) {
@@ -505,7 +505,7 @@ fun SettingsScreen(
         Spacer(Modifier.height(22.dp))
         SysHead(I18n.p("Impor", "Import"), nomor = "03", meta = "YOUTUBE · CSV · LRC")
         Text(
-            "Impor playlist dari tautan YouTube atau berkas CSV/JSON (4 tahap: parse, cocokkan, review, ekspor gagal), " +
+            "Impor playlist dari tautan YouTube atau berkas CSV/JSON (4 tahap: baca, cocokkan, tinjau, ekspor yang gagal), " +
                 "atau muat berkas lirik .lrc untuk lagu yang sedang diputar.",
             style = Body12,
             color = KasetInkMuted,
@@ -516,7 +516,6 @@ fun SettingsScreen(
                 "IMPOR PLAYLIST",
                 { imporBuka = true },
                 kecil = true,
-                aksen = true,
             )
             KasetButton(
                 "IMPOR LIRIK .LRC",
@@ -542,7 +541,6 @@ fun SettingsScreen(
                 "EKSPOR JSON",
                 { eksporJson.launch("kaset-cadangan.json") },
                 kecil = true,
-                aksen = true,
             )
             KasetButton(
                 "IMPOR JSON",
@@ -592,7 +590,6 @@ fun SettingsScreen(
                 if (model.sibukUpdate) "MEMERIKSA…" else I18n.t("CekPembaruan", "CEK PEMBARUAN"),
                 { model.cekPembaruan() },
                 kecil = true,
-                aksen = true,
                 enabled = !model.sibukUpdate,
             )
             if (model.pembaruan?.available == true) {
@@ -672,7 +669,7 @@ fun SettingsScreen(
         Text(
             "Kaset Native ${model.versiApp} · arm64-v8a. " +
                 if (model.auth?.loggedIn == true) {
-                    "Cloud sync aktif: playlist, favorit, dan riwayat disalin ke Supabase (${model.auth?.email ?: "akun Google"})."
+                    "Sinkron cloud aktif: playlist, favorit, dan riwayat disalin ke Supabase (${model.auth?.email ?: "akun Google"})."
                 } else {
                     "Tidak ada telemetri. Data tidak meninggalkan perangkat."
                 },
@@ -792,9 +789,9 @@ private fun ToggleBaris(judul: String, aktif: Boolean, onClick: () -> Unit) {
             Modifier
                 .width(44.dp)
                 .height(24.dp)
-                .clip(ChamferShape(6.dp))
+                .clip(ChamferShape(KasetSudut.Kecil))
                 .background(trackBg)
-                .border(1.dp, trackBorder, ChamferShape(6.dp))
+                .border(1.dp, trackBorder, ChamferShape(KasetSudut.Kecil))
                 .padding(2.dp),
             contentAlignment = Alignment.CenterStart,
         ) {

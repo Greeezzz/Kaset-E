@@ -56,6 +56,8 @@ import app.kaset.mobile.ui.theme.KasetLirikBorder
 import app.kaset.mobile.ui.theme.KasetLirikMuted
 import app.kaset.mobile.ui.theme.KasetLirikPill
 import app.kaset.mobile.ui.theme.KasetLirikText
+import app.kaset.mobile.ui.theme.KasetSudut
+import app.kaset.mobile.ui.theme.KasetTepi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -235,7 +237,7 @@ fun LyricsPanel(
                     "Lirik ini tidak bertimestamp — klik tidak akan melompat.",
                     style = Mono10,
                     color = KasetLirikMuted,
-                    modifier = Modifier.padding(start = 20.dp, top = 4.dp),
+                    modifier = Modifier.padding(start = KasetTepi.Layar, top = 4.dp),
                 )
             }
 
@@ -253,9 +255,9 @@ fun LyricsPanel(
                     ) {
                         Row(
                             Modifier
-                                .clip(ChamferShape(6.dp))
+                                .clip(ChamferShape(KasetSudut.Kecil))
                                 .background(KasetLirikPill)
-                                .border(1.dp, KasetLirikBorder, ChamferShape(6.dp))
+                                .border(1.dp, KasetLirikBorder, ChamferShape(KasetSudut.Kecil))
                                 .clickable(role = Role.Button) {
                                     c.ikutOtomatis = true
                                     scope.launch {

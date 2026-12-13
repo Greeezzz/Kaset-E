@@ -16,6 +16,7 @@ import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.theme.KasetLirikMuted
 import app.kaset.mobile.ui.theme.KasetLirikText
+import app.kaset.mobile.ui.theme.KasetTepi
 
 /**
  * State kosong panel lirik (selalu di atas latar gelap): sedang memuat dari
@@ -25,7 +26,7 @@ import app.kaset.mobile.ui.theme.KasetLirikText
 internal fun LyricsEmptyView(memuat: Boolean) {
     if (memuat) {
         Row(
-            Modifier.padding(start = 20.dp, top = 28.dp),
+            Modifier.padding(start = KasetTepi.Layar, top = 28.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LoadingDot()
@@ -33,7 +34,7 @@ internal fun LyricsEmptyView(memuat: Boolean) {
             Text("MENGAMBIL LIRIK DARI LRCLIB…", style = Mono10, color = KasetLirikMuted)
         }
     } else {
-        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 28.dp)) {
+        Column(Modifier.padding(start = KasetTepi.Layar, end = KasetTepi.Layar, top = 28.dp)) {
             Text(
                 "LIRIK TIDAK TERSEDIA",
                 style = Mono11.copy(fontWeight = FontWeight.Bold),

@@ -1363,7 +1363,9 @@ async fn sinkron_profil_dan_preferensi(
         .flatten()
         .as_deref()
         == Some("1");
-    let cached_url = db::get_setting(db, "profil_avatar_cached_url").ok().flatten();
+    let cached_url = db::get_setting(db, "profil_avatar_cached_url")
+        .ok()
+        .flatten();
     let cloud_avatar = cloud
         .as_ref()
         .and_then(|c| c.avatar_url.as_deref())
@@ -1405,8 +1407,8 @@ async fn sinkron_profil_dan_preferensi(
             target_avatar_push = Some(google_url);
         }
     } else if let Some(ref c_url) = cloud_avatar {
-        let perlu_unduh =
-            cached_url.as_deref() != Some(c_url.as_str()) || !avatar_path().is_some_and(|p| p.is_file());
+        let perlu_unduh = cached_url.as_deref() != Some(c_url.as_str())
+            || !avatar_path().is_some_and(|p| p.is_file());
         if perlu_unduh {
             if unduh_avatar(c_url).await.is_ok() {
                 let _ = db::set_setting(db, "profil_avatar_cached_url", c_url);

@@ -124,6 +124,7 @@ fun CassetteDeck(
     tiltEnabled: Boolean = false,
     indikator: List<String> = emptyList(),
     tinggiTersedia: Dp = Dp.Unspecified,
+    onJudulTerpotong: (Boolean) -> Unit = {},
 ) {
     var pakaiCover by remember { mutableStateOf(true) }
     val animasiAktif = Tampilan.animasi
@@ -216,6 +217,7 @@ fun CassetteDeck(
                     pakaiCover = pakaiCover,
                     progress = progress,
                     sudut = { sudut },
+                    onJudulTerpotong = onJudulTerpotong,
                     modifier = Modifier
                         .size(lebar, lebar / RASIO_KASET)
                         .graphicsLayer {
@@ -247,6 +249,7 @@ private fun BadanKaset(
     pakaiCover: Boolean,
     progress: Float,
     sudut: () -> Float,
+    onJudulTerpotong: (Boolean) -> Unit,
     modifier: Modifier,
 ) {
     val judul = state.title.ifBlank { I18n.p("KASET KOSONG", "NO CASSETTE") }
@@ -290,7 +293,7 @@ private fun BadanKaset(
             )
         }
         Kotak(xTeks, h * 0.176f, w * 0.906f - xTeks, h * 0.098f) {
-            TeksDek(judul, CassetteTitle.copy(fontSize = 17.sp, lineHeight = 19.sp), KasetDekLabelInk)
+            TeksDek(judul, CassetteTitle.copy(fontSize = 17.sp, lineHeight = 19.sp), KasetDekLabelInk, onJudulTerpotong)
         }
         Kotak(xTeks, h * 0.276f, w * 0.906f - xTeks, h * 0.076f) {
             TeksDek(artis, Mono10, KasetDekLabelMuted)
@@ -362,7 +365,12 @@ private fun Kotak(
 }
 
 @Composable
-private fun TeksDek(teks: String, gaya: androidx.compose.ui.text.TextStyle, warna: androidx.compose.ui.graphics.Color) {
+private fun TeksDek(
+    teks: String,
+    gaya: androidx.compose.ui.text.TextStyle,
+    warna: androidx.compose.ui.graphics.Color,
+    onTerpotong: ((Boolean) -> Unit)? = null,
+) {
     Text(
         teks,
         style = gaya,
@@ -371,6 +379,7 @@ private fun TeksDek(teks: String, gaya: androidx.compose.ui.text.TextStyle, warn
         overflow = TextOverflow.Ellipsis,
         // Slot boleh lebih pendek dari tinggi baris; jangan sampai barisnya dibuang.
         modifier = Modifier.wrapContentHeight(unbounded = true),
+        onTextLayout = { hasil -> onTerpotong?.invoke(hasil.hasVisualOverflow || hasil.isLineEllipsized(0)) },
     )
 }
 
@@ -553,8 +562,8 @@ private fun LcdStrip(state: PlaybackUiState, progress: Float, modifier: Modifier
                     when {
                         state.isResolving || state.isBuffering -> "MENCARI STREAM"
                         state.status == "error" -> "GAGAL"
-                        state.isPlaying -> "PLAY"
-                        else -> "PAUSE"
+                        state.isPlaying -> I18n.p("PUTAR", "PLAY")
+                        else -> I18n.p("JEDA", "PAUSE")
                     },
                     style = Mono10,
                     color = KasetLcdMuted,

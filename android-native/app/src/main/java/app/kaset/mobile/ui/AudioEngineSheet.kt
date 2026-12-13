@@ -61,6 +61,7 @@ import app.kaset.mobile.ui.theme.KasetLineStrong
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel3
 import app.kaset.mobile.ui.theme.KasetSegFill
+import app.kaset.mobile.ui.theme.KasetSudut
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -109,19 +110,19 @@ fun AudioEngineSheet(
                         .padding(bottom = 16.dp),
                 ) {
                     val infoNormalisasi = when {
-                        !setelan.normalize -> I18n.p("NONAKTIF", "OFF")
+                        !setelan.normalize -> I18n.p("nonaktif", "off")
                         loudness != null -> {
                             val gain = KasetDsp.gainNormalisasiDb(loudness)
-                            I18n.p("LAGU INI", "THIS TRACK") + ": " +
+                            I18n.p("lagu ini", "this track") + ": " +
                                 String.format(Locale.US, "%+.1f dB", gain)
                         }
                         state.videoId != null ->
-                            I18n.p("LAGU INI: DATA TIDAK ADA (0 dB)", "THIS TRACK: NO DATA (0 dB)")
-                        else -> I18n.p("BELUM ADA LAGU", "NO TRACK")
+                            I18n.p("lagu ini belum punya data loudness (0 dB)", "no loudness data for this track (0 dB)")
+                        else -> I18n.p("belum ada lagu", "no track")
                     }
                     BarisSakelar(
                         judul = I18n.p("NORMALISASI VOLUME", "VOLUME NORMALIZATION"),
-                        keterangan = "TARGET -14 LUFS · $infoNormalisasi",
+                        keterangan = "Target -14 LUFS · $infoNormalisasi",
                         aktif = setelan.normalize,
                         onUbah = { model.setNormalisasi(it) },
                     )
@@ -129,9 +130,9 @@ fun AudioEngineSheet(
                     BarisSakelar(
                         judul = I18n.p("EQ GRAFIS 10-BAND", "10-BAND GRAPHIC EQ"),
                         keterangan = if (setelan.eqEnabled) {
-                            I18n.p("AKTIF · PREAMP OTOMATIS", "ON · AUTO PREAMP")
+                            I18n.p("Aktif · preamp otomatis", "On · auto preamp")
                         } else {
-                            I18n.p("NONAKTIF", "OFF")
+                            I18n.p("Nonaktif", "Off")
                         },
                         aktif = setelan.eqEnabled,
                         onUbah = { model.setEqAktif(it) },
@@ -143,7 +144,7 @@ fun AudioEngineSheet(
                         for (p in model.audioPresets) {
                             ChipPreset(p.label, p.code, setelan) { model.pilihPreset(p.code) }
                         }
-                        ChipPreset("CUSTOM", KODE_CUSTOM, setelan) { model.pilihPreset(KODE_CUSTOM) }
+                        ChipPreset(I18n.p("KUSTOM", "CUSTOM"), KODE_CUSTOM, setelan) { model.pilihPreset(KODE_CUSTOM) }
                     }
                     Spacer(Modifier.height(10.dp))
                     val kelompok = if (satuBaris) {
@@ -166,7 +167,7 @@ fun AudioEngineSheet(
                         }
                         Spacer(Modifier.height(10.dp))
                     }
-                    KasetButton("RESET EQ", { model.resetEq() }, kecil = true)
+                    KasetButton(I18n.p("ATUR ULANG EQ", "RESET EQ"), { model.resetEq() }, kecil = true)
                     Spacer(Modifier.height(6.dp))
                     Divider()
                     SeksiTransisi(
@@ -179,8 +180,8 @@ fun AudioEngineSheet(
                     BarisSakelar(
                         judul = I18n.p("SUARA MEKANIK DEK", "DECK SFX"),
                         keterangan = I18n.p(
-                            "KLIK KASET SAAT PLAY, NEXT, DAN BUKA/TUTUP DEK",
-                            "CASSETTE CLICKS ON PLAY, SKIP, AND DECK OPEN/CLOSE",
+                            "Bunyi klik kaset saat memutar, ganti lagu, dan buka/tutup dek",
+                            "Cassette clicks on play, skip, and deck open/close",
                         ),
                         aktif = setelan.deckSfx,
                         onUbah = { model.setDeckSfx(it) },
@@ -209,10 +210,10 @@ private fun BarisSakelar(
         Column(Modifier.weight(1f)) {
             Text(judul, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
             Spacer(Modifier.height(3.dp))
-            Text(keterangan, style = Mono10, color = KasetInkMuted)
+            Text(keterangan, style = Body12, color = KasetInkMuted)
         }
         Spacer(Modifier.width(12.dp))
-        val bentuk = ChamferShape(6.dp)
+        val bentuk = ChamferShape(KasetSudut.Kecil)
         Box(
             Modifier
                 .width(44.dp)
@@ -285,7 +286,7 @@ private fun SeksiTransisi(
                     "The next track follows without a gap when it is ready.",
                 )
             },
-            style = Mono10,
+            style = Body12,
             color = KasetInkMuted,
         )
         if (setelan.transitionMode == "crossfade") {
@@ -297,7 +298,7 @@ private fun SeksiTransisi(
 
 @Composable
 private fun ChipPilihan(label: String, dipilih: Boolean, onClick: () -> Unit) {
-    val bentuk = ChamferShape(6.dp)
+    val bentuk = ChamferShape(KasetSudut.Kecil)
     Box(
         Modifier
             .heightIn(min = 48.dp)
@@ -406,7 +407,7 @@ private fun ChipPreset(
     val dipilih = setelan.eqEnabled && setelan.preset == kode
     // TAPE WARMTH = preset khas Kaset: disorot walau belum dipilih.
     val khas = kode == KODE_TAPE
-    val bentuk = ChamferShape(6.dp)
+    val bentuk = ChamferShape(KasetSudut.Kecil)
     Box(
         Modifier
             .heightIn(min = 48.dp)

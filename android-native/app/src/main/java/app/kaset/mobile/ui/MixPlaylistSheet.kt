@@ -151,7 +151,7 @@ fun MixPlaylistSheet(model: KasetAppModel, onTutup: () -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "Dedupe dan urutan dihitung Rust; hasil simpan langsung ikut auto-sync.",
+                "Dedupe dan urutan dihitung Rust; hasil simpan langsung ikut sinkron otomatis.",
                 style = Mono10,
                 color = KasetInkMuted,
             )

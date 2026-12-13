@@ -116,12 +116,9 @@ pub fn muat(root: &mut Root) {
     }
 
     let raw_cfg = kaset_core::remote_config::muat_recap_config(&root.state.db);
-    root.stats_bulan_arsip = kaset_core::db::stats::daftar_bulan_arsip(
-        &root.state.db,
-        ofset_lokal_ms(),
-        sekarang_ms,
-    )
-    .unwrap_or_default();
+    root.stats_bulan_arsip =
+        kaset_core::db::stats::daftar_bulan_arsip(&root.state.db, ofset_lokal_ms(), sekarang_ms)
+            .unwrap_or_default();
     root.recap_remote_cfg = kaset_core::remote_config::resolve_recap_banner(
         &raw_cfg,
         &root.stats_bulan_arsip,
@@ -1116,7 +1113,13 @@ fn render_jcard_header(rekap: &kaset_core::db::stats::RekapBulanan) -> Div {
             .text_size(theme::ts_label())
             .font_family(theme::font_mono())
             .font_weight(gpui::FontWeight::BOLD)
-            .flex().flex_row().items_center().gap_1p5().text_color(theme::danger()).child(div().w(px(6.0)).h(px(6.0)).bg(theme::danger())).child("REC")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1p5()
+            .text_color(theme::danger())
+            .child(div().w(px(6.0)).h(px(6.0)).bg(theme::danger()))
+            .child("REC")
     } else {
         div()
             .px_2()
@@ -1749,10 +1752,16 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                 .flex_row()
                 .gap_2()
                 .flex_wrap()
-                .child(kartu("PUTAR", format!("{}", rekap.jumlah_putar), "sesi lagu").rounded(px(2.0)))
+                .child(
+                    kartu("PUTAR", format!("{}", rekap.jumlah_putar), "sesi lagu").rounded(px(2.0)),
+                )
                 .child(kartu("LAGU UNIK", format!("{}", rekap.lagu_unik), "judul").rounded(px(2.0)))
-                .child(kartu("ARTIS UNIK", format!("{}", rekap.artis_unik), "artis").rounded(px(2.0)))
-                .child(kartu("HARI AKTIF", format!("{}", rekap.hari_aktif), "hari").rounded(px(2.0))),
+                .child(
+                    kartu("ARTIS UNIK", format!("{}", rekap.artis_unik), "artis").rounded(px(2.0)),
+                )
+                .child(
+                    kartu("HARI AKTIF", format!("{}", rekap.hari_aktif), "hari").rounded(px(2.0)),
+                ),
         )
         .child(ui::card_rule())
         .child(
@@ -1840,12 +1849,14 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                         )),
                     );
             }
-            aksi.child(ui::ghost("arsip-export-png", "EXPORT PNG").on_click(
-                cx.listener(|this, _, _w, cx| {
-                    ekspor_kartu_png(this);
-                    cx.notify();
-                }),
-            ))
+            aksi.child(
+                ui::ghost("arsip-export-png", "EXPORT PNG").on_click(cx.listener(
+                    |this, _, _w, cx| {
+                        ekspor_kartu_png(this);
+                        cx.notify();
+                    },
+                )),
+            )
         });
 
     wrap = wrap.child(kartu_pita);

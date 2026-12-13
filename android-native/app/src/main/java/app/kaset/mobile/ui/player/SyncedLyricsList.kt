@@ -140,8 +140,8 @@ internal fun SyncedLyricsList(
                         val lyricColor by animateColorAsState(
                             targetValue = when {
                                 aktif -> KasetLirikText
-                                lewat -> KasetLirikMuted.copy(alpha = 0.38f)
-                                else -> KasetLirikMuted.copy(alpha = 0.62f)
+                                lewat -> KasetLirikMuted.copy(alpha = 0.58f)
+                                else -> KasetLirikMuted.copy(alpha = 0.76f)
                             },
                             animationSpec = KasetMotion.colorSpec(KasetMotion.MED_MS),
                             label = "lyricColor",
@@ -169,7 +169,7 @@ internal fun SyncedLyricsList(
                             Text(
                                 kedua,
                                 style = LyricRoman,
-                                color = KasetLirikMuted.copy(alpha = if (aktif) 0.7f else 0.4f),
+                                color = KasetLirikMuted.copy(alpha = if (aktif) 0.95f else 0.8f),
                                 textAlign = TextAlign.Start,
                             )
                         }
@@ -178,7 +178,7 @@ internal fun SyncedLyricsList(
                             Text(
                                 terjemah,
                                 style = LyricTranslation,
-                                color = KasetLirikText.copy(alpha = if (aktif) 0.82f else 0.42f),
+                                color = KasetLirikText.copy(alpha = if (aktif) 0.9f else 0.6f),
                                 textAlign = TextAlign.Start,
                                 modifier = Modifier.padding(top = 2.dp),
                             )

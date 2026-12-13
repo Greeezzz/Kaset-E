@@ -61,9 +61,7 @@ unsafe extern "system" fn wndproc_titlebar_fix(
         WNDPROC,
     };
 
-    if msg == WM_NCLBUTTONDOWN
-        && matches!(wparam as u32, HTMINBUTTON | HTMAXBUTTON | HTCLOSE)
-    {
+    if msg == WM_NCLBUTTONDOWN && matches!(wparam as u32, HTMINBUTTON | HTMAXBUTTON | HTCLOSE) {
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
     let orig = ORIG_WNDPROC.load(Ordering::SeqCst);

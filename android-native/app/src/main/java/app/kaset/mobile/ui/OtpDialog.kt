@@ -32,6 +32,7 @@ import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel
+import app.kaset.mobile.ui.theme.KasetSudut
 import kotlinx.coroutines.delay
 
 /**
@@ -59,7 +60,7 @@ fun OtpDialog(model: KasetAppModel, onDismiss: () -> Unit) {
     }
 
     Dialog(onDismissRequest = { if (!sibuk) onDismiss() }) {
-        val dlgShape = ChamferShape(12.dp)
+        val dlgShape = ChamferShape(KasetSudut.Besar)
         Column(
             Modifier
                 .fillMaxWidth()

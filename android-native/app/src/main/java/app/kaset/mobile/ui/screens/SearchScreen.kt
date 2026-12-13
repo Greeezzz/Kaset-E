@@ -3,6 +3,7 @@ package app.kaset.mobile.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +44,7 @@ import app.kaset.mobile.ui.KasetIcons
 import app.kaset.mobile.ui.KasetTextField
 import app.kaset.mobile.ui.LepaskanFokus
 import app.kaset.mobile.ui.LoadingDot
+import app.kaset.mobile.ui.MinTouchTarget
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.PilihPlaylistDialog
@@ -55,6 +57,7 @@ import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
+import app.kaset.mobile.ui.theme.KasetTepi
 import kotlinx.coroutines.delay
 
 /**
@@ -124,7 +127,7 @@ fun SearchScreen(
             Spacer(Modifier.height(14.dp))
         },
     ) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = KasetTepi.Layar)) {
             val galat = model.galatCari
             if (galat != null) {
                 ErrorBanner(galat)
@@ -145,15 +148,22 @@ fun SearchScreen(
                                 I18n.t("RiwayatPencarian", "Riwayat Pencarian"),
                                 meta = "${model.riwayatCari.size}",
                                 modifier = Modifier.weight(1f),
+                                jarakBawah = 0.dp,
                             )
-                            Text(
-                                I18n.t("HapusRiwayat", "HAPUS SEMUA"),
-                                style = Mono10.copy(fontWeight = FontWeight.Bold),
-                                color = KasetInkMuted,
-                                modifier = Modifier
+                            Box(
+                                Modifier
+                                    .height(MinTouchTarget)
                                     .clickable { model.hapusSemuaRiwayatCari() }
-                                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                            )
+                                    .padding(start = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    I18n.t("HapusRiwayat", "HAPUS SEMUA"),
+                                    style = Mono10.copy(fontWeight = FontWeight.Bold),
+                                    color = KasetInkMuted,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                         LazyColumn(Modifier.fillMaxSize()) {
                             itemsIndexed(riwayat, key = { i, q -> "hist_${i}_${q}" }) { _, q ->
@@ -164,7 +174,7 @@ fun SearchScreen(
                                             teks = q
                                             model.cariDanSimpan(q)
                                         }
-                                        .padding(vertical = 11.dp),
+                                        .padding(vertical = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
@@ -210,7 +220,7 @@ fun SearchScreen(
                             modifier = Modifier.padding(bottom = 6.dp),
                         )
                     }
-                    SysHead("Hasil Pencarian", meta = "${model.hasilCari.size} TRACK")
+                    SysHead("Hasil Pencarian", meta = "${model.hasilCari.size} ${I18n.p("LAGU", "TRACKS")}")
                     LazyColumn(Modifier.fillMaxSize()) {
                         itemsIndexed(model.hasilCari, key = { i, t -> "res_${i}_${t.videoId}" }) { i, t ->
                             TrackRow(

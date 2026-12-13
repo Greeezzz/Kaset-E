@@ -22,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,6 +36,7 @@ import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
+import app.kaset.mobile.ui.theme.KasetSudut
 
 /**
  * Filter YouTube Liked (v1.3.0, poin #6): status ON/OFF + mode (MATI / SEIMBANG /
@@ -54,40 +54,15 @@ fun LikedFilterPanel(
 ) {
     val status = model.filterLiked
     val kode = status?.mode ?: "balanced"
-    val aktif = status?.enabled ?: true
-    val label = status?.label ?: "SEIMBANG"
     val sibuk = model.isSyncingYouTubeLiked || model.sibukBersih
 
     Column(modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                I18n.p("FILTER NON-MUSIK", "NON-MUSIC FILTER"),
-                style = Mono10.copy(fontWeight = FontWeight.Bold),
-                color = KasetAccentText,
-                modifier = Modifier.weight(1f),
-            )
-            val deskripsiStatus = if (aktif) {
-                I18n.p("Filter aktif, mode $label", "Filter on, mode $label")
-            } else {
-                I18n.p("Filter mati", "Filter off")
-            }
-            Box(
-                Modifier
-                    .clip(ChamferShape(6.dp))
-                    .background(if (aktif) KasetAccentSoft else KasetPanel2)
-                    .border(1.dp, if (aktif) KasetAccent else KasetLine, ChamferShape(6.dp))
-                    // Satu kalimat utuh untuk TalkBack, bukan "AKTIF" lalu "SEIMBANG".
-                    .semantics(mergeDescendants = true) { contentDescription = deskripsiStatus }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    if (aktif) "${I18n.p("AKTIF", "ON")} · $label" else I18n.p("MATI", "OFF"),
-                    style = Mono10.copy(fontWeight = FontWeight.Bold),
-                    color = if (aktif) KasetAccentText else KasetInkMuted,
-                    maxLines = 1,
-                )
-            }
-        }
+        // Status aktif/mati sudah terbaca dari pilihan di bawah (tanpa chip kembar).
+        Text(
+            I18n.p("FILTER NON-MUSIK", "NON-MUSIC FILTER"),
+            style = Mono10.copy(fontWeight = FontWeight.Bold),
+            color = KasetAccentText,
+        )
 
         Spacer(Modifier.height(6.dp))
         // Grup pilihan tunggal (radio): TalkBack membacakan "terpilih" + posisi.
@@ -112,11 +87,9 @@ fun LikedFilterPanel(
             Spacer(Modifier.height(4.dp))
             Text(
                 I18n.p(
-                    "BERSIHKAN NON-MUSIK memindai ulang entri YouTube Liked yang sudah tersimpan. " +
-                        "Anda meninjau daftarnya dulu; yang dihapus hanya dari playlist ini " +
-                        "(bukan dari akun YouTube) dan bisa di-URUNGKAN.",
-                    "CLEAN NON-MUSIC rescans the YouTube Liked entries already saved. " +
-                        "You review the list first; entries are removed only from this playlist " +
+                    "Bersihkan: kamu cek daftarnya dulu. Hanya dihapus dari playlist ini " +
+                        "(bukan dari akun YouTube) dan bisa diurungkan.",
+                    "Cleaning: you review the list first. Removed only from this playlist " +
                         "(not from your YouTube account) and can be undone.",
                 ),
                 style = Body12,
@@ -153,7 +126,7 @@ internal fun SlotPilihan(
     peran: Role = Role.RadioButton,
     onClick: () -> Unit,
 ) {
-    val shape = ChamferShape(6.dp)
+    val shape = ChamferShape(KasetSudut.Kecil)
     Box(
         modifier
             .heightIn(min = MinTouchTarget)
@@ -188,7 +161,7 @@ internal fun SlotPilihan(
 /** Penjelasan satu kalimat tiap mode (sama dengan `deskripsi_mode` di desktop). */
 fun deskripsiModeFilter(kode: String): String = when (kode) {
     "off" -> I18n.p(
-        "Semua video yang Anda Like ikut ditarik saat sync.",
+        "Semua video yang kamu Like ikut ditarik saat sinkron.",
         "Every video you like is pulled in on sync.",
     )
     "strict" -> I18n.p(

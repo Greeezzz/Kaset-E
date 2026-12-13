@@ -70,9 +70,7 @@ pub fn pick_avatar(q: PickQueue) {
         };
         let res = std::fs::read(&path)
             .map_err(|e| format!("gagal membaca berkas: {e}"))
-            .and_then(|raw| {
-                kaset_core::playlist_cover::process(&raw).map_err(|e| e.to_string())
-            });
+            .and_then(|raw| kaset_core::playlist_cover::process(&raw).map_err(|e| e.to_string()));
         push(&q, PickResult::Avatar(res));
     });
 }
@@ -172,16 +170,14 @@ pub fn save_recap_png(
             else {
                 return;
             };
-            let hasil = kaset_core::recap_card::render_recap_card_png(
-                &rekap,
-                nama_profil.as_deref(),
-            )
-            .map_err(|e| format!("gagal merender kartu PNG: {e}"))
-            .and_then(|bytes| {
-                std::fs::write(&path, bytes)
-                    .map(|_| path)
-                    .map_err(|e| format!("gagal menulis berkas PNG: {e}"))
-            });
+            let hasil =
+                kaset_core::recap_card::render_recap_card_png(&rekap, nama_profil.as_deref())
+                    .map_err(|e| format!("gagal merender kartu PNG: {e}"))
+                    .and_then(|bytes| {
+                        std::fs::write(&path, bytes)
+                            .map(|_| path)
+                            .map_err(|e| format!("gagal menulis berkas PNG: {e}"))
+                    });
             push(&q, PickResult::SavedText(hasil));
         });
 }

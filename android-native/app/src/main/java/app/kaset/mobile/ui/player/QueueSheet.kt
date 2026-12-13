@@ -72,6 +72,7 @@ import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel
+import app.kaset.mobile.ui.theme.KasetSudut
 import kotlinx.coroutines.delay
 
 /**
@@ -251,7 +252,7 @@ fun QueueSheet(
                     when (state.shuffleMode) {
                         "smart" -> "SMART"
                         "acak" -> "ACAK"
-                        else -> "ACAK OFF"
+                        else -> I18n.p("ACAK: MATI", "SHUFFLE: OFF")
                     },
                     state.shuffleMode != "off",
                     {
@@ -272,9 +273,9 @@ fun QueueSheet(
                 )
                 SegTab(
                     when (state.repeatMode) {
-                        "all" -> "ULANG SEMUA"
-                        "one" -> "ULANG 1"
-                        else -> "ULANG OFF"
+                        "all" -> I18n.p("ULANGI SEMUA", "REPEAT ALL")
+                        "one" -> I18n.p("ULANGI 1", "REPEAT 1")
+                        else -> I18n.p("ULANGI: MATI", "REPEAT: OFF")
                     },
                     state.repeatMode != "off",
                     { onRepeat(when (state.repeatMode) { "off" -> "all"; "all" -> "one"; else -> "off" }) },
@@ -416,9 +417,9 @@ fun QueueSheet(
                             Box(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(ChamferShape(10.dp))
+                                    .clip(ChamferShape(KasetSudut.Sedang))
                                     .background(KasetPanel)
-                                    .border(1.dp, KasetLine, ChamferShape(10.dp))
+                                    .border(1.dp, KasetLine, ChamferShape(KasetSudut.Sedang))
                                     .padding(14.dp),
                             ) {
                                 Text(
@@ -481,7 +482,7 @@ private fun NowPlayingQueueCard(
     onJump: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val shape = ChamferShape(10.dp)
+    val shape = ChamferShape(KasetSudut.Sedang)
     Row(
         Modifier
             .fillMaxWidth()
@@ -527,7 +528,7 @@ private fun NowPlayingQueueCard(
             )
             Text(
                 "${track.artist.ifBlank { "—" }} · ${formatWaktu(track.durationMs)}",
-                style = Mono10,
+                style = Body12,
                 color = KasetInkMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -549,7 +550,7 @@ private fun UpNextQueueRow(
     onNaik: (() -> Unit)? = null,
     onTurun: (() -> Unit)? = null,
 ) {
-    val rowShape = ChamferShape(10.dp)
+    val rowShape = ChamferShape(KasetSudut.Sedang)
     val labelNaik = I18n.p("Naikkan", "Move up")
     val labelTurun = I18n.p("Turunkan", "Move down")
     val labelHapus = I18n.p("Hapus", "Remove")
@@ -610,7 +611,7 @@ private fun UpNextQueueRow(
             )
             Text(
                 track.artist.ifBlank { "—" },
-                style = Mono10,
+                style = Body12,
                 color = KasetInkMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

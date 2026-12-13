@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,17 +63,21 @@ import app.kaset.mobile.ui.SysHead
 import app.kaset.mobile.ui.Tampilan
 import app.kaset.mobile.ui.TrackMenuSheet
 import app.kaset.mobile.ui.TrackRow
+import app.kaset.mobile.ui.labelModeCover
 import app.kaset.mobile.ui.pasangMenu
 import app.kaset.mobile.ui.tactilePress
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
 import app.kaset.mobile.ui.theme.KasetAccentSoft
 import app.kaset.mobile.ui.theme.KasetAccentText
+import app.kaset.mobile.ui.theme.KasetHuruf
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel
+import app.kaset.mobile.ui.theme.KasetSudut
+import app.kaset.mobile.ui.theme.KasetTepi
 
 @Composable
 fun HomeScreen(
@@ -103,7 +106,7 @@ fun HomeScreen(
                     Box(
                         Modifier
                             .size(36.dp)
-                            .clip(ChamferShape(7.dp))
+                            .clip(ChamferShape(KasetSudut.Kecil))
                             .background(KasetAccent),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -112,25 +115,7 @@ fun HomeScreen(
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("KASET", style = Display20.copy(fontSize = 16.sp, letterSpacing = 1.sp), color = KasetInk)
-                        Row(
-                            Modifier
-                                .clip(ChamferShape(6.dp))
-                                .background(KasetAccentSoft)
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(KasetAccent))
-                            Text(
-                                I18n.p("ANTREAN", "QUEUED"),
-                                style = Mono10.copy(fontWeight = FontWeight.Bold),
-                                color = KasetAccentText,
-                                maxLines = 1,
-                            )
-                        }
-                    }
+                    Text("KASET", style = Display20.copy(fontSize = KasetHuruf.Sub, letterSpacing = 1.sp), color = KasetInk)
                     Text(
                         when {
                             login -> I18n.p("Tersinkron · ${model.playlists.size} playlist lokal", "Synced · ${model.playlists.size} local playlists")
@@ -142,7 +127,7 @@ fun HomeScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                val btnShape = ChamferShape(10.dp)
+                val btnShape = ChamferShape(KasetSudut.Sedang)
                 Box(
                     Modifier
                         .size(40.dp)
@@ -161,7 +146,7 @@ fun HomeScreen(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = KasetTepi.Layar),
         ) {
             val rilis = model.pembaruan
             if (rilis != null && rilis.available) {
@@ -169,7 +154,7 @@ fun HomeScreen(
                     Modifier
                         .fillMaxWidth()
                         .background(KasetPanel)
-                        .border(1.dp, KasetAccent, ChamferShape(8.dp))
+                        .border(1.dp, KasetAccent, ChamferShape(KasetSudut.Kecil))
                         .padding(10.dp),
                 ) {
                     Text("UPDATE ${rilis.latestVersion} · ANDROID", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
@@ -205,7 +190,7 @@ fun HomeScreen(
                 I18n.p("Selamat Mendengar, $nama", "Good Session, $nama")
             } ?: I18n.p("Selamat Mendengar.", "Happy Listening.")
             AccentHairline()
-            Text(sapaan, style = Display26.copy(fontSize = 25.sp), color = KasetInk)
+            Text(sapaan, style = Display26, color = KasetInk)
             Spacer(Modifier.height(4.dp))
             Text(
                 if (login) {
@@ -265,7 +250,7 @@ fun HomeScreen(
             Spacer(Modifier.height(22.dp))
             LaunchedEffect(Unit) { model.muatSaranHome() }
             if (model.saranHome.isNotEmpty()) {
-                SysHead(I18n.t("Rekomendasi", "Saran Untukmu"), nomor = "01", meta = "${model.saranHome.size} TRACK")
+                SysHead(I18n.t("Rekomendasi", "Saran Untukmu"), nomor = "01", meta = "${model.saranHome.size} ${I18n.p("LAGU", "TRACKS")}")
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     model.saranHome.take(6).forEachIndexed { i, t ->
                         val isLiked = model.likedIds.contains(t.videoId)
@@ -340,7 +325,7 @@ fun HomeScreen(
                             )
                             Text(
                                 t.artist.ifBlank { "—" },
-                                style = Body12.copy(fontSize = 11.sp),
+                                style = Body12.copy(fontSize = KasetHuruf.Label),
                                 color = KasetInkMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -364,7 +349,7 @@ fun HomeScreen(
             }
 
             Spacer(Modifier.height(24.dp))
-            SysHead(I18n.p("Lagu Disukai", "Liked Tracks"), nomor = "03", meta = "${model.likedTracks.size} TRACK")
+            SysHead(I18n.p("Lagu Disukai", "Liked Tracks"), nomor = "03", meta = "${model.likedTracks.size} ${I18n.p("LAGU", "TRACKS")}")
             if (model.likedTracks.isEmpty()) {
                 EmptyState(I18n.p("BELUM ADA FAVORIT", "NO FAVORITES YET"), I18n.p("Tekuk hati pada lagu untuk menyimpannya di sini.", "Tap the heart on a track to save it here."))
             } else {
@@ -433,7 +418,7 @@ private fun QuickResumeTile(
     modifier: Modifier = Modifier,
     art: @Composable () -> Unit,
 ) {
-    val shape = ChamferShape(10.dp)
+    val shape = ChamferShape(KasetSudut.Sedang)
     Row(
         modifier = modifier
             .tactilePress()
@@ -444,7 +429,7 @@ private fun QuickResumeTile(
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(44.dp).clip(ChamferShape(6.dp))) { art() }
+        Box(Modifier.size(44.dp).clip(ChamferShape(KasetSudut.Kecil))) { art() }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -467,7 +452,7 @@ private fun QuickResumeTile(
 
 @Composable
 fun PlaylistCard(pl: AndroidPlaylist, onOpen: () -> Unit, onPlay: (() -> Unit)? = null) {
-    val shape = ChamferShape(12.dp)
+    val shape = ChamferShape(KasetSudut.Besar)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -482,10 +467,10 @@ fun PlaylistCard(pl: AndroidPlaylist, onOpen: () -> Unit, onPlay: (() -> Unit)? 
         PlaylistArt(pl, 50.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(pl.name, style = Body13.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(pl.name, style = Body13.copy(fontSize = KasetHuruf.Sub, fontWeight = FontWeight.SemiBold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(2.dp))
             Text(
-                "${pl.trackCount} ${I18n.p("LAGU", "TRACKS")} · ${pl.coverMode.uppercase()}",
+                "${pl.trackCount} ${I18n.p("LAGU", "TRACKS")} · ${labelModeCover(pl.coverMode)}",
                 style = Mono10,
                 color = KasetInkMuted,
             )

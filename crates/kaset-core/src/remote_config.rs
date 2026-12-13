@@ -69,8 +69,10 @@ pub fn resolve_recap_banner(
         return Some(remote_cfg.clone());
     }
 
-    let (y, m, d) =
-        crate::db::stats::sipil_dari_hari(crate::db::stats::hari_lokal_ms(sekarang_ms, tz_offset_ms));
+    let (y, m, d) = crate::db::stats::sipil_dari_hari(crate::db::stats::hari_lokal_ms(
+        sekarang_ms,
+        tz_offset_ms,
+    ));
     if !(1..=5).contains(&d) {
         return None;
     }
@@ -110,7 +112,8 @@ pub async fn fetch_dan_simpan_recap_config(
         return None;
     }
 
-    let url = format!("{base}/rest/v1/remote_config?key=eq.monthly_recap&select=key,value,updated_at");
+    let url =
+        format!("{base}/rest/v1/remote_config?key=eq.monthly_recap&select=key,value,updated_at");
     let resp = client
         .get(&url)
         .header("apikey", key)

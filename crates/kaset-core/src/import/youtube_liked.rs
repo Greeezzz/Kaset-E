@@ -212,7 +212,10 @@ pub fn parse_playlist_items_page(json: &str) -> Result<PlaylistItemsPage, YouTub
         let vid = item
             .content_details
             .and_then(|c| c.video_id)
-            .or_else(|| item.snippet.and_then(|s| s.resource_id.and_then(|r| r.video_id)))
+            .or_else(|| {
+                item.snippet
+                    .and_then(|s| s.resource_id.and_then(|r| r.video_id))
+            })
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         if let Some(id) = vid {
@@ -501,10 +504,7 @@ pub async fn fetch_youtube_liked_mode(
         let ids_csv = chunk.join(",");
         let url = reqwest::Url::parse_with_params(
             VIDEOS_ENDPOINT,
-            &[
-                ("part", "snippet,contentDetails"),
-                ("id", ids_csv.as_str()),
-            ],
+            &[("part", "snippet,contentDetails"), ("id", ids_csv.as_str())],
         )
         .map_err(|e| YouTubeLikedError::Api(format!("URL videos invalid: {e}")))?;
 

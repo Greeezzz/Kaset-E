@@ -447,10 +447,7 @@ impl KasetCoreHandle {
             runtime.spawn(async move {
                 if let Ok(client) = kaset_core::http_client::new_client() {
                     let _ = kaset_core::remote_config::fetch_dan_simpan_recap_config(
-                        &db_bg,
-                        &client,
-                        &base,
-                        &key,
+                        &db_bg, &client, &base, &key,
                     )
                     .await;
                 }
@@ -659,8 +656,8 @@ impl KasetCoreHandle {
             return Ok(());
         }
         kaset_core::db::tracks::ensure_track(&self.state.db, &t).map_err(FfiError::from)?;
-        let trusted_started_at = kaset_core::clock::trusted_now_ms(&self.state.db)
-            .saturating_sub(delta_ms);
+        let trusted_started_at =
+            kaset_core::clock::trusted_now_ms(&self.state.db).saturating_sub(delta_ms);
         let _ = started_at_ms;
         kaset_core::db::listen::catat_delta(
             &self.state.db,
@@ -1482,9 +1479,7 @@ fn buat_url_oauth_google(
     prompt_consent: bool,
 ) -> Result<String, FfiError> {
     let (base, _) = supabase().ok_or_else(|| {
-        FfiError::baru(
-            "Supabase belum dikonfigurasi pada build ini (KASET_SUPABASE_URL/ANON_KEY)",
-        )
+        FfiError::baru("Supabase belum dikonfigurasi pada build ini (KASET_SUPABASE_URL/ANON_KEY)")
     })?;
     let redir = redirect_uri.trim();
     if redir.is_empty() {
@@ -2453,8 +2448,8 @@ async fn sinkron(
                     .map(|s| s.trim().to_string())
                     .filter(|s| s.starts_with("https://"))
                 {
-                    let perlu_unduh = cached_url.as_deref() != Some(cloud_url.as_str())
-                        || !avatar_file.is_file();
+                    let perlu_unduh =
+                        cached_url.as_deref() != Some(cloud_url.as_str()) || !avatar_file.is_file();
                     if perlu_unduh {
                         if let Ok(bytes) =
                             kaset_core::playlist_cover::download_image_bytes(client, &cloud_url)
@@ -2649,14 +2644,14 @@ impl KasetCoreHandle {
         let mut sesi =
             muat_sesi().ok_or_else(|| FfiError::baru("belum masuk dengan akun Google"))?;
         let client = klien_http()?;
-        let _ = self.runtime.block_on(
-            kaset_core::remote_config::fetch_dan_simpan_recap_config(
+        let _ = self
+            .runtime
+            .block_on(kaset_core::remote_config::fetch_dan_simpan_recap_config(
                 &self.state.db,
                 &client,
                 &base,
                 &key,
-            ),
-        );
+            ));
         let hasil = self
             .runtime
             .block_on(sinkron(&self.state.db, &client, &base, &key, &mut sesi))

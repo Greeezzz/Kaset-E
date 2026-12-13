@@ -515,16 +515,13 @@ impl Render for Root {
                                     cx.notify();
                                 }),
                             )
-                            .child(
-                                div()
-                                    .w(px(if menyala { 2.0 } else { 1.0 }))
-                                    .h_full()
-                                    .bg(if menyala {
-                                        theme::accent()
-                                    } else {
-                                        theme::line()
-                                    }),
-                            )
+                            .child(div().w(px(if menyala { 2.0 } else { 1.0 })).h_full().bg(
+                                if menyala {
+                                    theme::accent()
+                                } else {
+                                    theme::line()
+                                },
+                            ))
                             .into_any_element()
                     })
                     .child(
@@ -1019,7 +1016,9 @@ fn main() {
                             let now = Instant::now();
                             let boleh = this
                                 .last_focus_sync
-                                .map(|t| now.saturating_duration_since(t) >= Duration::from_secs(60))
+                                .map(|t| {
+                                    now.saturating_duration_since(t) >= Duration::from_secs(60)
+                                })
                                 .unwrap_or(true);
                             if boleh {
                                 this.last_focus_sync = Some(now);

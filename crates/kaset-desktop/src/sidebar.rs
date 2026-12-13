@@ -707,9 +707,7 @@ impl Root {
                                 })
                                 .when(is_selected, |el| el.bg(theme::panel_2()))
                                 .when(!is_selected, |el| {
-                                    el.hover(|s| {
-                                        s.bg(theme::panel_2()).border_color(theme::line())
-                                    })
+                                    el.hover(|s| s.bg(theme::panel_2()).border_color(theme::line()))
                                 })
                                 .when(is_selected || source_playing, |el| {
                                     el.child(

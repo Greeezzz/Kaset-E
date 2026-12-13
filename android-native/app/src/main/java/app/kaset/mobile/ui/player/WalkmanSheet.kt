@@ -86,12 +86,15 @@ import app.kaset.mobile.ui.theme.KasetAccentSoft
 import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetDanger
+import app.kaset.mobile.ui.theme.KasetHuruf
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetLineStrong
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
+import app.kaset.mobile.ui.theme.KasetSudut
+import app.kaset.mobile.ui.theme.KasetTepi
 import kotlinx.coroutines.delay
 
 @Composable
@@ -194,7 +197,7 @@ fun WalkmanSheet(
                         .padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val eqShape = ChamferShape(10.dp)
+                    val eqShape = ChamferShape(KasetSudut.Sedang)
                     Box(
                         Modifier
                             .clip(eqShape)
@@ -209,7 +212,7 @@ fun WalkmanSheet(
                         )
                     }
                 }
-                val sleepShape = ChamferShape(10.dp)
+                val sleepShape = ChamferShape(KasetSudut.Sedang)
                 val sleepAktif = state.sleepRemainingMs != 0L
                 Box(
                     Modifier
@@ -221,9 +224,9 @@ fun WalkmanSheet(
                 ) {
                     Text(
                         when {
-                            state.sleepRemainingMs == -1L -> "SLEEP // AKHIR LAGU"
-                            state.sleepRemainingMs > 0L -> "SLEEP ${formatTimer(state.sleepRemainingMs)}"
-                            else -> "SLEEP"
+                            state.sleepRemainingMs == -1L -> I18n.p("TIDUR · AKHIR LAGU", "SLEEP · END OF TRACK")
+                            state.sleepRemainingMs > 0L -> "${I18n.p("TIDUR", "SLEEP")} ${formatTimer(state.sleepRemainingMs)}"
+                            else -> "TIMER"
                         },
                         style = Mono10.copy(fontWeight = FontWeight.Bold),
                         color = if (sleepAktif) KasetAccentText else KasetInkMuted,
@@ -236,7 +239,7 @@ fun WalkmanSheet(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = KasetTepi.Layar),
             ) {
                 Spacer(Modifier.height(8.dp))
                 Text("MEMAINKAN DARI", style = Mono10, color = KasetInkMuted, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
@@ -252,8 +255,11 @@ fun WalkmanSheet(
                 var tampilan by remember {
                     mutableStateOf(if (tabAwal == "KASET") "KASET" else "COVER")
                 }
+                // Di tampilan kaset judul sudah tercetak di stiker: baris judul di bawah
+                // panggung hanya muncul bila judul di stiker terpotong.
+                var judulStikerTerpotong by remember(state.title) { mutableStateOf(false) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    val pillShape = ChamferShape(10.dp)
+                    val pillShape = ChamferShape(KasetSudut.Sedang)
                     Row(
                         Modifier
                             .clip(pillShape)
@@ -267,7 +273,7 @@ fun WalkmanSheet(
                             "KASET" to I18n.t("DekKaset", "DEK KASET"),
                         ).forEach { (id, label) ->
                             val aktif = tampilan == id
-                            val tabShape = ChamferShape(6.dp)
+                            val tabShape = ChamferShape(KasetSudut.Kecil)
                             Box(
                                 Modifier
                                     .clip(tabShape)
@@ -295,7 +301,7 @@ fun WalkmanSheet(
                         horizontalArrangement = Arrangement.Center,
                     ) {
                         SegTab(
-                            if (tiltEnabled) "TILT: AKTIF" else "TILT: OFF",
+                            if (tiltEnabled) I18n.p("TILT: AKTIF", "TILT: ON") else I18n.p("TILT: MATI", "TILT: OFF"),
                             tiltEnabled,
                             onTiltToggle,
                             peran = Role.Switch,
@@ -331,6 +337,7 @@ fun WalkmanSheet(
                                 tiltEnabled = tiltEnabled,
                                 indikator = indikator,
                                 tinggiTersedia = tinggiPanggung,
+                                onJudulTerpotong = { judulStikerTerpotong = it },
                             )
                         } else {
                             val boxMod = Modifier.size(stageSize)
@@ -366,7 +373,7 @@ fun WalkmanSheet(
                         exit = fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
                         modifier = Modifier.align(Alignment.BottomCenter),
                     ) {
-                        val pill = ChamferShape(8.dp)
+                        val pill = ChamferShape(KasetSudut.Kecil)
                         Text(
                             teksUmpan,
                             style = Mono11.copy(fontWeight = FontWeight.Bold),
@@ -402,13 +409,15 @@ fun WalkmanSheet(
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(
-                            state.title.ifBlank { "Belum ada lagu" },
-                            style = Display26.copy(fontSize = 22.sp),
-                            color = KasetInk,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        if (tampilan != "KASET" || judulStikerTerpotong) {
+                            Text(
+                                state.title.ifBlank { "Belum ada lagu" },
+                                style = Display26.copy(fontSize = KasetHuruf.Tajuk),
+                                color = KasetInk,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         // v1.3.0: nama artis = tautan ke Profil Artis. Layout tidak diubah
                         // (Walkman sudah dipas ke tinggi layar); area sentuhnya diperluas
                         // ke 48dp oleh touch-target Compose, bukan oleh tinggi baris.
@@ -460,6 +469,8 @@ fun WalkmanSheet(
                     onSeek,
                     // Tick halus saat seek "snap" (tap atau lepas drag).
                     onSeekFinished = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+                    // Di tampilan kaset posisi/durasi sudah ada di LCD dek.
+                    tampilWaktu = tampilan != "KASET",
                 )
 
                 Spacer(Modifier.height(6.dp))
@@ -499,7 +510,7 @@ fun WalkmanSheet(
                         Modifier
                             .tactilePress(scaleDown = 0.93f)
                             .size(60.dp)
-                            .background(KasetAccent, ChamferShape(14.dp))
+                            .background(KasetAccent, ChamferShape(KasetSudut.Besar))
                             .clickable(role = Role.Button) { ketuk(); onToggle() },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -556,10 +567,10 @@ fun WalkmanSheet(
                     .fillMaxWidth()
                     .background(KasetBg.copy(alpha = 0.96f))
                     .border(1.dp, KasetLine)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = KasetTepi.Layar, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                val btnShape = ChamferShape(10.dp)
+                val btnShape = ChamferShape(KasetSudut.Sedang)
                 Box(
                     Modifier
                         .weight(1f)
@@ -577,12 +588,12 @@ fun WalkmanSheet(
                         .weight(1f)
                         .height(48.dp)
                         .clip(btnShape)
-                        .background(KasetAccentSoft)
-                        .border(1.dp, KasetAccent, btnShape)
+                        .background(KasetPanel)
+                        .border(1.dp, KasetLineStrong, btnShape)
                         .clickable(role = Role.Button) { ketuk(); onQueue() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(I18n.t("Antrean", "ANTREAN"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
+                    Text(I18n.t("Antrean", "ANTREAN"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
                 }
             }
         }
@@ -591,11 +602,11 @@ fun WalkmanSheet(
     if (sleepBuka) {
         AlertDialog(
             onDismissRequest = { sleepBuka = false },
-            title = { Text("SLEEP TIMER", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk) },
+            title = { Text(I18n.p("TIMER TIDUR", "SLEEP TIMER"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SegTab("OFF", state.sleepChoiceMs == 0L, { ketuk(); onSleep(0L); sleepBuka = false })
+                        SegTab(I18n.p("MATI", "OFF"), state.sleepChoiceMs == 0L, { ketuk(); onSleep(0L); sleepBuka = false })
                         SegTab("15m", state.sleepChoiceMs == 900_000L, { ketuk(); onSleep(15 * 60L); sleepBuka = false })
                         SegTab("30m", state.sleepChoiceMs == 1_800_000L, { ketuk(); onSleep(30 * 60L); sleepBuka = false })
                     }
@@ -659,7 +670,7 @@ private fun TombolMode(
 ) {
     Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
         if (aktif) {
-            val bentuk = ChamferShape(8.dp)
+            val bentuk = ChamferShape(KasetSudut.Kecil)
             Box(
                 Modifier
                     .size(40.dp)
@@ -683,7 +694,7 @@ private fun TombolMode(
                 Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = 1.dp, end = 1.dp)
-                    .background(KasetAccent, ChamferShape(4.dp))
+                    .background(KasetAccent, ChamferShape(KasetSudut.Kecil))
                     .padding(horizontal = 4.dp)
                     // Sudah disebut lewat stateDescription tombol.
                     .clearAndSetSemantics {},
@@ -702,7 +713,7 @@ private fun BannerGalat(
     onCobaLagi: () -> Unit,
     onTutup: () -> Unit,
 ) {
-    val bentuk = ChamferShape(10.dp)
+    val bentuk = ChamferShape(KasetSudut.Sedang)
     Column(
         Modifier
             .fillMaxWidth()
@@ -746,7 +757,7 @@ private fun BannerGalat(
                     style = Mono11.copy(fontWeight = FontWeight.Bold),
                     color = KasetAccentInk,
                     modifier = Modifier
-                        .background(KasetAccent, ChamferShape(6.dp))
+                        .background(KasetAccent, ChamferShape(KasetSudut.Kecil))
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }

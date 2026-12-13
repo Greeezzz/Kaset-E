@@ -629,10 +629,17 @@ mod tests {
             .collect();
 
         let masuk = impor_event(&db, &events).unwrap();
-        assert_eq!(masuk, total, "seluruh 2.600 baris harus masuk tanpa terpotong");
+        assert_eq!(
+            masuk, total,
+            "seluruh 2.600 baris harus masuk tanpa terpotong"
+        );
 
         let keluar = ekspor_event(&db, 0).unwrap();
-        assert_eq!(keluar.len(), total, "ekspor penuh harus mengembalikan seluruh 2.600 baris");
+        assert_eq!(
+            keluar.len(),
+            total,
+            "ekspor penuh harus mengembalikan seluruh 2.600 baris"
+        );
 
         let keluar_besar = ekspor_event(&db, 3_000).unwrap();
         assert_eq!(keluar_besar.len(), total);
