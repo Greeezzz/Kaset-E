@@ -62,11 +62,11 @@ pub fn render(
     let judul = trk
         .as_ref()
         .map(|t| t.title.clone())
-        .unwrap_or_else(|| "NO CASSETTE".into());
+        .unwrap_or_else(|| "BELUM ADA KASET".into());
     let artis = trk
         .as_ref()
         .map(|t| t.artist.clone())
-        .unwrap_or_else(|| "STANDBY".into());
+        .unwrap_or_else(|| "SIAGA".into());
     let seri = trk
         .as_ref()
         .map(|t| kode_seri(&t.video_id))
@@ -74,9 +74,9 @@ pub fn render(
 
     // LED status.
     let (led, led_warna) = if playing {
-        ("PLAY", theme::lcd_ink())
+        ("PUTAR", theme::lcd_ink())
     } else if paused {
-        ("PAUSE", gpui::rgb(0xF2C900).into())
+        ("JEDA", gpui::rgb(0xF2C900).into())
     } else {
         // LCD selalu gelap di kedua tema: pakai abu terang, bukan `muted`.
         ("STOP", gpui::rgb(0x949BA6).into())
@@ -94,8 +94,8 @@ pub fn render(
     // Sisi kaset mengikuti CassetteDeck Android: separuh pertama antrean = A,
     // separuh kedua = B; antrean 1 lagu selalu A.
     let sisi = match (root.queue_active, root.queue_items.len()) {
-        (Some(i), total) if total > 1 && i >= total.div_ceil(2) => "SIDE B",
-        _ => "SIDE A",
+        (Some(i), total) if total > 1 && i >= total.div_ceil(2) => "SISI B",
+        _ => "SISI A",
     };
 
     let (nomor, total) = (root.queue_active, root.queue_items.len());
@@ -165,16 +165,6 @@ pub fn render(
                         .child(
                             div()
                                 .px_2()
-                                .border_1()
-                                .border_color(gpui::rgba(0xFFFFFF40))
-                                .text_xs()
-                                .font_family(theme::font_mono())
-                                .text_color(theme::lcd_ink())
-                                .child(SharedString::from(sisi)),
-                        )
-                        .child(
-                            div()
-                                .px_2()
                                 .bg(theme::accent())
                                 .text_xs()
                                 .font_family(theme::font_mono())
@@ -182,17 +172,6 @@ pub fn render(
                                 .child(SharedString::from(mode_badge)),
                         ),
                 ),
-        )
-        .child(
-            div()
-                .text_xs()
-                .font_family(theme::font_mono())
-                .text_color(theme::lcd_ink())
-                .w_full()
-                .overflow_hidden()
-                .text_ellipsis()
-                .line_clamp(1)
-                .child(SharedString::from(format!("{judul} — {artis}"))),
         );
 
     // Seek bersegmen (klik = lompat).

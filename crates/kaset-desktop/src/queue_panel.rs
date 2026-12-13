@@ -115,7 +115,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
         .py_3()
         .gap_2();
 
-    // Header aksi cepat: tombol RESET QUEUE selalu jelas saat ada antrean.
+    // Header aksi cepat: tombol KOSONGKAN selalu jelas saat ada antrean.
     if count > 0 || user_count > 0 {
         body = body.child(
             div()
@@ -131,8 +131,8 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::muted())
                         .child(SharedString::from(format!(
-                            "ANTREAN ({} SPESIAL · {} KONTEKS)",
-                            user_count, count
+                            "{} LAGU DI ANTREAN",
+                            user_count + count
                         ))),
                 )
                 .child(
@@ -150,7 +150,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::muted())
-                        .child("RESET QUEUE")
+                        .child("KOSONGKAN")
                         .on_click(cx.listener(|this, _, _w, cx| {
                             this.queue_clear(cx);
                         })),
@@ -226,7 +226,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
 
     if count == 0 && user_count == 0 {
         return body.child(ui::empty_state(
-            "QUEUE KOSONG",
+            "ANTREAN KOSONG",
             "Putar playlist atau tambah lagu.",
         ));
     }
@@ -255,7 +255,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(theme::accent_text())
                             .child(SharedString::from(format!(
-                                "ANTREAN SPESIAL (NEXT UP · {user_count})"
+                                "DIPUTAR DULUAN · {user_count}"
                             ))),
                     )
                     .child(
@@ -269,7 +269,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                             .text_size(theme::ts_label())
                             .font_family(theme::font_mono())
                             .text_color(theme::muted())
-                            .child("HAPUS SPESIAL")
+                            .child("HAPUS")
                             .on_click(cx.listener(|this, _, _w, cx| {
                                 this.queue_clear_user(cx);
                             })),
@@ -654,7 +654,7 @@ impl Root {
         if ok {
             self.simpan_queue();
             self.refresh_queue();
-            self.show_toast_urungkan("Lagu dihapus dari antrean spesial", undo);
+            self.show_toast_urungkan("Lagu dihapus dari antrean", undo);
             cx.notify();
         }
     }
@@ -664,7 +664,7 @@ impl Root {
         self.state.with_queue(|q| q.clear_user_queue());
         self.simpan_queue();
         self.refresh_queue();
-        self.show_toast_urungkan("Antrean spesial dibersihkan", undo);
+        self.show_toast_urungkan("Daftar diputar duluan dikosongkan", undo);
         cx.notify();
     }
 
@@ -673,7 +673,7 @@ impl Root {
         self.state.with_queue(|q| q.reset_queue());
         let _ = db::queue::clear(&self.state.db);
         self.refresh_queue();
-        self.show_toast_urungkan("Antrean direset", undo);
+        self.show_toast_urungkan("Antrean dikosongkan", undo);
         cx.notify();
     }
 
@@ -683,7 +683,7 @@ impl Root {
         self.state.with_queue(|q| q.enqueue(t));
         self.simpan_queue();
         self.refresh_queue();
-        self.show_toast("Ditambahkan ke antrean spesial", ToastKind::Ok);
+        self.show_toast("Ditambahkan ke antrean", ToastKind::Ok);
         cx.notify();
     }
 

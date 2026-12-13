@@ -127,7 +127,7 @@ fn warna() -> Warna {
 
 /// Tinggi jendela yang dipakai selain bodi kaset: header, judul halaman, LCD,
 /// seek, player bar, dan jaraknya.
-const TINGGI_LAIN: f32 = 349.0;
+const TINGGI_LAIN: f32 = 325.0;
 
 /// Perkiraan lebar bodi untuk tinggi jendela tertentu, supaya LCD & seek di
 /// bawahnya tidak lebih lebar daripada kasetnya.
@@ -609,7 +609,7 @@ fn lukis_cetakan(b: Bidang, k: &Warna, data: &DataDek, window: &mut Window, cx: 
         Rata::Kiri,
     );
 
-    let slot = b.kotak(0.094, 0.672, 0.812, 0.072);
+    let slot = b.kotak(0.094, 0.674, 0.812, 0.076);
     let chip = mono(meta, k.label_tinta);
     if data.indikator.is_empty() {
         let angka: String = data.kode.chars().filter(char::is_ascii_digit).collect();
@@ -623,7 +623,7 @@ fn lukis_cetakan(b: Bidang, k: &Warna, data: &DataDek, window: &mut Window, cx: 
         );
     } else {
         // Chip berbingkai, rata tengah.
-        let (dalam, jarak) = (6.0, 6.0);
+        let (dalam, jarak) = (10.0, 12.0);
         let lebar: Vec<f32> = data
             .indikator
             .iter()
@@ -644,7 +644,11 @@ fn lukis_cetakan(b: Bidang, k: &Warna, data: &DataDek, window: &mut Window, cx: 
             let mut x = f32::from(slot.origin.x) + (f32::from(slot.size.width) - total) / 2.0;
             for (teks, w) in data.indikator.iter().zip(lebar) {
                 let kotak = Bounds::new(point(px(x), slot.origin.y), size(px(w), slot.size.height));
-                window.paint_quad(gpui::outline(kotak, k.label_tinta, BorderStyle::Solid));
+                window.paint_quad(gpui::outline(
+                    kotak,
+                    k.label_tinta.opacity(0.45),
+                    BorderStyle::Solid,
+                ));
                 tulis(window, cx, teks, chip, kotak, Rata::Tengah);
                 x += w + jarak;
             }

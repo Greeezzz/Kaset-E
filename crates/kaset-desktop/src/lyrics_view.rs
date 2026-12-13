@@ -64,7 +64,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
         LyricsState::Ready(_) => ("PLAIN", "LRCLIB", false),
         LyricsState::Loading => ("MEMUAT", "LRCLIB", false),
         LyricsState::Empty(_) => ("KOSONG", "-", false),
-        LyricsState::Idle => ("STANDBY", "-", false),
+        LyricsState::Idle => ("SIAGA", "-", false),
     };
     let mixed = match &root.lyrics_state {
         LyricsState::Ready(p) => p
@@ -185,7 +185,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                                 _ => "TRANSLATE: ID",
                             }
                         } else {
-                            "TRANSLATE: OFF"
+                            "TERJEMAHAN: MATI"
                         },
                         root.lyrics_trans,
                     )
@@ -308,7 +308,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                         .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(-100, cx))),
                 )
                 .child(
-                    ui::ghost("lyr-off-0", "RESET")
+                    ui::ghost("lyr-off-0", "NOL")
                         .on_click(cx.listener(|this, _, _w, cx| this.reset_lyrics_offset(cx))),
                 )
                 .child(
@@ -383,7 +383,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                         .on_click(cx.listener(|this, _, _w, cx| this.pick_lyrics_file(cx))),
                 )
                 .child(
-                    ui::ghost("lyr-menu-reset", "RESET OFFSET")
+                    ui::ghost("lyr-menu-reset", "ATUR ULANG OFFSET")
                         .on_click(cx.listener(|this, _, _w, cx| this.reset_lyrics_offset(cx))),
                 )
                 .child(

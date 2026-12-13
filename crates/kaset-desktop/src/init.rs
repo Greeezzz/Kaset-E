@@ -621,6 +621,7 @@ impl Root {
             repeat_mode,
             search_focus: cx.focus_handle(),
             search_query: String::new(),
+            hasil_untuk: String::new(),
             search_caret: text_input::Caret::default(),
             search_state: SearchState::Idle,
             search_result: Arc::new(Mutex::new(None)),
@@ -849,7 +850,7 @@ impl Root {
     }
 
     /// DEK KASET sedang tampil di jendela utama (bukan tertutup lirik / mode mini).
-    fn dek_terlihat(&self) -> bool {
+    pub(crate) fn dek_terlihat(&self) -> bool {
         self.view == ActiveView::Kaset && !self.lyrics_open && self.mini.is_none()
     }
 
@@ -890,7 +891,7 @@ impl Root {
 
 /// Galat resolver bisa memuat rincian per client yang sangat panjang (tetap
 /// tercatat di log); toast cukup menampilkan sebab utamanya.
-fn ringkas_galat(pesan: &str) -> String {
+pub(crate) fn ringkas_galat(pesan: &str) -> String {
     const MAKS: usize = 180;
     let pokok = pesan.split(" Rincian:").next().unwrap_or(pesan).trim();
     if pokok.chars().count() <= MAKS {

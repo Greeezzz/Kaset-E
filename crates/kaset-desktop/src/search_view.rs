@@ -39,6 +39,7 @@ impl Root {
 
         let gen = self.search_gen.fetch_add(1, Ordering::SeqCst) + 1;
         self.search_state = SearchState::Loading;
+        self.hasil_untuk = query.clone();
         cx.notify();
 
         let state = Arc::clone(&self.state);
@@ -310,9 +311,43 @@ impl Root {
                 );
             }
             SearchState::Ready(items) if items.is_empty() => {
-                return list.child(ui::empty_state("NO RESULTS", "Coba kata kunci lain."));
+                return list.child(ui::empty_state("TIDAK ADA HASIL", "Coba kata kunci lain."));
             }
             SearchState::Ready(items) => {
+                list = list.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .px_3()
+                        .pt_1()
+                        .pb_2()
+                        .mb_1()
+                        .border_b_1()
+                        .border_color(theme::line())
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_family(theme::font_mono())
+                                .text_color(theme::accent_text())
+                                .child("HASIL PENCARIAN"),
+                        )
+                        .child(
+                            div()
+                                .text_size(theme::ts_title())
+                                .font_family(theme::font_display())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme::ink())
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .line_clamp(1)
+                                .child(SharedString::from(format!(
+                                    "“{}” · {} lagu",
+                                    self.hasil_untuk,
+                                    items.len()
+                                ))),
+                        ),
+                );
                 for trk in items {
                     let play_row = trk.clone();
                     let pick_row = trk.clone();
@@ -459,7 +494,7 @@ impl Root {
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.open_picker(pick_row.clone(), window, cx)
                                     }))
-                                    .child("+PL"),
+                                    .child("+ PLAYLIST"),
                             )
                             .child(
                                 div()

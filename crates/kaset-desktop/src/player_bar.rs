@@ -577,6 +577,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                 .flex_row()
                 .items_center()
                 .gap_2()
+                // Dek Kaset punya seek bar sendiri yang lebih besar.
+                .when(root.dek_terlihat(), |el| el.invisible())
                 .child(
                     div()
                         .w(px(42.0))
@@ -701,7 +703,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
             "timer",
             timer_aktif,
             theme::muted(),
-            "SLEEP TIMER",
+            "TIMER TIDUR",
             None,
             root,
             cx,

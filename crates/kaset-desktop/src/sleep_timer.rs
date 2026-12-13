@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use gpui::{div, prelude::*, px, Context, Div, SharedString};
 
 use crate::model::ToastKind;
+use crate::overlay::menu_item;
 use crate::{theme, ui, Root};
 
 impl Root {
@@ -59,7 +60,7 @@ impl Root {
                     .text_xs()
                     .font_family(theme::font_mono())
                     .text_color(theme::accent_text())
-                    .child("SLEEP TIMER"),
+                    .child("TIMER TIDUR // AKSI"),
             )
             .child(
                 div()
@@ -72,28 +73,29 @@ impl Root {
                     })),
             );
 
+        card = card.child(ui::divider());
         for (menit, label) in [
-            (15u64, "15 MENIT"),
-            (30, "30 MENIT"),
-            (45, "45 MENIT"),
-            (60, "60 MENIT"),
+            (15u64, "15 Menit"),
+            (30, "30 Menit"),
+            (45, "45 Menit"),
+            (60, "60 Menit"),
         ] {
             card = card.child(
-                ui::ghost(SharedString::from(format!("sleep-{menit}")), label)
-                    .w_full()
-                    .on_click(
-                        cx.listener(move |this, _, _w, cx| this.set_sleep_minutes(menit, cx)),
-                    ),
+                menu_item(
+                    SharedString::from(format!("sleep-{menit}")),
+                    "timer",
+                    label,
+                    false,
+                )
+                .on_click(cx.listener(move |this, _, _w, cx| this.set_sleep_minutes(menit, cx))),
             );
         }
         card = card.child(
-            ui::ghost("sleep-eot", "AKHIR LAGU INI")
-                .w_full()
+            menu_item("sleep-eot", "next", "Akhir Lagu Ini", false)
                 .on_click(cx.listener(|this, _, _w, cx| this.set_sleep_akhir_lagu(cx))),
         );
         card.child(
-            ui::ghost("sleep-off", "MATIKAN TIMER")
-                .w_full()
+            menu_item("sleep-off", "close", "Matikan Timer", false)
                 .on_click(cx.listener(|this, _, _w, cx| this.clear_sleep(cx))),
         )
     }

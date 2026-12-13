@@ -176,7 +176,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .text_ellipsis()
                                         .line_clamp(1)
                                         .child(SharedString::from(format!(
-                                            "{} TRACKS",
+                                            "{} LAGU",
                                             pl.track_count
                                         ))),
                                 ),
@@ -395,7 +395,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .text_xs()
                         .font_family(theme::font_mono())
                         .text_color(theme::accent_text())
-                        .child("00 // HOME"),
+                        .child("00 // BERANDA"),
                 )
                 .child(
                     div()

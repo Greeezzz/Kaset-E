@@ -191,9 +191,9 @@ pub fn cassette_telemetry_strip(phase: f32, playing: bool) -> Div {
                 .whitespace_nowrap()
                 .overflow_hidden()
                 .child(if playing {
-                    format!("TAPE // T-{tick:02}")
+                    format!("PITA // T-{tick:02}")
                 } else {
-                    "TAPE // STANDBY".to_string()
+                    "PITA // SIAGA".to_string()
                 }),
         )
         .child(div().w(px(4.0)).h(px(4.0)).rounded_full().bg(if playing {

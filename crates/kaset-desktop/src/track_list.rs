@@ -222,7 +222,7 @@ fn baris_lagu(
         )
         .group(grup_baris.clone())
         .w_full()
-        .h(px(48.0))
+        .h(px(52.0))
         .relative()
         .flex()
         .flex_row()

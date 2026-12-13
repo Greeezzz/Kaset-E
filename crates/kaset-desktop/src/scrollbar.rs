@@ -152,8 +152,8 @@ pub fn render(model: &Rc<Model>, handle: &UniformListScrollHandle, cx: &mut Cont
         .absolute()
         .top(px(6.0))
         .bottom(px(6.0))
-        .right(px(3.0))
-        .w(px(14.0))
+        .right(px(1.0))
+        .w(px(10.0))
         .on_children_prepainted(move |b, _w, _cx| {
             if let Some(first) = b.first() {
                 model_track.track.set(*first);
@@ -183,8 +183,8 @@ pub fn render(model: &Rc<Model>, handle: &UniformListScrollHandle, cx: &mut Cont
                     div()
                         .id("tactical-scrollbar-thumb")
                         .absolute()
-                        .left(px(3.0))
-                        .right(px(3.0))
+                        .left(px(2.0))
+                        .right(px(2.0))
                         .top(px(y))
                         .h(px(thumb))
                         .rounded(theme::r_micro())
@@ -297,8 +297,8 @@ pub fn render_free(model: &Rc<FreeModel>, handle: &ScrollHandle, cx: &mut Contex
         .absolute()
         .top(px(6.0))
         .bottom(px(6.0))
-        .right(px(3.0))
-        .w(px(14.0))
+        .right(px(1.0))
+        .w(px(10.0))
         .on_children_prepainted(move |b, _w, _cx| {
             if let Some(first) = b.first() {
                 model_track.track.set(*first);

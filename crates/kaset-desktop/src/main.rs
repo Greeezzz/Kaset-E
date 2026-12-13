@@ -121,6 +121,8 @@ struct Root {
     /// Fokus keyboard untuk bar pencarian (GPUI 0.2.2 belum punya widget teks).
     search_focus: gpui::FocusHandle,
     search_query: String,
+    /// Kata kunci milik hasil yang sedang tampil (judul halaman hasil).
+    hasil_untuk: String,
     /// Caret + anchor seleksi untuk input teks universal.
     search_caret: text_input::Caret,
     search_state: SearchState,
@@ -577,6 +579,8 @@ impl Render for Root {
                                             .id("search-results-scroll")
                                             .flex_1()
                                             .min_h(px(0.0))
+                                            .flex()
+                                            .flex_col()
                                             .overflow_y_scroll()
                                             .child(self.render_search_results(cx))
                                             .into_any_element()

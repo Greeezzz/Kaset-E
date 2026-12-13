@@ -19,7 +19,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Option<St
         .flex_col()
         .bg(theme::panel())
         .border_1()
-        .border_color(theme::accent())
+        .border_color(theme::line_strong())
         .shadow_lg()
         .overflow_hidden();
 

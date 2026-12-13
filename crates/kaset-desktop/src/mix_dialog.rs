@@ -155,7 +155,6 @@ fn baris_sumber(
     root: &Root,
     cx: &mut Context<Root>,
 ) -> gpui::Stateful<Div> {
-    let tanda = if aktif { "[x]" } else { "[ ]" };
     let el = div()
         .id(SharedString::from(format!("mix-src-{idx}")))
         .cursor_pointer()
@@ -181,13 +180,7 @@ fn baris_sumber(
                 .items_center()
                 .gap_2()
                 .min_w_0()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::accent_text())
-                        .child(SharedString::from(tanda)),
-                )
+                .child(ui::kotak_centang(aktif))
                 .child(
                     div()
                         .text_sm()
@@ -377,6 +370,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         // layout: padding 2 px dibalas margin -2 px.
                                         .p(px(2.0))
                                         .m(px(-2.0))
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(ui::kotak_centang(st.acak))
                                         .child(
                                             div()
                                                 .text_xs()
@@ -386,11 +384,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                                 } else {
                                                     theme::muted()
                                                 })
-                                                .child(if st.acak {
-                                                    "[x] ACAK URUTAN"
-                                                } else {
-                                                    "[ ] ACAK URUTAN"
-                                                }),
+                                                .child("ACAK URUTAN"),
                                         ),
                                     root,
                                     ui::Lapisan::Modal,

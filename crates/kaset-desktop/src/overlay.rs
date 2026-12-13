@@ -405,7 +405,7 @@ fn render_playlist_menu(root: &Root, id: i64, name: &str, cx: &mut Context<Root>
         .child(context_header("PLAYLIST // AKSI", name))
         .child(ui::divider())
         .child(div().pt_1().flex().flex_col().child(ui::tombol_kb(
-            menu_item("menu-edit", "settings", "Edit Detail", false),
+            menu_item("menu-edit", "settings", "Ubah Detail", false),
             root,
             ui::Lapisan::Modal,
             ui::Ukur::MENU,
@@ -857,7 +857,7 @@ fn render_edit(
     let df = desc_focus.clone();
 
     card()
-        .child(header("EDIT PLAYLIST", "Nama wajib, bio opsional"))
+        .child(header("UBAH PLAYLIST", "Nama wajib, bio opsional"))
         .child(ui::divider())
         .child(
             div()

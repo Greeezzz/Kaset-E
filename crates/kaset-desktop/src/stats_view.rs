@@ -380,7 +380,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 cx.notify();
                             },
                         )))
-                        .child(ui::danger_ghost("stat-reset", "RESET STATISTIK").on_click(
+                        .child(ui::danger_ghost("stat-reset", "HAPUS STATISTIK").on_click(
                             cx.listener(|this, _, _w, cx| {
                                 this.stats_reset_open = true;
                                 cx.notify();
@@ -878,7 +878,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::muted())
-                                .child("TOP // LAGU"),
+                                .child("TERATAS // LAGU"),
                         )
                         .child(
                             div()
@@ -911,7 +911,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::muted())
-                                .child("TOP // ARTIS"),
+                                .child("TERATAS // ARTIS"),
                         )
                         .child(
                             div()
@@ -1035,8 +1035,8 @@ fn render_recap_banner(root: &Root, cx: &mut Context<Root>) -> Div {
         .or_else(|| root.stats_bulan_arsip.first().cloned());
     let kode_pita = target_bulan
         .as_deref()
-        .map(|m| format!("TAPE // {m}"))
-        .unwrap_or_else(|| "TAPE // ARSIP PITA".to_string());
+        .map(|m| format!("PITA // {m}"))
+        .unwrap_or_else(|| "PITA // ARSIP".to_string());
 
     div()
         .flex()
@@ -1485,7 +1485,7 @@ fn render_arsip_top_lists(
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::muted())
-                                .child("01 // TOP LAGU"),
+                                .child("01 // LAGU TERATAS"),
                         )
                         .child(
                             div()
@@ -1518,7 +1518,7 @@ fn render_arsip_top_lists(
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::muted())
-                                .child("02 // TOP ARTIS"),
+                                .child("02 // ARTIS TERATAS"),
                         )
                         .child(
                             div()
@@ -1553,7 +1553,7 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::accent_text())
-                        .child("TAPE // KOSONG"),
+                        .child("PITA // KOSONG"),
                 )
                 .child(
                     div()
@@ -1830,7 +1830,7 @@ fn render_arsip_pita(root: &Root, cx: &mut Context<Root>) -> Div {
                             .on_click(cx.listener(|this, _, _w, cx| {
                                 this.putar_top_arsip(cx);
                             }))
-                            .child("PUTAR TOP LAGU"),
+                            .child("PUTAR LAGU TERATAS"),
                     )
                     .child(
                         ui::ghost("arsip-simpan-pl", "SIMPAN PLAYLIST").on_click(cx.listener(

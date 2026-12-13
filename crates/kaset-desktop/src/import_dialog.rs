@@ -766,7 +766,6 @@ fn render_review(job: &ImportJob, cx: &mut Context<Root>) -> Div {
             Keputusan::Review => "REVIEW",
             Keputusan::TidakAda => "TIDAK",
         };
-        let centang = if r.dipilih { "[x]" } else { "[ ]" };
         list = list.child(
             div()
                 .id(SharedString::from(format!("imp-row-{idx}")))
@@ -785,13 +784,7 @@ fn render_review(job: &ImportJob, cx: &mut Context<Root>) -> Div {
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_family(theme::font_mono())
-                                .text_color(theme::accent_text())
-                                .child(SharedString::from(centang)),
-                        )
+                        .child(ui::kotak_centang(r.dipilih))
                         .child(
                             div()
                                 .flex_1()

@@ -292,7 +292,6 @@ fn tombol(
     ikon: &'static str,
     warna: gpui::Hsla,
     utama: bool,
-    tip: &'static str,
     root: &Root,
     cx: &mut Context<Root>,
     aksi: fn(&mut Root, &mut Window, &mut Context<Root>),
@@ -309,7 +308,6 @@ fn tombol(
         .cursor_pointer()
         .when(utama, |el| el.bg(theme::accent()).hover(|s| s.opacity(0.9)))
         .when(!utama, |el| el.hover(|s| s.bg(theme::panel_2())))
-        .tooltip(ui::tip(tip, None))
         .child(assets::icon(ikon, 17.0, warna));
     ui::tombol_kb(el, root, ui::Lapisan::Dasar, ui::Ukur::Tetap, cx, aksi)
 }
@@ -361,7 +359,6 @@ pub(crate) fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             .whitespace_nowrap()
             .overflow_hidden()
             .hover(|s| s.text_color(theme::accent_text()))
-            .tooltip(ui::tip("PERLUAS KE PROFIL ARTIS", None))
             .child(SharedString::from(artis)),
         root,
         ui::Lapisan::Dasar,
@@ -389,7 +386,6 @@ pub(crate) fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             "prev",
             theme::ink(),
             false,
-            "SEBELUMNYA",
             root,
             cx,
             |this, _w, cx| this.tekan_prev(cx),
@@ -399,7 +395,6 @@ pub(crate) fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             if memutar { "pause" } else { "play" },
             theme::accent_ink(),
             true,
-            if memutar { "JEDA" } else { "PUTAR" },
             root,
             cx,
             |this, _w, cx| this.tekan_putar(cx),
@@ -409,7 +404,6 @@ pub(crate) fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             "next",
             theme::ink(),
             false,
-            "BERIKUTNYA",
             root,
             cx,
             |this, _w, cx| this.tekan_next(cx),
@@ -423,11 +417,6 @@ pub(crate) fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 theme::muted()
             },
             false,
-            if favorit {
-                "HAPUS DARI FAVORIT"
-            } else {
-                "FAVORITKAN"
-            },
             root,
             cx,
             |this, _w, cx| {
@@ -447,11 +436,6 @@ pub(crate) fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     theme::muted()
                 },
                 false,
-                if mini.di_atas {
-                    "SELALU DI ATAS: NYALA"
-                } else {
-                    "SELALU DI ATAS: MATI"
-                },
                 root,
                 cx,
                 |this, window, cx| this.toggle_pin_mini(window, cx),
@@ -462,7 +446,6 @@ pub(crate) fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             "expand",
             theme::muted(),
             false,
-            "PERLUAS (ESC)",
             root,
             cx,
             |this, window, cx| this.keluar_mini(window, cx),
