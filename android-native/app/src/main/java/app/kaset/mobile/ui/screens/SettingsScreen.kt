@@ -424,15 +424,14 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "Tarik lagu yang Anda Like di YouTube ke playlist khusus \"YouTube Liked\". " +
-                            "Matikan filter jika ingin menyertakan lagu indie yang tidak berkategori Musik di YouTube.",
+                            "Atur filter non-musik di bawah; MATI menyertakan lagu indie yang tidak berkategori Musik.",
                         style = Body12,
                         color = KasetInkMuted,
                     )
-                    ToggleBaris(
-                        "Hanya kategori Musik",
-                        model.youtubeLikedMusicOnly,
-                    ) { model.toggleYoutubeLikedMusicOnly() }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(10.dp))
+                    // v1.3.0: status ON/OFF + mode (MATI/SEIMBANG/KETAT) + Bersihkan Non-Musik.
+                    LikedFilterPanel(model)
+                    Spacer(Modifier.height(10.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

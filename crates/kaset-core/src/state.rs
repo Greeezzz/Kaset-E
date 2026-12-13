@@ -280,6 +280,9 @@ impl AppState {
 
     /// Tarik playlist Liked YouTube (`LL`) memakai `provider_token` Google OAuth
     /// lalu sinkronkan secara aditif ke playlist lokal `"YouTube Liked"`.
+    ///
+    /// `music_only = true` setara mode `Seimbang`; pakai
+    /// [`AppState::sync_youtube_liked_mode`] untuk memilih `Ketat`.
     pub async fn sync_youtube_liked(
         &self,
         provider_token: &str,
@@ -288,8 +291,26 @@ impl AppState {
         crate::db::playlist::YouTubeLikedSyncReport,
         crate::import::youtube_liked::YouTubeLikedError,
     > {
+        self.sync_youtube_liked_mode(
+            provider_token,
+            crate::import::filter_musik::ModeFilter::dari_pengaturan(music_only, None),
+        )
+        .await
+    }
+
+    /// Seperti [`AppState::sync_youtube_liked`] dengan mode filter eksplisit.
+    /// Mode aktif (`Seimbang`/`Ketat`) juga memangkas entri lama yang tidak
+    /// lagi lolos (soft-delete); mode `Mati` hanya menambah.
+    pub async fn sync_youtube_liked_mode(
+        &self,
+        provider_token: &str,
+        mode: crate::import::filter_musik::ModeFilter,
+    ) -> Result<
+        crate::db::playlist::YouTubeLikedSyncReport,
+        crate::import::youtube_liked::YouTubeLikedError,
+    > {
         let fetched =
-            crate::import::youtube_liked::fetch_youtube_liked(provider_token, music_only).await?;
+            crate::import::youtube_liked::fetch_youtube_liked_mode(provider_token, mode).await?;
         crate::db::playlist::sync_source_playlist_with_prune(
             &self.db,
             crate::import::youtube_liked::YOUTUBE_LIKED_SOURCE_ID,
@@ -297,7 +318,7 @@ impl AppState {
             &fetched.tracks,
             fetched.total_scanned,
             fetched.skipped_filtered,
-            music_only,
+            mode.aktif(),
         )
         .map_err(|e| crate::import::youtube_liked::YouTubeLikedError::Api(e.to_string()))
     }

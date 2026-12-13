@@ -105,9 +105,10 @@ impl Render for TrackList {
             let r = root.read(cx);
             (
                 SharedString::from(format!(
-                    "track-list-{}-{}",
+                    "track-list-{}-{}{}",
                     r.selected_playlist.as_ref().map(|p| p.id).unwrap_or(0),
-                    r.view.list_key()
+                    r.view.list_key(),
+                    r.artis_kunci_daftar()
                 )),
                 r.track_indices().len(),
                 r.pl_scroll.clone(),
@@ -206,6 +207,7 @@ fn baris_lagu(
     let trk_fav = trk.clone();
     let trk_menu = trk.clone();
     let trk_rmenu = trk.clone();
+    let artis_klik = trk.artist.clone();
 
     div()
         .id(SharedString::from(format!("trk-{idx}-{}", trk.video_id)))
@@ -325,12 +327,31 @@ fn baris_lagu(
                                 .items_center()
                                 .gap_1()
                                 .child(
+                                    // Nama artis = tautan ke halaman artis. Klik tidak
+                                    // boleh ikut memutar lagu (baris induk `trk-play`
+                                    // juga clickable), jadi mouse-down & click dihentikan.
                                     div()
+                                        .id(SharedString::from(format!("trk-artis-{idx}")))
+                                        .cursor_pointer()
                                         .text_xs()
                                         .font_family(theme::font_body())
                                         .whitespace_nowrap()
                                         .overflow_hidden()
                                         .text_color(theme::muted())
+                                        .hover(|s| s.text_color(theme::accent_text()))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_click(cx.listener(move |this, _, _window, cx| {
+                                            cx.stop_propagation();
+                                            let nama = artis_klik.clone();
+                                            this.ke_root(cx, |r, cx| {
+                                                if r.klik_diblokir() {
+                                                    return;
+                                                }
+                                                r.buka_artis(&nama, cx)
+                                            });
+                                        }))
                                         .child(SharedString::from(trk.artist.clone())),
                                 )
                                 .when(is_offline && !is_unduh, |el| {

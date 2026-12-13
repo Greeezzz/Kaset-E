@@ -62,6 +62,16 @@ pub enum Overlay {
         name: String,
     },
     ConfirmClearHistory,
+    /// Konfirmasi "Bersihkan Non-Musik" untuk playlist YouTube Liked (v1.3.0).
+    /// Berisi hasil pindai (pratinjau) supaya pengguna tahu apa yang dihapus.
+    BersihLiked {
+        playlist_id: i64,
+        mode: kaset_core::import::filter_musik::ModeFilter,
+        total: usize,
+        jumlah: usize,
+        /// `(judul, alasan)` beberapa entri pertama.
+        contoh: Vec<(String, String)>,
+    },
 }
 
 pub fn backdrop(cx: &mut Context<Root>) -> Stateful<Div> {
@@ -294,7 +304,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
     } = active
     {
         let status = root.status_offline_track(&track.video_id);
-        let tinggi = if playlist_id.is_some() { 232.0 } else { 196.0 };
+        let tinggi = if playlist_id.is_some() { 266.0 } else { 230.0 };
         return menu_layer(
             render_track_menu(root, track, *playlist_id, status, cx),
             *p,
@@ -351,6 +361,13 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
         ),
         Overlay::ConfirmDelete { id, name } => render_confirm_delete(root, *id, name, cx),
         Overlay::ConfirmClearHistory => render_confirm_history(root, cx),
+        Overlay::BersihLiked {
+            playlist_id,
+            mode,
+            total,
+            jumlah,
+            contoh,
+        } => render_bersih_liked(root, *playlist_id, *mode, *total, *jumlah, contoh, cx),
     };
 
     backdrop(cx).child(anim::enter(
@@ -416,6 +433,7 @@ fn render_track_menu(
     let t1 = track.clone();
     let t2 = track.clone();
     let t3 = track.clone();
+    let artis_menu = track.artist.clone();
     let title = track.title.clone();
     let mut c = context_menu_card("track-context-menu")
         .child(context_header("LAGU // AKSI", &title))
@@ -454,6 +472,17 @@ fn render_track_menu(
                     ui::Ukur::MENU,
                     cx,
                     move |this, window, cx| this.open_picker(t3.clone(), window, cx),
+                ))
+                .child(ui::tombol_kb(
+                    menu_item("tm-artis", "user", "Lihat Artis", false),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::MENU,
+                    cx,
+                    move |this, _window, cx| {
+                        this.close_overlay(cx);
+                        this.buka_artis(&artis_menu, cx);
+                    },
                 )),
         );
 
@@ -1096,6 +1125,105 @@ fn render_confirm_history(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> 
                     |this, _w, cx| this.clear_history(cx),
                 )),
         )
+}
+
+fn render_bersih_liked(
+    root: &Root,
+    playlist_id: i64,
+    mode: kaset_core::import::filter_musik::ModeFilter,
+    total: usize,
+    jumlah: usize,
+    contoh: &[(String, String)],
+    cx: &mut Context<Root>,
+) -> Stateful<Div> {
+    let mut c = card()
+        .child(header(
+            "BERSIHKAN NON-MUSIK",
+            &format!(
+                "{jumlah} dari {total} entri YouTube Liked tertangkap · filter {}",
+                mode.label()
+            ),
+        ))
+        .child(ui::divider());
+    for (i, (judul, alasan)) in contoh.iter().enumerate() {
+        c = c.child(
+            div()
+                .id(SharedString::from(format!("bersih-ex-{i}")))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_sm()
+                        .font_family(theme::font_body())
+                        .text_color(theme::ink())
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(SharedString::from(judul.clone())),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_mono())
+                        .text_color(theme::accent_text())
+                        .child(SharedString::from(alasan.to_uppercase())),
+                ),
+        );
+    }
+    if jumlah > contoh.len() {
+        c = c.child(ui::label(format!(
+            "+ {} entri lainnya",
+            jumlah - contoh.len()
+        )));
+    }
+    c = c.child(ui::divider()).child(
+        div()
+            .text_xs()
+            .font_family(theme::font_body())
+            .text_color(theme::muted())
+            .child(
+                "Hanya dihapus dari playlist ini, bukan dari akun YouTube. \
+                     Bisa diurungkan lewat tombol URUNGKAN atau Ctrl+Z.",
+            ),
+    );
+    c.child(
+        div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .gap_2()
+            .child(ui::tombol_kb(
+                ui::ghost("bersih-batal", "BATAL"),
+                root,
+                ui::Lapisan::Modal,
+                ui::Ukur::GHOST,
+                cx,
+                |this, _w, cx| this.close_overlay(cx),
+            ))
+            .child(ui::tombol_kb(
+                div()
+                    .id("bersih-konfirmasi")
+                    .cursor_pointer()
+                    .px_4()
+                    .py_1()
+                    .text_xs()
+                    .font_family(theme::font_mono())
+                    .bg(theme::danger())
+                    .text_color(theme::accent_ink())
+                    .hover(|s| s.opacity(0.85))
+                    .child(SharedString::from(format!("HAPUS {jumlah} ENTRI"))),
+                root,
+                ui::Lapisan::Modal,
+                ui::Ukur::PRIMARY,
+                cx,
+                move |this, _w, cx| this.jalankan_bersihkan_liked(playlist_id, mode, cx),
+            )),
+    )
 }
 
 /// Simpan nama/deskripsi playlist (dipanggil dari `Root::save_edit_playlist`).

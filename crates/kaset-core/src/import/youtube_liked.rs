@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::import::filter_musik::{self, AlasanTolak, MetaVideo, ModeFilter};
 use crate::models::Track;
 
 /// Scope OAuth Google untuk akses baca playlist & liked videos YouTube.
@@ -20,81 +21,7 @@ const PLAYLIST_ITEMS_ENDPOINT: &str = "https://www.googleapis.com/youtube/v3/pla
 const VIDEOS_ENDPOINT: &str = "https://www.googleapis.com/youtube/v3/videos";
 const MAX_PAGES: usize = 40;
 const BATCH_SIZE: usize = 50;
-const MIN_MUSIC_DURATION_MS: u64 = 45_000;
-const MAX_MUSIC_DURATION_MS: u64 = 1_200_000;
-const MAX_DURATION_MS: u64 = 1_800_000;
 const TIMEOUT: Duration = Duration::from_secs(20);
-
-/// Kata kunci non-lagu (case-insensitive, word-boundary) yang ditolak pada
-/// channel non-resmi saat `music_only = true`.
-const NON_MUSIC_KEYWORDS: &[&str] = &[
-    "reaction",
-    "reacts",
-    "review",
-    "tutorial",
-    "lesson",
-    "interview",
-    "podcast",
-    "vlog",
-    "breakdown",
-    "behind the scenes",
-    "making of",
-    "teaser",
-    "trailer",
-    "unboxing",
-    "parody",
-    "fancam",
-];
-
-fn is_official_music_channel(channel: &str) -> bool {
-    let trimmed = channel.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    lower.ends_with(" - topic") || lower.ends_with("vevo")
-}
-
-fn is_shorts_video(title: &str, description: Option<&str>, tags: &[String]) -> bool {
-    if title.to_ascii_lowercase().contains("#shorts") {
-        return true;
-    }
-    if let Some(desc) = description {
-        if desc.to_ascii_lowercase().contains("#shorts") {
-            return true;
-        }
-    }
-    tags.iter()
-        .any(|t| t.trim().eq_ignore_ascii_case("shorts"))
-}
-
-fn has_word_boundary_phrase(haystack_lower: &str, phrase: &str) -> bool {
-    let h = haystack_lower.as_bytes();
-    let p = phrase.as_bytes();
-    if p.is_empty() || h.len() < p.len() {
-        return false;
-    }
-    let is_word = |b: u8| b.is_ascii_alphanumeric();
-    let mut start = 0;
-    while let Some(pos) = haystack_lower[start..].find(phrase) {
-        let abs = start + pos;
-        let left_ok = abs == 0 || !is_word(h[abs - 1]);
-        let right_idx = abs + p.len();
-        let right_ok = right_idx == h.len() || !is_word(h[right_idx]);
-        if left_ok && right_ok {
-            return true;
-        }
-        start = abs + 1;
-    }
-    false
-}
-
-fn has_non_music_keyword(title: &str) -> bool {
-    let lower = title.to_ascii_lowercase();
-    NON_MUSIC_KEYWORDS
-        .iter()
-        .any(|kw| has_word_boundary_phrase(&lower, kw))
-}
 
 #[derive(Debug, Error)]
 pub enum YouTubeLikedError {
@@ -328,10 +255,35 @@ pub fn pick_best_thumbnail(thumbs: Option<&ThumbnailsJson>) -> Option<String> {
 
 /// Parse JSON respons batch `youtube/v3/videos?part=snippet,contentDetails`.
 /// Mengembalikan daftar `Track` lolos filter dan jumlah entri yang tersaring.
+///
+/// Pembungkus kompatibilitas: `music_only = true` setara mode `Seimbang`.
 pub fn parse_videos_batch(
     json: &str,
     music_only: bool,
 ) -> Result<(Vec<Track>, usize), YouTubeLikedError> {
+    parse_videos_batch_mode(json, ModeFilter::dari_pengaturan(music_only, None))
+}
+
+/// Seperti [`parse_videos_batch`] dengan mode filter eksplisit
+/// (`Mati` / `Seimbang` / `Ketat`, lihat `import::filter_musik`).
+pub fn parse_videos_batch_mode(
+    json: &str,
+    mode: ModeFilter,
+) -> Result<(Vec<Track>, usize), YouTubeLikedError> {
+    let (tracks, ditolak) = parse_videos_batch_rinci(json, mode)?;
+    let skipped = ditolak.len();
+    Ok((tracks, skipped))
+}
+
+/// Entri yang ditolak filter: `(video_id, alasan)`. `video_id` kosong bila
+/// YouTube tidak mengirim id sama sekali.
+pub type EntriDitolak = (String, AlasanTolak);
+
+/// Versi rinci: ikut mengembalikan alasan tiap entri yang ditolak.
+pub fn parse_videos_batch_rinci(
+    json: &str,
+    mode: ModeFilter,
+) -> Result<(Vec<Track>, Vec<EntriDitolak>), YouTubeLikedError> {
     #[derive(Deserialize)]
     struct Resp {
         #[serde(default)]
@@ -365,7 +317,7 @@ pub fn parse_videos_batch(
         .map_err(|e| YouTubeLikedError::Api(format!("respons videos invalid: {e}")))?;
 
     let mut tracks = Vec::with_capacity(r.items.len());
-    let mut skipped = 0usize;
+    let mut ditolak: Vec<EntriDitolak> = Vec::new();
 
     for item in r.items {
         let Some(video_id) = item
@@ -375,23 +327,14 @@ pub fn parse_videos_batch(
             .filter(|s| !s.is_empty())
             .map(str::to_string)
         else {
-            skipped += 1;
+            ditolak.push((String::new(), AlasanTolak::TidakTersedia));
             continue;
         };
 
         let Some(snippet) = item.snippet else {
-            skipped += 1;
+            ditolak.push((video_id, AlasanTolak::TidakTersedia));
             continue;
         };
-
-        if snippet
-            .live_broadcast_content
-            .as_deref()
-            .is_some_and(|v| v.eq_ignore_ascii_case("live"))
-        {
-            skipped += 1;
-            continue;
-        }
 
         let duration_ms = item
             .content_details
@@ -407,46 +350,25 @@ pub fn parse_videos_batch(
             .unwrap_or_else(|| "Tanpa Judul".to_string());
 
         if unavailable_title(Some(&title)) {
-            skipped += 1;
+            ditolak.push((video_id, AlasanTolak::TidakTersedia));
             continue;
         }
 
-        let raw_channel = snippet.channel_title.as_deref().unwrap_or("");
-
-        if music_only {
-            // 1. Anti-Shorts & batas durasi (45 detik ..= 20 menit).
-            match duration_ms {
-                Some(ms) if (MIN_MUSIC_DURATION_MS..=MAX_MUSIC_DURATION_MS).contains(&ms) => {}
-                _ => {
-                    skipped += 1;
-                    continue;
-                }
-            }
-            if is_shorts_video(&title, snippet.description.as_deref(), &snippet.tags) {
-                skipped += 1;
-                continue;
-            }
-
-            // 2. Channel resmi (- Topic / VEVO) yang lolos durasi & bukan live langsung diizinkan.
-            if !is_official_music_channel(raw_channel) {
-                // 3. Channel lain: wajib categoryId == "10" dan bebas kata kunci non-lagu.
-                if snippet.category_id.as_deref().map(str::trim) != Some("10") {
-                    skipped += 1;
-                    continue;
-                }
-                if has_non_music_keyword(&title) {
-                    skipped += 1;
-                    continue;
-                }
-            }
-        } else {
-            match duration_ms {
-                Some(ms) if ms > 0 && ms <= MAX_DURATION_MS => {}
-                _ => {
-                    skipped += 1;
-                    continue;
-                }
-            }
+        let meta = MetaVideo {
+            judul: &title,
+            channel: snippet.channel_title.as_deref().unwrap_or(""),
+            deskripsi: snippet.description.as_deref(),
+            tag: &snippet.tags,
+            kategori: snippet.category_id.as_deref(),
+            durasi_ms: duration_ms,
+            siaran_langsung: snippet
+                .live_broadcast_content
+                .as_deref()
+                .is_some_and(|v| v.eq_ignore_ascii_case("live")),
+        };
+        if let Some(alasan) = filter_musik::nilai_video(&meta, mode) {
+            ditolak.push((video_id, alasan));
+            continue;
         }
 
         let artist = snippet
@@ -468,7 +390,7 @@ pub fn parse_videos_batch(
         });
     }
 
-    Ok((tracks, skipped))
+    Ok((tracks, ditolak))
 }
 
 async fn get_authed_json(
@@ -501,9 +423,23 @@ async fn get_authed_json(
 
 /// Tarik daftar video YouTube Liked (`playlistId=LL`) hingga `40` halaman (`2.000`
 /// item terbaru) dan perkaya metadata durasi + kategori dari endpoint `videos`.
+///
+/// Pembungkus kompatibilitas: `music_only = true` setara mode `Seimbang`.
 pub async fn fetch_youtube_liked(
     provider_token: &str,
     music_only: bool,
+) -> Result<YouTubeLikedFetch, YouTubeLikedError> {
+    fetch_youtube_liked_mode(
+        provider_token,
+        ModeFilter::dari_pengaturan(music_only, None),
+    )
+    .await
+}
+
+/// Seperti [`fetch_youtube_liked`] dengan mode filter eksplisit.
+pub async fn fetch_youtube_liked_mode(
+    provider_token: &str,
+    mode: ModeFilter,
 ) -> Result<YouTubeLikedFetch, YouTubeLikedError> {
     let token = provider_token.trim();
     if token.is_empty() {
@@ -573,7 +509,7 @@ pub async fn fetch_youtube_liked(
         .map_err(|e| YouTubeLikedError::Api(format!("URL videos invalid: {e}")))?;
 
         let body = get_authed_json(&client, url, token).await?;
-        let (batch_tracks, _) = parse_videos_batch(&body, music_only)?;
+        let (batch_tracks, _) = parse_videos_batch_mode(&body, mode)?;
         for tr in batch_tracks {
             track_map.insert(tr.video_id.clone(), tr);
         }
@@ -816,5 +752,90 @@ mod tests {
         let ids: Vec<&str> = tracks.iter().map(|t| t.video_id.as_str()).collect();
         assert_eq!(ids, vec!["ok_indie_mv", "ok_topic", "ok_cover", "ok_50s"]);
         assert_eq!(skipped, 5);
+    }
+    #[test]
+    fn mode_ketat_dan_alasan_rinci_per_entri() {
+        let json = r#"{
+            "items": [
+                {
+                    "id": "ok_topic",
+                    "snippet": { "title": "Lagu Album", "channelTitle": "Artis - Topic",
+                                 "categoryId": "10", "liveBroadcastContent": "none" },
+                    "contentDetails": { "duration": "PT3M0S" }
+                },
+                {
+                    "id": "lesson",
+                    "snippet": { "title": "Lesson Learned", "channelTitle": "Band Indie",
+                                 "categoryId": "10", "liveBroadcastContent": "none" },
+                    "contentDetails": { "duration": "PT3M30S" }
+                },
+                {
+                    "id": "teaser",
+                    "snippet": { "title": "Lagu Baru (Teaser)", "channelTitle": "Band Indie",
+                                 "categoryId": "10", "liveBroadcastContent": "none" },
+                    "contentDetails": { "duration": "PT3M0S" }
+                },
+                {
+                    "id": "shorts",
+                    "snippet": { "title": "Lagu Viral", "channelTitle": "Band Indie",
+                                 "description": "cuplikan #Shorts", "categoryId": "10",
+                                 "liveBroadcastContent": "none" },
+                    "contentDetails": { "duration": "PT58S" }
+                },
+                {
+                    "id": "pendek",
+                    "snippet": { "title": "Intro", "channelTitle": "Band Indie",
+                                 "categoryId": "10", "liveBroadcastContent": "none" },
+                    "contentDetails": { "duration": "PT20S" }
+                },
+                {
+                    "id": "live",
+                    "snippet": { "title": "Radio", "channelTitle": "Lofi",
+                                 "categoryId": "10", "liveBroadcastContent": "live" },
+                    "contentDetails": { "duration": "P0D" }
+                },
+                {
+                    "snippet": { "title": "Tanpa Id" },
+                    "contentDetails": { "duration": "PT3M0S" }
+                }
+            ]
+        }"#;
+
+        let (seimbang, tolak_seimbang) =
+            parse_videos_batch_rinci(json, ModeFilter::Seimbang).unwrap();
+        let id: Vec<&str> = seimbang.iter().map(|t| t.video_id.as_str()).collect();
+        assert_eq!(id, vec!["ok_topic", "lesson"]);
+        let alasan: Vec<(&str, &str)> = tolak_seimbang
+            .iter()
+            .map(|(v, a)| (v.as_str(), a.kode()))
+            .collect();
+        assert_eq!(
+            alasan,
+            vec![
+                ("teaser", "kata_kunci"),
+                ("shorts", "shorts"),
+                ("pendek", "terlalu_pendek"),
+                ("live", "siaran_langsung"),
+                ("", "tidak_tersedia"),
+            ]
+        );
+
+        // Ketat juga menolak "Lesson Learned"; Topic tetap lolos.
+        let (ketat, _) = parse_videos_batch_rinci(json, ModeFilter::Ketat).unwrap();
+        let id: Vec<&str> = ketat.iter().map(|t| t.video_id.as_str()).collect();
+        assert_eq!(id, vec!["ok_topic"]);
+
+        // Mati: hanya live/tanpa id/durasi 0 yang jatuh; sisanya (≤ 30 mnt) lolos.
+        let (mati, skip_mati) = parse_videos_batch_mode(json, ModeFilter::Mati).unwrap();
+        let id: Vec<&str> = mati.iter().map(|t| t.video_id.as_str()).collect();
+        assert_eq!(id, vec!["ok_topic", "lesson", "teaser", "shorts", "pendek"]);
+        assert_eq!(skip_mati, 2);
+
+        // Pembungkus lama tetap sama dengan mode Seimbang / Mati.
+        let (lama_on, n_on) = parse_videos_batch(json, true).unwrap();
+        assert_eq!(lama_on, seimbang);
+        assert_eq!(n_on, tolak_seimbang.len());
+        let (lama_off, _) = parse_videos_batch(json, false).unwrap();
+        assert_eq!(lama_off, mati);
     }
 }

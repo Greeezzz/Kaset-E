@@ -113,6 +113,10 @@ impl Root {
             ActiveView::Kaset => {
                 cx.notify();
             }
+            ActiveView::Artist => {
+                self.selected_playlist = None;
+                self.load_collection(cx);
+            }
             ActiveView::Standby => {
                 self.selected_playlist = None;
                 self.tracks.clear();
@@ -207,6 +211,7 @@ impl Root {
                     cover_key: Track::cover_key_for(&o.video_id),
                 })
                 .collect()),
+            ActiveView::Artist => Ok(self.artis_tracks_aktif()),
             ActiveView::Home
             | ActiveView::Settings
             | ActiveView::Stats

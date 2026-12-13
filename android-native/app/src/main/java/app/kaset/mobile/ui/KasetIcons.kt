@@ -320,6 +320,15 @@ object KasetIcons {
         }
     }
 
+    /** Siluet artis (kepala + bahu bersudut, sesuai bahasa bentuk Endfield). */
+    val User: ImageVector by lazy {
+        garis("user") {
+            lingkaran(12f, 8f, 3.5f)
+            moveTo(5f, 20f); lineTo(5f, 18f); lineTo(8f, 15f); lineTo(16f, 15f)
+            lineTo(19f, 18f); lineTo(19f, 20f)
+        }
+    }
+
     val Stats: ImageVector by lazy {
         garis("stats") {
             moveTo(4f, 20f); lineTo(20f, 20f)

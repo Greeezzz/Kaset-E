@@ -226,33 +226,9 @@ fun ImportSheet(model: KasetAppModel, onTutup: () -> Unit) {
                         style = Body12,
                         color = KasetInkMuted,
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(KasetPanel2)
-                            .border(1.dp, if (model.youtubeLikedMusicOnly) KasetAccent else KasetLine)
-                            .clickable(enabled = !model.isSyncingYouTubeLiked) {
-                                model.toggleYoutubeLikedMusicOnly()
-                            }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            if (model.youtubeLikedMusicOnly) "[x]" else "[ ]",
-                            style = Mono10,
-                            color = if (model.youtubeLikedMusicOnly) KasetAccentText else KasetInkMuted,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Hanya kategori Musik", style = Body12, color = KasetInk)
-                            Text(
-                                "Matikan untuk menyertakan lagu indie non-Musik.",
-                                style = Mono10,
-                                color = KasetInkMuted,
-                            )
-                        }
-                    }
+                    Spacer(Modifier.height(10.dp))
+                    // v1.3.0: status ON/OFF + mode (MATI/SEIMBANG/KETAT) + Bersihkan Non-Musik.
+                    LikedFilterPanel(model)
                     Spacer(Modifier.height(10.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

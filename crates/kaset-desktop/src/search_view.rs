@@ -308,6 +308,7 @@ impl Root {
                     let pick_row = trk.clone();
                     let menu_row = trk.clone();
                     let fav_row = trk.clone();
+                    let artis_row = trk.artist.clone();
                     let is_fav = self.fav_ids.contains(&trk.video_id);
                     let is_resolving =
                         self.resolving_track_id.as_deref() == Some(trk.video_id.as_str());
@@ -364,13 +365,35 @@ impl Root {
                                             .child(SharedString::from(trk.title.clone())),
                                     )
                                     .child(
-                                        div()
-                                            .text_xs()
-                                            .font_family(theme::font_body())
-                                            .whitespace_nowrap()
-                                            .overflow_hidden()
-                                            .text_color(theme::muted())
-                                            .child(SharedString::from(trk.artist.clone())),
+                                        // Nama artis = tautan ke halaman artis; baris induk
+                                        // (`res-body`) juga clickable untuk memutar lagu.
+                                        div().flex().flex_row().child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "res-artis-{}",
+                                                    trk.video_id
+                                                )))
+                                                .cursor_pointer()
+                                                .text_xs()
+                                                .font_family(theme::font_body())
+                                                .whitespace_nowrap()
+                                                .overflow_hidden()
+                                                .text_color(theme::muted())
+                                                .hover(|s| s.text_color(theme::accent_text()))
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                    cx.stop_propagation()
+                                                })
+                                                .on_click(cx.listener(
+                                                    move |this, _, _window, cx| {
+                                                        cx.stop_propagation();
+                                                        if this.klik_diblokir() {
+                                                            return;
+                                                        }
+                                                        this.buka_artis(&artis_row, cx);
+                                                    },
+                                                ))
+                                                .child(SharedString::from(trk.artist.clone())),
+                                        ),
                                     ),
                             )
                             .child(

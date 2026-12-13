@@ -51,6 +51,7 @@ impl Root {
             let alive = this.update(cx, |root, cx| {
                 root.pulse_tick = root.pulse_tick.wrapping_add(1);
                 let animating = root.home_recs_loading
+                    || root.artis.memuat
                     || matches!(root.search_state, SearchState::Loading)
                     || root.resolving_track_id.is_some();
                 if animating {
@@ -244,6 +245,8 @@ impl Root {
                     }
                 }
 
+                root.poll_artis(cx);
+
                 let next_snap = root.audio.snapshot();
                 // Resolving selesai saat audio benar-benar mulai (Playing),
                 // gagal, atau kembali idle — bukan saat resolve selesai.
@@ -383,6 +386,7 @@ impl Root {
                     ActiveView::Playlist(_)
                     | ActiveView::Favorites
                     | ActiveView::History
+                    | ActiveView::Artist
                     | ActiveView::Offline => {
                         let tampil = root.track_indices();
                         let lo = root.cover_window.0.min(tampil.len());
@@ -562,11 +566,7 @@ impl Root {
             .map(|v| v.into_iter().map(|t| t.video_id).collect())
             .unwrap_or_default();
         let home_recent = muat_recent(&state, 6);
-        let yt_liked_music_only = db::get_setting(&state.db, "yt_liked_music_only")
-            .ok()
-            .flatten()
-            .map(|v| v != "0")
-            .unwrap_or(true);
+        let yt_liked_mode = kaset_core::import::bersihkan::mode_tersimpan(&state.db);
 
         auth_sync::mulai_fetch_remote_config(state.db.clone());
 
@@ -714,6 +714,7 @@ impl Root {
             home_recs_loading: false,
             home_recs_gen: Arc::new(AtomicU64::new(0)),
             home_recs_slot: Arc::new(Mutex::new(None)),
+            artis: crate::artist_view::ArtisState::baru(),
             resolving_track_id: None,
             playing_source: None,
             vol_hover: false,
@@ -765,7 +766,7 @@ impl Root {
             // B6: input nama import ikut urutan Tab bersama tombol dialog.
             import_focus: cx.focus_handle().tab_stop(true),
             yt_liked_syncing: false,
-            yt_liked_music_only,
+            yt_liked_mode,
             yt_liked_status: None,
             yt_liked_error: None,
             yt_liked_rx: None,

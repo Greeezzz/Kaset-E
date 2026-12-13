@@ -68,6 +68,7 @@ import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.KasetIcons
 import app.kaset.mobile.ui.KasetTextField
 import app.kaset.mobile.ui.KonfirmasiDialog
+import app.kaset.mobile.ui.LikedFilterPanel
 import app.kaset.mobile.ui.ImportSheet
 import app.kaset.mobile.ui.LoadingDot
 import app.kaset.mobile.ui.MixPlaylistSheet
@@ -442,7 +443,8 @@ fun PlaylistDetailScreen(
     var menuTrack by remember { mutableStateOf<AndroidTrack?>(null) }
     var pilihUntuk by remember { mutableStateOf<AndroidTrack?>(null) }
 
-    LaunchedEffect(playlist.id, versi) {
+    // `model.versiDaftar` naik setelah Bersihkan Non-Musik / URUNGKAN / sync YT Liked.
+    LaunchedEffect(playlist.id, versi, model.versiDaftar) {
         memuat = true
         tracks = model.isiPlaylist(playlist.id)
         memuat = false
@@ -553,6 +555,13 @@ fun PlaylistDetailScreen(
                                     textAlign = TextAlign.Center,
                                 )
                             }
+                        }
+
+                        // v1.3.0: header playlist YouTube Liked menampilkan status filter
+                        // (ON/OFF + mode) dan tombol Bersihkan Non-Musik.
+                        if (model.filterLiked?.playlistId == playlist.id) {
+                            Spacer(Modifier.height(12.dp))
+                            LikedFilterPanel(model, ringkas = true)
                         }
 
                         Spacer(Modifier.height(14.dp))
@@ -684,6 +693,7 @@ fun PlaylistDetailScreen(
             onUnduh = aksiUnduh,
             onBatalUnduh = aksiBatal,
             onHapusUnduhan = aksiBatal,
+            onArtis = { model.bukaArtis(menu.artist) },
             onRemoveFromPlaylist = {
                 // Hapus di akhir: track yang sedang tampil tidak lagi valid.
                 model.hapusLaguDariPlaylist(playlist.id, menu.videoId)

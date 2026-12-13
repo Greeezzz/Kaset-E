@@ -135,9 +135,36 @@ fun KasetApp() {
     var detail by remember { mutableStateOf<AndroidPlaylist?>(null) }
     var terkait by remember { mutableStateOf<AndroidTrack?>(null) }
 
+    // URUNGKAN "Bersihkan Non-Musik" (v1.3.0): snapshot entri dipegang model
+    // selama snackbar tampil; ketuk URUNGKAN → entri kembali ke posisi aslinya.
+    val hasilBersih = model.hasilBersih
+    LaunchedEffect(hasilBersih) {
+        if (hasilBersih != null) {
+            snackbar.currentSnackbarData?.dismiss()
+            val jumlah = hasilBersih.removed.size
+            val hasil = snackbar.showSnackbar(
+                message = I18n.p(
+                    "$jumlah ENTRI NON-MUSIK DIHAPUS",
+                    "$jumlah NON-MUSIC ENTRIES REMOVED",
+                ),
+                actionLabel = I18n.p("URUNGKAN", "UNDO"),
+                duration = SnackbarDuration.Long,
+            )
+            if (hasil == SnackbarResult.ActionPerformed) {
+                model.urungkanBersihNonMusik()
+            } else {
+                model.lupakanBersihNonMusik()
+            }
+        }
+    }
+
     // Back sistem: tutup lapisan paling atas dulu, baru keluar aplikasi.
-    BackHandler(enabled = terkait != null || lirik || antrean || walkman || detail != null || tab != "HOME") {
+    BackHandler(
+        enabled = model.artisDibuka != null || terkait != null || lirik || antrean || walkman ||
+            detail != null || tab != "HOME",
+    ) {
         when {
+            model.artisDibuka != null -> model.tutupArtis()
             terkait != null -> {
                 terkait = null
                 model.bersihkanTerkait()
@@ -274,6 +301,7 @@ fun KasetApp() {
                     onTabChange = { prefs.walkmanTab = it },
                     tiltEnabled = prefs.tiltEnabled,
                     onTiltToggle = { prefs.tiltEnabled = !prefs.tiltEnabled },
+                    onArtist = { model.bukaArtis(it) },
                 )
             }
         }
@@ -381,6 +409,61 @@ fun KasetApp() {
                     onToggle = { playback.playPause() },
                 )
             }
+        }
+
+        // Profil Artis (v1.3.0): lapisan paling atas di antara sheet, jadi bisa
+        // dibuka dari Walkman/menu lagu dan menutup dengan Back lebih dulu.
+        val namaArtis = model.artisDibuka
+        AnimatedVisibility(
+            visible = namaArtis != null,
+            enter = slideInVertically(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)) { it / 4 } +
+                fadeIn(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)),
+            exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
+                fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
+        ) {
+            if (namaArtis != null) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .clearAndSetSemantics {}
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            ),
+                    )
+                    ArtistSheet(
+                        model = model,
+                        state = state,
+                        nama = namaArtis,
+                        onClose = { model.tutupArtis() },
+                        onCariRilisan = { kata ->
+                            // Rilisan → pencarian: tutup semua lapisan lalu buka tab CARI.
+                            model.tutupArtis()
+                            walkman = false
+                            antrean = false
+                            lirik = false
+                            if (terkait != null) {
+                                terkait = null
+                                model.bersihkanTerkait()
+                            }
+                            detail = null
+                            tab = "SEARCH"
+                            model.cariDanSimpan(kata)
+                        },
+                    )
+                }
+            }
+        }
+
+        // Konfirmasi "Bersihkan Non-Musik": pratinjau entri sebelum dihapus.
+        model.pindaianNonMusik?.let { scan ->
+            BersihkanNonMusikDialog(
+                scan = scan,
+                onBatal = { model.batalBersihNonMusik() },
+                onKonfirmasi = { model.konfirmasiBersihNonMusik() },
+            )
         }
 
         // Lapisan paling atas: tampil di atas sheet antrean juga.

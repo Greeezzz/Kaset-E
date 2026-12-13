@@ -73,6 +73,7 @@ impl Root {
             ActiveView::Settings => ("PENGATURAN".to_string(), "PENGATURAN".to_string(), None),
             ActiveView::Stats => ("STATISTIK".to_string(), "STATISTIK".to_string(), None),
             ActiveView::Kaset => ("DEK KASET".to_string(), "DEK KASET".to_string(), None),
+            ActiveView::Artist => ("ARTIS".to_string(), "ARTIS".to_string(), None),
         };
 
         let mut container = div().flex_1().min_h(px(0.0)).flex().flex_col().gap_2();
@@ -83,6 +84,14 @@ impl Root {
             .and_then(|p| p.description.clone())
             .unwrap_or_default();
         let kosong = bio.trim().is_empty();
+        // Playlist hasil sync YouTube Liked: tampilkan status filter + BERSIHKAN.
+        let liked_pid = match (self.view, self.selected_playlist.as_ref()) {
+            (ActiveView::Playlist(_), Some(p)) if p.source_id.as_deref() == Some("youtube:LL") => {
+                Some(p.id)
+            }
+            _ => None,
+        };
+        let filter_ui = liked_pid.map(|id| self.render_filter_liked(id, cx));
 
         let mut head = div()
             .flex()
@@ -177,7 +186,8 @@ impl Root {
                                 cx.notify();
                             },
                         )))
-                    }),
+                    })
+                    .when_some(filter_ui, |el, f| el.child(f)),
             );
 
         if !self.view.is_playlist() {
@@ -562,6 +572,19 @@ impl Root {
             return container.child(ui::empty_state(t, h));
         }
 
+        self.daftar_lagu_bawah(container, window, cx)
+    }
+
+    /// Baris judul kolom + daftar lagu (`TrackList` ter-cache) di bawah `container`.
+    ///
+    /// Dipisah dari `render_library` supaya halaman artis (`artist_view.rs`)
+    /// memakai daftar yang persis sama. Perilaku `render_library` tidak berubah.
+    pub(crate) fn daftar_lagu_bawah(
+        &mut self,
+        mut container: Div,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         container = container.child(
             div()
                 .flex()
@@ -735,6 +758,11 @@ impl Root {
 
     /// Urutkan indeks sesuai `track_sort` aktif (tanpa filter teks).
     fn urutkan_indeks(&self, out: &mut [usize]) {
+        // Halaman artis selalu memakai urutan sumbernya (populer / paling sering
+        // diputar); menu URUTKAN tidak ditampilkan di sana.
+        if self.view == ActiveView::Artist {
+            return;
+        }
         match self.track_sort {
             TrackSort::Original => {}
             TrackSort::Title => out.sort_by(|&a, &b| {

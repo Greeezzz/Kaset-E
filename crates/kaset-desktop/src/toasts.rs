@@ -52,6 +52,20 @@ impl Root {
                     self.show_toast("Antrean dipulihkan", ToastKind::Ok);
                 }
             }
+            Urungkan::PlaylistBanyak { pid, entri } => {
+                match kaset_core::import::bersihkan::pulihkan(&self.state.db, pid, &entri) {
+                    Ok(n) => {
+                        self.load = muat_playlist(&self.state);
+                        self.saved_dirty = true;
+                        self.jadwalkan_auto_sync();
+                        self.load_collection(cx);
+                        self.show_toast(format!("{n} lagu dikembalikan"), ToastKind::Ok);
+                    }
+                    Err(e) => {
+                        self.show_toast(format!("Gagal mengurungkan: {e}"), ToastKind::Danger)
+                    }
+                }
+            }
             Urungkan::Playlist { pid, track, posisi } => {
                 match db::playlist::restore_track_at(&self.state.db, pid, &track, posisi) {
                     Ok(()) => {

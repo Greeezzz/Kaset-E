@@ -31,6 +31,7 @@ uniffi::setup_scaffolding!();
 
 pub mod a6;
 pub mod a7;
+pub mod v130;
 
 /// Batas panjang kata kunci, sama dengan jalur Tauri (`commands/search.rs`).
 const MAX_QUERY_LEN: usize = 256;
@@ -2842,6 +2843,7 @@ mod tests {
     #[test]
     fn cover_playlist_jadi_url_coil() {
         let pl = Playlist {
+            cover_url: None,
             id: 1,
             uuid: None,
             name: "Campur".to_string(),

@@ -1,10 +1,11 @@
+pub mod artist;
 pub mod mock;
 pub mod youtube_music;
 pub mod youtube_search;
 
 use async_trait::async_trait;
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::models::{Quality, SearchResults, Track};
 
 /// Sumber metadata (YouTube Music). Di balik trait karena API internalnya
@@ -14,6 +15,20 @@ pub trait MusicCatalog: Send + Sync {
     async fn search(&self, query: &str) -> AppResult<SearchResults>;
     async fn suggestions(&self, query: &str) -> AppResult<Vec<String>>;
     async fn track(&self, video_id: &str) -> AppResult<Track>;
+
+    /// Halaman artis dari katalog (nama, foto, lagu populer, album/single).
+    ///
+    /// Default: tidak didukung. `catalog::artist::muat_profil_artis` menangkap
+    /// galat ini dan jatuh ke pencarian lagu, jadi katalog tiruan/uji tidak
+    /// perlu mengimplementasikannya.
+    async fn profil_artis_online(
+        &self,
+        _nama: &str,
+    ) -> AppResult<crate::catalog::artist::ProfilOnline> {
+        Err(AppError::invalid(
+            "profil artis online belum didukung katalog ini",
+        ))
+    }
 
     /// Apakah ini katalog nyata (bukan mock). Dipakai UI/Settings untuk
     /// menampilkan status, dan test untuk memastikan fallback bekerja.

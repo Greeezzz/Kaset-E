@@ -145,15 +145,52 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .overflow_hidden()
                         .child(SharedString::from(judul)),
                 )
-                .child(
+                .child(if root.selected_track.is_some() {
+                    // Nama artis = tautan ke halaman artis (bisa lewat keyboard, B6).
+                    div()
+                        .flex()
+                        .flex_row()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .child(ui::tombol_kb(
+                            div()
+                                .id("pb-artis")
+                                .cursor_pointer()
+                                .min_w(px(0.0))
+                                .rounded(theme::r_micro())
+                                .text_xs()
+                                .font_family(theme::font_body())
+                                .text_color(theme::muted())
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .hover(|s| s.text_color(theme::accent_text()))
+                                .tooltip(ui::tip("LIHAT PROFIL ARTIS", None))
+                                .child(SharedString::from(artis)),
+                            root,
+                            ui::Lapisan::Dasar,
+                            ui::Ukur::Pad {
+                                x: 0.0,
+                                y: 0.0,
+                                border: 0.0,
+                            },
+                            cx,
+                            |this, _w, cx| {
+                                if let Some(t) = this.selected_track.clone() {
+                                    this.buka_artis(&t.artist, cx);
+                                }
+                            },
+                        ))
+                        .into_any_element()
+                } else {
                     div()
                         .text_xs()
                         .font_family(theme::font_body())
                         .text_color(theme::muted())
                         .whitespace_nowrap()
                         .overflow_hidden()
-                        .child(SharedString::from(artis)),
-                ),
+                        .child(SharedString::from(artis))
+                        .into_any_element()
+                }),
         )
         .child(
             // Fav & simpan: 32×32 (sama dengan tombol transport), jarak 4 px.

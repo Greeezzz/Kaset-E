@@ -2,12 +2,16 @@ package app.kaset.mobile.data
 
 import android.content.Context
 import app.kaset.mobile.audio.CoreProvider
+import app.kaset.mobile.kasetcore.AndroidArtistProfile
 import app.kaset.mobile.kasetcore.AndroidAuthStatus
 import app.kaset.mobile.kasetcore.AndroidBackupImportResult
 import app.kaset.mobile.kasetcore.AndroidImportCandidate
 import app.kaset.mobile.kasetcore.AndroidImportMatchRow
 import app.kaset.mobile.kasetcore.AndroidImportResult
+import app.kaset.mobile.kasetcore.AndroidLikedFilterStatus
 import app.kaset.mobile.kasetcore.AndroidLyrics
+import app.kaset.mobile.kasetcore.AndroidNonMusicCleanResult
+import app.kaset.mobile.kasetcore.AndroidNonMusicScan
 import app.kaset.mobile.kasetcore.AndroidLrclibCandidate
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidSyncResult
@@ -17,6 +21,7 @@ import app.kaset.mobile.kasetcore.MonthlyRecapDto
 import app.kaset.mobile.kasetcore.RecapRemoteConfigDto
 import app.kaset.mobile.kasetcore.AndroidProfileInfo
 import app.kaset.mobile.kasetcore.AndroidReleaseCheck
+import app.kaset.mobile.kasetcore.AndroidRemovedEntry
 import app.kaset.mobile.kasetcore.AndroidTrack
 import app.kaset.mobile.kasetcore.FfiYouTubeLikedSyncReport
 import app.kaset.mobile.kasetcore.KasetCoreHandle
@@ -228,8 +233,42 @@ class KasetRepository(context: Context) {
     suspend fun hasValidYoutubeToken(): Boolean =
         io { it.hasValidYoutubeToken() }.getOrElse { false }
 
-    suspend fun syncYoutubeLiked(musicOnly: Boolean): Result<FfiYouTubeLikedSyncReport> =
-        io { it.syncYoutubeLiked(musicOnly) }
+    /**
+     * Sync YouTube Liked dengan mode filter eksplisit (`off` | `balanced` |
+     * `strict`); string kosong = mode yang tersimpan di core (v1.3.0).
+     */
+    suspend fun syncYoutubeLiked(mode: String): Result<FfiYouTubeLikedSyncReport> =
+        io { it.syncYoutubeLikedWithMode(mode) }
+
+    // ------------------------------------------------ v1.3.0 filter YT Liked
+
+    suspend fun likedFilter(): AndroidLikedFilterStatus? =
+        io { it.getYoutubeLikedFilter() }.getOrNull()
+
+    suspend fun setLikedFilter(mode: String): Result<AndroidLikedFilterStatus> =
+        io { it.setYoutubeLikedFilter(mode) }
+
+    /** Pratinjau saja; tidak mengubah apa pun. Offline (memindai data tersimpan). */
+    suspend fun scanNonMusic(mode: String): Result<AndroidNonMusicScan> =
+        io { it.scanNonMusic(mode) }
+
+    suspend fun cleanNonMusic(mode: String): Result<AndroidNonMusicCleanResult> =
+        io { it.cleanNonMusic(mode) }
+
+    suspend fun restoreNonMusic(
+        playlistId: String,
+        entries: List<AndroidRemovedEntry>,
+    ): Result<UInt> = io { it.restoreNonMusic(playlistId, entries) }
+
+    // ----------------------------------------------------- v1.3.0 profil artis
+
+    /** Instan: hanya koleksi + statistik mendengar di perangkat. */
+    suspend fun artistProfileLocal(nama: String): Result<AndroidArtistProfile> =
+        io { it.getArtistProfileLocal(nama) }
+
+    /** Online (timeout ±12 dtk di core) digabung data lokal; blocking → IO. */
+    suspend fun artistProfile(nama: String): Result<AndroidArtistProfile> =
+        io { it.getArtistProfile(nama) }
 
     fun isNeedsReauth(t: Throwable): Boolean {
         val mentah = (t as? app.kaset.mobile.kasetcore.FfiException.Core)?.detail

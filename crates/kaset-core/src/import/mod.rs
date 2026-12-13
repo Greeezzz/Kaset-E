@@ -9,7 +9,9 @@
 //! jadi daftar `LaguImport`; pencarian katalog dan penskoran ada di
 //! `commands::import`, supaya parsing bisa diuji tanpa jaringan.
 
+pub mod bersihkan;
 pub mod cocok;
+pub mod filter_musik;
 pub mod innertube;
 pub mod tautan;
 pub mod youtube_liked;

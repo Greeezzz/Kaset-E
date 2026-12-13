@@ -711,7 +711,7 @@ pub fn mulai_sync(db: Arc<Db>, session: Session, tx: Sender<AuthEvent>) {
 pub fn mulai_sync_yt_liked_task(
     state: Arc<kaset_core::state::AppState>,
     provider_token: String,
-    music_only: bool,
+    mode: kaset_core::import::filter_musik::ModeFilter,
     tx: Sender<AuthEvent>,
 ) {
     let gen = auth_gen_sekarang();
@@ -728,7 +728,7 @@ pub fn mulai_sync_yt_liked_task(
                 return;
             }
         };
-        let hasil = rt.block_on(state.sync_youtube_liked(&provider_token, music_only));
+        let hasil = rt.block_on(state.sync_youtube_liked_mode(&provider_token, mode));
         if !auth_gen_aktif(gen) {
             return;
         }
@@ -1860,16 +1860,6 @@ impl Root {
         cx.notify();
     }
 
-    pub fn toggle_yt_liked_music_only(&mut self, cx: &mut gpui::Context<Self>) {
-        self.yt_liked_music_only = !self.yt_liked_music_only;
-        let _ = db::set_setting(
-            &self.state.db,
-            "yt_liked_music_only",
-            if self.yt_liked_music_only { "1" } else { "0" },
-        );
-        cx.notify();
-    }
-
     pub fn mulai_sync_youtube_liked(&mut self, cx: &mut gpui::Context<Self>) {
         if self.yt_liked_syncing {
             return;
@@ -1919,7 +1909,7 @@ impl Root {
         self.yt_liked_syncing = true;
         self.yt_liked_error = None;
         self.yt_liked_status = Some("Menarik daftar YouTube Liked…".into());
-        mulai_sync_yt_liked_task(Arc::clone(&self.state), token, self.yt_liked_music_only, tx);
+        mulai_sync_yt_liked_task(Arc::clone(&self.state), token, self.yt_liked_mode, tx);
         cx.notify();
     }
 
@@ -1954,8 +1944,11 @@ impl Root {
                     self.yt_liked_syncing = false;
                     self.yt_liked_error = None;
                     let ringkasan = format!(
-                        "+{} lagu baru ditambahkan ({} sudah ada, {} dilewati)",
-                        report.added, report.already_present, report.skipped_filtered
+                        "+{} lagu baru ditambahkan ({} sudah ada, {} dilewati · filter {})",
+                        report.added,
+                        report.already_present,
+                        report.skipped_filtered,
+                        self.yt_liked_mode.label()
                     );
                     self.yt_liked_status = Some(ringkasan.clone());
                     let load = crate::model::muat_playlist(&self.state);

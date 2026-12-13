@@ -275,6 +275,10 @@ impl Root {
             self.tutup_kaset(cx);
             return;
         }
+        if ks.key == "escape" && self.view == ActiveView::Artist && self.search_query.is_empty() {
+            self.tutup_artis(cx);
+            return;
+        }
         if ks.key == "escape" {
             if self.form_mode != SidebarForm::None {
                 self.form_mode = SidebarForm::None;

@@ -227,7 +227,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             .child(ui::card_rule())
             .child(pref_row(
                 "YOUTUBE LIKED SYNC",
-                "Tarik video yang Anda Like di YouTube ke playlist khusus \"YouTube Liked\".",
+                "Tarik video yang Anda Like di YouTube ke playlist khusus \"YouTube Liked\". Filter: klik untuk memutar MATI / SEIMBANG / KETAT; BERSIHKAN NON-MUSIK memindai ulang entri yang sudah tersimpan.",
                 div()
                     .flex()
                     .flex_row()
@@ -236,12 +236,19 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     .child(
                         ui::toggle(
                             "set-yt-liked-music",
-                            "HANYA KATEGORI MUSIK",
-                            root.yt_liked_music_only,
+                            format!("FILTER: {}", root.yt_liked_mode.label()),
+                            root.yt_liked_mode.aktif(),
                         )
                         .on_click(cx.listener(|this, _, _window, cx| {
-                            this.toggle_yt_liked_music_only(cx)
+                            this.siklus_filter_yt_liked(cx)
                         })),
+                    )
+                    .child(
+                        ui::ghost("set-yt-liked-bersih", "BERSIHKAN NON-MUSIK").on_click(
+                            cx.listener(|this, _, _window, cx| {
+                                this.pindai_non_musik_liked(None, cx)
+                            }),
+                        ),
                     )
                     .child(
                         ui::primary(

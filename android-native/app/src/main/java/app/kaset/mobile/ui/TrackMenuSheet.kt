@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
@@ -18,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,6 +45,7 @@ fun TrackMenuSheet(
     onPlaylist: () -> Unit,
     onLike: () -> Unit,
     onRelated: (() -> Unit)? = null,
+    onArtis: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
     offlineStatus: OfflineMenuStatus = OfflineMenuStatus.BELUM,
     onUnduh: (() -> Unit)? = null,
@@ -90,6 +93,10 @@ fun TrackMenuSheet(
             if (onRelated != null) {
                 MenuRow(KasetIcons.Search, "Lagu terkait") { jalankan(onRelated) }
             }
+            // v1.3.0: profil artis (Desktop: "Lihat Artis"). Disembunyikan bila artis kosong.
+            if (onArtis != null && track.artist.isNotBlank()) {
+                MenuRow(KasetIcons.User, I18n.p("Lihat artis", "View artist")) { jalankan(onArtis) }
+            }
             if (onRemoveFromPlaylist != null) {
                 MenuRow(KasetIcons.Close, "Hapus dari playlist") { jalankan(onRemoveFromPlaylist) }
             }
@@ -109,7 +116,9 @@ private fun MenuRow(icon: ImageVector, label: String, tint: Color = KasetInk, on
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            // Target sentuh ≥ 48dp (B7): padding 13dp + ikon 18dp = 44dp saja.
+            .heightIn(min = MinTouchTarget)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

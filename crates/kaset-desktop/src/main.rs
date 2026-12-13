@@ -7,6 +7,7 @@
 
 mod anim;
 mod appdata;
+mod artist_view;
 mod assets;
 mod audio;
 mod auth_sync;
@@ -21,6 +22,7 @@ mod init;
 mod kaset_mode;
 mod keybindings;
 mod library_view;
+mod liked_filter;
 mod lyrics;
 mod lyrics_fullscreen;
 mod lyrics_view;
@@ -281,6 +283,8 @@ struct Root {
     home_recs_loading: bool,
     home_recs_gen: Arc<AtomicU64>,
     home_recs_slot: SlotRekomendasi,
+    /// Halaman Profil Artis (v1.3.0): nama, tab, profil, dan slot hasil.
+    artis: artist_view::ArtisState,
     /// Lagu yang sedang di-resolve (klik putar → audio Playing/gagal).
     resolving_track_id: Option<String>,
     /// Playlist sumber lagu aktif (untuk penanda equalizer di sidebar).
@@ -362,7 +366,8 @@ struct Root {
     import: Option<import_dialog::ImportJob>,
     import_focus: FocusHandle,
     pub yt_liked_syncing: bool,
-    pub yt_liked_music_only: bool,
+    /// Mode filter YouTube Liked (MATI/SEIMBANG/KETAT), disimpan di SQLite.
+    pub yt_liked_mode: kaset_core::import::filter_musik::ModeFilter,
     pub yt_liked_status: Option<String>,
     pub yt_liked_error: Option<String>,
     pub yt_liked_rx: Option<std::sync::mpsc::Receiver<auth_sync::AuthEvent>>,
@@ -515,6 +520,10 @@ impl Render for Root {
                                         stats_view::render(self, cx).into_any_element()
                                     } else if self.view == ActiveView::Settings {
                                         settings_view::render(self, cx).into_any_element()
+                                    } else if self.view == ActiveView::Artist
+                                        && matches!(self.search_state, SearchState::Idle)
+                                    {
+                                        self.render_artist(window, cx).into_any_element()
                                     } else if matches!(self.search_state, SearchState::Idle) {
                                         self.render_library(window, cx).into_any_element()
                                     } else {
