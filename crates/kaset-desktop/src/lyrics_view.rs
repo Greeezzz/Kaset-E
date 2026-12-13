@@ -10,8 +10,8 @@ fn badge(label: &str, warna: gpui::Hsla, tebal: bool) -> Div {
     div()
         .px_2()
         .py(px(1.0))
-        .rounded_full()
-        .text_size(px(9.5))
+        .rounded(theme::r_micro())
+        .text_size(theme::ts_label())
         .font_family(theme::font_mono())
         .when(tebal, |el| el.font_weight(gpui::FontWeight::BOLD))
         .text_color(warna)
@@ -26,8 +26,8 @@ fn chip(id: &'static str, label: &str, on: bool) -> gpui::Stateful<Div> {
         .px_2p5()
         .flex()
         .items_center()
-        .rounded_full()
-        .text_size(px(10.0))
+        .rounded(theme::r_micro())
+        .text_size(theme::ts_label())
         .font_family(theme::font_mono())
         .font_weight(gpui::FontWeight::BOLD)
         .bg(if on { theme::accent() } else { theme::panel() })
@@ -109,7 +109,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                         .min_w(px(0.0))
                         .child(
                             div()
-                                .text_size(px(15.0))
+                                .text_size(theme::ts_title())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .font_family(theme::font_body())
                                 .text_color(theme::lirik_putih())
@@ -143,13 +143,21 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 )
                 .child(
                     div()
-                        .text_size(px(10.5))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
+                        .min_w(px(0.0))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .text_color(theme::lirik_redup())
                         .whitespace_nowrap()
                         .overflow_hidden()
+                        // Titik status: kotak kecil (bahasa bentuk Endfield),
+                        // bukan glyph `●`.
+                        .child(div().flex_none().size(px(5.0)).bg(theme::lirik_aksen()))
                         .child(SharedString::from(format!(
-                            "● {} · {} · {}{} ms",
+                            "{} · {} · {}{} ms",
                             status,
                             artis,
                             if offset >= 0 { "+" } else { "" },
@@ -222,7 +230,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_full()
+                        .rounded(theme::r_micro())
                         .bg(theme::panel_2())
                         .cursor_pointer()
                         .hover(|s| s.bg(theme::panel_3()))
@@ -282,7 +290,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 .border_color(theme::lirik_garis(0.07))
                 .child(
                     div()
-                        .text_size(px(10.5))
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
                         .child(SharedString::from(format!(

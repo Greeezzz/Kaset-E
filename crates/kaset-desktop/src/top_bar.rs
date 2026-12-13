@@ -2,7 +2,8 @@
 
 use gpui::{div, prelude::*, px, Context, Div, SharedString, Stateful, Window};
 
-use crate::{assets, theme, ui, ActiveView, Root, SidebarForm};
+use crate::model::{ActiveView, SidebarForm};
+use crate::{anim, assets, theme, ui, Root};
 
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     let gelap = theme::mode() == theme::Mode::Dark;
@@ -36,14 +37,14 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                         .rounded(px(3.0))
                         .bg(theme::accent())
                         .text_color(theme::accent_ink())
-                        .text_size(px(14.0))
+                        .text_size(theme::ts_title())
                         .font_family(theme::font_display())
                         .font_weight(gpui::FontWeight::BOLD)
                         .child("K"),
                 )
                 .child(
                     div()
-                        .text_size(px(14.5))
+                        .text_size(theme::ts_title())
                         .font_family(theme::font_body())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::ink())
@@ -61,7 +62,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 .pl_1()
                 .pr_2p5()
                 .py_1()
-                .rounded_full()
+                .rounded(theme::r_micro())
                 .bg(theme::panel())
                 .border_1()
                 .border_color(if root.profile_menu {
@@ -87,7 +88,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .rounded_full()
+                        .rounded(theme::r_micro())
                         .overflow_hidden()
                         .bg(theme::panel_2())
                         .when_some(root.auth.avatar(), |el, path| {
@@ -123,18 +124,16 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                     },
                 ))
                 .when(root.auth.syncing, |el| {
-                    let frame = match ((root.anim_phase * 8.0) as usize) % 4 {
-                        0 => "◐",
-                        1 => "◓",
-                        2 => "◑",
-                        _ => "◒",
-                    };
+                    // Indikator sinkron: bar scan taktis mini (bukan glyph
+                    // ◐◓◑◒ yang bentuknya bergantung font fallback).
                     el.child(
                         div()
-                            .text_xs()
-                            .font_family(theme::font_mono())
-                            .text_color(theme::accent_text())
-                            .child(SharedString::from(frame)),
+                            .flex_none()
+                            .w(px(18.0))
+                            .child(anim::tactical_scanner_bar(
+                                root.anim_phase,
+                                theme::accent_text(),
+                            )),
                     )
                 }),
         );
@@ -156,7 +155,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(10.0))
+                .rounded(theme::r_micro())
                 .bg(theme::panel())
                 .border_1()
                 .border_color(if home_aktif {
@@ -202,7 +201,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(8.0))
+                .rounded(theme::r_micro())
                 .bg(theme::panel())
                 .border_1()
                 .border_color(if stats_aktif {
@@ -231,7 +230,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(8.0))
+                .rounded(theme::r_micro())
                 .bg(theme::panel())
                 .border_1()
                 .border_color(if settings_aktif {
@@ -284,7 +283,7 @@ fn baris(
         .gap_2()
         .px_2()
         .py_2()
-        .rounded_md()
+        .rounded(theme::r_micro())
         .cursor_pointer()
         .hover(|s| s.bg(theme::panel_2()))
         .on_click(cx.listener(move |this, _, _w, cx| aksi(this, cx)))
@@ -536,7 +535,7 @@ fn aksi_buat(
         .id(id)
         .px_2()
         .py_2()
-        .rounded_md()
+        .rounded(theme::r_micro())
         .cursor_pointer()
         .hover(|s| s.bg(theme::panel_2()))
         .on_click(cx.listener(move |this, _, _w, cx| aksi(this, cx)))

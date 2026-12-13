@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
-use gpui::{rgb, rgba, App, Hsla};
+use gpui::{px, rgb, rgba, App, Hsla, Pixels};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
@@ -109,7 +109,8 @@ fn tema_terang() -> Theme {
         accent: warna(0xE2C200),
         accent_soft: warna_a(0xE2C20029),
         accent_ink: warna(0x111318),
-        accent_text: warna(0x12141A),
+        // Amber gelap: tetap terbaca sebagai "aksen" di kertas (≥ 5.4:1 di semua panel).
+        accent_text: warna(0x6B5300),
         heart: warna(0xD93838),
         danger: warna(0xD93838),
         ok: warna(0x2F8F4E),
@@ -211,6 +212,13 @@ pub fn ok() -> Hsla {
 pub fn seg_fill() -> Hsla {
     current().seg_fill
 }
+/// Cincin fokus keyboard (B6). Sengaja memakai `ink`, bukan `line_strong`:
+/// `line_strong` hanya ±1.5:1 terhadap `panel` di kedua tema (di bawah 3:1
+/// untuk indikator fokus), sedangkan `ink` ≥ 16:1 di panel gelap maupun kertas.
+/// Kuning `accent` juga dihindari karena sudah berarti "aktif/terpilih".
+pub fn focus_ring() -> Hsla {
+    current().ink
+}
 /// Latar panel LCD monokrom kaset (Endfield: gelap pekat di kedua tema).
 pub fn lcd_bg() -> Hsla {
     match mode() {
@@ -268,6 +276,48 @@ pub fn grid_line() -> Hsla {
         Mode::Dark => gpui::rgba(0xFFFFFF0E).into(),
         Mode::Light => gpui::rgba(0x0C0D1011).into(),
     }
+}
+
+// ---------- Skala tipografi (POLISH-UIUX B1) ----------
+// Skala tetap 11 / 12 / 13 / 15 / 20 / 28. Komponen memakai helper ini, bukan
+// `text_size(px(..))` mentah. 11 px = batas bawah (label mono teknis,
+// metadata); di bawah itu tidak terbaca di layar HiDPI dengan scaling.
+// Angka display besar (KPI, judul hero >= 16 px) sengaja bebas.
+
+/// 11 px — label mono teknis, metadata, badge.
+pub fn ts_label() -> Pixels {
+    px(11.0)
+}
+/// 12 px — meta sekunder, artis, keterangan.
+pub fn ts_meta() -> Pixels {
+    px(12.0)
+}
+/// 13 px — teks isi kecil, judul baris.
+pub fn ts_body() -> Pixels {
+    px(13.0)
+}
+/// 15 px — judul kartu / seksi kecil.
+pub fn ts_title() -> Pixels {
+    px(15.0)
+}
+/// 20 px — judul seksi.
+#[allow(dead_code)]
+pub fn ts_head() -> Pixels {
+    px(20.0)
+}
+/// 28 px — display.
+pub fn ts_display() -> Pixels {
+    px(28.0)
+}
+
+// ---------- Sudut (POLISH-UIUX B3) ----------
+// GPUI tidak punya clip-path, jadi chamfer Endfield didekati dengan sudut
+// nyaris siku (0–3 px) + corner bracket (`ui::bracketed`). Lingkaran penuh
+// hanya untuk titik indikator, thumb seek, dan gulungan pita (bentuk fisik).
+
+/// 2 px — radius standar kartu, tombol, pill, badge, chip.
+pub fn r_micro() -> Pixels {
+    px(2.0)
 }
 
 // ---------- Font ----------

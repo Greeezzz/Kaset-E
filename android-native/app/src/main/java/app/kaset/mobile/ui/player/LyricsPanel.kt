@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,9 +40,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.data.bacaTeks
+import app.kaset.mobile.ui.ChamferShape
 import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.LoadingDot
@@ -128,13 +130,22 @@ fun LyricsPanel(
     Box(
         Modifier
             .fillMaxSize()
-            .background(KasetLirikBg)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            ),
+            .background(KasetLirikBg),
     ) {
+        // Perisai sentuh: `.clickable(indication = null, onClick = {})` tetap menyerap
+        // ketukan yang tidak diambil sheet (anti klik-tembus). B5: lapisan SAUDARA di
+        // bawah sheet + `clearAndSetSemantics {}` SEBELUM `.clickable` → TalkBack tidak
+        // mengumumkan perisai, isi sheet tetap terbaca utuh.
+        Box(
+            Modifier
+                .matchParentSize()
+                .clearAndSetSemantics {}
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        )
         Box(
             Modifier
                 .fillMaxSize()
@@ -242,10 +253,10 @@ fun LyricsPanel(
                     ) {
                         Row(
                             Modifier
-                                .clip(RoundedCornerShape(50))
+                                .clip(ChamferShape(6.dp))
                                 .background(KasetLirikPill)
-                                .border(1.dp, KasetLirikBorder, RoundedCornerShape(50))
-                                .clickable {
+                                .border(1.dp, KasetLirikBorder, ChamferShape(6.dp))
+                                .clickable(role = Role.Button) {
                                     c.ikutOtomatis = true
                                     scope.launch {
                                         runCatching {

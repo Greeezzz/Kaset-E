@@ -15,6 +15,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -24,8 +29,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
 import app.kaset.mobile.audio.PlaybackController
 import app.kaset.mobile.audio.PlaybackStateHolder
 import app.kaset.mobile.audio.PlaybackUiState
@@ -45,6 +53,7 @@ import app.kaset.mobile.ui.screens.SearchScreen
 import app.kaset.mobile.ui.screens.SettingsScreen
 import app.kaset.mobile.ui.screens.StatsScreen
 import app.kaset.mobile.ui.theme.KasetBg
+import kotlinx.coroutines.launch
 
 @Composable
 fun KasetApp() {
@@ -101,6 +110,21 @@ fun KasetApp() {
         if (state.videoId != null) {
             kotlinx.coroutines.delay(700)
             model.catatPutarBaru()
+        }
+    }
+
+    // URUNGKAN untuk hapus/kosongkan antrean (POLISH-UIUX B4). Snapshot-nya
+    // dipegang KasetMediaService; UI hanya menawarkan & mengirim perintah.
+    val snackbar = remember { SnackbarHostState() }
+    fun tawarkanUrungkan(pesan: String) {
+        snackbar.currentSnackbarData?.dismiss()
+        scope.launch {
+            val hasil = snackbar.showSnackbar(
+                message = pesan,
+                actionLabel = I18n.p("URUNGKAN", "UNDO"),
+                duration = SnackbarDuration.Long,
+            )
+            if (hasil == SnackbarResult.ActionPerformed) playback.urungkanAntrean()
         }
     }
 
@@ -217,15 +241,21 @@ fun KasetApp() {
             exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
                 fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
         ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-            ) {
+            Box(Modifier.fillMaxSize()) {
+                // Perisai sentuh: `.clickable(indication = null, onClick = {})` tetap menyerap
+                // ketukan yang tidak diambil sheet (anti klik-tembus). B5: lapisan SAUDARA di
+                // bawah sheet + `clearAndSetSemantics {}` SEBELUM `.clickable` → TalkBack tidak
+                // mengumumkan perisai, isi sheet tetap terbaca utuh.
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .clearAndSetSemantics {}
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                )
                 WalkmanSheet(
                     state = state,
                     liked = liked,
@@ -255,25 +285,39 @@ fun KasetApp() {
             exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
                 fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
         ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-            ) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .clearAndSetSemantics {}
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                )
                 QueueSheet(
                     state = state,
                     onClose = { antrean = false },
                     onJump = { playback.jumpTo(it) },
-                    onRemove = { playback.removeAt(it) },
+                    onRemove = { i ->
+                        // Lagu aktif yang dihapus langsung diganti lagu lain →
+                        // service tidak menyimpan snapshot, jadi tanpa URUNGKAN.
+                        val aktif = i == state.index
+                        playback.removeAt(i)
+                        if (!aktif) tawarkanUrungkan(I18n.p("LAGU DIHAPUS DARI ANTREAN", "REMOVED FROM QUEUE"))
+                    },
                     onMove = { a, b -> playback.move(a, b) },
                     onShuffleMode = { playback.setShuffleMode(it) },
                     onRepeat = { playback.setRepeat(it) },
-                    onClear = { model.bersihkanAntrean() },
-                    onClearPriority = { model.bersihkanAntreanSpesial() },
+                    onClear = {
+                        model.bersihkanAntrean()
+                        tawarkanUrungkan(I18n.p("ANTREAN DIKOSONGKAN", "QUEUE CLEARED"))
+                    },
+                    onClearPriority = {
+                        model.bersihkanAntreanSpesial()
+                        tawarkanUrungkan(I18n.p("ANTREAN SPESIAL DIKOSONGKAN", "PRIORITY QUEUE CLEARED"))
+                    },
                 )
             }
         }
@@ -287,15 +331,17 @@ fun KasetApp() {
                 fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
         ) {
             if (asalTerkait != null) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        ),
-                ) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .clearAndSetSemantics {}
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            ),
+                    )
                     RelatedSheet(
                         model = model,
                         state = state,
@@ -316,15 +362,17 @@ fun KasetApp() {
             exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
                 fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
         ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-            ) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .clearAndSetSemantics {}
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                )
                 LyricsPanel(
                     state = state,
                     model = model,
@@ -334,6 +382,15 @@ fun KasetApp() {
                 )
             }
         }
+
+        // Lapisan paling atas: tampil di atas sheet antrean juga.
+        KasetSnackbarHost(
+            snackbar,
+            Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 72.dp),
+        )
     }
 }
 

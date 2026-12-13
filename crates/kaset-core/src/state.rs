@@ -413,4 +413,8 @@ impl StreamResolver for DesktopHybridResolver {
     fn sedang_cooldown(&self) -> bool {
         self.primary.sedang_cooldown() && self.fallback.read().is_none()
     }
+
+    fn pulihkan(&self) {
+        self.primary.pulihkan();
+    }
 }

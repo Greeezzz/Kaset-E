@@ -117,10 +117,10 @@ fn badge(teks: String, y: f32) -> Div {
         .top(px(y))
         .px_2()
         .py_1()
-        .rounded_full()
+        .rounded(theme::r_micro())
         .bg(theme::accent())
         .text_color(theme::accent_ink())
-        .text_size(px(10.5))
+        .text_size(theme::ts_label())
         .font_family(theme::font_mono())
         .font_weight(gpui::FontWeight::BOLD)
         .whitespace_nowrap()
@@ -162,7 +162,7 @@ pub fn render(model: &Rc<Model>, handle: &UniformListScrollHandle, cx: &mut Cont
         .child(
             div()
                 .size_full()
-                .rounded_full()
+                .rounded(theme::r_micro())
                 .cursor_pointer()
                 .occlude()
                 .when(aktif, |el| el.bg(theme::line()))
@@ -187,7 +187,7 @@ pub fn render(model: &Rc<Model>, handle: &UniformListScrollHandle, cx: &mut Cont
                         .right(px(3.0))
                         .top(px(y))
                         .h(px(thumb))
-                        .rounded_full()
+                        .rounded(theme::r_micro())
                         .bg(warna_thumb)
                         .when(aktif, |el| el.opacity(1.0))
                         .on_mouse_down(
@@ -307,7 +307,7 @@ pub fn render_free(model: &Rc<FreeModel>, handle: &ScrollHandle, cx: &mut Contex
         .child(
             div()
                 .size_full()
-                .rounded_full()
+                .rounded(theme::r_micro())
                 .cursor_pointer()
                 .occlude()
                 .when(aktif, |el| el.bg(theme::line()))
@@ -334,7 +334,7 @@ pub fn render_free(model: &Rc<FreeModel>, handle: &ScrollHandle, cx: &mut Contex
                         .right(px(3.0))
                         .top(px(y))
                         .h(px(thumb))
-                        .rounded_full()
+                        .rounded(theme::r_micro())
                         .bg(warna_thumb)
                         .when(aktif, |el| el.opacity(1.0))
                         .on_mouse_down(

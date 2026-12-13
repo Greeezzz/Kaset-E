@@ -9,17 +9,22 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Icon
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,7 +32,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,14 +44,15 @@ import androidx.compose.ui.unit.sp
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetDanger
 import app.kaset.mobile.ui.theme.KasetInk
-import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetLineStrong
 import app.kaset.mobile.ui.theme.KasetPanel
+import app.kaset.mobile.ui.theme.KasetSegFill
 
 /** Tab bawah 58dp + safe area (1:1 mockup). */
 @Composable
@@ -84,14 +94,15 @@ private fun TabItem(
         label = "navIndicator",
     )
     val tintColor by animateColorAsState(
-        targetValue = if (aktif) KasetAccent else KasetInkDim,
+        targetValue = if (aktif) KasetAccentText else KasetInkMuted,
         animationSpec = KasetMotion.colorSpec(KasetMotion.FAST_MS),
         label = "navTint",
     )
     Column(
         modifier = modifier
             .fillMaxSize()
-            .clickable(onClick = onClick),
+            // B5: item navigasi bawah → Role.Tab + selected.
+            .selectable(selected = aktif, role = Role.Tab, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -99,7 +110,7 @@ private fun TabItem(
             Modifier
                 .width(indWidth)
                 .height(2.5.dp)
-                .clip(RoundedCornerShape(999.dp))
+                .clip(RectangleShape)
                 .background(if (aktif) KasetAccent else Color.Transparent),
         )
         Spacer(Modifier.height(6.dp))
@@ -112,7 +123,7 @@ private fun TabItem(
         Spacer(Modifier.height(3.dp))
         Text(
             label,
-            style = Mono10.copy(fontSize = 9.5.sp, letterSpacing = 0.5.sp),
+            style = Mono10.copy(letterSpacing = 0.2.sp),
             color = tintColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -136,7 +147,8 @@ fun MiniPlayerBar(
         animationSpec = KasetMotion.floatSpec(KasetMotion.MED_MS),
         label = "miniProgress",
     ).value
-    val cardShape = RoundedCornerShape(16.dp)
+    val cardShape = ChamferShape(12.dp)
+    val haptic = LocalHapticFeedback.current
 
     Box(
         Modifier
@@ -150,14 +162,19 @@ fun MiniPlayerBar(
                 .clip(cardShape)
                 .background(KasetPanel.copy(alpha = 0.96f))
                 .border(1.dp, KasetLineStrong, cardShape)
-                .clickable(onClick = onOpen),
+                .clickable(
+                    onClickLabel = I18n.p("Buka pemutar", "Open player"),
+                    role = Role.Button,
+                    onClick = onOpen,
+                ),
         ) {
             Box(Modifier.fillMaxWidth().height(2.dp).background(KasetLine)) {
                 Box(
                     Modifier
                         .fillMaxWidth(fraction)
                         .height(2.dp)
-                        .background(KasetAccent),
+                        // Tinta di tema terang: kuning tipis 2dp tak terlihat di kertas.
+                        .background(KasetSegFill),
                 )
             }
 
@@ -172,7 +189,7 @@ fun MiniPlayerBar(
                 Column(Modifier.weight(1f)) {
                     Text(
                         state.title.ifBlank { "Kaset" },
-                        style = Body13.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                        style = Body13.copy(fontWeight = FontWeight.SemiBold),
                         color = KasetInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -182,12 +199,13 @@ fun MiniPlayerBar(
                         Text(
                             I18n.p("MENYIAPKAN STREAM…", "PREPARING STREAM…"),
                             style = Mono10,
-                            color = KasetAccent,
+                            color = KasetAccentText,
                             maxLines = 1,
                         )
                     } else if (state.status == "error") {
                         Text(
-                            state.errorDetail ?: I18n.p("GAGAL MEMUTAR", "PLAYBACK ERROR"),
+                            state.errorDetail?.let(::ringkasPesanGalat)
+                                ?: I18n.p("GAGAL MEMUTAR", "PLAYBACK ERROR"),
                             style = Mono10,
                             color = KasetDanger,
                             maxLines = 1,
@@ -196,7 +214,7 @@ fun MiniPlayerBar(
                     } else {
                         Text(
                             state.artist.ifBlank { I18n.p("Siap", "Ready") },
-                            style = Body12.copy(fontSize = 11.5.sp),
+                            style = Body12,
                             color = KasetInkMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -211,7 +229,10 @@ fun MiniPlayerBar(
                         .size(40.dp)
                         .clip(ChamferShape(7.dp))
                         .background(KasetAccent)
-                        .clickable(onClick = onToggle),
+                        .clickable(role = Role.Button) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggle()
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -220,6 +241,52 @@ fun MiniPlayerBar(
                         tint = KasetAccentInk,
                         modifier = Modifier.size(18.dp),
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Snackbar bergaya Endfield (POLISH-UIUX B4): panel chamfer, strip aksen di
+ * kiri, pesan mono, aksi (mis. `URUNGKAN`) dengan target sentuh ≥ 48dp.
+ */
+@Composable
+fun KasetSnackbarHost(hostState: SnackbarHostState, modifier: Modifier = Modifier) {
+    SnackbarHost(hostState, modifier) { data ->
+        val shape = ChamferShape(10.dp)
+        Row(
+            Modifier
+                .padding(horizontal = 12.dp)
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+                .heightIn(min = 48.dp)
+                .clip(shape)
+                .background(KasetPanel)
+                .border(1.dp, KasetLineStrong, shape),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.width(3.dp).fillMaxHeight().background(KasetAccent))
+            Text(
+                data.visuals.message,
+                style = Mono11.copy(fontWeight = FontWeight.Bold),
+                color = KasetInk,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+            )
+            val aksi = data.visuals.actionLabel
+            if (aksi != null) {
+                Box(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) { data.performAction() }
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(aksi, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
                 }
             }
         }

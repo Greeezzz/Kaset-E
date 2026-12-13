@@ -23,8 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,6 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,10 +85,10 @@ import app.kaset.mobile.ui.formatTimer
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
 import app.kaset.mobile.ui.theme.KasetAccentSoft
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetDanger
 import app.kaset.mobile.ui.theme.KasetInk
-import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetLineStrong
@@ -93,6 +96,7 @@ import app.kaset.mobile.ui.theme.KasetOk
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
 import app.kaset.mobile.ui.theme.KasetPanel3
+import app.kaset.mobile.ui.theme.KasetSegFill
 
 @Composable
 fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
@@ -180,14 +184,14 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                 Spacer(Modifier.width(8.dp))
                 Box(
                     Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(ChamferShape(6.dp))
                         .background(KasetAccentSoft)
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
                     Text(
                         "v${model.versiApp}",
                         style = Mono10.copy(fontWeight = FontWeight.Bold),
-                        color = KasetAccent,
+                        color = KasetAccentText,
                         maxLines = 1,
                     )
                 }
@@ -224,11 +228,11 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(ChamferShape(10.dp))
                         .background(KasetPanel2)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
-                    Text(coreVersi, style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+                    Text(coreVersi, style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
                     if (coreDetail != null) {
                         Spacer(Modifier.height(2.dp))
                         Text(coreDetail, style = Mono10, color = KasetInkMuted)
@@ -369,7 +373,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
             Text(
                 "SYNC TERAKHIR · ${formatTanggal(auth.lastSyncMs)}",
                 style = Mono10,
-                color = KasetAccent,
+                color = KasetAccentText,
             )
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -415,7 +419,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                     Text(
                         "YOUTUBE LIKED SYNC",
                         style = Mono10.copy(fontWeight = FontWeight.Bold),
-                        color = KasetAccent,
+                        color = KasetAccentText,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -448,7 +452,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = KasetAccent,
+                                color = KasetSegFill,
                             )
                         }
                     }
@@ -571,7 +575,11 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clickable { diagTerbuka = !diagTerbuka }
+                        // B5: panel lipat → tombol + status terbuka/tertutup.
+                        .clickable(role = Role.Button) { diagTerbuka = !diagTerbuka }
+                        .semantics {
+                            stateDescription = if (diagTerbuka) I18n.p("Terbuka", "Expanded") else I18n.p("Tertutup", "Collapsed")
+                        }
                         .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -588,13 +596,18 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                                 coreVersi
                             },
                             style = Mono10,
-                            color = KasetInkDim,
+                            color = KasetInkMuted,
                         )
                     }
-                    Text(
-                        if (diagTerbuka) "▲" else "▼",
-                        style = Mono10,
-                        color = KasetInkMuted,
+                    androidx.compose.material3.Icon(
+                        if (diagTerbuka) app.kaset.mobile.ui.KasetIcons.ChevronUp else app.kaset.mobile.ui.KasetIcons.ChevronDown,
+                        contentDescription = if (diagTerbuka) {
+                            I18n.p("Tutup diagnostik", "Collapse diagnostics")
+                        } else {
+                            I18n.p("Buka diagnostik", "Expand diagnostics")
+                        },
+                        tint = KasetInkMuted,
+                        modifier = Modifier.size(16.dp),
                     )
                 }
                 AnimatedVisibility(
@@ -612,7 +625,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                             Text("Database: ${d.dbSizeBytes / 1024u} KB · Katalog: ${if (d.catalogLive) "LIVE" else "MOCK"}", style = Mono10, color = KasetInkMuted)
                             d.lastCatalogError?.let { Text("KATALOG: $it", style = Mono10, color = KasetDanger) }
                             d.lastResolverError?.let { Text("RESOLVER: $it", style = Mono10, color = KasetDanger) }
-                            Text(d.dbPath, style = Mono10, color = KasetInkDim)
+                            Text(d.dbPath, style = Mono10, color = KasetInkMuted)
                         }
                     }
                 }
@@ -687,7 +700,12 @@ private fun BannerSukses(pesan: String, onDismiss: (() -> Unit)? = null) {
             .padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = if (onDismiss != null) 4.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("✓", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetOk)
+        androidx.compose.material3.Icon(
+            app.kaset.mobile.ui.KasetIcons.Check,
+            contentDescription = null,
+            tint = KasetOk,
+            modifier = Modifier.size(14.dp),
+        )
         Spacer(Modifier.width(8.dp))
         Text(pesan, style = Body12, color = KasetInk, maxLines = 3, modifier = Modifier.weight(1f))
         if (onDismiss != null) {
@@ -723,7 +741,9 @@ private fun ToggleBaris(judul: String, aktif: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            // B5: switch pengaturan → Role.Switch; TalkBack membaca "judul, nyala/mati,
+            // sakelar" dari satu baris (judul + switch digabung oleh `toggleable`).
+            .toggleable(value = aktif, role = Role.Switch, onValueChange = { onClick() })
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -732,9 +752,9 @@ private fun ToggleBaris(judul: String, aktif: Boolean, onClick: () -> Unit) {
             Modifier
                 .width(44.dp)
                 .height(24.dp)
-                .clip(RoundedCornerShape(999.dp))
+                .clip(ChamferShape(6.dp))
                 .background(trackBg)
-                .border(1.dp, trackBorder, RoundedCornerShape(999.dp))
+                .border(1.dp, trackBorder, ChamferShape(6.dp))
                 .padding(2.dp),
             contentAlignment = Alignment.CenterStart,
         ) {

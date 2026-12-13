@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,7 +50,7 @@ fun PlaylistArt(pl: AndroidPlaylist, size: Dp, modifier: Modifier = Modifier) {
         return
     }
     val urls = pl.coverUrls.filter { it.isNotBlank() }
-    val sudut = RoundedCornerShape(if (size > 80.dp) 16.dp else 11.dp)
+    val sudut = ChamferShape(if (size > 80.dp) 12.dp else 8.dp)
     Box(
         modifier = modifier
             .size(size)
@@ -112,7 +111,7 @@ private fun warnaHex(hex: String): Color = runCatching {
  */
 @Composable
 private fun GenerativeArt(spec: AndroidGenerativeCover, nama: String, size: Dp, modifier: Modifier) {
-    val sudut = RoundedCornerShape(if (size > 80.dp) 16.dp else 11.dp)
+    val sudut = ChamferShape(if (size > 80.dp) 12.dp else 8.dp)
     Box(
         modifier = modifier
             .size(size)

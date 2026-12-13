@@ -328,11 +328,11 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .rounded_full()
+                                    .rounded(theme::r_micro())
                                     .bg(theme::lirik_dasar().opacity(0.92))
                                     .border_1()
                                     .border_color(theme::lirik_garis(0.16))
-                                    .text_size(px(10.0))
+                                    .text_size(theme::ts_label())
                                     .font_family(theme::font_mono())
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(theme::lirik_putih())
@@ -415,7 +415,7 @@ fn render_line(
         if let Some(r) = roman {
             content = content.child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(theme::ts_meta())
                     .font_family(theme::font_mono())
                     .text_color(if is_active {
                         theme::ink().opacity(0.8)
@@ -430,7 +430,7 @@ fn render_line(
         content = content.child(
             div()
                 .mt(px(2.0))
-                .text_size(px(13.0))
+                .text_size(theme::ts_body())
                 .text_color(if is_active {
                     theme::lirik_putih().opacity(0.9)
                 } else {
@@ -452,7 +452,7 @@ fn render_line(
         .gap_2()
         .px(px(6.0))
         .py(px(10.0))
-        .rounded(px(8.0))
+        .rounded(theme::r_micro())
         .when(!is_active, |el| {
             el.hover(|s| s.bg(theme::lirik_garis(0.03)))
         });
@@ -1024,7 +1024,7 @@ impl Root {
         };
         let parsed = parse_lrc(&lrc);
         if parsed.lines.is_empty() {
-            self.show_toast("Lirik kandidat kosong", crate::ToastKind::Danger);
+            self.show_toast("Lirik kandidat kosong", crate::model::ToastKind::Danger);
             cx.notify();
             return;
         }
@@ -1037,7 +1037,7 @@ impl Root {
         ) {
             self.show_toast(
                 format!("Gagal menyimpan lirik: {e}"),
-                crate::ToastKind::Danger,
+                crate::model::ToastKind::Danger,
             );
             cx.notify();
             return;
@@ -1045,7 +1045,7 @@ impl Root {
         gen_naik(&self.lyrics_gen);
         self.lyrics_search_open = false;
         self.apply_lyrics(LyricsState::Ready(parsed), cx);
-        self.show_toast("Lirik manual diterapkan", crate::ToastKind::Ok);
+        self.show_toast("Lirik manual diterapkan", crate::model::ToastKind::Ok);
     }
 
     /// Dialog impor `.lrc` (diproses di thread sendiri, lihat `files.rs`).
@@ -1056,7 +1056,7 @@ impl Root {
 
     pub(crate) fn impor_lrc_path(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         let Some(track) = self.selected_track.clone() else {
-            self.show_toast("Putar lagu dulu", crate::ToastKind::Danger);
+            self.show_toast("Putar lagu dulu", crate::model::ToastKind::Danger);
             cx.notify();
             return;
         };
@@ -1065,14 +1065,17 @@ impl Root {
             Err(e) => {
                 self.show_toast(
                     format!("Tidak bisa membuka berkas: {e}"),
-                    crate::ToastKind::Danger,
+                    crate::model::ToastKind::Danger,
                 );
                 cx.notify();
                 return;
             }
         };
         if meta.len() > 1024 * 1024 {
-            self.show_toast("Berkas lirik lebih dari 1 MB", crate::ToastKind::Danger);
+            self.show_toast(
+                "Berkas lirik lebih dari 1 MB",
+                crate::model::ToastKind::Danger,
+            );
             cx.notify();
             return;
         }
@@ -1081,7 +1084,7 @@ impl Root {
             Err(e) => {
                 self.show_toast(
                     format!("Gagal membaca lirik: {e}"),
-                    crate::ToastKind::Danger,
+                    crate::model::ToastKind::Danger,
                 );
                 cx.notify();
                 return;
@@ -1089,7 +1092,7 @@ impl Root {
         };
         let parsed = parse_lrc(&teks);
         if parsed.lines.is_empty() {
-            self.show_toast("Berkas tidak berisi lirik", crate::ToastKind::Danger);
+            self.show_toast("Berkas tidak berisi lirik", crate::model::ToastKind::Danger);
             cx.notify();
             return;
         }
@@ -1102,14 +1105,14 @@ impl Root {
         ) {
             self.show_toast(
                 format!("Gagal menyimpan lirik: {e}"),
-                crate::ToastKind::Danger,
+                crate::model::ToastKind::Danger,
             );
             cx.notify();
             return;
         }
         gen_naik(&self.lyrics_gen);
         self.apply_lyrics(LyricsState::Ready(parsed), cx);
-        self.show_toast("Lirik diimpor", crate::ToastKind::Ok);
+        self.show_toast("Lirik diimpor", crate::model::ToastKind::Ok);
     }
 
     pub(crate) fn hapus_lirik(&mut self, cx: &mut Context<Self>) {
@@ -1120,16 +1123,16 @@ impl Root {
             Ok(true) => {
                 gen_naik(&self.lyrics_gen);
                 self.apply_lyrics(LyricsState::Empty("Lirik dihapus.".into()), cx);
-                self.show_toast("Lirik dihapus", crate::ToastKind::Info);
+                self.show_toast("Lirik dihapus", crate::model::ToastKind::Info);
             }
             Ok(false) => {
-                self.show_toast("Tidak ada lirik tersimpan", crate::ToastKind::Info);
+                self.show_toast("Tidak ada lirik tersimpan", crate::model::ToastKind::Info);
                 cx.notify();
             }
             Err(e) => {
                 self.show_toast(
                     format!("Gagal menghapus lirik: {e}"),
-                    crate::ToastKind::Danger,
+                    crate::model::ToastKind::Danger,
                 );
                 cx.notify();
             }

@@ -38,9 +38,34 @@ pub fn new_client_with_timeout(timeout: Duration) -> reqwest::Result<reqwest::Cl
 /// menggunakan WebPKI TLS murni Rust.
 pub fn new_ytmapi_client() -> reqwest::Result<reqwest::Client> {
     const HTTP2_MAX_HEADER_LIST_SIZE: u32 = 1024 * 64; // 64KiB
-    new_client_builder()
-        .http2_max_header_list_size(HTTP2_MAX_HEADER_LIST_SIZE)
+    tahan_koneksi_mati(new_client_builder().http2_max_header_list_size(HTTP2_MAX_HEADER_LIST_SIZE))
+        // Client ini hidup selama proses dan tidak punya timeout total, jadi
+        // soket zombie (HP tidur / ganti jaringan) bisa menggantung request
+        // metadata tanpa batas. 30 dtk tanpa satu byte pun = putus.
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(30))
         .build()
+}
+
+/// Membuat koneksi yang mati diam-diam (NAT melepas soket, HP tidur, Wi-Fi ↔
+/// 4G) terdeteksi dan dibuang dalam hitungan detik, bukan menit.
+///
+/// Tanpa ini `reqwest` menyimpan koneksi menganggur 90 detik berdasarkan jam
+/// monotonik — yang berhenti saat perangkat tidur — dan tidak pernah mengirim
+/// keepalive, sehingga soket zombie tetap di pool dan dipakai request
+/// berikutnya.
+fn tahan_koneksi_mati(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    let builder = builder
+        .pool_idle_timeout(Duration::from_secs(20))
+        .tcp_keepalive(Duration::from_secs(30))
+        .tcp_keepalive_interval(Duration::from_secs(10))
+        .http2_keep_alive_interval(Duration::from_secs(15))
+        .http2_keep_alive_timeout(Duration::from_secs(10))
+        .http2_keep_alive_while_idle(true);
+    // Data terkirim yang tidak di-ACK 30 dtk memutus soket (Linux/Android).
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    let builder = builder.tcp_user_timeout(Duration::from_secs(30));
+    builder
 }
 
 /// Helper client khusus streaming dan InnerTube yang memaksa IPv4.
@@ -54,7 +79,8 @@ pub fn build_streaming_client(
     timeout: Option<Duration>,
     connect_timeout: Option<Duration>,
 ) -> reqwest::Result<reqwest::Client> {
-    let mut builder = new_client_builder().local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    let mut builder =
+        tahan_koneksi_mati(new_client_builder().local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED)));
 
     if let Some(t) = timeout {
         builder = builder.timeout(t);
@@ -67,7 +93,7 @@ pub fn build_streaming_client(
         Ok(c) => Ok(c),
         Err(e) => {
             tracing::warn!(error = %e, "gagal build streaming client dengan local_address IPv4; mencoba fallback builder normal");
-            let mut fallback = new_client_builder();
+            let mut fallback = tahan_koneksi_mati(new_client_builder());
             if let Some(t) = timeout {
                 fallback = fallback.timeout(t);
             }

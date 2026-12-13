@@ -20,9 +20,10 @@ use kaset_core::import;
 use kaset_core::import::cocok::{pilih_terbaik, Kandidat, Keputusan};
 use kaset_core::models::Track;
 
+use crate::model::{ActiveView, ToastKind};
 use crate::theme;
 use crate::ui;
-use crate::{files, ActiveView, Root, ToastKind};
+use crate::{files, Root};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
@@ -158,7 +159,7 @@ pub fn buka(root: &mut Root, path: PathBuf, cx: &mut Context<Root>) {
         })),
         abort: Arc::new(AtomicBool::new(false)),
     });
-    root.search_state = crate::SearchState::Idle;
+    root.search_state = crate::model::SearchState::Idle;
     root.search_query.clear();
     cx.notify();
 }
@@ -419,7 +420,7 @@ impl Root {
 
         match db::playlist::impor_lagu(&self.state.db, tujuan, &nama, &pilihan) {
             Ok(hasil) => {
-                self.load = crate::muat_playlist(&self.state);
+                self.load = crate::model::muat_playlist(&self.state);
                 if let Some(job) = &mut self.import {
                     job.stage = Stage::Selesai;
                     job.saved = Some((hasil.playlist_id, hasil.ditambahkan, hasil.dobel));
@@ -605,6 +606,9 @@ fn render_ringkasan(job: &ImportJob, focus: &gpui::FocusHandle, cx: &mut Context
                                 this.import_mulai(cx);
                                 return;
                             }
+                            // B6: Tab diteruskan ke handler root (pindah fokus),
+                            // jangan disisipkan sebagai karakter.
+                            "tab" => return,
                             _ => {
                                 if let (Some(ch), Some(job)) =
                                     (ks.key_char.as_ref(), &mut this.import)

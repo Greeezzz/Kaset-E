@@ -23,7 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import app.kaset.mobile.kasetcore.AndroidTrack
-import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
@@ -77,13 +77,13 @@ fun TrackMenuSheet(
             MenuRow(
                 if (liked) KasetIcons.HeartFilled else KasetIcons.HeartOutline,
                 if (liked) "Hapus dari suka" else "Suka",
-                tint = if (liked) KasetAccent else KasetInk,
+                tint = if (liked) KasetAccentText else KasetInk,
             ) { jalankan(onLike) }
             when {
                 offlineStatus == OfflineMenuStatus.MENGUNDUH && onBatalUnduh != null ->
-                    MenuRow(KasetIcons.Download, "Batalkan unduhan", tint = KasetAccent) { jalankan(onBatalUnduh) }
+                    MenuRow(KasetIcons.Download, "Batalkan unduhan", tint = KasetAccentText) { jalankan(onBatalUnduh) }
                 offlineStatus == OfflineMenuStatus.TERSIMPAN && onHapusUnduhan != null ->
-                    MenuRow(KasetIcons.Download, "Hapus unduhan", tint = KasetAccent) { jalankan(onHapusUnduhan) }
+                    MenuRow(KasetIcons.Download, "Hapus unduhan", tint = KasetAccentText) { jalankan(onHapusUnduhan) }
                 offlineStatus == OfflineMenuStatus.BELUM && onUnduh != null ->
                     MenuRow(KasetIcons.Download, "Unduh offline") { jalankan(onUnduh) }
             }

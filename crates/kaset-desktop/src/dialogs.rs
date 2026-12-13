@@ -1,0 +1,390 @@
+//! Overlay & dialog modal: menu konteks, picker playlist, edit playlist, konfirmasi hapus.
+
+use std::time::{Duration, Instant};
+
+use gpui::{Context, FocusHandle, KeyDownEvent, Window};
+
+use kaset_core::db;
+
+use crate::model::{muat_playlist, PlaylistRow, ToastKind, TrackRow};
+use crate::overlay::{EditField, Overlay};
+use crate::{overlay, text_input, Root};
+
+impl Root {
+    /// Ada lapisan mengambang yang sedang menangkap input.
+    fn overlay_aktif(&self) -> bool {
+        self.overlay.is_some() || self.sort_menu_open || self.profile_menu || self.create_menu
+    }
+
+    /// Klik baru saja menutup lapisan; abaikan klik di belakangnya.
+    pub(crate) fn klik_diblokir(&self) -> bool {
+        self.overlay_aktif()
+            || self
+                .suppress_click_until
+                .is_some_and(|t| Instant::now() < t)
+    }
+
+    pub(crate) fn tahan_klik(&mut self) {
+        self.suppress_click_until = Some(Instant::now() + Duration::from_millis(120));
+    }
+
+    pub(crate) fn mix_close(&mut self, cx: &mut Context<Self>) {
+        self.mix = None;
+        cx.notify();
+    }
+
+    // ===== Overlay =====
+    pub(crate) fn close_overlay(&mut self, cx: &mut Context<Self>) {
+        self.overlay = None;
+        self.tahan_klik();
+        cx.notify();
+    }
+
+    pub(crate) fn open_playlist_menu_at(
+        &mut self,
+        pl: &PlaylistRow,
+        pos: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        self.overlay = Some(Overlay::PlaylistMenu {
+            id: pl.id,
+            name: pl.name.clone(),
+            pos: Some(pos),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn open_track_menu_at(
+        &mut self,
+        trk: &TrackRow,
+        playlist_id: Option<i64>,
+        pos: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        self.overlay = Some(Overlay::TrackMenu {
+            track: trk.clone(),
+            playlist_id,
+            pos: Some(pos),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn open_picker(
+        &mut self,
+        trk: TrackRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // B6: input nama playlist baru ikut urutan Tab bersama tombol picker.
+        let focus = cx.focus_handle().tab_stop(true);
+        focus.focus(window);
+        self.overlay = Some(Overlay::Picker {
+            track: trk,
+            new_name: String::new(),
+            new_caret: text_input::Caret::default(),
+            focus,
+            creating: false,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn picker_start_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Overlay::Picker {
+            creating,
+            focus,
+            new_caret,
+            new_name,
+            ..
+        }) = &mut self.overlay
+        {
+            *creating = true;
+            *new_caret = text_input::Caret::di_akhir(new_name);
+            focus.focus(window);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn picker_key(
+        &mut self,
+        ev: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use text_input::Aksi;
+        let aksi = {
+            let Some(Overlay::Picker {
+                new_name,
+                new_caret,
+                creating,
+                ..
+            }) = &mut self.overlay
+            else {
+                return;
+            };
+            if !*creating {
+                return;
+            }
+            text_input::kunci(new_name, new_caret, &ev.keystroke, 80)
+        };
+        match aksi {
+            Aksi::Kirim => self.picker_create(cx),
+            Aksi::Batal => self.close_overlay(cx),
+            Aksi::Salin(t) | Aksi::Potong(t) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                cx.notify();
+            }
+            Aksi::Tempel => {
+                if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                    if let Some(Overlay::Picker {
+                        new_name,
+                        new_caret,
+                        ..
+                    }) = &mut self.overlay
+                    {
+                        text_input::sisip(new_name, new_caret, t.trim(), 80);
+                    }
+                }
+                cx.notify();
+            }
+            _ => cx.notify(),
+        }
+    }
+
+    pub(crate) fn pick_playlist(&mut self, pid: i64, trk: &TrackRow, cx: &mut Context<Self>) {
+        let track = trk.to_track();
+        match db::playlist::add_track(&self.state.db, pid, &track) {
+            Ok(()) => {
+                self.load = muat_playlist(&self.state);
+                self.saved_dirty = true;
+                self.jadwalkan_auto_sync();
+                if let Some(pl) = self.load.playlists.iter().find(|p| p.id == pid) {
+                    self.show_toast(format!("Ditambahkan ke {}", pl.name), ToastKind::Ok);
+                }
+                self.close_overlay(cx);
+            }
+            Err(e) => {
+                self.show_toast(format!("Gagal: {e}"), ToastKind::Danger);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn picker_create(&mut self, cx: &mut Context<Self>) {
+        let Some(Overlay::Picker {
+            track, new_name, ..
+        }) = &self.overlay
+        else {
+            return;
+        };
+        let name = new_name.trim().to_string();
+        if name.is_empty() {
+            self.show_toast("Nama playlist belum diisi", ToastKind::Danger);
+            cx.notify();
+            return;
+        }
+        let trk = track.clone();
+        match db::playlist::create(&self.state.db, &name) {
+            Ok(pl) => {
+                let t = trk.to_track();
+                if let Err(e) = db::playlist::add_track(&self.state.db, pl.id, &t) {
+                    self.show_toast(format!("Gagal: {e}"), ToastKind::Danger);
+                } else {
+                    self.show_toast(format!("Dibuat & ditambahkan ke {name}"), ToastKind::Ok);
+                }
+                self.load = muat_playlist(&self.state);
+                self.saved_dirty = true;
+                self.jadwalkan_auto_sync();
+                self.close_overlay(cx);
+            }
+            Err(e) => {
+                self.show_toast(format!("Gagal membuat playlist: {e}"), ToastKind::Danger);
+                cx.notify();
+            }
+        }
+    }
+
+    // ===== Edit playlist =====
+    pub(crate) fn open_edit_playlist(
+        &mut self,
+        id: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pl) = self.load.playlists.iter().find(|p| p.id == id) else {
+            return;
+        };
+        let name = pl.name.clone();
+        let desc = pl.description.clone().unwrap_or_default();
+        // B6: kedua input ikut urutan Tab bersama chip/tombol modal (seperti picker).
+        let name_focus = cx.focus_handle().tab_stop(true);
+        let desc_focus = cx.focus_handle().tab_stop(true);
+        self.track_filter_open = false;
+        self.pl_filter_open = false;
+        name_focus.focus(window);
+        self.overlay = Some(Overlay::EditPlaylist {
+            id,
+            name_caret: text_input::Caret::di_akhir(&name),
+            desc_caret: text_input::Caret::di_akhir(&desc),
+            name,
+            desc,
+            mode: pl.cover_mode.clone(),
+            field: EditField::Name,
+            name_focus,
+            desc_focus,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn edit_focus(
+        &mut self,
+        field: EditField,
+        handle: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        handle.focus(window);
+        if let Some(Overlay::EditPlaylist { field: f, .. }) = &mut self.overlay {
+            *f = field;
+        }
+        cx.notify();
+    }
+
+    /// Klik mouse pada chip/tombol cover tidak boleh mencuri fokus dari input: sebelum B6
+    /// tombol itu tidak fokusable, jadi mengetik nama bisa dilanjutkan setelah memilih
+    /// mode cover. Mode keyboard (`fokus_kb`) dibiarkan — fokus tetap di tombol yang
+    /// ditekan lewat `Enter`/`Spasi`.
+    pub(crate) fn edit_kembalikan_fokus(&self, window: &mut Window) {
+        if self.fokus_kb {
+            return;
+        }
+        if let Some(Overlay::EditPlaylist {
+            field,
+            name_focus,
+            desc_focus,
+            ..
+        }) = &self.overlay
+        {
+            match field {
+                EditField::Name => name_focus.focus(window),
+                EditField::Desc => desc_focus.focus(window),
+            }
+        }
+    }
+
+    pub(crate) fn edit_key(
+        &mut self,
+        field: EditField,
+        ev: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if ev.keystroke.key == "tab" {
+            // B6: input menghentikan propagasi tombolnya, jadi `Tab` tidak sampai ke handler
+            // root dan harus dialihkan di sini. Urutan: Nama → Bio → chip/tombol modal →
+            // (balik ke Nama); `Shift+Tab` kebalikannya.
+            self.fokus_tab(ev.keystroke.modifiers.shift, window, cx);
+            return;
+        }
+        use text_input::Aksi;
+        let aksi = {
+            let Some(Overlay::EditPlaylist {
+                name,
+                desc,
+                name_caret,
+                desc_caret,
+                ..
+            }) = &mut self.overlay
+            else {
+                return;
+            };
+            match field {
+                EditField::Name => text_input::kunci(name, name_caret, &ev.keystroke, 60),
+                EditField::Desc => text_input::kunci(desc, desc_caret, &ev.keystroke, 180),
+            }
+        };
+        match aksi {
+            Aksi::Kirim => {
+                if let Some(Overlay::EditPlaylist { id, .. }) = &self.overlay {
+                    let id = *id;
+                    self.save_edit_playlist(id, cx);
+                }
+            }
+            Aksi::Batal => self.close_overlay(cx),
+            Aksi::Salin(t) | Aksi::Potong(t) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                cx.notify();
+            }
+            Aksi::Tempel => {
+                if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                    if let Some(Overlay::EditPlaylist {
+                        name,
+                        desc,
+                        name_caret,
+                        desc_caret,
+                        ..
+                    }) = &mut self.overlay
+                    {
+                        match field {
+                            EditField::Name => {
+                                text_input::sisip(name, name_caret, t.trim(), 60);
+                            }
+                            EditField::Desc => {
+                                text_input::sisip(desc, desc_caret, t.trim(), 180);
+                            }
+                        }
+                    }
+                }
+                cx.notify();
+            }
+            _ => cx.notify(),
+        }
+    }
+
+    pub(crate) fn save_edit_playlist(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(Overlay::EditPlaylist { name, desc, .. }) = &self.overlay else {
+            return;
+        };
+        if name.trim().is_empty() {
+            self.show_toast("Nama playlist tidak boleh kosong", ToastKind::Danger);
+            cx.notify();
+            return;
+        }
+        let name = name.clone();
+        let desc = desc.clone();
+        match overlay::simpan_detail(self, id, &name, &desc) {
+            Ok(()) => {
+                self.load = muat_playlist(&self.state);
+                self.saved_dirty = true;
+                self.jadwalkan_auto_sync();
+                if let Some(sel) = self.selected_playlist.as_mut() {
+                    if sel.id == id {
+                        sel.name = name.clone();
+                        sel.description = if desc.trim().is_empty() {
+                            None
+                        } else {
+                            Some(desc.clone())
+                        };
+                    }
+                }
+                self.show_toast("Playlist diperbarui", ToastKind::Ok);
+                self.close_overlay(cx);
+            }
+            Err(e) => {
+                self.show_toast(format!("Gagal menyimpan: {e}"), ToastKind::Danger);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn open_confirm_delete(&mut self, id: i64, cx: &mut Context<Self>) {
+        let name = self
+            .load
+            .playlists
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "Playlist".into());
+        self.overlay = Some(Overlay::ConfirmDelete { id, name });
+        cx.notify();
+    }
+}

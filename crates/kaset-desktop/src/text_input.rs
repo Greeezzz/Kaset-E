@@ -261,7 +261,8 @@ pub fn kunci(text: &mut String, caret: &mut Caret, ks: &Keystroke, maks: usize) 
 /// kosong (tanpa caret kalau tidak fokus).
 pub fn tampilan(text: &str, caret: &Caret, fokus: bool, kosong: &str) -> Vec<Div> {
     let warna = if text.is_empty() {
-        theme::dim()
+        // Placeholder tetap butuh 4.5:1 → `muted`, bukan `dim`.
+        theme::muted()
     } else {
         theme::ink()
     };

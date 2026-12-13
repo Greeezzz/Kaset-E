@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.kaset.mobile.audio.PlaybackUiState
+import app.kaset.mobile.ui.ChamferShape
 import app.kaset.mobile.ui.Display20
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
@@ -169,13 +170,13 @@ fun CassetteDeck(
                     rotationY = rotY
                     cameraDistance = 12f * density
                 }
-                .clip(RoundedCornerShape(10.dp))
+                .clip(ChamferShape(10.dp))
                 .background(
                     Brush.verticalGradient(
                         listOf(KasetTapeShellTop, KasetTapeShellBottom),
                     ),
                 )
-                .border(1.dp, KasetLine, RoundedCornerShape(10.dp)),
+                .border(1.dp, KasetLine, ChamferShape(10.dp)),
         ) {
             // Label kaset: selalu gelap seperti fisik kaset agar kontras di Terminal Malam & Terminal Kertas.
             val labelText = KasetTapeLabelInk
@@ -184,7 +185,7 @@ fun CassetteDeck(
                 Modifier
                     .fillMaxSize()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(ChamferShape(6.dp))
                     .background(KasetTapeLabelBg),
             ) {
                 if (pakaiCover && !state.coverUrl.isNullOrBlank()) {
@@ -390,16 +391,28 @@ private fun LcdStrip(state: PlaybackUiState, progress: Float) {
                     style = Lcd15,
                     color = if (state.isPlaying && Tampilan.aksen) KasetAccent else KasetInkMuted,
                 )
-            Text(
-                when {
-                    state.isResolving || state.isBuffering -> "MENCARI STREAM"
-                    state.status == "error" -> "GAGAL"
-                    state.isPlaying -> "PLAY ▶"
-                    else -> "PAUSE ❚❚"
-                },
-                style = Mono10,
-                color = KasetInkMuted,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when {
+                        state.isResolving || state.isBuffering -> "MENCARI STREAM"
+                        state.status == "error" -> "GAGAL"
+                        state.isPlaying -> "PLAY"
+                        else -> "PAUSE"
+                    },
+                    style = Mono10,
+                    color = KasetInkMuted,
+                )
+                // Ikon status (bukan glyph ▶ / ❚❚ yang bentuknya ikut font).
+                if (!(state.isResolving || state.isBuffering) && state.status != "error") {
+                    Spacer(Modifier.width(4.dp))
+                    androidx.compose.material3.Icon(
+                        if (state.isPlaying) app.kaset.mobile.ui.KasetIcons.Play else app.kaset.mobile.ui.KasetIcons.Pause,
+                        contentDescription = null,
+                        tint = KasetInkMuted,
+                        modifier = Modifier.size(10.dp),
+                    )
+                }
+            }
         }
             // VU meter: tinggi mengikuti posisi dalam bar, kanal kiri/kanan beda fase.
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {

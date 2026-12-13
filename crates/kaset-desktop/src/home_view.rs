@@ -2,12 +2,13 @@
 
 use gpui::{div, prelude::*, px, Context, Div, SharedString};
 
-use crate::{assets, covers, theme, ui, ActiveView, Root};
+use crate::model::ActiveView;
+use crate::{assets, covers, theme, ui, Root};
 
 fn judul_seksi(kode: &str, judul: &str) -> Div {
     let mut row = div().flex().flex_row().items_baseline().gap_2().child(
         div()
-            .text_size(px(11.0))
+            .text_size(theme::ts_label())
             .font_family(theme::font_mono())
             .font_weight(gpui::FontWeight::BOLD)
             .text_color(theme::accent_text())
@@ -16,7 +17,7 @@ fn judul_seksi(kode: &str, judul: &str) -> Div {
     if !judul.is_empty() {
         row = row.child(
             div()
-                .text_size(px(15.0))
+                .text_size(theme::ts_title())
                 .font_family(theme::font_display())
                 .text_color(theme::ink())
                 .child(SharedString::from(judul.to_string())),
@@ -26,7 +27,7 @@ fn judul_seksi(kode: &str, judul: &str) -> Div {
 }
 
 /// Maksimal 4 cover lagu berbeda dari isi playlist lokal (dihitung saat load).
-fn cover_ids_playlist(_root: &Root, pl: &crate::PlaylistRow) -> Vec<String> {
+fn cover_ids_playlist(_root: &Root, pl: &crate::model::PlaylistRow) -> Vec<String> {
     pl.cover_ids.clone()
 }
 
@@ -41,14 +42,14 @@ fn skeleton_card(root: &Root) -> Div {
         .items_center()
         .gap_2()
         .p_2()
-        .rounded_md()
+        .rounded(theme::r_micro())
         .bg(theme::panel_2())
         .opacity(alpha)
         .child(
             div()
                 .size(px(44.0))
                 .flex_none()
-                .rounded_md()
+                .rounded(theme::r_micro())
                 .bg(theme::panel()),
         )
         .child(
@@ -62,14 +63,14 @@ fn skeleton_card(root: &Root) -> Div {
                     div()
                         .h(px(10.0))
                         .w(gpui::relative(0.7))
-                        .rounded_full()
+                        .rounded(theme::r_micro())
                         .bg(theme::panel()),
                 )
                 .child(
                     div()
                         .h(px(8.0))
                         .w(gpui::relative(0.45))
-                        .rounded_full()
+                        .rounded(theme::r_micro())
                         .bg(theme::panel()),
                 ),
         )
@@ -80,7 +81,7 @@ fn skeleton_card(root: &Root) -> Div {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_md()
+                .rounded(theme::r_micro())
                 .bg(theme::panel())
                 .child(assets::icon("plus", 12.0, theme::accent_text())),
         )
@@ -130,7 +131,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .flex_col()
                 .gap_2p5()
                 .p_3()
-                .rounded(px(14.0))
+                .rounded(theme::r_micro())
                 .bg(theme::panel())
                 .border_1()
                 .border_color(theme::line())
@@ -170,7 +171,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                     div()
                                         .text_xs()
                                         .font_family(theme::font_mono())
-                                        .text_color(theme::dim())
+                                        .text_color(theme::muted())
                                         .whitespace_nowrap()
                                         .overflow_hidden()
                                         .text_ellipsis()
@@ -189,7 +190,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(4.0))
+                                .rounded(theme::r_micro())
                                 .bg(theme::accent())
                                 .cursor_pointer()
                                 .hover(|s| s.opacity(0.88))
@@ -225,7 +226,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .items_center()
                 .gap_3()
                 .p_2p5()
-                .rounded(px(12.0))
+                .rounded(theme::r_micro())
                 .bg(theme::panel())
                 .border_1()
                 .border_color(theme::line())
@@ -264,7 +265,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .text_color(theme::muted())
                                 .whitespace_nowrap()
                                 .overflow_hidden()
-                                .child(SharedString::from(root.label_artis(trk))),
+                                .child(root.artis_dengan_penanda(trk)),
                         ),
                 )
                 .child(
@@ -291,7 +292,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .items_center()
                 .gap_2()
                 .p_2()
-                .rounded_md()
+                .rounded(theme::r_micro())
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::panel_2()))
                 .on_click(
@@ -327,7 +328,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .text_color(theme::muted())
                                 .whitespace_nowrap()
                                 .overflow_hidden()
-                                .child(SharedString::from(root.label_artis(trk))),
+                                .child(root.artis_dengan_penanda(trk)),
                         ),
                 )
                 .child(
@@ -338,7 +339,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_md()
+                        .rounded(theme::r_micro())
                         .hover(|s| s.bg(theme::panel_2()))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
@@ -470,7 +471,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded_md()
+                                .rounded(theme::r_micro())
                                 .cursor_pointer()
                                 .hover(|s| s.bg(theme::panel_2()))
                                 .on_click(cx.listener(|this, _, _w, cx| {

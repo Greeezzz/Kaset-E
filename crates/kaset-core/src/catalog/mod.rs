@@ -55,4 +55,14 @@ pub trait StreamResolver: Send + Sync {
     fn sedang_cooldown(&self) -> bool {
         false
     }
+
+    /// Dipanggil saat pengguna memicu percobaan MANUAL (tombol "coba lagi"
+    /// atau memilih lagu baru) sesudah resolve gagal.
+    ///
+    /// Resolver yang menyimpan keadaan gagal (cooldown, breaker, cache sesi,
+    /// koneksi) harus membuangnya di sini supaya percobaan manual benar-benar
+    /// mulai dari nol, bukan menabrak keadaan basi (mis. sesudah HP tidur
+    /// semalaman). Harus murah dan aman dipanggil kapan saja: tanpa kegagalan
+    /// sebelumnya ini tidak boleh melakukan apa-apa. Default: tidak ada.
+    fn pulihkan(&self) {}
 }

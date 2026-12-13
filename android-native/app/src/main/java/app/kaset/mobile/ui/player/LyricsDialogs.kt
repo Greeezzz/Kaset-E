@@ -37,7 +37,7 @@ import app.kaset.mobile.ui.LoadingDot
 import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.KasetAppModel
-import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
@@ -104,7 +104,7 @@ internal fun SheetCariLrclib(
                     Spacer(Modifier.width(8.dp))
                     Text("MENCARI…", style = Mono10, color = KasetInkMuted)
                 }
-                galat != null -> Text(galat!!, style = Mono10, color = KasetAccent)
+                galat != null -> Text(galat!!, style = Mono10, color = KasetAccentText)
                 hasil.isEmpty() -> Text("Belum ada kandidat.", style = Mono10, color = KasetInkMuted)
                 else -> LazyColumn(Modifier.height(220.dp)) {
                     itemsIndexed(hasil, key = { i, k -> "lrc_${i}_${k.id ?: k.trackName}" }) { _, k ->
@@ -129,7 +129,7 @@ internal fun SheetCariLrclib(
                                     if (k.instrumental) append(" · INSTRUMENTAL")
                                 },
                                 style = Mono10,
-                                color = if (k.synced) KasetAccent else KasetInkMuted,
+                                color = if (k.synced) KasetAccentText else KasetInkMuted,
                             )
                         }
                         Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))

@@ -1,10 +1,15 @@
 use async_trait::async_trait;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::ketahanan::{
+    klasifikasi, layak_retry_penuh, perlu_visitor_baru, CacheVisitor, KelasGalat, Tenggat, Waktu,
+    PULIHKAN_MIN_JEDA, VISITOR_TTL,
+};
 use crate::catalog::StreamResolver;
 use crate::error::{AppError, AppResult};
 use crate::models::{Quality, ResolvedStream};
@@ -14,22 +19,55 @@ use crate::models::{Quality, ResolvedStream};
 /// Bekerja tanpa runtime Python atau binary eksternal yt-dlp, sehingga jalan
 /// langsung di Android maupun sebagai fallback di desktop.
 pub struct InnerTubeResolver {
-    client: reqwest::Client,
+    /// Diganti utuh (bukan dimutasi) oleh [`Self::segarkan_client`]: `Client`
+    /// hanya `Arc` ke pool koneksi, jadi clone murah dan request yang sedang
+    /// jalan tetap memakai pool lamanya sampai selesai.
+    client: RwLock<reqwest::Client>,
+    /// Berapa kali client dibangun ulang (log + tes).
+    generasi_client: AtomicU64,
+    /// Endpoint InnerTube; tes mengarahkannya ke server lokal.
+    endpoints: Endpoints,
     error_sink: Option<Arc<RwLock<Option<String>>>>,
-    /// Cache `visitorData` per client ID (`X-YouTube-Client-Name`).
-    visitor_data: RwLock<HashMap<&'static str, String>>,
+    /// Cache `visitorData` per client ID (`X-YouTube-Client-Name`), dengan TTL.
+    visitor_data: RwLock<CacheVisitor>,
     /// Cooldown bot-check PER CLIENT (label), bukan satu gerbang global:
-    /// client yang kena bot dilewati, client lain tetap dicoba.
-    cooldown: RwLock<HashMap<&'static str, Instant>>,
+    /// client yang kena bot dilewati, client lain tetap dicoba. Tenggatnya
+    /// memakai jam monotonik DAN jam dinding supaya tidur CPU tidak
+    /// memperpanjangnya.
+    cooldown: RwLock<HashMap<&'static str, Tenggat>>,
     /// Alasan kegagalan terakhir; dipakai agar pesan cooldown tetap menyebut
     /// akar masalahnya (mis. verifikasi bot), bukan pesan generik.
     last_failure_reason: RwLock<Option<String>>,
+    /// Kapan resolve terakhir berakhir. Client yang menganggur lama (HP tidur)
+    /// dianggap menyimpan koneksi zombie dan dibangun ulang.
+    aktivitas_terakhir: Mutex<Option<Waktu>>,
+    /// Kapan resolve terakhir GAGAL; `None` bila resolve terakhir berhasil.
+    /// Dipakai [`StreamResolver::pulihkan`] agar tidak mereset tanpa alasan.
+    gagal_sejak: Mutex<Option<Waktu>>,
 }
 
 const ENDPOINT: &str = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false";
 const VISITOR_ENDPOINT: &str =
     "https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false";
 const GUIDE_ENDPOINT: &str = "https://youtubei.googleapis.com/youtubei/v1/guide?prettyPrint=false";
+
+/// URL endpoint InnerTube yang dipakai resolver.
+#[derive(Debug, Clone)]
+struct Endpoints {
+    player: String,
+    visitor: String,
+    guide: String,
+}
+
+impl Endpoints {
+    fn resmi() -> Self {
+        Self {
+            player: ENDPOINT.to_string(),
+            visitor: VISITOR_ENDPOINT.to_string(),
+            guide: GUIDE_ENDPOINT.to_string(),
+        }
+    }
+}
 
 /// Ukuran probe di ujung file (64 KB terakhir) untuk mendeteksi pagar PO Token
 /// YouTube (~60 detik pertama) di semua bitrate audio (termasuk Opus 160 kbps).
@@ -40,6 +78,18 @@ const COOLDOWN_CLIENT: Duration = Duration::from_secs(20);
 /// Batas waktu per percobaan client InnerTube agar cepat pindah ke fallback
 /// tanpa menghabiskan seluruh budget timeout resolver (25 dtk di FFI).
 const PER_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(8);
+/// Anggaran total satu `resolve()` (semua client + retry). Sengaja di bawah
+/// batas keras 25 dtk di jembatan FFI supaya galat aslinya yang sampai ke UI,
+/// bukan sekadar "resolve stream timeout".
+const ANGGARAN_RESOLVE: Duration = Duration::from_secs(22);
+/// Sisa anggaran minimal agar satu percobaan client masih masuk akal.
+const SISA_MINIMAL_PERCOBAAN: Duration = Duration::from_millis(1500);
+/// Retry penuh hanya dimulai bila kegagalan putaran pertama terjadi sebelum
+/// batas ini; sisanya terlalu sempit untuk putaran kedua.
+const BATAS_MULAI_RETRY_PENUH: Duration = Duration::from_secs(12);
+/// Client yang tidak dipakai selama ini dibangun ulang sebelum resolve
+/// berikutnya (pool koneksi mungkin berisi soket zombie sesudah HP tidur).
+const IDLE_BANGUN_ULANG_CLIENT: Duration = Duration::from_secs(120);
 
 /// Satu konfigurasi client InnerTube: body context + header yang cocok.
 struct ClientProfil {
@@ -206,20 +256,86 @@ impl InnerTubeResolver {
     }
 
     pub fn with_sink(error_sink: Option<Arc<RwLock<Option<String>>>>) -> AppResult<Self> {
-        let client = crate::http_client::build_streaming_client(
-            Some(Duration::from_secs(6)),
-            Some(Duration::from_secs(8)),
-        )
-        .map_err(|e| {
-            AppError::stream(format!("gagal membuat HTTP client InnerTube: {e}"), false)
-        })?;
         Ok(Self {
-            client,
+            client: RwLock::new(buat_client()?),
+            generasi_client: AtomicU64::new(0),
+            endpoints: Endpoints::resmi(),
             error_sink,
-            visitor_data: RwLock::new(HashMap::new()),
+            visitor_data: RwLock::new(CacheVisitor::new(VISITOR_TTL)),
             cooldown: RwLock::new(HashMap::new()),
             last_failure_reason: RwLock::new(None),
+            aktivitas_terakhir: Mutex::new(None),
+            gagal_sejak: Mutex::new(None),
         })
+    }
+
+    /// Client HTTP saat ini (clone murah).
+    fn klien(&self) -> reqwest::Client {
+        self.client.read().clone()
+    }
+
+    /// Bangun ulang client HTTP supaya pool koneksinya baru. Dipakai ketika
+    /// koneksi lama dicurigai mati diam-diam (timeout/putus beruntun, HP
+    /// tidur, Wi-Fi ↔ 4G). `true` kalau client baru berhasil dibuat.
+    fn segarkan_client(&self) -> bool {
+        match buat_client() {
+            Ok(baru) => {
+                *self.client.write() = baru;
+                let generasi = self.generasi_client.fetch_add(1, Ordering::Relaxed) + 1;
+                tracing::info!(generasi, "HTTP client InnerTube dibangun ulang");
+                true
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "gagal membangun ulang HTTP client InnerTube");
+                false
+            }
+        }
+    }
+
+    /// Buang semua keadaan sesi yang bisa basi: `visitorData` dan koneksi.
+    /// Cooldown sengaja TIDAK disentuh (itu perlindungan dari bot-check).
+    fn buang_sesi(&self) {
+        self.visitor_data.write().kosongkan();
+        self.segarkan_client();
+    }
+
+    /// Bangun ulang client bila resolver menganggur lama (lihat
+    /// [`IDLE_BANGUN_ULANG_CLIENT`]).
+    fn segarkan_bila_menganggur(&self, sekarang: &Waktu) {
+        let menganggur = (*self.aktivitas_terakhir.lock()).map(|t| sekarang.umur_sejak(&t));
+        if menganggur.is_some_and(|d| d >= IDLE_BANGUN_ULANG_CLIENT) {
+            tracing::info!(
+                idle_dtk = menganggur.map(|d| d.as_secs()),
+                "resolver menganggur lama, bangun ulang client HTTP"
+            );
+            self.segarkan_client();
+        }
+    }
+
+    fn catat_sukses(&self) {
+        *self.gagal_sejak.lock() = None;
+        *self.aktivitas_terakhir.lock() = Some(Waktu::sekarang());
+    }
+
+    fn catat_gagal(&self) {
+        let sekarang = Waktu::sekarang();
+        *self.gagal_sejak.lock() = Some(sekarang);
+        *self.aktivitas_terakhir.lock() = Some(sekarang);
+    }
+
+    /// Isi [`StreamResolver::pulihkan`] dengan waktu yang bisa disuntik (tes).
+    fn pulihkan_pada(&self, sekarang: &Waktu) {
+        let Some(gagal) = *self.gagal_sejak.lock() else {
+            return;
+        };
+        if sekarang.umur_sejak(&gagal) < PULIHKAN_MIN_JEDA {
+            return;
+        }
+        self.cooldown.write().clear();
+        *self.last_failure_reason.write() = None;
+        self.buang_sesi();
+        *self.gagal_sejak.lock() = None;
+        tracing::info!("resolver dipulihkan atas permintaan manual");
     }
 
     /// Ambil dan cache `visitorData` per client ID dari InnerTube.
@@ -228,17 +344,21 @@ impl InnerTubeResolver {
     /// key), bootstrap lewat `guide` — responsnya membawa `responseContext.
     /// visitorData` yang sama dan diterima sebagai header `X-Goog-Visitor-Id`.
     async fn ambil_visitor_data(&self, profil: &ClientProfil) -> Option<String> {
-        if let Some(cached) = self.visitor_data.read().get(profil.header_nama).cloned() {
+        if let Some(cached) = self
+            .visitor_data
+            .read()
+            .ambil(profil.header_nama, &Waktu::sekarang())
+        {
             return Some(cached);
         }
         let mut vd = self
-            .fetch_visitor(profil, VISITOR_ENDPOINT, serde_json::json!({}))
+            .fetch_visitor(profil, &self.endpoints.visitor, serde_json::json!({}))
             .await;
         if vd.is_none() {
             vd = self
                 .fetch_visitor(
                     profil,
-                    GUIDE_ENDPOINT,
+                    &self.endpoints.guide,
                     serde_json::json!({ "context": { "client": profil.context } }),
                 )
                 .await;
@@ -246,13 +366,14 @@ impl InnerTubeResolver {
         let vd = vd?;
         self.visitor_data
             .write()
-            .insert(profil.header_nama, vd.clone());
+            .simpan(profil.header_nama, vd.clone(), Waktu::sekarang());
         Some(vd)
     }
 
-    /// Paksa ambil ulang `visitorData` (dipakai saat kena `LOGIN_REQUIRED`).
+    /// Paksa ambil ulang `visitorData` (dipakai saat kena `LOGIN_REQUIRED`
+    /// atau token ditolak server).
     async fn segarkan_visitor_data(&self, profil: &ClientProfil) -> Option<String> {
-        self.visitor_data.write().remove(profil.header_nama);
+        self.visitor_data.write().buang(profil.header_nama);
         self.ambil_visitor_data(profil).await
     }
 
@@ -268,7 +389,7 @@ impl InnerTubeResolver {
             serde_json::json!({ "context": { "client": profil.context } })
         };
         let resp = self
-            .client
+            .klien()
             .post(endpoint)
             .header("Content-Type", "application/json")
             .header("X-YouTube-Client-Name", profil.header_nama)
@@ -291,7 +412,7 @@ impl InnerTubeResolver {
     /// Kirim satu probe HTTP Range 64 KB ke URL googlevideo.
     async fn kirim_probe(&self, url: &str, user_agent: &str, range: &str) -> Result<u16, String> {
         let resp = self
-            .client
+            .klien()
             .get(url)
             .header(reqwest::header::RANGE, range)
             .header(reqwest::header::USER_AGENT, user_agent)
@@ -342,8 +463,9 @@ impl InnerTubeResolver {
         }
     }
 
-    /// Satu client, dengan satu retry bila kena `LOGIN_REQUIRED`: visitorData
-    /// lama dibuang, visitor baru diambil, lalu request diulang sekali.
+    /// Satu client, dengan satu retry bila token sesi ditolak (`LOGIN_REQUIRED`
+    /// atau HTTP 400/401/403/412 dari `/player`): visitorData lama dibuang,
+    /// visitor baru diambil, lalu request diulang sekali.
     async fn coba_client(
         &self,
         profil: &ClientProfil,
@@ -354,13 +476,13 @@ impl InnerTubeResolver {
         if let Err(e) = &hasil {
             // Side effect segarkan hanya boleh jalan kalau dua kondisi awal
             // benar; jangan gabungkan panggilan async ke dalam kondisi.
-            if e.contains("LOGIN_REQUIRED")
-                && profil.pakai_visitor_data
+            if profil.pakai_visitor_data
+                && perlu_visitor_baru(e)
                 && self.segarkan_visitor_data(profil).await.is_some()
             {
                 tracing::info!(
                     client = profil.label,
-                    "LOGIN_REQUIRED: visitorData disegarkan, retry sekali"
+                    "token sesi ditolak: visitorData disegarkan, retry sekali"
                 );
                 return self.coba_client_sekali(profil, video_id, quality).await;
             }
@@ -396,8 +518,8 @@ impl InnerTubeResolver {
         });
 
         let mut req = self
-            .client
-            .post(ENDPOINT)
+            .klien()
+            .post(&self.endpoints.player)
             .header("Content-Type", "application/json")
             .header("X-YouTube-Client-Name", profil.header_nama)
             .header("X-YouTube-Client-Version", profil.client_version)
@@ -538,8 +660,25 @@ fn buat_cpn(video_id: &str) -> String {
 }
 
 /// Sisa cooldown bila masih aktif.
-fn sisa_cooldown(until: Option<Instant>, now: Instant) -> Option<Duration> {
-    until.and_then(|t| t.checked_duration_since(now))
+fn sisa_cooldown(until: Option<Tenggat>, now: &Waktu) -> Option<Duration> {
+    until.and_then(|t| t.sisa(now))
+}
+
+/// Client HTTP InnerTube: timeout total 6 dtk, connect 8 dtk, IPv4.
+fn buat_client() -> AppResult<reqwest::Client> {
+    crate::http_client::build_streaming_client(
+        Some(Duration::from_secs(6)),
+        Some(Duration::from_secs(8)),
+    )
+    .map_err(|e| AppError::stream(format!("gagal membuat HTTP client InnerTube: {e}"), false))
+}
+
+/// Sisa anggaran waktu satu `resolve()` setelah `terpakai`; `None` kalau tidak
+/// cukup untuk satu percobaan lagi.
+fn sisa_anggaran(terpakai: Duration) -> Option<Duration> {
+    ANGGARAN_RESOLVE
+        .checked_sub(terpakai)
+        .filter(|sisa| *sisa >= SISA_MINIMAL_PERCOBAAN)
 }
 
 /// Apakah rantai kegagalan mengandung bot-check.
@@ -708,13 +847,21 @@ pub(crate) fn ringkas_body(teks: &str) -> String {
 #[async_trait]
 impl StreamResolver for InnerTubeResolver {
     fn sedang_cooldown(&self) -> bool {
-        self.semua_client_cooldown(Instant::now())
+        self.semua_client_cooldown(&Waktu::sekarang())
+    }
+
+    fn pulihkan(&self) {
+        self.pulihkan_pada(&Waktu::sekarang());
     }
 
     async fn resolve(&self, video_id: &str, quality: Quality) -> AppResult<ResolvedStream> {
-        let now = Instant::now();
-        if self.semua_client_cooldown(now) {
-            let sisa = self.sisa_cooldown_terlama(now).unwrap_or(COOLDOWN_CLIENT);
+        let mulai = Instant::now();
+        let sekarang = Waktu::sekarang();
+        self.segarkan_bila_menganggur(&sekarang);
+        if self.semua_client_cooldown(&sekarang) {
+            let sisa = self
+                .sisa_cooldown_terlama(&sekarang)
+                .unwrap_or(COOLDOWN_CLIENT);
             let dasar = self
                 .last_failure_reason
                 .read()
@@ -729,26 +876,107 @@ impl StreamResolver for InnerTubeResolver {
             ));
         }
 
+        let mut alasan = match self.jalankan_rantai(video_id, quality, mulai).await {
+            Ok(stream) => {
+                self.catat_sukses();
+                return Ok(stream);
+            }
+            Err(alasan) => alasan,
+        };
+
+        // Semua client gagal. Kalau penyebabnya jenis yang bisa pulih sendiri
+        // (koneksi mati diam-diam, token sesi ditolak), buang `visitorData` +
+        // koneksi lama lalu ulangi SELURUH rantai satu kali. Tanpa ini keadaan
+        // basi bertahan sampai aplikasi di-restart.
+        if layak_retry_penuh(&alasan) && mulai.elapsed() < BATAS_MULAI_RETRY_PENUH {
+            tracing::warn!(
+                video_id,
+                alasan = %alasan.join(" | "),
+                "semua client gagal; sesi dibuang dan rantai diulang sekali"
+            );
+            self.buang_sesi();
+            match self.jalankan_rantai(video_id, quality, mulai).await {
+                Ok(stream) => {
+                    self.catat_sukses();
+                    return Ok(stream);
+                }
+                Err(baru) if !baru.is_empty() => alasan = baru,
+                Err(_) => {}
+            }
+        }
+
+        let semua_gagal = if alasan.is_empty() {
+            self.last_failure_reason
+                .read()
+                .clone()
+                .unwrap_or_else(|| "semua client sedang cooldown".into())
+        } else {
+            pesan_gagal(&alasan)
+        };
+        *self.last_failure_reason.write() = Some(semua_gagal.clone());
+        if let Some(sink) = &self.error_sink {
+            *sink.write() = Some(semua_gagal.clone());
+        }
+        self.catat_gagal();
+        Err(AppError::stream(semua_gagal, false))
+    }
+
+    fn is_live(&self) -> bool {
+        true
+    }
+}
+
+impl InnerTubeResolver {
+    /// Coba tiap client berurutan sampai ada yang berhasil. `Err` membawa
+    /// alasan gagal tiap client yang benar-benar dicoba.
+    ///
+    /// Galat kelas jaringan (timeout/putus) membangun ulang client HTTP lalu
+    /// mengulang client yang SAMA sekali di tempat: soket zombie hampir pasti
+    /// penyebabnya, dan client berikutnya dalam rantai tidak akan lebih baik
+    /// kalau masih berbagi pool yang sama.
+    async fn jalankan_rantai(
+        &self,
+        video_id: &str,
+        quality: Quality,
+        mulai: Instant,
+    ) -> Result<ResolvedStream, Vec<String>> {
         let mut alasan: Vec<String> = Vec::new();
+        let mut sudah_segarkan = false;
 
         for profil in profil_client() {
-            if self.client_cooldown(profil.label, now).is_some() {
+            if self
+                .client_cooldown(profil.label, &Waktu::sekarang())
+                .is_some()
+            {
                 tracing::info!(client = profil.label, "client masih cooldown, dilewati");
                 continue;
             }
-            let hasil_coba = match tokio::time::timeout(
-                PER_ATTEMPT_TIMEOUT,
-                self.coba_client(&profil, video_id, quality),
-            )
-            .await
-            {
-                Ok(res) => res,
-                Err(_) => Err(format!(
-                    "{}: timeout ({} dtk)",
-                    profil.label,
-                    PER_ATTEMPT_TIMEOUT.as_secs()
-                )),
+            let Some(batas) = sisa_anggaran(mulai.elapsed()) else {
+                alasan.push(format!("{}: waktu resolve habis", profil.label));
+                break;
             };
+            let mut hasil_coba = self
+                .coba_dengan_batas(&profil, video_id, quality, batas)
+                .await;
+
+            if let Err(e) = &hasil_coba {
+                if !sudah_segarkan && klasifikasi(e) == KelasGalat::Jaringan {
+                    sudah_segarkan = true;
+                    tracing::warn!(
+                        client = profil.label,
+                        error = %e,
+                        "galat jaringan: bangun ulang client HTTP lalu ulangi client ini"
+                    );
+                    if self.segarkan_client() {
+                        if let Some(batas) = sisa_anggaran(mulai.elapsed()) {
+                            hasil_coba = self
+                                .coba_dengan_batas(&profil, video_id, quality, batas)
+                                .await;
+                        }
+                    }
+                }
+            }
+
             match hasil_coba {
                 Ok(stream) => {
                     self.cooldown.write().remove(profil.label);
@@ -773,52 +1001,52 @@ impl StreamResolver for InnerTubeResolver {
                     if ada_bot_check(std::slice::from_ref(&e)) {
                         self.cooldown
                             .write()
-                            .insert(profil.label, now + COOLDOWN_CLIENT);
+                            .insert(profil.label, Waktu::sekarang().tenggat(COOLDOWN_CLIENT));
                     }
                     alasan.push(e);
                 }
             }
         }
+        Err(alasan)
+    }
 
-        let semua_gagal = if alasan.is_empty() {
-            self.last_failure_reason
-                .read()
-                .clone()
-                .unwrap_or_else(|| "semua client sedang cooldown".into())
-        } else {
-            pesan_gagal(&alasan)
-        };
-        *self.last_failure_reason.write() = Some(semua_gagal.clone());
-        if let Some(sink) = &self.error_sink {
-            *sink.write() = Some(semua_gagal.clone());
+    /// Satu percobaan client dengan batas waktu `batas` (maks. [`PER_ATTEMPT_TIMEOUT`]).
+    async fn coba_dengan_batas(
+        &self,
+        profil: &ClientProfil,
+        video_id: &str,
+        quality: Quality,
+        batas: Duration,
+    ) -> Result<ResolvedStream, String> {
+        let batas = batas.min(PER_ATTEMPT_TIMEOUT);
+        match tokio::time::timeout(batas, self.coba_client(profil, video_id, quality)).await {
+            Ok(res) => res,
+            Err(_) => Err(format!(
+                "{}: timeout ({} dtk)",
+                profil.label,
+                batas.as_secs().max(1)
+            )),
         }
-        Err(AppError::stream(semua_gagal, false))
     }
 
-    fn is_live(&self) -> bool {
-        true
-    }
-}
-
-impl InnerTubeResolver {
     /// Sisa cooldown untuk satu label client, kalau masih aktif.
-    fn client_cooldown(&self, label: &'static str, now: Instant) -> Option<Duration> {
-        sisa_cooldown(self.cooldown.read().get(label).copied(), now)
+    fn client_cooldown(&self, label: &'static str, sekarang: &Waktu) -> Option<Duration> {
+        sisa_cooldown(self.cooldown.read().get(label).copied(), sekarang)
     }
 
     /// True hanya bila SEMUA client sedang cooldown — satu client yang kena
     /// bot-check tidak boleh memblokir rantai.
-    fn semua_client_cooldown(&self, now: Instant) -> bool {
+    fn semua_client_cooldown(&self, sekarang: &Waktu) -> bool {
         profil_client()
             .iter()
-            .all(|p| self.client_cooldown(p.label, now).is_some())
+            .all(|p| self.client_cooldown(p.label, sekarang).is_some())
     }
 
     /// Sisa cooldown terlama (dipakai untuk pesan "coba lagi dalam N detik").
-    fn sisa_cooldown_terlama(&self, now: Instant) -> Option<Duration> {
+    fn sisa_cooldown_terlama(&self, sekarang: &Waktu) -> Option<Duration> {
         profil_client()
             .iter()
-            .filter_map(|p| self.client_cooldown(p.label, now))
+            .filter_map(|p| self.client_cooldown(p.label, sekarang))
             .max()
     }
 }
@@ -861,23 +1089,27 @@ mod tests {
     fn cooldown_per_client_bukan_global() {
         let r = InnerTubeResolver::new().unwrap();
         assert_eq!(profil_client().len(), 4, "4 client berurutan");
-        let now = Instant::now();
-        r.cooldown.write().insert("IOS", now + COOLDOWN_CLIENT);
+        let now = Waktu::sekarang();
+        r.cooldown
+            .write()
+            .insert("IOS", now.tenggat(COOLDOWN_CLIENT));
         assert!(
             !r.sedang_cooldown(),
             "satu client cooldown ≠ semua cooldown"
         );
-        assert!(r.client_cooldown("IOS", now).is_some());
-        assert!(r.client_cooldown("ANDROID", now).is_none());
+        assert!(r.client_cooldown("IOS", &now).is_some());
+        assert!(r.client_cooldown("ANDROID", &now).is_none());
 
         for p in profil_client() {
-            r.cooldown.write().insert(p.label, now + COOLDOWN_CLIENT);
+            r.cooldown
+                .write()
+                .insert(p.label, now.tenggat(COOLDOWN_CLIENT));
         }
         assert!(r.sedang_cooldown());
-        assert!(r.sisa_cooldown_terlama(now).unwrap().as_secs() >= 19);
+        assert!(r.sisa_cooldown_terlama(&now).unwrap().as_secs() >= 19);
 
         // Cooldown kedaluwarsa → kembali false tanpa perlu dibersihkan manual.
-        let basi = now - COOLDOWN_CLIENT - Duration::from_secs(1);
+        let basi = mundur(&now, COOLDOWN_CLIENT + Duration::from_secs(1)).tenggat(COOLDOWN_CLIENT);
         for p in profil_client() {
             r.cooldown.write().insert(p.label, basi);
         }
@@ -918,7 +1150,7 @@ mod tests {
             let clen = parse_clen_url(&stream.url).expect("URL tanpa clen");
             let range = format!("bytes={}-{}", clen - TAIL_PROBE_BYTES, clen - 1);
             let resp = r
-                .client
+                .klien()
                 .get(&stream.url)
                 .header(reqwest::header::RANGE, range.clone())
                 .header(
@@ -962,11 +1194,12 @@ mod tests {
 
     #[test]
     fn cooldown_bot_check_aktif_dan_kedaluwarsa() {
-        let now = Instant::now();
-        let sisa = sisa_cooldown(Some(now + Duration::from_secs(60)), now).unwrap();
+        let now = Waktu::sekarang();
+        let sisa = sisa_cooldown(Some(now.tenggat(Duration::from_secs(60))), &now).unwrap();
         assert!(sisa.as_secs() >= 59 && sisa.as_secs() <= 60);
-        assert!(sisa_cooldown(Some(now - Duration::from_secs(1)), now).is_none());
-        assert!(sisa_cooldown(None, now).is_none());
+        let lewat = mundur(&now, Duration::from_secs(61)).tenggat(Duration::from_secs(60));
+        assert!(sisa_cooldown(Some(lewat), &now).is_none());
+        assert!(sisa_cooldown(None, &now).is_none());
     }
 
     #[tokio::test]
@@ -1110,5 +1343,365 @@ mod tests {
             formats: vec![],
         };
         assert!(kumpulkan_kandidat_audio(streaming, Quality::High).is_empty());
+    }
+
+    // ---------------------------------------------------------------------
+    // Ketahanan (Ronde 2): tidur CPU, koneksi zombie, pemulihan manual
+    // ---------------------------------------------------------------------
+
+    /// Geser sebuah `Waktu` ke masa lalu pada KEDUA jam.
+    fn mundur(w: &Waktu, d: Duration) -> Waktu {
+        Waktu {
+            mono: w.mono.checked_sub(d).unwrap_or(w.mono),
+            dinding_ms: w.dinding_ms - d.as_millis() as i64,
+        }
+    }
+
+    /// Geser ke depan pada KEDUA jam.
+    fn maju(w: &Waktu, d: Duration) -> Waktu {
+        Waktu {
+            mono: w.mono + d,
+            dinding_ms: w.dinding_ms + d.as_millis() as i64,
+        }
+    }
+
+    #[test]
+    fn cooldown_tidak_bertahan_setelah_hp_tidur_semalaman() {
+        // Bug asli: tenggat berbasis `Instant` ikut berhenti saat CPU tidur,
+        // jadi cooldown 20 dtk masih "aktif" berjam-jam kemudian.
+        let r = InnerTubeResolver::new().unwrap();
+        let t0 = Waktu::sekarang();
+        for p in profil_client() {
+            r.cooldown
+                .write()
+                .insert(p.label, t0.tenggat(COOLDOWN_CLIENT));
+        }
+        assert!(r.semua_client_cooldown(&t0));
+
+        // Pagi hari: jam monotonik hanya maju 3 dtk, jam dinding maju 8 jam.
+        let pagi = Waktu {
+            mono: t0.mono + Duration::from_secs(3),
+            dinding_ms: t0.dinding_ms + 8 * 3_600_000,
+        };
+        assert!(!r.semua_client_cooldown(&pagi));
+        assert!(r.sisa_cooldown_terlama(&pagi).is_none());
+    }
+
+    #[test]
+    fn segarkan_client_menaikkan_generasi() {
+        let r = InnerTubeResolver::new().unwrap();
+        assert_eq!(r.generasi_client.load(Ordering::Relaxed), 0);
+        assert!(r.segarkan_client());
+        assert!(r.segarkan_client());
+        assert_eq!(r.generasi_client.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn client_menganggur_lama_dibangun_ulang_tapi_yang_aktif_tidak() {
+        let r = InnerTubeResolver::new().unwrap();
+        let t0 = Waktu::sekarang();
+
+        // Belum pernah dipakai: tidak ada yang perlu dibuang.
+        r.segarkan_bila_menganggur(&t0);
+        assert_eq!(r.generasi_client.load(Ordering::Relaxed), 0);
+
+        *r.aktivitas_terakhir.lock() = Some(t0);
+        r.segarkan_bila_menganggur(&maju(&t0, Duration::from_secs(30)));
+        assert_eq!(
+            r.generasi_client.load(Ordering::Relaxed),
+            0,
+            "baru 30 dtk: koneksi masih wajar"
+        );
+
+        // Tidur panjang: jam monotonik diam, jam dinding maju 6 jam.
+        let bangun = Waktu {
+            mono: t0.mono + Duration::from_secs(2),
+            dinding_ms: t0.dinding_ms + 6 * 3_600_000,
+        };
+        r.segarkan_bila_menganggur(&bangun);
+        assert_eq!(r.generasi_client.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn pulihkan_tanpa_kegagalan_tidak_menyentuh_apa_pun() {
+        let r = InnerTubeResolver::new().unwrap();
+        let t0 = Waktu::sekarang();
+        r.visitor_data.write().simpan("101", "token".into(), t0);
+        r.pulihkan_pada(&maju(&t0, Duration::from_secs(60)));
+        assert_eq!(r.generasi_client.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            r.visitor_data.read().ambil("101", &t0).as_deref(),
+            Some("token"),
+            "visitorData yang sehat tidak boleh dibuang tiap pilih lagu"
+        );
+    }
+
+    #[test]
+    fn pulihkan_mereset_keadaan_gagal_setelah_jeda_minimum() {
+        let r = InnerTubeResolver::new().unwrap();
+        let t0 = Waktu::sekarang();
+        for p in profil_client() {
+            r.cooldown
+                .write()
+                .insert(p.label, t0.tenggat(COOLDOWN_CLIENT));
+        }
+        *r.last_failure_reason.write() = Some("semua client InnerTube gagal: x".into());
+        r.visitor_data.write().simpan("101", "basi".into(), t0);
+        *r.gagal_sejak.lock() = Some(t0);
+
+        // Ditekan beruntun tepat setelah gagal: diabaikan (anti-spam).
+        r.pulihkan_pada(&maju(&t0, Duration::from_secs(1)));
+        assert!(r.semua_client_cooldown(&t0));
+        assert_eq!(r.generasi_client.load(Ordering::Relaxed), 0);
+
+        // Setelah jeda minimum: bersih total.
+        let nanti = maju(&t0, PULIHKAN_MIN_JEDA + Duration::from_secs(1));
+        r.pulihkan_pada(&nanti);
+        assert!(!r.semua_client_cooldown(&t0));
+        assert!(r.last_failure_reason.read().is_none());
+        assert!(r.visitor_data.read().ambil("101", &t0).is_none());
+        assert_eq!(r.generasi_client.load(Ordering::Relaxed), 1);
+        assert!(r.gagal_sejak.lock().is_none());
+
+        // Panggilan kedua tanpa kegagalan baru: tidak melakukan apa-apa lagi.
+        r.pulihkan_pada(&maju(&nanti, Duration::from_secs(60)));
+        assert_eq!(r.generasi_client.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn anggaran_resolve_habis_sebelum_batas_keras_ffi() {
+        assert!(
+            ANGGARAN_RESOLVE < Duration::from_secs(25),
+            "harus < batas FFI"
+        );
+        assert_eq!(sisa_anggaran(Duration::ZERO), Some(ANGGARAN_RESOLVE));
+        assert!(sisa_anggaran(Duration::from_secs(21)).is_none());
+        assert!(sisa_anggaran(Duration::from_secs(30)).is_none());
+        assert!(sisa_anggaran(Duration::from_secs(10)).is_some());
+    }
+
+    // ---- Server InnerTube palsu (loopback) -------------------------------
+
+    use std::sync::atomic::{AtomicBool, AtomicU32};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Perilaku server palsu yang bisa diubah di tengah tes.
+    #[derive(Default)]
+    struct Palsu {
+        /// Berapa request `/player` pertama yang diputus tanpa jawaban
+        /// (meniru soket zombie).
+        putus_player: AtomicU32,
+        /// Jawab `/player` dengan bot-check selama true.
+        bot_check: AtomicBool,
+        hit_player: AtomicU32,
+        hit_visitor: AtomicU32,
+    }
+
+    async fn jalankan_palsu(palsu: Arc<Palsu>) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let base_media = base.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let palsu = palsu.clone();
+                let base = base_media.clone();
+                tokio::spawn(async move {
+                    // Baca kepala + body request.
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    let kepala_selesai = loop {
+                        let n = sock.read(&mut tmp).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break i + 4;
+                        }
+                    };
+                    let kepala = String::from_utf8_lossy(&buf[..kepala_selesai]).to_string();
+                    let panjang: usize = kepala
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse().unwrap_or(0))
+                        })
+                        .unwrap_or(0);
+                    while buf.len() < kepala_selesai + panjang {
+                        let n = sock.read(&mut tmp).await.unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                    }
+                    let jalur = kepala.split_whitespace().nth(1).unwrap_or("/").to_string();
+
+                    let (status, body) = if jalur.starts_with("/visitor")
+                        || jalur.starts_with("/guide")
+                    {
+                        let n = palsu.hit_visitor.fetch_add(1, Ordering::SeqCst) + 1;
+                        (
+                            "200 OK",
+                            format!(r#"{{"responseContext":{{"visitorData":"VD-{n}"}}}}"#),
+                        )
+                    } else if jalur.starts_with("/player") {
+                        let n = palsu.hit_player.fetch_add(1, Ordering::SeqCst);
+                        if n < palsu.putus_player.load(Ordering::SeqCst) {
+                            return; // soket zombie: tutup tanpa jawaban
+                        }
+                        if palsu.bot_check.load(Ordering::SeqCst) {
+                            (
+                                "200 OK",
+                                r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you're not a bot"}}"#.to_string(),
+                            )
+                        } else {
+                            (
+                                "200 OK",
+                                format!(
+                                    r#"{{"playabilityStatus":{{"status":"OK"}},"streamingData":{{"adaptiveFormats":[{{"itag":140,"url":"{base}/media?clen=200000&expire=4102444800","mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":128000,"contentLength":"200000"}}]}}}}"#
+                                ),
+                            )
+                        }
+                    } else {
+                        // /media (probe Range)
+                        ("206 Partial Content", "abcd".to_string())
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        base
+    }
+
+    impl InnerTubeResolver {
+        fn untuk_uji(base: &str) -> Self {
+            let mut r = InnerTubeResolver::new().unwrap();
+            r.endpoints = Endpoints {
+                player: format!("{base}/player"),
+                visitor: format!("{base}/visitor"),
+                guide: format!("{base}/guide"),
+            };
+            r
+        }
+    }
+
+    #[tokio::test]
+    async fn resolve_pulih_dari_soket_zombie_dengan_client_baru_di_tempat() {
+        let palsu = Arc::new(Palsu::default());
+        palsu.putus_player.store(1, Ordering::SeqCst);
+        let base = jalankan_palsu(palsu.clone()).await;
+        let r = InnerTubeResolver::untuk_uji(&base);
+
+        let stream = r
+            .resolve("vid-zombie", Quality::High)
+            .await
+            .expect("harus pulih setelah client dibangun ulang");
+        assert_eq!(stream.client.as_deref(), Some("VISIONOS"));
+        assert_eq!(
+            r.generasi_client.load(Ordering::Relaxed),
+            1,
+            "galat jaringan harus membangun ulang client tepat sekali"
+        );
+        assert_eq!(palsu.hit_player.load(Ordering::SeqCst), 2);
+        assert!(r.gagal_sejak.lock().is_none());
+    }
+
+    #[tokio::test]
+    async fn resolve_semua_gagal_jaringan_mengulang_rantai_lalu_pulih_manual() {
+        let palsu = Arc::new(Palsu::default());
+        palsu.putus_player.store(10_000, Ordering::SeqCst);
+        let base = jalankan_palsu(palsu.clone()).await;
+        let r = InnerTubeResolver::untuk_uji(&base);
+
+        let mulai = Instant::now();
+        let err = r
+            .resolve("vid-mati", Quality::High)
+            .await
+            .expect_err("jaringan mati total");
+        assert!(mulai.elapsed() < Duration::from_secs(20));
+        let teks = err.to_string();
+        assert!(teks.contains("semua client InnerTube gagal"), "{teks}");
+        assert!(r.gagal_sejak.lock().is_some());
+        // Putaran 1 (client dibangun ulang di tempat) + buang_sesi + putaran 2.
+        assert!(
+            r.generasi_client.load(Ordering::Relaxed) >= 3,
+            "generasi={}",
+            r.generasi_client.load(Ordering::Relaxed)
+        );
+        // Galat jaringan bukan bot-check: tidak boleh menyalakan cooldown.
+        assert!(!r.sedang_cooldown());
+
+        // Jaringan pulih; COBA LAGI manual (dengan jeda minimum terlewati).
+        palsu.putus_player.store(0, Ordering::SeqCst);
+        r.pulihkan_pada(&maju(
+            &Waktu::sekarang(),
+            PULIHKAN_MIN_JEDA + Duration::from_secs(1),
+        ));
+        assert!(r.gagal_sejak.lock().is_none());
+        let stream = r.resolve("vid-mati", Quality::High).await.expect("pulih");
+        assert_eq!(stream.client.as_deref(), Some("VISIONOS"));
+    }
+
+    #[tokio::test]
+    async fn bot_check_memicu_cooldown_dan_pulihkan_membukanya() {
+        let palsu = Arc::new(Palsu::default());
+        palsu.bot_check.store(true, Ordering::SeqCst);
+        let base = jalankan_palsu(palsu.clone()).await;
+        let r = InnerTubeResolver::untuk_uji(&base);
+
+        let err = r.resolve("vid-bot", Quality::High).await.unwrap_err();
+        assert!(err.to_string().contains("verifikasi bot"), "{err}");
+        assert!(r.sedang_cooldown(), "semua client kena bot-check");
+
+        // Selama cooldown, resolve gagal cepat tanpa menyentuh server.
+        let hit = palsu.hit_player.load(Ordering::SeqCst);
+        let err2 = r.resolve("vid-bot", Quality::High).await.unwrap_err();
+        assert!(err2.to_string().contains("cooldown"), "{err2}");
+        assert_eq!(palsu.hit_player.load(Ordering::SeqCst), hit);
+
+        // Bot-check hilang (mis. ganti jaringan); user menekan COBA LAGI.
+        palsu.bot_check.store(false, Ordering::SeqCst);
+        r.pulihkan_pada(&maju(
+            &Waktu::sekarang(),
+            PULIHKAN_MIN_JEDA + Duration::from_secs(1),
+        ));
+        assert!(!r.sedang_cooldown());
+        let ok = r.resolve("vid-bot", Quality::High).await.expect("pulih");
+        assert_eq!(ok.client.as_deref(), Some("VISIONOS"));
+    }
+
+    #[tokio::test]
+    async fn visitor_data_kedaluwarsa_diambil_ulang_tapi_yang_segar_dipakai_ulang() {
+        let palsu = Arc::new(Palsu::default());
+        let base = jalankan_palsu(palsu.clone()).await;
+        let r = InnerTubeResolver::untuk_uji(&base);
+
+        r.resolve("vid-a", Quality::High).await.unwrap();
+        assert_eq!(palsu.hit_visitor.load(Ordering::SeqCst), 1);
+        r.resolve("vid-b", Quality::High).await.unwrap();
+        assert_eq!(
+            palsu.hit_visitor.load(Ordering::SeqCst),
+            1,
+            "dalam TTL: cache dipakai ulang"
+        );
+
+        // Entri dibuat 2 jam lalu → melewati TTL 1 jam.
+        let basi = mundur(&Waktu::sekarang(), Duration::from_secs(2 * 3_600));
+        r.visitor_data.write().simpan("101", "VD-lama".into(), basi);
+        r.resolve("vid-c", Quality::High).await.unwrap();
+        assert_eq!(
+            palsu.hit_visitor.load(Ordering::SeqCst),
+            2,
+            "melewati TTL: visitorData diambil ulang"
+        );
     }
 }

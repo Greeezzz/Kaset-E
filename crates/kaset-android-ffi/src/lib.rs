@@ -503,8 +503,9 @@ impl KasetCoreHandle {
 
     /// Resolve URL audio untuk satu video.
     ///
-    /// Metadata lagu diambil lebih dulu agar durasi bisa dikembalikan ke
-    /// ExoPlayer; kegagalan metadata tidak menggagalkan resolve.
+    /// Metadata lagu diambil bersamaan agar durasi bisa dikembalikan ke
+    /// ExoPlayer; kegagalan atau keterlambatan metadata tidak menggagalkan
+    /// atau menunda resolve.
     pub fn resolve_stream(&self, video_id: String) -> Result<AndroidStream, FfiError> {
         let id = video_id.trim().to_string();
         if id.is_empty() {
@@ -512,33 +513,45 @@ impl KasetCoreHandle {
         }
 
         let katalog = self.state.catalog();
-        let track = self
-            .runtime
-            .block_on(async { katalog.track(&id).await })
-            .ok();
+        let resolver = Arc::clone(&self.resolver);
+        // Metadata dan resolve berjalan bersamaan: metadata hanya pelengkap
+        // (durasi), jadi tidak boleh menahan resolve. Sebelumnya `katalog.track`
+        // berjalan lebih dulu tanpa batas waktu; pada soket mati setelah Doze ia
+        // bisa menggantung dan menghabiskan jatah resolve.
+        let id_metadata = id.clone();
+        let metadata = self.runtime.spawn(async move {
+            match tokio::time::timeout(Duration::from_secs(8), katalog.track(&id_metadata)).await {
+                Ok(Ok(t)) => Some(t),
+                _ => None,
+            }
+        });
+        // Batas keras: jaringan lambat tidak boleh menggantung UI/notification
+        // selamanya. Resolver punya anggaran retry sendiri (~22 dtk).
+        let stream = self.runtime.block_on(async move {
+            match tokio::time::timeout(
+                Duration::from_secs(25),
+                resolver.resolve(&id, Quality::High),
+            )
+            .await
+            {
+                Ok(hasil) => hasil,
+                Err(_) => Err(AppError::stream("resolve stream timeout (25 dtk)", true)),
+            }
+        });
+        let stream = match stream {
+            Ok(s) => s,
+            Err(e) => {
+                // Resolve gagal: metadata tidak berguna lagi, jangan ditunggu.
+                metadata.abort();
+                return Err(FfiError::from(e));
+            }
+        };
+        let track = self.runtime.block_on(metadata).ok().flatten();
         if let Some(t) = &track {
             if let Err(e) = kaset_core::db::tracks::ensure_track(&self.state.db, t) {
                 tracing::warn!(error = %e, "gagal menyimpan metadata lagu (Android)");
             }
         }
-
-        let resolver = Arc::clone(&self.resolver);
-        // Batas keras: jaringan lambat tidak boleh menggantung UI/notification
-        // selamanya. Resolver punya retry internal; 25 dtk cukup untuk 2 percobaan.
-        let stream = self
-            .runtime
-            .block_on(async move {
-                match tokio::time::timeout(
-                    Duration::from_secs(25),
-                    resolver.resolve(&id, Quality::High),
-                )
-                .await
-                {
-                    Ok(hasil) => hasil,
-                    Err(_) => Err(AppError::stream("resolve stream timeout (25 dtk)", true)),
-                }
-            })
-            .map_err(FfiError::from)?;
 
         let mut headers = std::collections::HashMap::new();
         if let Some(ua) = &stream.user_agent {
@@ -555,6 +568,17 @@ impl KasetCoreHandle {
             duration_ms: track.and_then(|t| t.duration_ms).map(|d| d as i64),
             bitrate_kbps: stream.bitrate_kbps.map(|b| b as i64),
         })
+    }
+
+    /// Bersihkan keadaan gagal resolver: cooldown per-client, circuit breaker,
+    /// cache `visitor_data`, dan koneksi HTTP yang mungkin sudah mati.
+    ///
+    /// Dipanggil Kotlin pada tindakan **manual** pengguna (COBA LAGI, memilih
+    /// lagu baru), bukan pada auto-advance/prefetch. Murah dan aman dipanggil
+    /// berulang: tidak melakukan apa-apa bila resolver sedang sehat atau baru
+    /// saja gagal beberapa detik lalu.
+    pub fn pulihkan_resolver(&self) {
+        self.resolver.pulihkan();
     }
 
     pub fn list_playlists(&self) -> Result<Vec<AndroidPlaylist>, FfiError> {
@@ -1758,11 +1782,24 @@ async fn sinkron(
     let token = sesi.access_token.clone();
     let uid = sesi.user_id.clone();
     let mut r = AndroidSyncResult::kosong();
-    let batas = sekarang_ms() - UMUR_TOMBSTONE_MS;
+    // Tombstone yang dibuat sesudah sync sukses terakhir selalu dikirim, berapa
+    // pun umurnya (offline > 30 hari tidak boleh membuat penghapusan hilang).
+    let sync_terakhir = kaset_core::db::sync::last_sync(db).unwrap_or(0);
+    let batas =
+        kaset_core::db::sync::batas_tombstone_ms(sekarang_ms(), UMUR_TOMBSTONE_MS, sync_terakhir);
+    // Turun ke `false` bila ada tarikan/pengiriman entitas utama yang gagal.
+    // Hanya sync yang lengkap yang boleh memajukan `last_sync`.
+    let mut lengkap = true;
+    // Tarikan yang gagal berarti kita belum tahu keadaan cloud: mengirim data
+    // lokal saat itu bisa menimpa baris cloud yang lebih baru (atau menghidupkan
+    // kembali yang sudah dihapus perangkat lain), jadi push entitas itu dilewati.
+    let mut tarik_playlist_ok = true;
+    let mut tarik_lagu_ok = true;
+    let mut tarik_favorit_ok = true;
     let select_pl = "client_uuid,name,description,cover_mode,cover_url,updated_at,deleted_at";
 
     // 1. Tombstone playlist dari cloud (berhalaman agar tidak terpotong batas 1000 PostgREST).
-    if let Ok(rows) = panggil_semua::<CloudPlaylist>(
+    match panggil_semua::<CloudPlaylist>(
         client,
         base,
         key,
@@ -1773,22 +1810,38 @@ async fn sinkron(
     )
     .await
     {
-        for row in rows {
-            let Some(del) = row.deleted_at else { continue };
-            let del_ms = iso_ke_ms(&del);
-            if let Ok(Some(id)) = playlist::id_by_uuid(db, &row.client_uuid) {
-                let lokal_lama = playlist::get(db, id)
-                    .map(|l| l.updated_at <= del_ms)
-                    .unwrap_or(true);
-                if lokal_lama {
-                    let _ = playlist::hard_delete_by_uuid(db, &row.client_uuid);
+        Ok(rows) => {
+            let mut gagal = 0_u32;
+            for row in rows {
+                let Some(del) = row.deleted_at else { continue };
+                // LWW + penghapusan permanen yang benar-benar menghapus baris
+                // lokal yang masih hidup (`hard_delete_by_uuid` saja hanya
+                // menyentuh baris yang sudah soft-delete, sehingga playlist
+                // yang dihapus di perangkat lain dihidupkan lagi oleh push).
+                if kaset_core::db::sync::terapkan_tombstone_playlist(
+                    db,
+                    &row.client_uuid,
+                    iso_ke_ms(&del),
+                )
+                .is_err()
+                {
+                    gagal += 1;
                 }
             }
+            if gagal > 0 {
+                tarik_playlist_ok = false;
+                r.warnings
+                    .push(format!("playlist terhapus: {gagal} gagal diterapkan"));
+            }
+        }
+        Err(e) => {
+            tarik_playlist_ok = false;
+            r.warnings.push(format!("tarik playlist terhapus: {e}"));
         }
     }
 
     // 2. Playlist hidup: tarik (LWW), lalu kirim yang lokal lebih baru.
-    let cloud_pl = panggil_semua::<CloudPlaylist>(
+    let cloud_pl = match panggil_semua::<CloudPlaylist>(
         client,
         base,
         key,
@@ -1798,7 +1851,14 @@ async fn sinkron(
         &token,
     )
     .await
-    .unwrap_or_default();
+    {
+        Ok(v) => v,
+        Err(e) => {
+            tarik_playlist_ok = false;
+            r.warnings.push(format!("tarik playlist: {e}"));
+            Vec::new()
+        }
+    };
 
     for c in &cloud_pl {
         let diterapkan = kaset_core::db::sync::apply_playlist(
@@ -1905,7 +1965,9 @@ async fn sinkron(
             }));
         }
     }
-    if !push_pl.is_empty() {
+    if !tarik_playlist_ok {
+        lengkap = false;
+    } else if !push_pl.is_empty() {
         match kirim_bertahap(
             client,
             base,
@@ -1918,12 +1980,15 @@ async fn sinkron(
         .await
         {
             Ok(n) => r.playlists_pushed = n,
-            Err(e) => r.warnings.push(format!("playlist: {e}")),
+            Err(e) => {
+                lengkap = false;
+                r.warnings.push(format!("playlist: {e}"));
+            }
         }
     }
 
     // 3. Lagu playlist (berhalaman + urut deterministik agar tidak terpotong di 1000 baris).
-    let cloud_tr = panggil_semua::<CloudTrack>(
+    let cloud_tr = match panggil_semua::<CloudTrack>(
         client,
         base,
         key,
@@ -1933,17 +1998,30 @@ async fn sinkron(
         &token,
     )
     .await
-    .unwrap_or_default();
+    {
+        Ok(v) => v,
+        Err(e) => {
+            tarik_lagu_ok = false;
+            r.warnings.push(format!("tarik lagu playlist: {e}"));
+            Vec::new()
+        }
+    };
 
+    let mut gagal_lagu = 0_u32;
     for ct in &cloud_tr {
-        let Some(pl_id) = playlist::id_by_uuid(db, &ct.playlist_client_uuid)
-            .ok()
-            .flatten()
-        else {
-            continue;
-        };
-        if ct.deleted_at.is_some() {
-            let _ = playlist::hard_delete_track(db, pl_id, &ct.video_id);
+        if let Some(del) = &ct.deleted_at {
+            // Tombstone lagu: LWW (lagu yang ditambahkan lagi sesudah dihapus di
+            // perangkat lain tidak ikut terhapus) dan benar-benar dibuang.
+            if kaset_core::db::sync::terapkan_tombstone_track(
+                db,
+                &ct.playlist_client_uuid,
+                &ct.video_id,
+                iso_ke_ms(del),
+            )
+            .is_err()
+            {
+                gagal_lagu += 1;
+            }
             continue;
         }
         let diterapkan = kaset_core::db::sync::apply_track(
@@ -1963,6 +2041,12 @@ async fn sinkron(
         if diterapkan {
             r.tracks_pulled += 1;
         }
+    }
+    if gagal_lagu > 0 {
+        tarik_lagu_ok = false;
+        r.warnings.push(format!(
+            "lagu playlist terhapus: {gagal_lagu} gagal diterapkan"
+        ));
     }
 
     let mut push_tr = Vec::new();
@@ -1996,7 +2080,9 @@ async fn sinkron(
             }));
         }
     }
-    if !push_tr.is_empty() {
+    if !tarik_lagu_ok {
+        lengkap = false;
+    } else if !push_tr.is_empty() {
         match kirim_bertahap(
             client,
             base,
@@ -2009,12 +2095,15 @@ async fn sinkron(
         .await
         {
             Ok(n) => r.tracks_pushed = n,
-            Err(e) => r.warnings.push(format!("lagu playlist: {e}")),
+            Err(e) => {
+                lengkap = false;
+                r.warnings.push(format!("lagu playlist: {e}"));
+            }
         }
     }
 
     // 4. Favorit (berhalaman).
-    let cloud_fav = panggil_semua::<CloudFavorite>(
+    let cloud_fav = match panggil_semua::<CloudFavorite>(
         client,
         base,
         key,
@@ -2024,11 +2113,23 @@ async fn sinkron(
         &token,
     )
     .await
-    .unwrap_or_default();
+    {
+        Ok(v) => v,
+        Err(e) => {
+            tarik_favorit_ok = false;
+            r.warnings.push(format!("tarik favorit: {e}"));
+            Vec::new()
+        }
+    };
 
+    let mut gagal_favorit = 0_u32;
     for cf in &cloud_fav {
-        if cf.deleted_at.is_some() {
-            let _ = kaset_core::db::library::hard_delete_favorite(db, &cf.video_id);
+        if let Some(del) = &cf.deleted_at {
+            if kaset_core::db::sync::terapkan_tombstone_favorit(db, &cf.video_id, iso_ke_ms(del))
+                .is_err()
+            {
+                gagal_favorit += 1;
+            }
             continue;
         }
         let diterapkan = kaset_core::db::sync::apply_favorite(
@@ -2044,6 +2145,12 @@ async fn sinkron(
         if diterapkan {
             r.favorites_pulled += 1;
         }
+    }
+    if gagal_favorit > 0 {
+        tarik_favorit_ok = false;
+        r.warnings.push(format!(
+            "favorit terhapus: {gagal_favorit} gagal diterapkan"
+        ));
     }
 
     let mut push_fav = Vec::new();
@@ -2073,7 +2180,9 @@ async fn sinkron(
             }));
         }
     }
-    if !push_fav.is_empty() {
+    if !tarik_favorit_ok {
+        lengkap = false;
+    } else if !push_fav.is_empty() {
         match kirim_bertahap(
             client,
             base,
@@ -2086,7 +2195,10 @@ async fn sinkron(
         .await
         {
             Ok(n) => r.favorites_pushed = n,
-            Err(e) => r.warnings.push(format!("favorit: {e}")),
+            Err(e) => {
+                lengkap = false;
+                r.warnings.push(format!("favorit: {e}"));
+            }
         }
     }
 
@@ -2351,7 +2463,12 @@ async fn sinkron(
     }
 
     r.synced_at_ms = sekarang_ms();
-    let _ = kaset_core::db::sync::set_last_sync(db, r.synced_at_ms);
+    // Hanya sync lengkap yang memajukan penanda: kalau ada tarikan/pengiriman
+    // yang gagal, sync berikutnya harus kembali mengirim tombstone sejak
+    // penanda lama, bukan menganggapnya sudah terkirim.
+    if lengkap {
+        let _ = kaset_core::db::sync::set_last_sync(db, r.synced_at_ms);
+    }
     Ok(r)
 }
 

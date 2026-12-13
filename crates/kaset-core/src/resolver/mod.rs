@@ -1,5 +1,6 @@
 pub mod biner;
 pub mod innertube;
+pub(crate) mod ketahanan;
 pub mod resilient;
 #[cfg(not(target_os = "android"))]
 pub mod ytdlp;

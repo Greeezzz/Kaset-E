@@ -1,0 +1,950 @@
+//! Tampilan pustaka (playlist/favorit/riwayat/unduhan): header, daftar lagu, urutan
+//! (filter + sort), dan menu urutkan.
+
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use gpui::{div, prelude::*, px, Context, Div, KeyDownEvent, MouseButton, SharedString, Window};
+
+use kaset_core::db;
+use kaset_core::models::Track;
+
+use crate::audio::PlaybackStatus;
+use crate::model::{ActiveView, TrackIndexCache, TrackSort};
+use crate::overlay::Overlay;
+use crate::{assets, covers, offline_manager, scrollbar, text_input, theme, track_list, ui, Root};
+
+impl Root {
+    pub(crate) fn render_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let (label, title, subtitle) = match self.view {
+            ActiveView::Playlist(_) | ActiveView::Standby => match &self.selected_playlist {
+                Some(pl) => (
+                    "01 // PLAYLIST  +".to_string(),
+                    pl.name.to_uppercase(),
+                    pl.description.clone(),
+                ),
+                None => {
+                    return div()
+                        .flex_1()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .child(ui::empty_state(
+                            "NO DATA // STANDBY",
+                            "Pilih playlist di sidebar, atau tekan Ctrl+K untuk mencari lagu.",
+                        ))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_family(theme::font_mono())
+                                .text_color(theme::muted())
+                                .child(SharedString::from(format!(
+                                    "{} PLAYLIST · DB {}",
+                                    self.load.playlists.len(),
+                                    self.load.db_path
+                                ))),
+                        );
+                }
+            },
+            ActiveView::Favorites => (
+                "KOLEKSI // FAVORIT".to_string(),
+                "FAVORIT".to_string(),
+                None,
+            ),
+            ActiveView::History => (
+                "KOLEKSI // RIWAYAT".to_string(),
+                "RIWAYAT PUTAR".to_string(),
+                None,
+            ),
+            ActiveView::Offline => (
+                "KOLEKSI // UNDUHAN".to_string(),
+                "UNDUHAN".to_string(),
+                Some(format!(
+                    "{} LAGU · {}",
+                    self.offline_snap.jumlah(),
+                    offline_manager::format_ukuran(self.offline_snap.total_bytes)
+                )),
+            ),
+            ActiveView::Home => ("HOME".to_string(), "HOME".to_string(), None),
+            // Halaman dengan render sendiri; ini hanya jaring aman.
+            ActiveView::Settings => ("PENGATURAN".to_string(), "PENGATURAN".to_string(), None),
+            ActiveView::Stats => ("STATISTIK".to_string(), "STATISTIK".to_string(), None),
+            ActiveView::Kaset => ("DEK KASET".to_string(), "DEK KASET".to_string(), None),
+        };
+
+        let mut container = div().flex_1().min_h(px(0.0)).flex().flex_col().gap_2();
+        let pl_id = self.selected_playlist.as_ref().map(|p| p.id);
+        let bio = self
+            .selected_playlist
+            .as_ref()
+            .and_then(|p| p.description.clone())
+            .unwrap_or_default();
+        let kosong = bio.trim().is_empty();
+
+        let mut head = div()
+            .flex()
+            .flex_row()
+            .items_end()
+            .justify_between()
+            .pb_3()
+            .border_b_1()
+            .border_color(theme::line())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_family(theme::font_mono())
+                                    .text_color(theme::accent_text())
+                                    .child(SharedString::from(label)),
+                            )
+                            .when(self.view.is_playlist() && pl_id.is_some(), |el| {
+                                el.child(
+                                    div()
+                                        .id("pl-edit-icon")
+                                        .cursor_pointer()
+                                        .px_1()
+                                        .text_xs()
+                                        .font_family(theme::font_mono())
+                                        .text_color(theme::muted())
+                                        .hover(|s| s.text_color(theme::accent_text()))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            if let Some(id) = pl_id {
+                                                this.open_edit_playlist(id, window, cx);
+                                            }
+                                        }))
+                                        .child("EDIT"),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(38.0))
+                            .line_height(px(44.0))
+                            .font_family(theme::font_display())
+                            .text_color(theme::ink())
+                            .child(SharedString::from(title.clone())),
+                    )
+                    .when(self.view.is_playlist() && pl_id.is_some(), |el| {
+                        el.child(
+                            div()
+                                .id("pl-bio")
+                                .max_w(px(560.0))
+                                .cursor_pointer()
+                                .rounded(theme::r_micro())
+                                .px_1()
+                                .py_1()
+                                .text_sm()
+                                .font_family(theme::font_body())
+                                .text_color(if kosong { theme::muted() } else { theme::ink() })
+                                .hover(|s| s.bg(theme::panel_2()))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if let Some(id) = pl_id {
+                                        this.open_edit_playlist(id, window, cx);
+                                    }
+                                }))
+                                .child(SharedString::from(if kosong {
+                                    "+ Tambah bio / deskripsi...".to_string()
+                                } else {
+                                    bio.clone()
+                                })),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(ui::badge("pl-count", format!("{} LAGU", self.tracks.len())))
+                    .when(self.view.is_history(), |el| {
+                        el.child(ui::ghost("hist-clear", "BERSIHKAN").on_click(cx.listener(
+                            |this, _, _window, cx| {
+                                this.overlay = Some(Overlay::ConfirmClearHistory);
+                                cx.notify();
+                            },
+                        )))
+                    }),
+            );
+
+        if !self.view.is_playlist() {
+            if let Some(desc) = subtitle {
+                if !desc.trim().is_empty() {
+                    head = head.child(
+                        div()
+                            .w_full()
+                            .pt_2()
+                            .text_sm()
+                            .font_family(theme::font_body())
+                            .text_color(theme::muted())
+                            .child(SharedString::from(desc)),
+                    );
+                }
+            }
+        }
+
+        let cover = match self.view {
+            ActiveView::Playlist(_) if self.selected_playlist.is_some() => {
+                let ids: Vec<String> = self
+                    .tracks
+                    .iter()
+                    .take(4)
+                    .map(|t| t.video_id.clone())
+                    .collect();
+                match self.selected_playlist.as_ref() {
+                    Some(pl) => covers::playlist_cover(
+                        152.0,
+                        pl.id,
+                        &pl.name,
+                        pl.cover_path.as_deref(),
+                        &ids,
+                        &pl.cover_mode,
+                        &self.covers,
+                    ),
+                    None => covers::placeholder(152.0, &title),
+                }
+            }
+            _ => covers::placeholder(152.0, &title),
+        };
+        container = container.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_4()
+                .pb_2()
+                .child(
+                    div()
+                        .flex_none()
+                        .rounded(theme::r_micro())
+                        .overflow_hidden()
+                        .child(cover),
+                )
+                .child(div().flex_1().min_w(px(0.0)).child(head)),
+        );
+
+        if matches!(
+            self.view,
+            ActiveView::Playlist(_) | ActiveView::Favorites | ActiveView::History
+        ) && !self.tracks.is_empty()
+            && matches!(self.view, ActiveView::Playlist(_) | ActiveView::Favorites)
+        {
+            let ids_unduh: Vec<String> = self.tracks.iter().map(|t| t.video_id.clone()).collect();
+            let prog_unduh = offline_manager::progres_playlist(
+                &ids_unduh,
+                &self.offline_snap.offline_ids,
+                &self.offline_snap.downloading_ids,
+                &self.offline_snap.queued_ids,
+            );
+            let baris_aksi = div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .id("pl-play-all")
+                        .cursor_pointer()
+                        .h(px(38.0))
+                        .px_4()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .rounded(px(3.0))
+                        .bg(theme::accent())
+                        .text_color(theme::accent_ink())
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_mono())
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .hover(|s| s.opacity(0.86))
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            if this.klik_diblokir() {
+                                return;
+                            }
+                            if let Some(&first) = this.full_sorted_indices().first() {
+                                this.play_view_track(first, cx);
+                            }
+                        }))
+                        .child(assets::icon("play", 14.0, theme::accent_ink()))
+                        .child("PUTAR"),
+                )
+                .child(
+                    div()
+                        .id("pl-shuffle-all")
+                        .cursor_pointer()
+                        .w(px(40.0))
+                        .h(px(40.0))
+                        .rounded(theme::r_micro())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .border_1()
+                        .border_color(if self.shuffle_on {
+                            theme::accent()
+                        } else {
+                            theme::line()
+                        })
+                        .when(self.shuffle_on, |el| el.bg(theme::accent().opacity(0.15)))
+                        .hover(|s| s.bg(theme::panel_2()))
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            if this.klik_diblokir() {
+                                return;
+                            }
+                            if !this.shuffle_on {
+                                this.toggle_shuffle(cx);
+                            }
+                            let order = this.full_sorted_indices();
+                            if !order.is_empty() {
+                                let jitter = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.subsec_nanos() as usize)
+                                    .unwrap_or(0);
+                                let start = order[jitter % order.len()];
+                                this.play_order(order, start, cx);
+                            }
+                        }))
+                        .child(assets::icon(
+                            "shuffle",
+                            16.0,
+                            if self.shuffle_on {
+                                theme::accent_text()
+                            } else {
+                                theme::muted()
+                            },
+                        )),
+                )
+                .child(
+                    div()
+                        .id("pl-download")
+                        .cursor_pointer()
+                        .h(px(34.0))
+                        .px_3()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .rounded(px(3.0))
+                        .border_1()
+                        .border_color(
+                            if prog_unduh.status() == offline_manager::StatusPlaylist::Selesai {
+                                theme::accent()
+                            } else {
+                                theme::line()
+                            },
+                        )
+                        .when(
+                            prog_unduh.status() == offline_manager::StatusPlaylist::Mengunduh,
+                            |el| el.bg(theme::accent().opacity(0.15)),
+                        )
+                        .hover(|s| s.bg(theme::panel_2()))
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_mono())
+                        .text_color(theme::accent_text())
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            let ids: Vec<String> =
+                                this.tracks.iter().map(|t| t.video_id.clone()).collect();
+                            let prog = offline_manager::progres_playlist(
+                                &ids,
+                                &this.offline_snap.offline_ids,
+                                &this.offline_snap.downloading_ids,
+                                &this.offline_snap.queued_ids,
+                            );
+                            if prog.aktif > 0 {
+                                this.batal_unduh_playlist(cx);
+                            } else {
+                                this.unduh_playlist(cx);
+                            }
+                        }))
+                        .child(assets::icon("download", 13.0, theme::accent_text()))
+                        .child(SharedString::from(prog_unduh.label())),
+                )
+                .child(div().flex_1())
+                .child({
+                    let slot = self.sort_bounds.clone();
+                    div()
+                        .relative()
+                        .on_children_prepainted(move |b, _w, _cx| {
+                            if let Some(first) = b.first() {
+                                slot.set(*first);
+                            }
+                        })
+                        .child(
+                            ui::pill(
+                                "sort-menu-btn",
+                                format!("URUTKAN: {}", self.track_sort.label()),
+                                self.sort_menu_open,
+                            )
+                            .h(px(34.0))
+                            .px_3()
+                            .gap_1()
+                            .child(assets::icon(
+                                if self.track_sort_desc {
+                                    "arrow-down"
+                                } else {
+                                    "arrow-up"
+                                },
+                                12.0,
+                                if self.sort_menu_open {
+                                    theme::accent_ink()
+                                } else {
+                                    theme::muted()
+                                },
+                            ))
+                            .child(assets::icon(
+                                "chevron-down",
+                                12.0,
+                                if self.sort_menu_open {
+                                    theme::accent_ink()
+                                } else {
+                                    theme::muted()
+                                },
+                            ))
+                            .on_click(cx.listener(
+                                |this, _, _w, cx| {
+                                    this.profile_menu = false;
+                                    this.create_menu = false;
+                                    this.sort_menu_open = !this.sort_menu_open;
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                })
+                .child({
+                    let filter_focused =
+                        self.track_filter_focus.is_focused(window) || self.track_filter_open;
+                    div()
+                        .id("track-filter")
+                        .track_focus(&self.track_filter_focus)
+                        .w(px(240.0))
+                        .h(px(34.0))
+                        .cursor_text()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .rounded(theme::r_micro())
+                        .bg(theme::panel_2())
+                        .border_1()
+                        .border_color(if filter_focused {
+                            theme::accent()
+                        } else {
+                            theme::line()
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.track_filter_open = true;
+                                this.track_filter_focus.focus(window);
+                                this.track_filter_caret.koreksi(&this.track_filter);
+                                cx.notify();
+                            }),
+                        )
+                        .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            use text_input::Aksi;
+                            match text_input::kunci(
+                                &mut this.track_filter,
+                                &mut this.track_filter_caret,
+                                &ev.keystroke,
+                                120,
+                            ) {
+                                Aksi::Batal => {
+                                    this.track_filter_open = false;
+                                    this.track_filter.clear();
+                                    this.track_filter_caret = text_input::Caret::default();
+                                    this.root_focus.focus(window);
+                                }
+                                Aksi::Kirim => {
+                                    this.track_filter_open = false;
+                                    this.root_focus.focus(window);
+                                }
+                                Aksi::Salin(t) | Aksi::Potong(t) => {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                                }
+                                Aksi::Tempel => {
+                                    if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text())
+                                    {
+                                        text_input::sisip(
+                                            &mut this.track_filter,
+                                            &mut this.track_filter_caret,
+                                            t.trim(),
+                                            120,
+                                        );
+                                    }
+                                }
+                                Aksi::Berubah | Aksi::Diam => {}
+                            }
+                            cx.notify();
+                        }))
+                        .child(assets::icon("search", 14.0, theme::accent_text()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .overflow_hidden()
+                                .text_sm()
+                                .font_family(theme::font_body())
+                                .children(text_input::tampilan(
+                                    &self.track_filter,
+                                    &self.track_filter_caret,
+                                    filter_focused,
+                                    "Cari di playlist ini…",
+                                )),
+                        )
+                        .when(!self.track_filter.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .id("track-filter-clear")
+                                    .cursor_pointer()
+                                    .px_1()
+                                    .text_sm()
+                                    .font_family(theme::font_mono())
+                                    .text_color(theme::muted())
+                                    .hover(|s| s.text_color(theme::ink()))
+                                    .on_click(cx.listener(|this, _, _w, cx| {
+                                        this.track_filter.clear();
+                                        this.track_filter_caret = text_input::Caret::default();
+                                        cx.notify();
+                                    }))
+                                    .child("×"),
+                            )
+                        })
+                });
+            container = container.child(baris_aksi);
+        }
+
+        if let Some(err) = &self.tracks_error {
+            return container.child(
+                div()
+                    .p_4()
+                    .text_sm()
+                    .text_color(theme::danger())
+                    .child(SharedString::from(err.clone())),
+            );
+        }
+
+        if self.tracks.is_empty() {
+            let (t, h) = match self.view {
+                ActiveView::Favorites => (
+                    "BELUM ADA FAVORIT",
+                    "Tekan ikon hati pada baris lagu untuk menyimpannya di sini.",
+                ),
+                ActiveView::History => ("RIWAYAT KOSONG", "Lagu yang diputar akan muncul di sini."),
+                ActiveView::Offline => (
+                    "BELUM ADA UNDUHAN",
+                    "Unduh lagu dari menu titik tiga agar bisa diputar tanpa internet.",
+                ),
+                _ => (
+                    "NO TRACKS // STANDBY",
+                    "Playlist ini masih kosong. Cari lagu (Ctrl+K) lalu tambahkan.",
+                ),
+            };
+            return container.child(ui::empty_state(t, h));
+        }
+
+        container = container.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .px_3()
+                .py_1()
+                .text_xs()
+                .font_family(theme::font_mono())
+                .text_color(theme::muted())
+                .gap_3()
+                .child(div().w(px(32.0)).child("#"))
+                .child(div().flex_1().child("TITLE / ARTIST"))
+                .child(div().w(px(28.0)))
+                .child(div().w(px(28.0)))
+                .child(div().w(px(56.0)).text_right().child("TIME")),
+        );
+
+        let tampil = self.track_indices();
+        let item_count = tampil.len();
+
+        // Daftar lagu = view ter-cache (POLISH-UIUX B9, lihat `track_list.rs`).
+        let sig = self.sig_daftar();
+        let track_list = match &self.track_list {
+            Some(tl) => tl.clone(),
+            None => {
+                let root = cx.entity();
+                let tl = cx.new(|cx| track_list::TrackList::new(&root, sig, cx));
+                self.track_list = Some(tl.clone());
+                tl
+            }
+        };
+        // Jaring pengaman: bila observer melewatkan perubahan (notify di
+        // tengah draw), segarkan daftar di frame berikutnya.
+        if track_list.read(cx).sig() != sig {
+            let tl = track_list.clone();
+            window.defer(cx, move |_window, cx| {
+                tl.update(cx, |t, cx| t.segarkan(sig, cx));
+            });
+        }
+        let list = gpui::AnyView::from(track_list).cached(
+            gpui::StyleRefinement::default()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full(),
+        );
+
+        self.pl_scroll_model
+            .atur_total(item_count, self.cover_window.0);
+
+        container.child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
+                .child(list)
+                .child(scrollbar::render(
+                    &self.pl_scroll_model,
+                    &self.pl_scroll,
+                    cx,
+                )),
+        )
+    }
+
+    /// Sidik murah semua data yang dibaca baris `TrackList` (POLISH-UIUX B9).
+    ///
+    /// Kalau nilainya sama, daftar lagu yang di-cache tidak perlu dirender
+    /// ulang. WAJIB diperbarui bila baris di `track_list.rs` mulai membaca
+    /// field `Root` lain.
+    pub(crate) fn sig_daftar(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        fn xor_set(set: &HashSet<String>) -> u64 {
+            set.iter().fold(set.len() as u64, |acc, s| {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                s.hash(&mut h);
+                acc ^ h.finish()
+            })
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        // Isi & urutan (sama dengan kunci cache `track_indices`).
+        self.tracks_rev.hash(&mut h);
+        self.tracks.len().hash(&mut h);
+        self.track_filter.hash(&mut h);
+        self.track_sort.label().hash(&mut h);
+        self.track_sort_desc.hash(&mut h);
+        self.view.list_key().hash(&mut h);
+        self.selected_playlist.as_ref().map(|p| p.id).hash(&mut h);
+        // Status baris.
+        let aktif = self.selected_track.as_ref().map(|t| t.video_id.as_str());
+        aktif.hash(&mut h);
+        let bergerak =
+            self.animations_enabled && matches!(self.audio_snap.status, PlaybackStatus::Playing);
+        bergerak.hash(&mut h);
+        self.resolving_track_id.hash(&mut h);
+        xor_set(&self.fav_ids).hash(&mut h);
+        xor_set(&self.offline_snap.offline_ids).hash(&mut h);
+        xor_set(&self.offline_snap.downloading_ids).hash(&mut h);
+        xor_set(&self.offline_snap.queued_ids).hash(&mut h);
+        self.covers.versi().hash(&mut h);
+        // Tampilan global.
+        (theme::mode() == theme::Mode::Light).hash(&mut h);
+        covers::ticks_on().hash(&mut h);
+        // Scroll yang digerakkan dari luar daftar (drag scrollbar taktis).
+        {
+            let st = self.pl_scroll.0.borrow();
+            f32::from(st.base_handle.offset().y).to_bits().hash(&mut h);
+            st.deferred_scroll_to_item.is_some().hash(&mut h);
+        }
+        // Ekualizer baris aktif: hanya ikut bila barisnya terlihat & bergerak.
+        if bergerak {
+            if let Some(v) = aktif {
+                let tampil = self.track_indices();
+                let lo = self.cover_window.0.min(tampil.len());
+                let hi = self.cover_window.1.min(tampil.len());
+                let terlihat = tampil[lo..hi]
+                    .iter()
+                    .any(|&i| self.tracks.get(i).is_some_and(|t| t.video_id == v));
+                if terlihat {
+                    self.anim_phase.to_bits().hash(&mut h);
+                }
+            }
+        }
+        h.finish()
+    }
+
+    /// Indeks `tracks` dalam urutan tampilan aktif: filter teks lalu sort.
+    ///
+    /// Hasil di-cache; tick animasi 30 fps hanya meng-clone `Rc`, tidak
+    /// menjalankan ulang lowercase+sort untuk 479 baris.
+    pub(crate) fn track_indices(&self) -> Rc<Vec<usize>> {
+        if let Some(c) = self.track_index_cache.borrow().as_ref() {
+            if c.filter == self.track_filter
+                && c.sort == self.track_sort
+                && c.desc == self.track_sort_desc
+                && c.rev == self.tracks_rev
+                && c.len == self.tracks.len()
+            {
+                return Rc::clone(&c.ids);
+            }
+        }
+
+        let filter = self.track_filter.to_lowercase();
+        let mut out: Vec<usize> = self
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| {
+                filter.is_empty()
+                    || t.title.to_lowercase().contains(&filter)
+                    || t.artist.to_lowercase().contains(&filter)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        self.urutkan_indeks(&mut out);
+
+        let ids = Rc::new(out);
+        *self.track_index_cache.borrow_mut() = Some(TrackIndexCache {
+            filter: self.track_filter.clone(),
+            sort: self.track_sort,
+            desc: self.track_sort_desc,
+            rev: self.tracks_rev,
+            len: self.tracks.len(),
+            ids: Rc::clone(&ids),
+        });
+        ids
+    }
+
+    /// Urutkan indeks sesuai `track_sort` aktif (tanpa filter teks).
+    fn urutkan_indeks(&self, out: &mut [usize]) {
+        match self.track_sort {
+            TrackSort::Original => {}
+            TrackSort::Title => out.sort_by(|&a, &b| {
+                self.tracks[a]
+                    .title
+                    .to_lowercase()
+                    .cmp(&self.tracks[b].title.to_lowercase())
+            }),
+            TrackSort::Artist => out.sort_by(|&a, &b| {
+                let aa = self.tracks[a].artist.to_lowercase();
+                let bb = self.tracks[b].artist.to_lowercase();
+                aa.cmp(&bb).then_with(|| {
+                    self.tracks[a]
+                        .title
+                        .to_lowercase()
+                        .cmp(&self.tracks[b].title.to_lowercase())
+                })
+            }),
+            TrackSort::Duration => out.sort_by_key(|&i| self.tracks[i].duration_ms.unwrap_or(0)),
+        }
+        if self.track_sort_desc && self.track_sort != TrackSort::Original {
+            out.reverse();
+        }
+    }
+
+    /// Urutan penuh playlist (sort saja, TANPA filter teks) — sumber antrean.
+    ///
+    /// Memutar dari hasil filter tidak boleh memangkas antrean jadi beberapa
+    /// lagu saja: seluruh isi playlist tetap ikut, mulai dari baris yang diklik.
+    pub(crate) fn full_sorted_indices(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = (0..self.tracks.len()).collect();
+        self.urutkan_indeks(&mut out);
+        out
+    }
+
+    fn set_track_sort(&mut self, sort: TrackSort, cx: &mut Context<Self>) {
+        if self.track_sort == sort {
+            self.track_sort_desc = !self.track_sort_desc;
+        } else {
+            self.track_sort = sort;
+            self.track_sort_desc = false;
+        }
+        self.simpan_sort_lagu();
+        cx.notify();
+    }
+
+    pub(crate) fn render_sort_menu(&self, cx: &mut Context<Self>) -> Div {
+        let opsi = [
+            ("sort-menu-asli", "Urutan Asli", TrackSort::Original),
+            ("sort-menu-judul", "Judul (A–Z)", TrackSort::Title),
+            ("sort-menu-artis", "Artis (A–Z)", TrackSort::Artist),
+            ("sort-menu-durasi", "Durasi", TrackSort::Duration),
+        ];
+        let mut menu = div()
+            .p_1()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .bg(theme::panel())
+            .border_1()
+            .border_color(theme::accent())
+            .shadow_lg();
+        for (id, label, sort) in opsi {
+            menu = menu.child(sort_chip_menu(id, label, self.track_sort == sort, sort, cx));
+        }
+        menu.child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_1()
+                .p_1()
+                .child(
+                    div()
+                        .id("sort-asc")
+                        .flex_1()
+                        .cursor_pointer()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_center()
+                        .gap_1()
+                        .py_1()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .when(!self.track_sort_desc, |el| {
+                            el.bg(theme::accent()).text_color(theme::accent_ink())
+                        })
+                        .when(self.track_sort_desc, |el| {
+                            el.text_color(theme::muted())
+                                .hover(|s| s.bg(theme::panel_2()))
+                        })
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            this.track_sort_desc = false;
+                            this.simpan_sort_lagu();
+                            cx.notify();
+                        }))
+                        .child("Naik")
+                        .child(assets::icon(
+                            "arrow-up",
+                            11.0,
+                            if !self.track_sort_desc {
+                                theme::accent_ink()
+                            } else {
+                                theme::muted()
+                            },
+                        )),
+                )
+                .child(
+                    div()
+                        .id("sort-desc")
+                        .flex_1()
+                        .cursor_pointer()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_center()
+                        .gap_1()
+                        .py_1()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .when(self.track_sort_desc, |el| {
+                            el.bg(theme::accent()).text_color(theme::accent_ink())
+                        })
+                        .when(!self.track_sort_desc, |el| {
+                            el.text_color(theme::muted())
+                                .hover(|s| s.bg(theme::panel_2()))
+                        })
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            this.track_sort_desc = true;
+                            this.simpan_sort_lagu();
+                            cx.notify();
+                        }))
+                        .child("Turun")
+                        .child(assets::icon(
+                            "arrow-down",
+                            11.0,
+                            if self.track_sort_desc {
+                                theme::accent_ink()
+                            } else {
+                                theme::muted()
+                            },
+                        )),
+                ),
+        )
+    }
+
+    /// Putar satu baris daftar playlist/favorit berdasarkan indeks aslinya.
+    /// Antrean SELALU dibangun dari urutan penuh playlist — filter teks hanya
+    /// memengaruhi tampilan, bukan isi antrean.
+    pub(crate) fn play_view_track(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if self.klik_diblokir() {
+            return;
+        }
+        let order = self.full_sorted_indices();
+        self.play_order(order, idx, cx);
+    }
+
+    /// Pasang antrean dari `order` (indeks asli `tracks`) lalu mulai dari `idx`.
+    pub(crate) fn play_order(&mut self, order: Vec<usize>, idx: usize, cx: &mut Context<Self>) {
+        let Some(trk) = self.tracks.get(idx).cloned() else {
+            return;
+        };
+        let pos = order.iter().position(|&i| i == idx).unwrap_or(0);
+        self.playing_source = match self.view {
+            ActiveView::Playlist(id) => Some(id),
+            _ => None,
+        };
+        let tracks: Vec<Track> = order.iter().map(|&i| self.tracks[i].to_track()).collect();
+        self.state.with_queue(|q| q.replace(tracks, pos));
+        let snap = self.state.queue_snapshot();
+        if let Err(e) = db::queue::save(&self.state.db, &snap) {
+            tracing::warn!(error = %e, "gagal menyimpan antrean");
+        }
+        self.start_playback(trk, cx);
+    }
+}
+
+fn sort_chip_menu(
+    id: &'static str,
+    label: &'static str,
+    active: bool,
+    sort: TrackSort,
+    cx: &mut Context<Root>,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .occlude()
+        .w_full()
+        .px_3()
+        .py_2()
+        .text_xs()
+        .font_family(theme::font_mono())
+        .when(active, |el| {
+            el.bg(theme::accent()).text_color(theme::accent_ink())
+        })
+        .when(!active, |el| {
+            el.text_color(theme::muted())
+                .hover(|s| s.bg(theme::panel_2()).text_color(theme::ink()))
+        })
+        .on_click(cx.listener(move |this, _, _w, cx| {
+            cx.stop_propagation();
+            this.set_track_sort(sort, cx);
+            this.sort_menu_open = false;
+            this.tahan_klik();
+            cx.notify();
+        }))
+        .child(label)
+}

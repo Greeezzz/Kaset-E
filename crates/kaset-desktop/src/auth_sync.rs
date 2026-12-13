@@ -1907,7 +1907,7 @@ impl Root {
             self.yt_liked_error = Some(e.clone());
             self.show_toast(
                 format!("Otorisasi YouTube gagal: {e}"),
-                crate::ToastKind::Danger,
+                crate::model::ToastKind::Danger,
             );
         }
         cx.notify();
@@ -1946,7 +1946,7 @@ impl Root {
                         self.yt_liked_status = None;
                         let msg = "Google tidak mengembalikan provider_token YouTube. Centang akses YouTube saat login.".to_string();
                         self.yt_liked_error = Some(msg.clone());
-                        self.show_toast(msg, crate::ToastKind::Danger);
+                        self.show_toast(msg, crate::model::ToastKind::Danger);
                         lagi = false;
                     }
                 }
@@ -1958,17 +1958,17 @@ impl Root {
                         report.added, report.already_present, report.skipped_filtered
                     );
                     self.yt_liked_status = Some(ringkasan.clone());
-                    let load = crate::muat_playlist(&self.state);
+                    let load = crate::model::muat_playlist(&self.state);
                     self.load.playlists = load.playlists;
                     self.saved_dirty = true;
                     self.refresh_saved_ids();
                     self.settings_diag = Some(crate::settings_view::hitung_diag_pub(self));
-                    self.form_mode = crate::SidebarForm::None;
+                    self.form_mode = crate::model::SidebarForm::None;
                     self.form_input.clear();
-                    self.set_view(crate::ActiveView::Playlist(report.playlist_id), cx);
+                    self.set_view(crate::model::ActiveView::Playlist(report.playlist_id), cx);
                     self.show_toast(
                         format!("YouTube Liked: {ringkasan}"),
-                        crate::ToastKind::Ok,
+                        crate::model::ToastKind::Ok,
                     );
                     if self.auth.session.is_some() {
                         self.sinkron_sekarang(cx);
@@ -1985,7 +1985,7 @@ impl Root {
                         self.yt_liked_status = None;
                         let pesan = format!("Izin YouTube diperlukan: {msg}");
                         self.yt_liked_error = Some(pesan.clone());
-                        self.show_toast(pesan, crate::ToastKind::Danger);
+                        self.show_toast(pesan, crate::model::ToastKind::Danger);
                         lagi = false;
                     }
                 }
@@ -1995,7 +1995,7 @@ impl Root {
                     self.yt_liked_error = Some(e.clone());
                     self.show_toast(
                         format!("Sync YouTube Liked gagal: {e}"),
-                        crate::ToastKind::Danger,
+                        crate::model::ToastKind::Danger,
                     );
                     lagi = false;
                 }
@@ -2068,7 +2068,7 @@ impl Root {
                     self.auth.last_sync = Some(chrono::Local::now().format("%H:%M").to_string());
                     self.auth.notice = Some(format!("Tersinkron: {}", laporan.ringkas()));
                     self.auth.error = laporan.peringatan.first().cloned();
-                    let load = crate::muat_playlist(&self.state);
+                    let load = crate::model::muat_playlist(&self.state);
                     self.load.playlists = load.playlists;
                     self.saved_dirty = true;
                     self.refresh_saved_ids();
@@ -2105,7 +2105,7 @@ impl Root {
             Ok(Err(e)) => {
                 self.show_toast(
                     format!("Riwayat cloud gagal dihapus: {e}"),
-                    crate::ToastKind::Danger,
+                    crate::model::ToastKind::Danger,
                 );
                 cx.notify();
                 true
@@ -2249,6 +2249,7 @@ mod tests {
         db::playlist::soft_delete_by_uuid(&db, "uuid-pl").unwrap();
 
         let cloud = CloudPlaylist {
+            cover_url: None
             client_uuid: "uuid-pl".into(),
             name: "Cloud lama".into(),
             description: None,
@@ -2320,6 +2321,7 @@ mod tests {
         .unwrap();
 
         let cloud = CloudPlaylist {
+            cover_url: None
             client_uuid: "uuid-d4".into(),
             name: "Cloud Baru".into(),
             description: None,

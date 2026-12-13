@@ -244,6 +244,18 @@ object KasetIcons {
         }
     }
 
+    val ChevronUp: ImageVector by lazy {
+        garis("chevron-up") {
+            moveTo(6f, 15f); lineTo(12f, 9f); lineTo(18f, 15f)
+        }
+    }
+
+    val Check: ImageVector by lazy {
+        garis("check") {
+            moveTo(4.5f, 12.5f); lineTo(10f, 18f); lineTo(19.5f, 6.5f)
+        }
+    }
+
     val ArrowBack: ImageVector by lazy {
         garis("arrow-back") {
             moveTo(19f, 12f); lineTo(5f, 12f)

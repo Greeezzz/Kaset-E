@@ -1,0 +1,123 @@
+//! Handler mouse tingkat root: seret scrollbar/sidebar/volume dan pelepasan fokus input.
+
+use gpui::{Context, MouseButton, Window};
+
+use crate::model::clamp_sidebar_width;
+use crate::{player_bar, Root};
+
+impl Root {
+    /// Klik kiri tingkat root: akhiri mode keyboard, lepas fokus input, dan mulai seret scrollbar.
+    pub(crate) fn tangani_mouse_down(
+        &mut self,
+        ev: &gpui::MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // B6: klik mouse mengakhiri mode navigasi keyboard.
+        if self.fokus_kb {
+            self.fokus_kb = false;
+            cx.notify();
+        }
+        // Lepas fokus input aktif saat klik di luar elemen input.
+        if self.search_focus.is_focused(window) {
+            let bar = self.search_bounds.get();
+            let drop = self.search_drop_bounds.get();
+            if !bar.contains(&ev.position) && !drop.contains(&ev.position) {
+                self.search_force_closed = true;
+                self.root_focus.focus(window);
+                cx.notify();
+            }
+        }
+        if self.form_focus.is_focused(window)
+            || self.lyrics_search_focus.is_focused(window)
+            || self.track_filter_focus.is_focused(window)
+        {
+            self.root_focus.focus(window);
+            cx.notify();
+        }
+        if self.track_filter_open || self.pl_filter_open {
+            self.track_filter_open = false;
+            self.pl_filter_open = false;
+            cx.notify();
+        }
+        // Seret scrollbar taktis daftar lagu.
+        if self.pl_scroll_model.aktif() {
+            self.pl_scroll_model
+                .seret(&self.pl_scroll, f32::from(ev.position.y));
+            cx.notify();
+        }
+        // Seret scrollbar lirik (inline / layar penuh).
+        if self.seret_scrollbar_lirik(f32::from(ev.position.y)) {
+            cx.notify();
+        }
+    }
+
+    /// Gerak mouse tingkat root: seret sidebar/scrollbar/volume, dan lepas bila tombol sudah dilepas.
+    pub(crate) fn tangani_mouse_move(&mut self, ev: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
+        if ev.pressed_button != Some(MouseButton::Left) {
+            let was_resizing = self.sidebar_resizing;
+            let any_active = was_resizing
+                || self.pl_scroll_model.aktif()
+                || self.queue_scroll_model.aktif()
+                || self.lirik_scroll_model.aktif()
+                || self.lirik_fs_scroll_model.aktif();
+            self.sidebar_resizing = false;
+            self.pl_scroll_model.lepas();
+            self.queue_scroll_model.lepas();
+            self.lirik_scroll_model.lepas();
+            self.lirik_fs_scroll_model.lepas();
+            if was_resizing {
+                self.simpan_sidebar_width();
+            }
+            if any_active {
+                cx.notify();
+                return;
+            }
+        }
+        if self.sidebar_resizing {
+            let baru = clamp_sidebar_width(f32::from(ev.position.x));
+            if (baru - self.sidebar_width).abs() > 0.25 {
+                self.sidebar_width = baru;
+                cx.notify();
+            }
+            return;
+        }
+        if self.pl_scroll_model.aktif() {
+            self.pl_scroll_model
+                .seret(&self.pl_scroll, f32::from(ev.position.y));
+            cx.notify();
+            return;
+        }
+        if self.queue_scroll_model.aktif() {
+            self.queue_scroll_model
+                .seret(&self.queue_scroll, f32::from(ev.position.y));
+            cx.notify();
+            return;
+        }
+        if self.seret_scrollbar_lirik(f32::from(ev.position.y)) {
+            cx.notify();
+            return;
+        }
+        if self.vol_drag {
+            let f = player_bar::frac_di(self.vol_bounds.get(), ev.position) as f32;
+            self.audio.set_volume(f);
+            self.audio_snap = self.audio.snapshot();
+            cx.notify();
+        }
+    }
+
+    /// Tombol kiri dilepas (di dalam maupun di luar jendela): akhiri semua seret dan seek.
+    pub(crate) fn lepas_mouse(&mut self, cx: &mut Context<Self>) {
+        self.vol_drag = false;
+        if self.sidebar_resizing {
+            self.sidebar_resizing = false;
+            self.simpan_sidebar_width();
+        }
+        self.pl_scroll_model.lepas();
+        self.queue_scroll_model.lepas();
+        self.lirik_scroll_model.lepas();
+        self.lirik_fs_scroll_model.lepas();
+        player_bar::selesaikan_seek(self, cx);
+        cx.notify();
+    }
+}

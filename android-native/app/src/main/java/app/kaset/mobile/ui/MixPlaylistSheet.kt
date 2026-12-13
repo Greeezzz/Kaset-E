@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
@@ -83,7 +84,7 @@ fun MixPlaylistSheet(model: KasetAppModel, onTutup: () -> Unit) {
                 .heightIn(max = 420.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
-            Text("SUMBER", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+            Text("SUMBER", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
             Spacer(Modifier.height(6.dp))
             BarisPilih("FAVORIT", favorit) { favorit = !favorit }
             model.playlists.forEach { pl ->
@@ -100,7 +101,7 @@ fun MixPlaylistSheet(model: KasetAppModel, onTutup: () -> Unit) {
             }
 
             Spacer(Modifier.height(14.dp))
-            Text("POLA", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+            Text("POLA", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SegTab("BERGANTIAN", mode == "bergantian", { mode = "bergantian" })
@@ -109,7 +110,7 @@ fun MixPlaylistSheet(model: KasetAppModel, onTutup: () -> Unit) {
             }
 
             Spacer(Modifier.height(14.dp))
-            Text("BATAS LAGU", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+            Text("BATAS LAGU", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(25, 50, 100, 200).forEach { n ->
@@ -171,7 +172,7 @@ private fun BarisPilih(label: String, aktif: Boolean, onToggle: () -> Unit) {
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(if (aktif) "[x]" else "[ ]", style = Mono10, color = if (aktif) KasetAccent else KasetInkMuted)
+        Text(if (aktif) "[x]" else "[ ]", style = Mono10, color = if (aktif) KasetAccentText else KasetInkMuted)
         Spacer(Modifier.width(8.dp))
         Text(label, style = Body12, color = KasetInk, modifier = Modifier.weight(1f))
     }

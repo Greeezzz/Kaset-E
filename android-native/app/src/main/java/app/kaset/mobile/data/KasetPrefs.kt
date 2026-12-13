@@ -1,6 +1,7 @@
 package app.kaset.mobile.data
 
 import android.content.Context
+import android.provider.Settings
 
 /**
  * Preferensi UI kecil yang harus bertahan antar sesi.
@@ -11,8 +12,18 @@ import android.content.Context
  */
 class KasetPrefs(context: Context) {
 
-    private val prefs = context.applicationContext
+    private val appContext = context.applicationContext
+    private val prefs = appContext
         .getSharedPreferences("kaset_prefs", Context.MODE_PRIVATE)
+
+    /**
+     * POLISH-UIUX B8: animasi sistem dimatikan (Opsi developer → skala durasi
+     * animator 0, atau "Hapus animasi" di Aksesibilitas) → anggap pengguna ingin
+     * gerak minimal. Gagal baca → anggap animasi aktif.
+     */
+    private fun animasiSistemAktif(): Boolean = runCatching {
+        Settings.Global.getFloat(appContext.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
+    }.getOrDefault(true)
 
     /** Tab default Walkman: `COVER` atau `KASET`. */
     var walkmanTab: String
@@ -45,7 +56,8 @@ class KasetPrefs(context: Context) {
 
     /** Animasi UI/dek kaset. */
     var animationsEnabled: Boolean
-        get() = prefs.getBoolean(KEY_ANIM, true)
+        // Belum pernah diubah manual di Setelan → ikuti setelan animasi sistem.
+        get() = if (prefs.contains(KEY_ANIM)) prefs.getBoolean(KEY_ANIM, true) else animasiSistemAktif()
         set(value) = prefs.edit().putBoolean(KEY_ANIM, value).apply()
 
     /** Garis sudut pada cover playlist. */

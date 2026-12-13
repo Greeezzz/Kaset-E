@@ -8,9 +8,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -27,6 +29,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -51,9 +56,20 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,21 +89,25 @@ import app.kaset.mobile.ui.theme.IbmPlexSans
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
 import app.kaset.mobile.ui.theme.KasetAccentSoft
+import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetDanger
 import app.kaset.mobile.ui.theme.KasetInk
-import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetLineStrong
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
+import app.kaset.mobile.ui.theme.KasetSegFill
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 
 // ---------------------------------------------------------------- tipografi
 
-val Mono10 = TextStyle(fontFamily = IbmPlexMono, fontSize = 10.sp, letterSpacing = 1.sp)
+// Skala tipografi (POLISH-UIUX B1): 11 / 12 / 13 / 15 / 20 / 28 sp, minimum 11.
+// `Mono10` nama historis: sekarang 11 sp (label mono terkecil yang masih
+// terbaca), letter-spacing diturunkan supaya lebar label nyaris tak berubah.
+val Mono10 = TextStyle(fontFamily = IbmPlexMono, fontSize = 11.sp, letterSpacing = 0.8.sp)
 val Mono11 = TextStyle(fontFamily = IbmPlexMono, fontSize = 11.sp, letterSpacing = 0.8.sp)
 val Mono12 = TextStyle(fontFamily = IbmPlexMono, fontSize = 12.sp, letterSpacing = 0.4.sp)
 val Display20 = TextStyle(fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = 0.3.sp)
@@ -118,6 +138,9 @@ fun modHairlineTop(): Modifier = Modifier.fillMaxWidth().height(1.dp).background
 
 // ----------------------------------------------------------------- kontrol
 
+/** Target sentuh minimum (POLISH-UIUX B7). */
+val MinTouchTarget: Dp = 48.dp
+
 @Composable
 fun IconBtn(
     icon: ImageVector,
@@ -127,12 +150,19 @@ fun IconBtn(
     tint: Color = KasetInk,
     size: Dp = 44.dp,
     iconSize: Dp = 20.dp,
+    peran: Role = Role.Button,
+    keadaan: String? = null,
 ) {
+    // POLISH-UIUX B7: area sentuh minimal 48dp (Material/WCAG). Tombol ini tanpa
+    // latar, jadi `size` < 48dp cukup diperbesar ke 48dp — ikonnya tetap sama.
+    // B5: `peran` = Role.Button (default) atau Role.Switch untuk toggle ikon
+    // (acak/ulang); `keadaan` dibacakan TalkBack sebagai stateDescription.
     Box(
         modifier = modifier
-            .size(size)
+            .size(if (size < MinTouchTarget) MinTouchTarget else size)
             .clip(RoundedCornerShape(0.dp))
-            .clickable(onClick = onClick),
+            .clickable(role = peran, onClick = onClick)
+            .then(if (keadaan != null) Modifier.semantics { stateDescription = keadaan } else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(iconSize))
@@ -168,7 +198,7 @@ fun KasetButton(
     val shape: Shape = if (isPrimary) {
         ChamferShape(if (kecil) 7.dp else 10.dp)
     } else {
-        RoundedCornerShape(if (kecil) 10.dp else 12.dp)
+        ChamferShape(if (kecil) 7.dp else 10.dp)
     }
     val bg = when {
         !enabled -> KasetPanel2.copy(alpha = 0.5f)
@@ -180,9 +210,27 @@ fun KasetButton(
         enabled -> KasetInk
         else -> KasetInkMuted.copy(alpha = 0.55f)
     }
+    // POLISH-UIUX B7: bodi chamfer tetap 34dp/44dp, tapi area sentuhnya ≥ 48dp.
+    // `clickable` (tanpa indikasi) membungkus slot setinggi ≥ 48dp; bodi digambar
+    // di tengah slot dan ripple-nya tetap terpotong chamfer lewat `indication`.
+    // Lebar mengikuti `modifier` pemanggil (fillMaxWidth/weight tetap jalan).
+    val interaksi = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .tactilePress(enabled = enabled)
+            .clickable(
+                interactionSource = interaksi,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .layout { measurable, constraints ->
+                val bodi = measurable.measure(constraints.copy(minHeight = 0))
+                val slot = maxOf(bodi.height, constraints.minHeight, MinTouchTarget.roundToPx())
+                    .coerceAtMost(constraints.maxHeight)
+                layout(bodi.width, slot) { bodi.place(0, (slot - bodi.height) / 2) }
+            }
             .height(if (kecil) 34.dp else 44.dp)
             .clip(shape)
             .background(bg)
@@ -190,7 +238,7 @@ fun KasetButton(
                 BorderStroke(1.dp, if (isPrimary && enabled) KasetAccent else KasetLineStrong),
                 shape,
             )
-            .clickable(enabled = enabled, onClick = onClick)
+            .indication(interaksi, LocalIndication.current)
             .padding(horizontal = if (kecil) 12.dp else 16.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -206,14 +254,14 @@ fun KasetButton(
 
 @Composable
 fun KasetChip(teks: String, onClick: () -> Unit = {}, modifier: Modifier = Modifier, aktif: Boolean = false) {
-    val shape = RoundedCornerShape(999.dp)
+    val shape = ChamferShape(6.dp)
     Box(
         modifier = modifier
             .height(32.dp)
             .clip(shape)
             .background(if (aktif) KasetAccent else KasetPanel)
             .border(1.dp, if (aktif) KasetAccent else KasetLine, shape)
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -227,9 +275,22 @@ fun KasetChip(teks: String, onClick: () -> Unit = {}, modifier: Modifier = Modif
     }
 }
 
+/**
+ * Segmen pilihan. B5: default `Role.Tab` + `selected` (grup pilihan tunggal:
+ * tema, bahasa, sleep timer). Untuk toggle bersiklus (acak / ulang) panggil
+ * dengan `peran = Role.Switch` dan `keadaan` (mis. "Acak pintar") supaya
+ * TalkBack membacakan status, bukan sekadar teks label.
+ */
 @Composable
-fun SegTab(teks: String, aktif: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(999.dp)
+fun SegTab(
+    teks: String,
+    aktif: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    peran: Role = Role.Tab,
+    keadaan: String? = null,
+) {
+    val shape = ChamferShape(6.dp)
     val bg by animateColorAsState(
         targetValue = if (aktif) KasetAccentSoft else Color.Transparent,
         animationSpec = KasetMotion.colorSpec(KasetMotion.FAST_MS),
@@ -241,7 +302,7 @@ fun SegTab(teks: String, aktif: Boolean, onClick: () -> Unit, modifier: Modifier
         label = "segBorder",
     )
     val fgCol by animateColorAsState(
-        targetValue = if (aktif) KasetAccent else KasetInkMuted,
+        targetValue = if (aktif) KasetAccentText else KasetInkMuted,
         animationSpec = KasetMotion.colorSpec(KasetMotion.FAST_MS),
         label = "segFg",
     )
@@ -252,7 +313,14 @@ fun SegTab(teks: String, aktif: Boolean, onClick: () -> Unit, modifier: Modifier
             .clip(shape)
             .background(bg)
             .border(1.dp, borderCol, shape)
-            .clickable(onClick = onClick)
+            .then(
+                if (peran == Role.Switch) {
+                    Modifier.toggleable(value = aktif, role = Role.Switch, onValueChange = { onClick() })
+                } else {
+                    Modifier.selectable(selected = aktif, role = peran, onClick = onClick)
+                },
+            )
+            .then(if (keadaan != null) Modifier.semantics { stateDescription = keadaan } else Modifier)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -276,7 +344,7 @@ fun SysHead(judul: String, modifier: Modifier = Modifier, meta: String? = null, 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (nomor != null) {
-            Text(nomor, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccent)
+            Text(nomor, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
             Spacer(Modifier.width(8.dp))
         }
         Text(
@@ -291,7 +359,7 @@ fun SysHead(judul: String, modifier: Modifier = Modifier, meta: String? = null, 
         Box(Modifier.weight(1f).height(1.dp).background(KasetLine))
         if (meta != null) {
             Spacer(Modifier.width(10.dp))
-            Text(meta.uppercase(), style = Mono10, color = KasetInkDim, maxLines = 1)
+            Text(meta.uppercase(), style = Mono10, color = KasetInkMuted, maxLines = 1)
         }
     }
 }
@@ -334,7 +402,8 @@ fun CoverArt(
     videoId: String? = null,
 ) {
     val context = LocalContext.current
-    val shape = RoundedCornerShape(radius)
+    // Cover: chamfer proporsional (bahasa bentuk Endfield), bukan sudut bulat.
+    val shape: Shape = if (radius > 0.dp) ChamferShape(radius * 0.6f) else RectangleShape
     // Coba maxres dulu; Coil melaporkan error bila 404 → turun ke sddefault.
     var hd by remember(url) { mutableStateOf(true) }
     // Cover permanen hasil unduhan offline: menang atas URL apa pun & tidak
@@ -411,7 +480,7 @@ fun KasetTextField(
     imeAction: androidx.compose.ui.text.input.ImeAction = androidx.compose.ui.text.input.ImeAction.Search,
     onIme: () -> Unit = {},
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = ChamferShape(10.dp)
     BasicTextField(
         value = nilai,
         onValueChange = onNilai,
@@ -428,7 +497,7 @@ fun KasetTextField(
             .padding(horizontal = 14.dp),
         decorationBox = { dalam ->
             Box(contentAlignment = Alignment.CenterStart) {
-                if (nilai.isEmpty()) Text(placeholder, style = Body13, color = KasetInkDim)
+                if (nilai.isEmpty()) Text(placeholder, style = Body13, color = KasetInkMuted)
                 dalam()
             }
         },
@@ -445,12 +514,23 @@ fun KasetSeekBar(
     modifier: Modifier = Modifier,
     onSeekFinished: () -> Unit = {},
 ) {
+    // Selama drag hanya pratinjau lokal yang berubah; `onSeek` dipanggil SEKALI
+    // saat jari dilepas (atau saat tap). Seek tiap frame drag membanjiri stream
+    // googlevideo dengan request range → audio tersendat.
     var dragging by remember { mutableStateOf(false) }
     var seret by remember { mutableStateOf(0f) }
     var lebar by remember { mutableStateOf(1f) }
     val pecahan = if (dragging) seret else if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val posisiTampil = if (dragging) (seret * durationMs.toFloat()).toLong() else positionMs
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    // B5: satu node slider untuk TalkBack (teks waktu di bawahnya ikut dibersihkan
+    // supaya tidak dibaca dua kali). Geser = usap atas/bawah (TalkBack memetakan
+    // ke setProgress ±5%), plus aksi "Mundur/Maju 10 detik".
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantikSeek(pecahan, posisiTampil, durationMs, onSeek, onSeekFinished),
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -458,7 +538,10 @@ fun KasetSeekBar(
                 .onSizeChanged { lebar = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(durationMs) {
                     detectTapGestures { pos ->
-                        onSeek((pos.x / lebar * durationMs.toFloat()).toLong().coerceIn(0L, durationMs))
+                        if (durationMs > 0) {
+                            onSeek((pos.x / lebar * durationMs.toFloat()).toLong().coerceIn(0L, durationMs))
+                            onSeekFinished()
+                        }
                     }
                 }
                 .pointerInput(durationMs) {
@@ -469,31 +552,32 @@ fun KasetSeekBar(
                         },
                         onDragEnd = {
                             dragging = false
-                            onSeek((seret * durationMs.toFloat()).toLong())
+                            if (durationMs > 0) {
+                                onSeek((seret * durationMs.toFloat()).toLong().coerceIn(0L, durationMs))
+                            }
                             onSeekFinished()
                         },
                         onDragCancel = { dragging = false },
                         onDrag = { change, _ ->
                             change.consume()
                             seret = (change.position.x / lebar).coerceIn(0f, 1f)
-                            onSeek((seret * durationMs.toFloat()).toLong())
                         },
                     )
                 },
             contentAlignment = Alignment.CenterStart,
         ) {
             Box(Modifier.fillMaxWidth().height(3.dp).background(KasetLine))
-            Box(Modifier.fillMaxWidth(pecahan).height(3.dp).background(KasetAccent))
+            Box(Modifier.fillMaxWidth(pecahan).height(3.dp).background(KasetSegFill))
             Box(
                 Modifier
                     .offset { IntOffset((lebar * pecahan).toInt() - 2, 0) }
                     .width(4.dp)
-                    .height(16.dp)
-                    .background(KasetAccent),
+                    .height(if (dragging) 20.dp else 16.dp)
+                    .background(KasetSegFill),
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(formatWaktu(positionMs), style = Mono10, color = KasetInkMuted)
+            Text(formatWaktu(posisiTampil), style = Mono10, color = if (dragging) KasetInk else KasetInkMuted)
             Text(formatWaktu(durationMs), style = Mono10, color = KasetInkMuted)
         }
     }
@@ -507,6 +591,67 @@ fun formatWaktu(ms: Long): String {
     val menit = total / 60
     val detik = total % 60
     return "$menit:${detik.toString().padStart(2, '0')}"
+}
+
+/** B5: waktu untuk dibacakan TalkBack ("3 menit 05 detik" dibaca utuh, bukan "3:05"). */
+fun formatWaktuBaca(ms: Long): String {
+    val total = (ms.coerceAtLeast(0L)) / 1000
+    val menit = total / 60
+    val detik = total % 60
+    return if (I18n.code == "en") {
+        if (menit > 0) "$menit min $detik sec" else "$detik sec"
+    } else {
+        if (menit > 0) "$menit menit $detik detik" else "$detik detik"
+    }
+}
+
+/** Lompatan aksi aksesibilitas "Mundur/Maju" pada seekbar. */
+private const val LOMPAT_A11Y_MS = 10_000L
+
+/**
+ * B5: semantics slider posisi lagu (dipakai `KasetSeekBar` & seek panel lirik).
+ *
+ * `clearAndSetSemantics` → satu node "Posisi lagu, 1 menit 5 detik dari 3 menit
+ * 40 detik"; `progressBarRangeInfo` + `setProgress` membuatnya bisa digeser
+ * TalkBack (usap atas/bawah) tanpa drag. Gestur sentuh (`pointerInput`) di node
+ * yang sama tidak terpengaruh: semantics hanya untuk layanan aksesibilitas.
+ */
+fun Modifier.semantikSeek(
+    pecahan: Float,
+    posisiMs: Long,
+    durasiMs: Long,
+    onSeek: (Long) -> Unit,
+    onSelesai: () -> Unit = {},
+): Modifier = clearAndSetSemantics {
+    contentDescription = I18n.p("Posisi lagu", "Track position")
+    stateDescription = if (durasiMs > 0) {
+        I18n.p(
+            "${formatWaktuBaca(posisiMs)} dari ${formatWaktuBaca(durasiMs)}",
+            "${formatWaktuBaca(posisiMs)} of ${formatWaktuBaca(durasiMs)}",
+        )
+    } else {
+        I18n.p("Belum ada lagu", "No track")
+    }
+    progressBarRangeInfo = ProgressBarRangeInfo(pecahan.coerceIn(0f, 1f), 0f..1f)
+    if (durasiMs > 0) {
+        setProgress(label = I18n.p("Geser posisi lagu", "Seek")) { target ->
+            onSeek((target.coerceIn(0f, 1f) * durasiMs.toFloat()).toLong().coerceIn(0L, durasiMs))
+            onSelesai()
+            true
+        }
+        customActions = listOf(
+            CustomAccessibilityAction(I18n.p("Mundur 10 detik", "Back 10 seconds")) {
+                onSeek((posisiMs - LOMPAT_A11Y_MS).coerceIn(0L, durasiMs))
+                onSelesai()
+                true
+            },
+            CustomAccessibilityAction(I18n.p("Maju 10 detik", "Forward 10 seconds")) {
+                onSeek((posisiMs + LOMPAT_A11Y_MS).coerceIn(0L, durasiMs))
+                onSelesai()
+                true
+            },
+        )
+    }
 }
 
 /** Tanggal/jam lokal singkat untuk label "sync terakhir". */
@@ -532,7 +677,7 @@ fun formatTimer(ms: Long): String {
 fun LoadingDot(modifier: Modifier = Modifier) {
     CircularProgressIndicator(
         modifier = modifier.size(16.dp),
-        color = KasetAccent,
+        color = KasetSegFill,
         strokeWidth = 1.5.dp,
     )
 }
@@ -567,7 +712,7 @@ fun MiniEqualizer(playing: Boolean, modifier: Modifier = Modifier) {
         listOf(b1, b2, b3).forEachIndexed { idx, frac ->
             val bh = size.height * frac.coerceIn(0.2f, 1f)
             drawRect(
-                color = KasetAccent,
+                color = KasetSegFill,
                 topLeft = androidx.compose.ui.geometry.Offset(idx * (bw + gap), size.height - bh),
                 size = Size(bw, bh),
             )
@@ -587,7 +732,7 @@ fun TrackRow(
     mengunduh: Boolean = false,
     aksi: (@Composable () -> Unit)? = null,
 ) {
-    val rowShape = RoundedCornerShape(12.dp)
+    val rowShape = ChamferShape(10.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -617,7 +762,7 @@ fun TrackRow(
                 Text(
                     (index + 1).toString().padStart(2, '0'),
                     style = Mono10,
-                    color = if (aktif) KasetAccent else KasetInkDim,
+                    color = if (aktif) KasetAccentText else KasetInkMuted,
                     maxLines = 1,
                 )
             }
@@ -628,7 +773,7 @@ fun TrackRow(
             Text(
                 track.title,
                 style = Body13.copy(fontWeight = FontWeight.SemiBold),
-                color = if (aktif) KasetAccent else KasetInk,
+                color = if (aktif) KasetAccentText else KasetInk,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -647,7 +792,7 @@ fun TrackRow(
                 Icon(
                     KasetIcons.Download,
                     contentDescription = "Tersimpan offline",
-                    tint = KasetAccent,
+                    tint = KasetAccentText,
                     modifier = Modifier.width(13.dp).height(13.dp),
                 )
             } else {
@@ -657,7 +802,7 @@ fun TrackRow(
         val durasi = track.durationMs
         if (durasi != null && durasi > 0) {
             Spacer(Modifier.width(6.dp))
-            Text(formatWaktu(durasi), style = Mono10, color = KasetInkDim)
+            Text(formatWaktu(durasi), style = Mono10, color = KasetInkMuted)
         }
         if (aksi != null) {
             Spacer(Modifier.width(4.dp))
@@ -695,34 +840,49 @@ fun SheetPanel(
     tanpaHeader: Boolean = false,
     isi: @Composable () -> Unit,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(KasetBg)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            )
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp),
-    ) {
-        if (!tanpaHeader) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconBtn(KasetIcons.ChevronDown, "Tutup", onTutup)
-                Spacer(Modifier.width(6.dp))
-                Text(judul.uppercase(), style = Display20, color = KasetInk, modifier = Modifier.weight(1f))
-                aksi?.invoke()
+    Box(modifier.fillMaxSize()) {
+        // Perisai sentuh (touch-blocker): `.clickable(indication = null, onClick = {})`
+        // TETAP menyerap setiap ketukan yang tidak diambil konten, jadi tidak ada
+        // klik-tembus ke layar di belakang. B5: perisai dijadikan lapisan SAUDARA di
+        // bawah konten (bukan pembungkus) dan `clearAndSetSemantics {}` dipasang
+        // SEBELUM `.clickable` — urutan ini membuang semantics klik milik perisai
+        // (TalkBack tidak lagi mengumumkan "ketuk dua kali untuk mengaktifkan"
+        // seluas layar) tanpa ikut menghapus semantics isi sheet. Kalau perisai
+        // tetap pembungkus, clearAndSetSemantics akan menyembunyikan seluruh sheet.
+        Box(
+            Modifier
+                .matchParentSize()
+                .clearAndSetSemantics {}
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+        )
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(KasetBg)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp),
+        ) {
+            if (!tanpaHeader) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconBtn(KasetIcons.ChevronDown, "Tutup", onTutup)
+                    Spacer(Modifier.width(6.dp))
+                    Text(judul.uppercase(), style = Display20, color = KasetInk, modifier = Modifier.weight(1f))
+                    aksi?.invoke()
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
+                Spacer(Modifier.height(8.dp))
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
-            Spacer(Modifier.height(8.dp))
+            Box(Modifier.weight(1f)) { isi() }
         }
-        Box(Modifier.weight(1f)) { isi() }
     }
 }
 
@@ -794,7 +954,7 @@ fun ScreenFrame(
 
 @Composable
 fun PanelBox(modifier: Modifier = Modifier, isi: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = ChamferShape(12.dp)
     Box(
         modifier = modifier
             .clip(shape)

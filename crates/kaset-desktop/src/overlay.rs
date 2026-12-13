@@ -14,10 +14,11 @@ use gpui::{
 
 use kaset_core::db;
 
+use crate::model::{ToastKind, TrackRow};
 use crate::text_input;
 use crate::theme;
 use crate::ui;
-use crate::{anim, Root, ToastKind, TrackRow};
+use crate::{anim, Root};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum EditField {
@@ -94,7 +95,7 @@ pub fn card() -> Stateful<Div> {
         .flex_col()
         .gap_3()
         .p_5()
-        .rounded(px(16.0))
+        .rounded(theme::r_micro())
         .bg(theme::panel())
         .border_1()
         .border_color(theme::line_strong())
@@ -178,7 +179,7 @@ fn context_menu_card(id: &'static str) -> Stateful<Div> {
         .flex()
         .flex_col()
         .py_1()
-        .rounded(px(6.0))
+        .rounded(theme::r_micro())
         .bg(theme::panel())
         .border_1()
         .border_color(theme::line_strong())
@@ -199,7 +200,7 @@ fn context_header(category: &str, target: &str) -> Div {
         .gap(px(2.0))
         .child(
             div()
-                .text_size(px(9.5))
+                .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(theme::accent_text())
@@ -232,12 +233,12 @@ pub fn menu_item(
         .mx_1()
         .px_2()
         .py(px(7.0))
-        .rounded(px(4.0))
+        .rounded(theme::r_micro())
         .flex()
         .flex_row()
         .items_center()
         .gap_2()
-        .text_size(px(12.5))
+        .text_size(theme::ts_body())
         .font_family(theme::font_body())
         .text_color(if danger {
             theme::danger()
@@ -278,7 +279,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
     } = active
     {
         return menu_layer(
-            render_playlist_menu(*id, name, cx),
+            render_playlist_menu(root, *id, name, cx),
             *p,
             126.0,
             window,
@@ -295,7 +296,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
         let status = root.status_offline_track(&track.video_id);
         let tinggi = if playlist_id.is_some() { 232.0 } else { 196.0 };
         return menu_layer(
-            render_track_menu(track, *playlist_id, status, cx),
+            render_track_menu(root, track, *playlist_id, status, cx),
             *p,
             tinggi,
             window,
@@ -305,10 +306,11 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
     }
 
     let content = match active {
-        Overlay::PlaylistMenu { id, name, .. } => render_playlist_menu(*id, name, cx),
+        Overlay::PlaylistMenu { id, name, .. } => render_playlist_menu(root, *id, name, cx),
         Overlay::TrackMenu {
             track, playlist_id, ..
         } => render_track_menu(
+            root,
             track,
             *playlist_id,
             root.status_offline_track(&track.video_id),
@@ -332,6 +334,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
             name_focus,
             desc_focus,
         } => render_edit(
+            root,
             EditForm {
                 id: *id,
                 name,
@@ -346,8 +349,8 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
             window,
             cx,
         ),
-        Overlay::ConfirmDelete { id, name } => render_confirm_delete(*id, name, cx),
-        Overlay::ConfirmClearHistory => render_confirm_history(cx),
+        Overlay::ConfirmDelete { id, name } => render_confirm_delete(root, *id, name, cx),
+        Overlay::ConfirmClearHistory => render_confirm_history(root, cx),
     };
 
     backdrop(cx).child(anim::enter(
@@ -380,30 +383,31 @@ fn header(title: &str, hint: &str) -> Div {
         )
 }
 
-fn render_playlist_menu(id: i64, name: &str, cx: &mut Context<Root>) -> Stateful<Div> {
+fn render_playlist_menu(root: &Root, id: i64, name: &str, cx: &mut Context<Root>) -> Stateful<Div> {
     context_menu_card("playlist-context-menu")
         .child(context_header("PLAYLIST // AKSI", name))
         .child(ui::divider())
-        .child(
-            div()
-                .pt_1()
-                .flex()
-                .flex_col()
-                .child(
-                    menu_item("menu-edit", "settings", "Edit Detail", false).on_click(
-                        cx.listener(move |this, _, window, cx| this.open_edit_playlist(id, window, cx)),
-                    ),
-                ),
-        )
+        .child(div().pt_1().flex().flex_col().child(ui::tombol_kb(
+            menu_item("menu-edit", "settings", "Edit Detail", false),
+            root,
+            ui::Lapisan::Modal,
+            ui::Ukur::MENU,
+            cx,
+            move |this, window, cx| this.open_edit_playlist(id, window, cx),
+        )))
         .child(div().my_1().child(ui::divider()))
-        .child(
-            menu_item("menu-delete", "close", "Hapus Playlist", true).on_click(
-                cx.listener(move |this, _, _window, cx| this.open_confirm_delete(id, cx)),
-            ),
-        )
+        .child(ui::tombol_kb(
+            menu_item("menu-delete", "close", "Hapus Playlist", true),
+            root,
+            ui::Lapisan::Modal,
+            ui::Ukur::MENU,
+            cx,
+            move |this, _window, cx| this.open_confirm_delete(id, cx),
+        ))
 }
 
 fn render_track_menu(
+    root: &Root,
     track: &TrackRow,
     playlist_id: Option<i64>,
     status: crate::offline_manager::StatusTrack,
@@ -421,62 +425,80 @@ fn render_track_menu(
                 .pt_1()
                 .flex()
                 .flex_col()
-                .child(
-                    menu_item("tm-next", "play", "Putar Berikutnya", false).on_click(
-                        cx.listener(move |this, _, _window, cx| {
-                            this.enqueue_next(t1.clone(), cx);
-                            this.close_overlay(cx);
-                        }),
-                    ),
-                )
-                .child(
-                    menu_item("tm-add", "queue", "Tambah ke Antrean", false).on_click(
-                        cx.listener(move |this, _, _window, cx| {
-                            this.enqueue_track(t2.clone(), cx);
-                            this.close_overlay(cx);
-                        }),
-                    ),
-                )
-                .child(
-                    menu_item("tm-picker", "plus", "Tambah ke Playlist…", false).on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.open_picker(t3.clone(), window, cx)
-                        }),
-                    ),
-                ),
+                .child(ui::tombol_kb(
+                    menu_item("tm-next", "play", "Putar Berikutnya", false),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::MENU,
+                    cx,
+                    move |this, _window, cx| {
+                        this.enqueue_next(t1.clone(), cx);
+                        this.close_overlay(cx);
+                    },
+                ))
+                .child(ui::tombol_kb(
+                    menu_item("tm-add", "queue", "Tambah ke Antrean", false),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::MENU,
+                    cx,
+                    move |this, _window, cx| {
+                        this.enqueue_track(t2.clone(), cx);
+                        this.close_overlay(cx);
+                    },
+                ))
+                .child(ui::tombol_kb(
+                    menu_item("tm-picker", "plus", "Tambah ke Playlist…", false),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::MENU,
+                    cx,
+                    move |this, window, cx| this.open_picker(t3.clone(), window, cx),
+                )),
         );
 
     let t_offline = track.clone();
     match status {
         crate::offline_manager::StatusTrack::Mengunduh => {
-            c = c.child(
-                menu_item("tm-unduh", "close", "Batalkan Unduhan", false).on_click(
-                    cx.listener(move |this, _, _window, cx| {
-                        this.batal_unduh_track(&t_offline, cx);
-                        this.close_overlay(cx);
-                    }),
-                ),
-            );
+            c = c.child(ui::tombol_kb(
+                menu_item("tm-unduh", "close", "Batalkan Unduhan", false),
+                root,
+                ui::Lapisan::Modal,
+                ui::Ukur::MENU,
+                cx,
+                move |this, _window, cx| {
+                    this.batal_unduh_track(&t_offline, cx);
+                    this.close_overlay(cx);
+                },
+            ));
         }
         crate::offline_manager::StatusTrack::Tersimpan => {
-            c = c.child(div().my_1().child(ui::divider())).child(
-                menu_item("tm-unduh", "close", "Hapus Unduhan", true).on_click(
-                    cx.listener(move |this, _, _window, cx| {
+            c = c
+                .child(div().my_1().child(ui::divider()))
+                .child(ui::tombol_kb(
+                    menu_item("tm-unduh", "close", "Hapus Unduhan", true),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::MENU,
+                    cx,
+                    move |this, _window, cx| {
                         this.hapus_unduhan_track(&t_offline, cx);
                         this.close_overlay(cx);
-                    }),
-                ),
-            );
+                    },
+                ));
         }
         crate::offline_manager::StatusTrack::Belum => {
-            c = c.child(
-                menu_item("tm-unduh", "download", "Unduh Offline", false).on_click(
-                    cx.listener(move |this, _, _window, cx| {
-                        this.unduh_track(&t_offline, cx);
-                        this.close_overlay(cx);
-                    }),
-                ),
-            );
+            c = c.child(ui::tombol_kb(
+                menu_item("tm-unduh", "download", "Unduh Offline", false),
+                root,
+                ui::Lapisan::Modal,
+                ui::Ukur::MENU,
+                cx,
+                move |this, _window, cx| {
+                    this.unduh_track(&t_offline, cx);
+                    this.close_overlay(cx);
+                },
+            ));
         }
     }
 
@@ -485,14 +507,17 @@ fn render_track_menu(
         if !matches!(status, crate::offline_manager::StatusTrack::Tersimpan) {
             c = c.child(div().my_1().child(ui::divider()));
         }
-        c = c.child(
-            menu_item("tm-remove", "close", "Hapus dari Playlist", true).on_click(cx.listener(
-                move |this, _, _window, cx| {
-                    this.remove_track_from_playlist(pid, &t4, cx);
-                    this.close_overlay(cx);
-                },
-            )),
-        );
+        c = c.child(ui::tombol_kb(
+            menu_item("tm-remove", "close", "Hapus dari Playlist", true),
+            root,
+            ui::Lapisan::Modal,
+            ui::Ukur::MENU,
+            cx,
+            move |this, _window, cx| {
+                this.remove_track_from_playlist(pid, &t4, cx);
+                this.close_overlay(cx);
+            },
+        ));
     }
 
     c
@@ -521,7 +546,7 @@ fn render_picker(
         let t = track.clone();
         let name = pl.name.clone();
         let count = pl.track_count;
-        c = c.child(
+        c = c.child(ui::tombol_kb(
             div()
                 .id(SharedString::from(format!("pick-{}", pl.id)))
                 .cursor_pointer()
@@ -534,7 +559,6 @@ fn render_picker(
                 .font_family(theme::font_body())
                 .text_color(theme::ink())
                 .hover(|s| s.bg(theme::panel_2()))
-                .on_click(cx.listener(move |this, _, _window, cx| this.pick_playlist(pid, &t, cx)))
                 .child(SharedString::from(name))
                 .child(
                     div()
@@ -543,7 +567,17 @@ fn render_picker(
                         .text_color(theme::muted())
                         .child(SharedString::from(format!("{count} LAGU"))),
                 ),
-        );
+            root,
+            ui::Lapisan::Modal,
+            // `px_3 py_2`, tanpa border.
+            ui::Ukur::Pad {
+                x: 12.0,
+                y: 8.0,
+                border: 0.0,
+            },
+            cx,
+            move |this, _w, cx| this.pick_playlist(pid, &t, cx),
+        ));
     }
 
     c = c.child(ui::divider());
@@ -584,30 +618,46 @@ fn render_picker(
                 .flex()
                 .flex_row()
                 .gap_2()
-                .child(
-                    ui::primary("picker-create", "BUAT & TAMBAH")
-                        .on_click(cx.listener(|this, _, _window, cx| this.picker_create(cx))),
-                )
-                .child(
-                    ui::ghost("picker-cancel", "BATAL")
-                        .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
-                ),
+                .child(ui::tombol_kb(
+                    ui::primary("picker-create", "BUAT & TAMBAH"),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::PRIMARY,
+                    cx,
+                    |this, _w, cx| this.picker_create(cx),
+                ))
+                .child(ui::tombol_kb(
+                    ui::ghost("picker-cancel", "BATAL"),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::GHOST,
+                    cx,
+                    |this, _w, cx| this.close_overlay(cx),
+                )),
         );
     } else {
-        c =
-            c.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap_2()
-                    .child(ui::ghost("picker-new", "+ PLAYLIST BARU").on_click(
-                        cx.listener(|this, _, window, cx| this.picker_start_new(window, cx)),
-                    ))
-                    .child(
-                        ui::ghost("picker-close", "TUTUP")
-                            .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
-                    ),
-            );
+        c = c.child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(ui::tombol_kb(
+                    ui::ghost("picker-new", "+ PLAYLIST BARU"),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::GHOST,
+                    cx,
+                    |this, window, cx| this.picker_start_new(window, cx),
+                ))
+                .child(ui::tombol_kb(
+                    ui::ghost("picker-close", "TUTUP"),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::GHOST,
+                    cx,
+                    |this, _w, cx| this.close_overlay(cx),
+                )),
+        );
     }
 
     c
@@ -634,9 +684,9 @@ fn input_box(
         .items_center()
         .px_3()
         .py_2()
-        .text_size(px(13.0))
+        .text_size(theme::ts_body())
         .font_family(theme::font_body())
-        .rounded(px(11.0))
+        .rounded(theme::r_micro())
         .bg(theme::panel_2())
         .border_1()
         .border_color(if focused {
@@ -661,19 +711,33 @@ fn input_box(
 
 /// Tombol pilihan mode cover dengan status aktif. Memakai tombol kecil yang
 /// sudah ada supaya tampilan tetap Endfield tanpa komponen baru.
+///
+/// B6: bisa dijangkau `Tab` dan dijalankan dengan `Enter`/`Spasi`. Klik mouse
+/// mengembalikan fokus ke input (lihat `Root::edit_kembalikan_fokus`).
 fn mode_chip(
+    root: &Root,
     id: &'static str,
     teks: &'static str,
     aktif: bool,
     cx: &mut Context<Root>,
     aksi: impl Fn(&mut Root, &mut Context<Root>) + 'static,
 ) -> Stateful<Div> {
-    let tombol = if aktif {
-        ui::primary(id, teks)
+    let (tombol, ukur) = if aktif {
+        (ui::primary(id, teks), ui::Ukur::PRIMARY)
     } else {
-        ui::ghost(id, teks)
+        (ui::ghost(id, teks), ui::Ukur::GHOST)
     };
-    tombol.on_click(cx.listener(move |this, _, _w, cx| aksi(this, cx)))
+    ui::tombol_kb(
+        tombol,
+        root,
+        ui::Lapisan::Modal,
+        ukur,
+        cx,
+        move |this, window, cx| {
+            this.edit_kembalikan_fokus(window);
+            aksi(this, cx);
+        },
+    )
 }
 
 /// Simpan pilihan mode cover. Pindah dari `custom` juga menghapus file lama
@@ -700,7 +764,7 @@ pub fn set_cover_mode(root: &mut Root, id: i64, mode: &str, cx: &mut Context<Roo
             kaset_core::playlist_cover::remove(&dir, &old);
         }
     }
-    root.load = crate::muat_playlist(&root.state);
+    root.load = crate::model::muat_playlist(&root.state);
     root.saved_dirty = true;
     if root.selected_playlist.as_ref().map(|p| p.id) == Some(id) {
         if let Some(row) = root.load.playlists.iter().find(|p| p.id == id).cloned() {
@@ -736,7 +800,12 @@ struct EditForm<'a> {
     desc_focus: &'a FocusHandle,
 }
 
-fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> Stateful<Div> {
+fn render_edit(
+    root: &Root,
+    form: EditForm<'_>,
+    window: &Window,
+    cx: &mut Context<Root>,
+) -> Stateful<Div> {
     let EditForm {
         id,
         name,
@@ -748,10 +817,13 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
         name_focus,
         desc_focus,
     } = form;
+    // B6: selama mode keyboard (fokus ada di tombol modal) input terakhir tidak lagi
+    // disorot lewat `field`; sorotan hanya mengikuti fokus sebenarnya.
+    let kb = root.fokus_kb;
     let name_focused = name_focus.is_focused(window)
-        || (!desc_focus.is_focused(window) && field == EditField::Name);
+        || (!kb && !desc_focus.is_focused(window) && field == EditField::Name);
     let desc_focused = desc_focus.is_focused(window)
-        || (!name_focus.is_focused(window) && field == EditField::Desc);
+        || (!kb && !name_focus.is_focused(window) && field == EditField::Desc);
     let nf = name_focus.clone();
     let df = desc_focus.clone();
 
@@ -770,7 +842,7 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
                     div()
                         .text_xs()
                         .font_family(theme::font_mono())
-                        .text_color(theme::dim())
+                        .text_color(theme::muted())
                         .child(SharedString::from(format!("{}/60", name.chars().count()))),
                 ),
         )
@@ -797,7 +869,7 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
                     div()
                         .text_xs()
                         .font_family(theme::font_mono())
-                        .text_color(theme::dim())
+                        .text_color(theme::muted())
                         .child(SharedString::from(format!("{}/180", desc.chars().count()))),
                 ),
         )
@@ -822,6 +894,7 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
                 .flex_wrap()
                 .gap_2()
                 .child(mode_chip(
+                    root,
                     "edit-mode-auto",
                     "AUTO (MOSAIK)",
                     mode == "auto",
@@ -829,6 +902,7 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
                     move |this, cx| set_cover_mode(this, id, "auto", cx),
                 ))
                 .child(mode_chip(
+                    root,
                     "edit-mode-custom",
                     "CUSTOM (FILE)",
                     mode == "custom",
@@ -839,6 +913,7 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
                     },
                 ))
                 .child(mode_chip(
+                    root,
                     "edit-mode-gen",
                     "GENERATIF (POLA)",
                     mode == "generative",
@@ -858,15 +933,27 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(ui::ghost("edit-cover-pick", "PILIH COVER").on_click(
-                            cx.listener(move |this, _, _window, cx| {
+                        .child(ui::tombol_kb(
+                            ui::ghost("edit-cover-pick", "PILIH COVER"),
+                            root,
+                            ui::Lapisan::Modal,
+                            ui::Ukur::GHOST,
+                            cx,
+                            move |this, window, cx| {
+                                this.edit_kembalikan_fokus(window);
                                 this.pick_playlist_cover(id, cx)
-                            }),
+                            },
                         ))
-                        .child(ui::ghost("edit-cover-clear", "HAPUS COVER").on_click(
-                            cx.listener(move |this, _, _window, cx| {
+                        .child(ui::tombol_kb(
+                            ui::ghost("edit-cover-clear", "HAPUS COVER"),
+                            root,
+                            ui::Lapisan::Modal,
+                            ui::Ukur::GHOST,
+                            cx,
+                            move |this, window, cx| {
+                                this.edit_kembalikan_fokus(window);
                                 this.hapus_cover_playlist(id, cx)
-                            }),
+                            },
                         )),
                 )
                 .child(
@@ -886,10 +973,15 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
                 .items_center()
                 .gap_2()
                 .pt_2()
-                .child(ui::cta("edit-save", "SIMPAN").on_click(
-                    cx.listener(move |this, _, _window, cx| this.save_edit_playlist(id, cx)),
+                .child(ui::tombol_kb(
+                    ui::cta("edit-save", "SIMPAN"),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::CTA,
+                    cx,
+                    move |this, _window, cx| this.save_edit_playlist(id, cx),
                 ))
-                .child(
+                .child(ui::tombol_kb(
                     ui::ghost("edit-cancel", "BATAL")
                         .flex_none()
                         .h(px(36.0))
@@ -898,13 +990,27 @@ fn render_edit(form: EditForm<'_>, window: &Window, cx: &mut Context<Root>) -> S
                         .rounded(px(3.0))
                         .flex()
                         .items_center()
-                        .justify_center()
-                        .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
-                ),
+                        .justify_center(),
+                    root,
+                    ui::Lapisan::Modal,
+                    // `px_4 py_0 border_1`, tinggi tetap 36 px.
+                    ui::Ukur::Pad {
+                        x: 16.0,
+                        y: 0.0,
+                        border: 1.0,
+                    },
+                    cx,
+                    |this, _window, cx| this.close_overlay(cx),
+                )),
         )
 }
 
-fn render_confirm_delete(id: i64, name: &str, cx: &mut Context<Root>) -> Stateful<Div> {
+fn render_confirm_delete(
+    root: &Root,
+    id: i64,
+    name: &str,
+    cx: &mut Context<Root>,
+) -> Stateful<Div> {
     card()
         .child(header("HAPUS PLAYLIST", name))
         .child(
@@ -921,11 +1027,15 @@ fn render_confirm_delete(id: i64, name: &str, cx: &mut Context<Root>) -> Statefu
                 .flex_row()
                 .justify_end()
                 .gap_2()
-                .child(
-                    ui::ghost("del-cancel", "BATAL")
-                        .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
-                )
-                .child(
+                .child(ui::tombol_kb(
+                    ui::ghost("del-cancel", "BATAL"),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::GHOST,
+                    cx,
+                    |this, _w, cx| this.close_overlay(cx),
+                ))
+                .child(ui::tombol_kb(
                     div()
                         .id("del-confirm")
                         .cursor_pointer()
@@ -936,15 +1046,17 @@ fn render_confirm_delete(id: i64, name: &str, cx: &mut Context<Root>) -> Statefu
                         .bg(theme::danger())
                         .text_color(theme::accent_ink())
                         .hover(|s| s.opacity(0.85))
-                        .on_click(
-                            cx.listener(move |this, _, _window, cx| this.delete_playlist(id, cx)),
-                        )
                         .child("HAPUS"),
-                ),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::PRIMARY,
+                    cx,
+                    move |this, _w, cx| this.delete_playlist(id, cx),
+                )),
         )
 }
 
-fn render_confirm_history(cx: &mut Context<Root>) -> Stateful<Div> {
+fn render_confirm_history(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     card()
         .child(header(
             "BERSIHKAN RIWAYAT",
@@ -957,11 +1069,15 @@ fn render_confirm_history(cx: &mut Context<Root>) -> Stateful<Div> {
                 .flex_row()
                 .justify_end()
                 .gap_2()
-                .child(
-                    ui::ghost("hist-cancel", "BATAL")
-                        .on_click(cx.listener(|this, _, _window, cx| this.close_overlay(cx))),
-                )
-                .child(
+                .child(ui::tombol_kb(
+                    ui::ghost("hist-cancel", "BATAL"),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::GHOST,
+                    cx,
+                    |this, _w, cx| this.close_overlay(cx),
+                ))
+                .child(ui::tombol_kb(
                     div()
                         .id("hist-confirm")
                         .cursor_pointer()
@@ -972,9 +1088,13 @@ fn render_confirm_history(cx: &mut Context<Root>) -> Stateful<Div> {
                         .bg(theme::danger())
                         .text_color(theme::accent_ink())
                         .hover(|s| s.opacity(0.85))
-                        .on_click(cx.listener(|this, _, _window, cx| this.clear_history(cx)))
                         .child("HAPUS"),
-                ),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::PRIMARY,
+                    cx,
+                    |this, _w, cx| this.clear_history(cx),
+                )),
         )
 }
 

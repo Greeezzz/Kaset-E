@@ -351,19 +351,23 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
 
     let sisa = st.sisa_cooldown();
     let tombol = match st.tahap {
-        Tahap::Email => div().flex().flex_row().gap_2().child(
+        Tahap::Email => div().flex().flex_row().gap_2().child(ui::tombol_kb(
             ui::primary(
                 "otp-kirim",
                 if st.busy { "MENGIRIM…" } else { "KIRIM KODE" },
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.otp_kirim(cx))),
-        ),
+            ),
+            root,
+            ui::Lapisan::Modal,
+            ui::Ukur::PRIMARY,
+            cx,
+            |this, _w, cx| this.otp_kirim(cx),
+        )),
         Tahap::Kode => div()
             .flex()
             .flex_row()
             .gap_2()
             .flex_wrap()
-            .child(
+            .child(ui::tombol_kb(
                 ui::primary(
                     "otp-verif",
                     if st.busy {
@@ -371,10 +375,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     } else {
                         "VERIFIKASI"
                     },
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.otp_verifikasi(cx))),
-            )
-            .child(
+                ),
+                root,
+                ui::Lapisan::Modal,
+                ui::Ukur::PRIMARY,
+                cx,
+                |this, _w, cx| this.otp_verifikasi(cx),
+            ))
+            .child(ui::tombol_kb(
                 ui::ghost(
                     "otp-ulang",
                     if sisa > 0 {
@@ -382,8 +390,12 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     } else {
                         "KIRIM ULANG".to_string()
                     },
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
+                ),
+                root,
+                ui::Lapisan::Modal,
+                ui::Ukur::GHOST,
+                cx,
+                |this, _w, cx| {
                     if this
                         .otp
                         .as_ref()
@@ -392,12 +404,16 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     {
                         this.otp_kirim(cx);
                     }
-                })),
-            )
-            .child(
-                ui::ghost("otp-ganti", "GANTI EMAIL")
-                    .on_click(cx.listener(|this, _, _, cx| this.otp_ganti_email(cx))),
-            ),
+                },
+            ))
+            .child(ui::tombol_kb(
+                ui::ghost("otp-ganti", "GANTI EMAIL"),
+                root,
+                ui::Lapisan::Modal,
+                ui::Ukur::GHOST,
+                cx,
+                |this, _w, cx| this.otp_ganti_email(cx),
+            )),
     };
 
     div()
@@ -437,10 +453,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .text_color(theme::accent_text())
                                 .child("MASUK VIA EMAIL // SUPABASE OTP"),
                         )
-                        .child(
-                            ui::ghost("otp-x", "×")
-                                .on_click(cx.listener(|this, _, _, cx| this.otp_tutup(cx))),
-                        ),
+                        .child(ui::tombol_kb(
+                            ui::ghost("otp-x", "×"),
+                            root,
+                            ui::Lapisan::Modal,
+                            ui::Ukur::GHOST,
+                            cx,
+                            |this, _w, cx| this.otp_tutup(cx),
+                        )),
                 )
                 .child(
                     div()
