@@ -2249,7 +2249,7 @@ mod tests {
         db::playlist::soft_delete_by_uuid(&db, "uuid-pl").unwrap();
 
         let cloud = CloudPlaylist {
-            cover_url: None
+            cover_url: None,
             client_uuid: "uuid-pl".into(),
             name: "Cloud lama".into(),
             description: None,
@@ -2321,7 +2321,7 @@ mod tests {
         .unwrap();
 
         let cloud = CloudPlaylist {
-            cover_url: None
+            cover_url: None,
             client_uuid: "uuid-d4".into(),
             name: "Cloud Baru".into(),
             description: None,
