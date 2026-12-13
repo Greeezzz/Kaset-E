@@ -109,6 +109,7 @@ impl Root {
     /// Tombol kiri dilepas (di dalam maupun di luar jendela): akhiri semua seret dan seek.
     pub(crate) fn lepas_mouse(&mut self, cx: &mut Context<Self>) {
         self.vol_drag = false;
+        self.lepas_eq();
         if self.sidebar_resizing {
             self.sidebar_resizing = false;
             self.simpan_sidebar_width();

@@ -213,6 +213,22 @@ struct PlayerResponse {
     streaming_data: Option<StreamingData>,
     #[serde(rename = "playabilityStatus")]
     playability_status: Option<PlayabilityStatus>,
+    #[serde(rename = "playerConfig")]
+    player_config: Option<serde_json::Value>,
+}
+
+/// `playerConfig.audioConfig.loudnessDb`, dengan `loudnessDb` milik format
+/// sebagai cadangan. Dibaca sebagai JSON longgar: bentuk yang tak terduga hanya
+/// menghilangkan normalisasi, tidak boleh menggagalkan pemutaran.
+fn baca_loudness(
+    player_config: Option<&serde_json::Value>,
+    format: Option<&serde_json::Value>,
+) -> Option<f32> {
+    let angka = |v: &serde_json::Value| v.as_f64().map(|n| n as f32).filter(|n| n.is_finite());
+    player_config
+        .and_then(|c| c.pointer("/audioConfig/loudnessDb"))
+        .and_then(angka)
+        .or_else(|| format.and_then(angka))
 }
 
 #[derive(Debug, Deserialize)]
@@ -248,6 +264,8 @@ struct FormatItem {
     approx_duration_ms: Option<String>,
     #[serde(rename = "audioQuality")]
     audio_quality: Option<String>,
+    #[serde(rename = "loudnessDb")]
+    loudness_db: Option<serde_json::Value>,
 }
 
 impl InnerTubeResolver {
@@ -608,6 +626,8 @@ impl InnerTubeResolver {
                     });
 
                     let bitrate_kbps = item.bitrate.map(|b| (b / 1000) as u32);
+                    let loudness_db =
+                        baca_loudness(player_res.player_config.as_ref(), item.loudness_db.as_ref());
                     return Ok(ResolvedStream {
                         url: url.to_string(),
                         mime,
@@ -615,6 +635,7 @@ impl InnerTubeResolver {
                         expires_at_ms,
                         user_agent: Some(profil.user_agent.to_string()),
                         client: Some(profil.label.to_string()),
+                        loudness_db,
                     });
                 }
                 Err(err) => {
@@ -1056,6 +1077,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn loudness_diambil_dari_player_config_lalu_format() {
+        let res: PlayerResponse = serde_json::from_value(serde_json::json!({
+            "playerConfig": { "audioConfig": { "loudnessDb": 3.25 } },
+            "streamingData": { "adaptiveFormats": [ { "itag": 140, "loudnessDb": -1.0 } ] }
+        }))
+        .unwrap();
+        let fmt = res.streaming_data.unwrap().adaptive_formats.remove(0);
+        assert_eq!(
+            baca_loudness(res.player_config.as_ref(), fmt.loudness_db.as_ref()),
+            Some(3.25)
+        );
+        assert_eq!(baca_loudness(None, fmt.loudness_db.as_ref()), Some(-1.0));
+        assert_eq!(baca_loudness(None, None), None);
+        // Bentuk tak terduga tidak boleh menggagalkan parsing respons.
+        let aneh: PlayerResponse = serde_json::from_value(serde_json::json!({
+            "playerConfig": { "audioConfig": { "loudnessDb": "keras" } }
+        }))
+        .unwrap();
+        assert_eq!(baca_loudness(aneh.player_config.as_ref(), None), None);
+    }
+
+    #[test]
     fn profil_client_berurutan_sesuai_prioritas() {
         let p = profil_client();
         let label: Vec<&str> = p.iter().map(|c| c.label).collect();
@@ -1286,6 +1329,7 @@ mod tests {
                     content_length: None,
                     approx_duration_ms: None,
                     audio_quality: None,
+                    loudness_db: None,
                 },
                 FormatItem {
                     itag: Some(140),
@@ -1295,6 +1339,7 @@ mod tests {
                     content_length: None,
                     approx_duration_ms: None,
                     audio_quality: None,
+                    loudness_db: None,
                 },
             ],
             hls_manifest_url: None,
@@ -1306,6 +1351,7 @@ mod tests {
                 content_length: None,
                 approx_duration_ms: None,
                 audio_quality: None,
+                loudness_db: None,
             }],
         };
 
@@ -1328,6 +1374,7 @@ mod tests {
                     content_length: None,
                     approx_duration_ms: None,
                     audio_quality: None,
+                    loudness_db: None,
                 },
                 FormatItem {
                     itag: Some(137),
@@ -1337,6 +1384,7 @@ mod tests {
                     content_length: None,
                     approx_duration_ms: None,
                     audio_quality: None,
+                    loudness_db: None,
                 },
             ],
             hls_manifest_url: None,

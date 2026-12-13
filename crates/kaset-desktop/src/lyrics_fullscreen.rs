@@ -800,7 +800,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                             .rounded(theme::r_micro())
                             .bg(theme::lirik_aksen())
                             .hover(|s| s.opacity(0.86))
-                            .on_click(cx.listener(|this, _, _w, cx| this.toggle_pause(cx)))
+                            .on_click(cx.listener(|this, _, _w, cx| this.tekan_putar(cx)))
                             .child(assets::icon(
                                 if playing { "pause" } else { "play" },
                                 17.0,

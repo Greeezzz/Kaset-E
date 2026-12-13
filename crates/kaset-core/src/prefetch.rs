@@ -105,6 +105,15 @@ impl PrefetchCache {
         }
     }
 
+    /// Salinan URL yang masih valid **tanpa** menghapusnya (dipakai menyiapkan
+    /// sambungan lagu; `start_playback` tetap bisa memakainya bila batal).
+    pub fn intip(&self, video_id: &str, sekarang_ms: i64) -> Option<ResolvedStream> {
+        self.entri
+            .iter()
+            .find(|e| e.video_id == video_id && !e.basi(sekarang_ms))
+            .map(|e| e.stream.clone())
+    }
+
     /// Ambil URL yang masih valid; entri selalu dihapus (consume) walau basi.
     pub fn ambil(&mut self, video_id: &str, sekarang_ms: i64) -> Option<ResolvedStream> {
         let pos = self.entri.iter().position(|e| e.video_id == video_id)?;
@@ -133,6 +142,7 @@ mod tests {
             expires_at_ms,
             user_agent: None,
             client: None,
+            loudness_db: None,
         }
     }
 

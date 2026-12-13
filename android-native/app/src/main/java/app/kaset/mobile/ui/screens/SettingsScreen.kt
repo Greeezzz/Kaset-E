@@ -97,9 +97,14 @@ import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
 import app.kaset.mobile.ui.theme.KasetPanel3
 import app.kaset.mobile.ui.theme.KasetSegFill
+import app.kaset.mobile.ui.LikedFilterPanel
 
 @Composable
-fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
+fun SettingsScreen(
+    model: KasetAppModel,
+    state: PlaybackUiState,
+    onAudio: () -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var otpBuka by remember { mutableStateOf(false) }
@@ -110,6 +115,7 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
     var hapusOfflineBuka by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { model.muatDiagnostik() }
+    LaunchedEffect(Unit) { model.muatAudio() }
 
     val pilihAvatar = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -289,6 +295,32 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
         }
 
         Spacer(Modifier.height(22.dp))
+        SysHead("Audio Engine", meta = "DSP · -14 LUFS")
+        Text(
+            I18n.p(
+                "Normalisasi volume, EQ grafis 10-band (termasuk Tape Warmth), transisi lagu, dan suara mekanik dek.",
+                "Volume normalization, 10-band graphic EQ (incl. Tape Warmth), track transitions, and deck SFX.",
+            ),
+            style = Body12,
+            color = KasetInkMuted,
+        )
+        model.audio?.let { a ->
+            Spacer(Modifier.height(4.dp))
+            val transisi = when (a.transitionMode) {
+                "off" -> I18n.p("MATI", "OFF")
+                "crossfade" -> "CROSSFADE ${a.crossfadeSecs} " + I18n.p("DTK", "SEC")
+                else -> "GAPLESS"
+            }
+            Text(
+                I18n.p("TRANSISI", "TRANSITION") + ": " + transisi,
+                style = Mono10,
+                color = KasetAccentText,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        KasetButton(I18n.p("BUKA AUDIO ENGINE", "OPEN AUDIO ENGINE"), onAudio, kecil = true)
+
+        Spacer(Modifier.height(22.dp))
         SysHead(I18n.t("Tampilan", "TAMPILAN"), nomor = "00", meta = "${I18n.t("Bahasa", "BAHASA")} · ENDFIELD")
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SegTab(I18n.t("TerminalMalam", "TERMINAL MALAM"), Tampilan.darkTheme, {
@@ -424,15 +456,14 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "Tarik lagu yang Anda Like di YouTube ke playlist khusus \"YouTube Liked\". " +
-                            "Matikan filter jika ingin menyertakan lagu indie yang tidak berkategori Musik di YouTube.",
+                            "Atur filter non-musik di bawah; MATI menyertakan lagu indie yang tidak berkategori Musik.",
                         style = Body12,
                         color = KasetInkMuted,
                     )
-                    ToggleBaris(
-                        "Hanya kategori Musik",
-                        model.youtubeLikedMusicOnly,
-                    ) { model.toggleYoutubeLikedMusicOnly() }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(10.dp))
+                    // v1.3.0: status ON/OFF + mode (MATI/SEIMBANG/KETAT) + Bersihkan Non-Musik.
+                    LikedFilterPanel(model)
+                    Spacer(Modifier.height(10.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

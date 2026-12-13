@@ -1,11 +1,13 @@
 package app.kaset.mobile.ui
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.kaset.mobile.audio.PlaybackController
 import app.kaset.mobile.data.KasetPrefs
 import app.kaset.mobile.data.KasetRepository
+import app.kaset.mobile.kasetcore.AndroidArtistProfile
 import app.kaset.mobile.kasetcore.AndroidAuthStatus
 import app.kaset.mobile.kasetcore.AndroidBackupImportResult
 import app.kaset.mobile.kasetcore.AndroidImportCandidate
@@ -18,12 +20,23 @@ import app.kaset.mobile.kasetcore.RecapRemoteConfigDto
 import app.kaset.mobile.kasetcore.AndroidLrclibCandidate
 import app.kaset.mobile.kasetcore.AndroidProfileInfo
 import app.kaset.mobile.kasetcore.AndroidReleaseCheck
+import app.kaset.mobile.kasetcore.AndroidLikedFilterStatus
 import app.kaset.mobile.kasetcore.AndroidLyrics
+import app.kaset.mobile.kasetcore.AndroidNonMusicCleanResult
+import app.kaset.mobile.kasetcore.AndroidNonMusicScan
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import app.kaset.mobile.audio.DeckSfx
+import app.kaset.mobile.audio.KasetAudioBus
+import app.kaset.mobile.audio.terapkan
+import app.kaset.mobile.kasetcore.AndroidAudioSettings
+import app.kaset.mobile.kasetcore.AndroidEqPreset
+import app.kaset.mobile.kasetcore.KasetCoreHandle
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** State aplikasi A3. Bukan ViewModel: dibuat sekali di `KasetApp` dengan `remember`. */
 class KasetAppModel(
@@ -83,7 +96,33 @@ class KasetAppModel(
         private set
     var isSyncingYouTubeLiked by mutableStateOf(false)
         private set
-    var youtubeLikedMusicOnly by mutableStateOf(true)
+    /** Status filter YouTube Liked dari core (mode off/balanced/strict + id playlist). */
+    var filterLiked by mutableStateOf<AndroidLikedFilterStatus?>(null)
+        private set
+    /** Hasil pindai "Bersihkan Non-Musik" menunggu konfirmasi (pratinjau). */
+    var pindaianNonMusik by mutableStateOf<AndroidNonMusicScan?>(null)
+        private set
+    var sibukPindai by mutableStateOf(false)
+        private set
+    var sibukBersih by mutableStateOf(false)
+        private set
+    /** Pembersihan terakhir yang masih bisa di-URUNGKAN (snackbar di `KasetApp`). */
+    var hasilBersih by mutableStateOf<AndroidNonMusicCleanResult?>(null)
+        private set
+    /** Naik tiap isi playlist berubah di luar layar detail (bersih/urungkan). */
+    var versiDaftar by mutableIntStateOf(0)
+        private set
+
+    // ------------------------------------------------------ profil artis v1.3.0
+
+    /** Nama artis pada sheet profil yang sedang terbuka; null = tertutup. */
+    var artisDibuka by mutableStateOf<String?>(null)
+        private set
+    var profilArtis by mutableStateOf<AndroidArtistProfile?>(null)
+        private set
+    var memuatArtis by mutableStateOf(false)
+        private set
+    var galatArtis by mutableStateOf<String?>(null)
         private set
     var youtubeLikedStatus by mutableStateOf<String?>(null)
         private set
@@ -129,11 +168,89 @@ class KasetAppModel(
     private var youtubeLikedReauthAttempted = false
 
     private var cariJob: Job? = null
+    private var artisJob: Job? = null
     private var saranJob: Job? = null
     private var autoSyncJob: Job? = null
     private var syncDengarJob: Job? = null
     private var pesanTimerJob: Job? = null
     private var pendingSync = false
+
+    // ------------------------------------------------------ audio engine v1.3.0
+
+    /** Preferensi audio; `null` sampai termuat dari core. */
+    var audio by mutableStateOf<AndroidAudioSettings?>(null)
+        private set
+    var audioPresets by mutableStateOf<List<AndroidEqPreset>>(emptyList())
+        private set
+    /** Menjaga urutan tulis: FFI audio membaca-ubah-simpan tanpa lock. */
+    private val kunciAudio = Mutex()
+
+    fun muatAudio() {
+        scope.launch {
+            kunciAudio.withLock {
+                if (audioPresets.isEmpty()) audioPresets = repo.audioPresets()
+                repo.audioSettings().onSuccess { terapkanAudio(it) }
+            }
+        }
+    }
+
+    private fun terapkanAudio(s: AndroidAudioSettings) {
+        audio = s
+        KasetAudioBus.terapkan(s)
+    }
+
+    private fun ubahAudio(blok: (KasetCoreHandle) -> AndroidAudioSettings, sesudah: () -> Unit = {}) {
+        scope.launch {
+            kunciAudio.withLock {
+                repo.ubahAudio(blok)
+                    .onSuccess {
+                        terapkanAudio(it)
+                        sesudah()
+                    }
+                    .onFailure { laporGalat(pesanError(it)) }
+            }
+        }
+    }
+
+    fun setNormalisasi(aktif: Boolean) = ubahAudio({ it.audioSetNormalize(aktif) })
+
+    fun setEqAktif(aktif: Boolean) = ubahAudio({ it.audioSetEqEnabled(aktif) })
+
+    fun pilihPreset(kode: String) = ubahAudio({ it.audioSelectPreset(kode) })
+
+    fun resetEq() = ubahAudio({ it.audioResetEq() })
+
+    fun setDeckSfx(aktif: Boolean) =
+        ubahAudio({ it.audioSetDeckSfx(aktif) }, sesudah = { DeckSfx.mainkan(DeckSfx.PUTAR) })
+
+    fun setModeTransisi(kode: String) = ubahAudio({ it.audioSetTransitionMode(kode) })
+
+    /** Selama diseret: hanya tampilan; disimpan saat dilepas. */
+    fun geserCrossfade(detik: Int) {
+        val kini = audio ?: return
+        audio = kini.copy(crossfadeSecs = detik.toUInt())
+    }
+
+    fun simpanCrossfade(detik: Int) {
+        geserCrossfade(detik)
+        ubahAudio({ it.audioSetCrossfadeSecs(detik.toUInt()) })
+    }
+
+    /** Selama diseret: terapkan ke prosesor tanpa menulis DB. */
+    fun geserBand(indeks: Int, db: Float) {
+        val kini = audio ?: return
+        val band = kini.bands.toMutableList()
+        if (indeks !in band.indices || (kini.eqEnabled && band[indeks] == db)) return
+        band[indeks] = db
+        terapkanAudio(
+            kini.copy(eqEnabled = true, preset = "custom", bands = band, effectiveBands = band),
+        )
+    }
+
+    fun simpanBand(indeks: Int, db: Float) {
+        geserBand(indeks, db)
+        ubahAudio({ it.audioSetBand(indeks.toUInt(), db) })
+    }
 
     fun muatAwal() {
         scope.launch {
@@ -141,6 +258,7 @@ class KasetAppModel(
             muatPustaka()
             riwayatCari = repo.searchHistory()
             auth = repo.authStatus().getOrNull()
+            filterLiked = repo.likedFilter()
             siap = true
             muatBahasa()
             muatProfil()
@@ -718,8 +836,142 @@ class KasetAppModel(
         }
     }
 
-    fun toggleYoutubeLikedMusicOnly() {
-        youtubeLikedMusicOnly = !youtubeLikedMusicOnly
+    /** Simpan mode filter YouTube Liked: `off` | `balanced` | `strict`. */
+    fun aturModeFilterLiked(mode: String) {
+        if (isSyncingYouTubeLiked || sibukBersih) return
+        scope.launch {
+            repo.setLikedFilter(mode)
+                .onSuccess {
+                    filterLiked = it
+                    laporPesan(
+                        "Filter YouTube Liked: ${it.label}. " + deskripsiModeFilter(it.mode),
+                    )
+                }
+                .onFailure { galatAksi = pesanError(it) }
+        }
+    }
+
+    /**
+     * "Bersihkan Non-Musik", langkah 1: pindai ulang playlist YouTube Liked yang
+     * SUDAH tersimpan (offline, tidak mengubah apa pun). Bila ada yang tertangkap,
+     * hasilnya jadi pratinjau di `pindaianNonMusik` untuk dikonfirmasi pengguna.
+     */
+    fun pindaiNonMusik() {
+        if (sibukPindai || sibukBersih || isSyncingYouTubeLiked) return
+        scope.launch {
+            sibukPindai = true
+            repo.scanNonMusic("")
+                .onSuccess { s ->
+                    if (s.candidates.isEmpty()) {
+                        laporPesan(
+                            "Tidak ada entri non-musik di YouTube Liked " +
+                                "(${s.total} entri dipindai, filter ${s.modeLabel}).",
+                        )
+                    } else {
+                        pindaianNonMusik = s
+                    }
+                }
+                .onFailure { galatAksi = pesanError(it) }
+            sibukPindai = false
+        }
+    }
+
+    fun batalBersihNonMusik() {
+        pindaianNonMusik = null
+    }
+
+    /**
+     * Langkah 2: hapus (soft-delete, hanya dari playlist ini) entri yang tadi
+     * dipratinjau. Mode yang dipakai = mode pindai, jadi isinya sama dengan yang
+     * dilihat pengguna. Hasilnya ditawarkan untuk di-URUNGKAN lewat snackbar.
+     */
+    fun konfirmasiBersihNonMusik() {
+        val s = pindaianNonMusik ?: return
+        pindaianNonMusik = null
+        if (sibukBersih) return
+        scope.launch {
+            sibukBersih = true
+            repo.cleanNonMusic(s.mode)
+                .onSuccess { h ->
+                    muatPustaka()
+                    versiDaftar++
+                    if (h.removed.isNotEmpty()) {
+                        hasilBersih = h
+                        jadwalkanAutoSync()
+                    }
+                    h.error?.let { galatAksi = it }
+                    if (h.removed.isEmpty() && h.error == null) {
+                        laporPesan("Tidak ada entri yang dihapus.")
+                    }
+                }
+                .onFailure { galatAksi = pesanError(it) }
+            sibukBersih = false
+        }
+    }
+
+    /** URUNGKAN pembersihan terakhir: entri kembali ke posisi aslinya. */
+    fun urungkanBersihNonMusik() {
+        val h = hasilBersih ?: return
+        hasilBersih = null
+        scope.launch {
+            repo.restoreNonMusic(h.playlistId, h.removed)
+                .onSuccess { n ->
+                    muatPustaka()
+                    versiDaftar++
+                    jadwalkanAutoSync()
+                    laporPesan("$n entri dipulihkan ke YouTube Liked")
+                }
+                .onFailure { galatAksi = pesanError(it) }
+        }
+    }
+
+    /** Snackbar URUNGKAN sudah hilang tanpa dipakai: lepaskan snapshot-nya. */
+    fun lupakanBersihNonMusik() {
+        hasilBersih = null
+    }
+
+    // ------------------------------------------------------------- profil artis
+
+    /**
+     * Buka sheet profil artis. Dua tahap: data lokal (instan) lalu data online
+     * (maks ±12 dtk di core). Hasil basi (artis lain sudah dibuka) dibuang.
+     */
+    fun bukaArtis(nama: String) {
+        val bersih = nama.trim()
+        if (bersih.isEmpty() || bersih == "—") {
+            laporPesan(I18n.p("Nama artis tidak diketahui", "Artist name unknown"))
+            return
+        }
+        artisJob?.cancel()
+        artisDibuka = bersih
+        profilArtis = null
+        galatArtis = null
+        memuatArtis = true
+        artisJob = scope.launch {
+            repo.artistProfileLocal(bersih).onSuccess {
+                if (artisDibuka == bersih) profilArtis = it
+            }
+            repo.artistProfile(bersih)
+                .onSuccess { if (artisDibuka == bersih) profilArtis = it }
+                .onFailure {
+                    // Data lokal (bila ada) tetap tampil; galat hanya jadi catatan.
+                    if (artisDibuka == bersih) galatArtis = pesanError(it)
+                }
+            if (artisDibuka == bersih) memuatArtis = false
+        }
+    }
+
+    fun muatUlangArtis() {
+        artisDibuka?.let { bukaArtis(it) }
+    }
+
+    fun tutupArtis() {
+        artisJob?.cancel()
+        artisJob = null
+        artisDibuka = null
+        profilArtis = null
+        galatArtis = null
+        memuatArtis = false
     }
 
     fun mulaiSyncYoutubeLiked(
@@ -767,12 +1019,16 @@ class KasetAppModel(
         bukaBrowser: (String) -> Unit,
     ) {
         youtubeLikedStatus = "Menarik daftar YouTube Liked…"
-        repo.syncYoutubeLiked(youtubeLikedMusicOnly)
+        val modeSync = filterLiked?.mode.orEmpty()
+        repo.syncYoutubeLiked(modeSync)
             .onSuccess { r ->
                 isSyncingYouTubeLiked = false
                 youtubeLikedError = null
                 playlists = repo.playlists()
-                val ringkas = "+${r.added} lagu baru (${r.alreadyPresent} sudah ada, ${r.skippedFiltered} dilewati)"
+                filterLiked = repo.likedFilter() ?: filterLiked
+                versiDaftar++
+                val ringkas = "+${r.added} lagu baru (${r.alreadyPresent} sudah ada, " +
+                    "${r.skippedFiltered} dilewati · filter ${filterLiked?.label ?: "—"})"
                 youtubeLikedStatus = ringkas
                 laporPesan("YouTube Liked: $ringkas")
                 if (auth?.loggedIn == true) sinkron(manual = false)

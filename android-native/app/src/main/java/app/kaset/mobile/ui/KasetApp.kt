@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
+import app.kaset.mobile.audio.DeckSfx
 import app.kaset.mobile.audio.PlaybackController
 import app.kaset.mobile.audio.PlaybackStateHolder
 import app.kaset.mobile.audio.PlaybackUiState
@@ -77,7 +78,10 @@ fun KasetApp() {
         true
     }
     val model = remember { KasetAppModel(KasetRepository(context), playback, scope, versi, prefs) }
-    LaunchedEffect(Unit) { model.muatAwal() }
+    LaunchedEffect(Unit) {
+        model.muatAwal()
+        model.muatAudio()
+    }
 
     // Auto-pull saat aplikasi kembali ke foreground (cooldown 60 dtk).
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -134,10 +138,64 @@ fun KasetApp() {
     var lirik by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<AndroidPlaylist?>(null) }
     var terkait by remember { mutableStateOf<AndroidTrack?>(null) }
+    var audioEngine by remember { mutableStateOf(false) }
+
+    // Suara mekanik dek (opsional, default mati): hanya untuk ketukan pengguna
+    // di dalam aplikasi, bukan auto-next.
+    val putarJeda: () -> Unit = {
+        if (state.videoId != null) DeckSfx.mainkan(DeckSfx.PUTAR)
+        playback.playPause()
+    }
+    val lompatBerikut: () -> Unit = {
+        DeckSfx.mainkan(DeckSfx.GANTI)
+        playback.next()
+    }
+    val lompatSebelum: () -> Unit = {
+        DeckSfx.mainkan(DeckSfx.GANTI)
+        playback.previous()
+    }
+    // Latch/eject mengikuti apakah Dek Kaset sedang terlihat di Walkman.
+    var tabWalkman by remember { mutableStateOf(prefs.walkmanTab) }
+    var dekTadiTerbuka by remember { mutableStateOf(false) }
+    val dekTerbuka = walkman && tabWalkman == "KASET"
+    LaunchedEffect(dekTerbuka) {
+        if (dekTerbuka != dekTadiTerbuka) {
+            dekTadiTerbuka = dekTerbuka
+            DeckSfx.mainkan(if (dekTerbuka) DeckSfx.BUKA else DeckSfx.TUTUP)
+        }
+    }
+
+    // URUNGKAN "Bersihkan Non-Musik" (v1.3.0): snapshot entri dipegang model
+    // selama snackbar tampil; ketuk URUNGKAN → entri kembali ke posisi aslinya.
+    val hasilBersih = model.hasilBersih
+    LaunchedEffect(hasilBersih) {
+        if (hasilBersih != null) {
+            snackbar.currentSnackbarData?.dismiss()
+            val jumlah = hasilBersih.removed.size
+            val hasil = snackbar.showSnackbar(
+                message = I18n.p(
+                    "$jumlah ENTRI NON-MUSIK DIHAPUS",
+                    "$jumlah NON-MUSIC ENTRIES REMOVED",
+                ),
+                actionLabel = I18n.p("URUNGKAN", "UNDO"),
+                duration = SnackbarDuration.Long,
+            )
+            if (hasil == SnackbarResult.ActionPerformed) {
+                model.urungkanBersihNonMusik()
+            } else {
+                model.lupakanBersihNonMusik()
+            }
+        }
+    }
 
     // Back sistem: tutup lapisan paling atas dulu, baru keluar aplikasi.
-    BackHandler(enabled = terkait != null || lirik || antrean || walkman || detail != null || tab != "HOME") {
+    BackHandler(
+        enabled = model.artisDibuka != null || audioEngine || terkait != null || lirik || antrean ||
+            walkman || detail != null || tab != "HOME",
+    ) {
         when {
+            model.artisDibuka != null -> model.tutupArtis()
+            audioEngine -> audioEngine = false
             terkait != null -> {
                 terkait = null
                 model.bersihkanTerkait()
@@ -208,7 +266,11 @@ fun KasetApp() {
                             onOpenPlaylist = { detail = it },
                         )
 
-                        else -> SettingsScreen(model = model, state = state)
+                        else -> SettingsScreen(
+                            model = model,
+                            state = state,
+                            onAudio = { audioEngine = true },
+                        )
                     }
                 }
             }
@@ -223,8 +285,8 @@ fun KasetApp() {
                 MiniPlayerBar(
                     state = state,
                     onOpen = { walkman = true },
-                    onToggle = { playback.playPause() },
-                    onNext = { playback.next() },
+                    onToggle = putarJeda,
+                    onNext = lompatBerikut,
                 )
             }
 
@@ -260,9 +322,9 @@ fun KasetApp() {
                     state = state,
                     liked = liked,
                     onClose = { walkman = false },
-                    onToggle = { playback.playPause() },
-                    onNext = { playback.next() },
-                    onPrev = { playback.previous() },
+                    onToggle = putarJeda,
+                    onNext = lompatBerikut,
+                    onPrev = lompatSebelum,
                     onSeek = { playback.seekTo(it) },
                     onShuffleMode = { playback.setShuffleMode(it) },
                     onRepeat = { playback.setRepeat(it) },
@@ -271,9 +333,15 @@ fun KasetApp() {
                     onLyrics = { lirik = true },
                     onSleep = { playback.setSleepTimer(it) },
                     tabAwal = prefs.walkmanTab,
-                    onTabChange = { prefs.walkmanTab = it },
+                    onTabChange = {
+                        prefs.walkmanTab = it
+                        tabWalkman = it
+                    },
                     tiltEnabled = prefs.tiltEnabled,
                     onTiltToggle = { prefs.tiltEnabled = !prefs.tiltEnabled },
+                    onArtist = { model.bukaArtis(it) },
+                    onAudio = { audioEngine = true },
+                    eqAktif = model.audio?.eqEnabled == true,
                 )
             }
         }
@@ -378,9 +446,87 @@ fun KasetApp() {
                     model = model,
                     onClose = { lirik = false },
                     onSeek = { playback.seekTo(it) },
-                    onToggle = { playback.playPause() },
+                    onToggle = putarJeda,
                 )
             }
+        }
+
+        // AUDIO ENGINE (v1.3.0): bisa dibuka dari Walkman maupun Setelan.
+        AnimatedVisibility(
+            visible = audioEngine,
+            enter = slideInVertically(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)) { it / 4 } +
+                fadeIn(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)),
+            exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
+                fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .clearAndSetSemantics {}
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                )
+                AudioEngineSheet(model = model, state = state, onClose = { audioEngine = false })
+            }
+        }
+
+        // Profil Artis (v1.3.0): lapisan paling atas di antara sheet, jadi bisa
+        // dibuka dari Walkman/menu lagu dan menutup dengan Back lebih dulu.
+        val namaArtis = model.artisDibuka
+        AnimatedVisibility(
+            visible = namaArtis != null,
+            enter = slideInVertically(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)) { it / 4 } +
+                fadeIn(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)),
+            exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
+                fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
+        ) {
+            if (namaArtis != null) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .clearAndSetSemantics {}
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            ),
+                    )
+                    ArtistSheet(
+                        model = model,
+                        state = state,
+                        nama = namaArtis,
+                        onClose = { model.tutupArtis() },
+                        onCariRilisan = { kata ->
+                            // Rilisan → pencarian: tutup semua lapisan lalu buka tab CARI.
+                            model.tutupArtis()
+                            walkman = false
+                            antrean = false
+                            lirik = false
+                            if (terkait != null) {
+                                terkait = null
+                                model.bersihkanTerkait()
+                            }
+                            detail = null
+                            tab = "SEARCH"
+                            model.cariDanSimpan(kata)
+                        },
+                    )
+                }
+            }
+        }
+
+        // Konfirmasi "Bersihkan Non-Musik": pratinjau entri sebelum dihapus.
+        model.pindaianNonMusik?.let { scan ->
+            BersihkanNonMusikDialog(
+                scan = scan,
+                onBatal = { model.batalBersihNonMusik() },
+                onKonfirmasi = { model.konfirmasiBersihNonMusik() },
+            )
         }
 
         // Lapisan paling atas: tampil di atas sheet antrean juga.

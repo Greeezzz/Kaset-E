@@ -7,6 +7,7 @@ use ytmapi_rs::parse::SearchResultVideo;
 use ytmapi_rs::query::GetSearchSuggestionsQuery;
 use ytmapi_rs::YtMusic;
 
+use super::artist::{self, ProfilOnline};
 use super::youtube_search::{self, MAX_VIDEO_DURATION_MS};
 use super::MusicCatalog;
 use crate::error::{AppError, AppResult};
@@ -310,6 +311,46 @@ impl MusicCatalog for YouTubeMusicCatalog {
         Err(AppError::invalid(format!(
             "track({video_id}) belum diimplementasikan; lagu masuk lewat pencarian"
         )))
+    }
+
+    /// Halaman artis: cari artisnya (harus cocok nama, tidak menebak), lalu
+    /// ambil JSON `browse` mentah lewat transport ytmapi-rs dan urai sendiri
+    /// dengan `artist::parse_halaman_artis` (toleran, mendukung single, dan bisa
+    /// diuji dengan fixture).
+    async fn profil_artis_online(&self, nama: &str) -> AppResult<ProfilOnline> {
+        let hasil = self.yt.search_artists(nama).await.map_err(map_ytm_error)?;
+        let nama_hasil: Vec<&str> = hasil.iter().map(|a| a.artist.as_str()).collect();
+        let Some(idx) = artist::pilih_artis_terbaik(&nama_hasil, nama) else {
+            return Err(AppError::catalog(format!(
+                "artis \"{nama}\" tidak ditemukan di YouTube Music"
+            ))
+            .with_permanent(true));
+        };
+        let pilihan = &hasil[idx];
+
+        let query = ytmapi_rs::query::GetArtistQuery::new(pilihan.browse_id.clone());
+        let json = self
+            .yt
+            .raw_json_query::<ytmapi_rs::query::GetArtistQuery<'static>>(query)
+            .await
+            .map_err(map_ytm_error)?;
+
+        let mut profil = artist::parse_halaman_artis(&json, &pilihan.artist)?;
+        if profil.gambar_url.is_none() {
+            let gambar: Vec<(u64, u64, String)> = pilihan
+                .thumbnails
+                .iter()
+                .map(|t| (t.width, t.height, t.url.clone()))
+                .collect();
+            profil.gambar_url = artist::pilih_gambar(&gambar);
+        }
+        if profil.channel_id.is_none() {
+            profil.channel_id = Some(pilihan.browse_id.get_raw().to_string());
+        }
+        if profil.pelanggan.is_none() {
+            profil.pelanggan = pilihan.subscribers.clone();
+        }
+        Ok(profil)
     }
 }
 

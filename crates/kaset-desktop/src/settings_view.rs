@@ -199,6 +199,44 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             )),
     );
 
+    // ---- AUDIO ENGINE
+    page = page.child(group_label(
+        "AUDIO ENGINE",
+        "Normalisasi volume, EQ 10-band, transisi lagu, & suara dek",
+    ));
+    page = page.child(ui::surface_card().gap_0().p_0().child(pref_row(
+        "NORMALISASI · EQ · TRANSISI · DECK SFX",
+        &format!(
+            "Normalisasi {} · EQ {} · Transisi {} · Suara mekanik dek {}.",
+            root.info_normalisasi(),
+            if root.audio_cfg.eq.enabled {
+                kaset_core::audio_dsp::preset(&root.audio_cfg.eq.preset)
+                    .map_or("CUSTOM", |p| p.label)
+            } else {
+                "NONAKTIF"
+            },
+            match root.audio_cfg.transisi {
+                kaset_core::audio_transisi::ModeTransisi::Crossfade => {
+                    format!("CROSSFADE {} DTK", root.audio_cfg.crossfade_dtk)
+                }
+                m => m.label().to_string(),
+            },
+            if root.audio_cfg.deck_sfx {
+                "NYALA"
+            } else {
+                "MATI"
+            },
+        ),
+        ui::tombol_kb(
+            ui::ghost("set-audio", "BUKA AUDIO ENGINE"),
+            root,
+            ui::Lapisan::Dasar,
+            ui::Ukur::GHOST,
+            cx,
+            |this, _w, cx| this.buka_panel_audio(cx),
+        ),
+    )));
+
     // ---- DATA & BACKUP
     page = page.child(group_label(
         "DATA & BACKUP",
@@ -227,7 +265,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             .child(ui::card_rule())
             .child(pref_row(
                 "YOUTUBE LIKED SYNC",
-                "Tarik video yang Anda Like di YouTube ke playlist khusus \"YouTube Liked\".",
+                "Tarik video yang Anda Like di YouTube ke playlist khusus \"YouTube Liked\". Filter: klik untuk memutar MATI / SEIMBANG / KETAT; BERSIHKAN NON-MUSIK memindai ulang entri yang sudah tersimpan.",
                 div()
                     .flex()
                     .flex_row()
@@ -236,12 +274,19 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     .child(
                         ui::toggle(
                             "set-yt-liked-music",
-                            "HANYA KATEGORI MUSIK",
-                            root.yt_liked_music_only,
+                            format!("FILTER: {}", root.yt_liked_mode.label()),
+                            root.yt_liked_mode.aktif(),
                         )
                         .on_click(cx.listener(|this, _, _window, cx| {
-                            this.toggle_yt_liked_music_only(cx)
+                            this.siklus_filter_yt_liked(cx)
                         })),
+                    )
+                    .child(
+                        ui::ghost("set-yt-liked-bersih", "BERSIHKAN NON-MUSIK").on_click(
+                            cx.listener(|this, _, _window, cx| {
+                                this.pindai_non_musik_liked(None, cx)
+                            }),
+                        ),
                     )
                     .child(
                         ui::primary(

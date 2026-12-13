@@ -12,6 +12,7 @@ use kaset_core::db;
 use kaset_core::state::AppState;
 
 use crate::audio::{AudioEngine, AudioSnapshot, PlaybackStatus};
+use crate::media_controls;
 use crate::model::{
     muat_playlist, muat_recent, parse_sidebar_sort, parse_sidebar_width, ActiveView, LoadResult,
     SearchState, SidebarForm, ToastKind, TrackRow, TrackSort, SETTING_SIDEBAR_WIDTH,
@@ -51,6 +52,7 @@ impl Root {
             let alive = this.update(cx, |root, cx| {
                 root.pulse_tick = root.pulse_tick.wrapping_add(1);
                 let animating = root.home_recs_loading
+                    || root.artis.memuat
                     || matches!(root.search_state, SearchState::Loading)
                     || root.resolving_track_id.is_some();
                 if animating {
@@ -152,7 +154,7 @@ impl Root {
                     root.tangani_os_event(ev, cx);
                 }
 
-                // Sinkron metadata ke tray/SMTC hanya saat berubah.
+                // Sinkron metadata ke tray/SMTC saat berubah / seek / berkala.
                 let playback = match root.audio_snap.status {
                     PlaybackStatus::Playing => os_integration::OsPlayback::Playing,
                     PlaybackStatus::Paused => os_integration::OsPlayback::Paused,
@@ -163,30 +165,48 @@ impl Root {
                     .as_ref()
                     .map(|t| (t.title.clone(), t.artist.clone()))
                     .unwrap_or_else(|| ("Standby".into(), "Kaset".into()));
-                let tooltip = match playback {
-                    os_integration::OsPlayback::Stopped => "Kaset — Standby".to_string(),
-                    _ => format!("Kaset — {judul} - {artis}"),
+                let album = root
+                    .playing_source
+                    .and_then(|id| root.load.playlists.iter().find(|p| p.id == id))
+                    .map_or_else(|| "Kaset".to_string(), |p| p.name.clone());
+                let kunci = media_controls::Kunci {
+                    judul,
+                    artis,
+                    album,
+                    durasi_ms: root.selected_track.as_ref().and_then(|t| t.duration_ms),
+                    playback,
                 };
-                let kunci = (judul.clone(), artis.clone(), playback);
-                if root.os_last.as_ref() != Some(&kunci) {
+                let posisi_ms = root.audio_snap.position_ms;
+                if root
+                    .os_pelacak
+                    .perlu_kirim(&kunci, posisi_ms, Instant::now())
+                {
                     if let Some(os) = &root.os {
-                        let cover = root.selected_track.as_ref().and_then(|t| {
-                            let dir = kaset_core::paths::covers_dir()?;
-                            let p = dir.join(format!("{}.jpg", t.video_id));
-                            p.exists()
-                                .then(|| format!("file:///{}", p.display()).replace('\\', "/"))
-                        });
+                        let video_id = root
+                            .selected_track
+                            .as_ref()
+                            .map(|t| t.video_id.as_str())
+                            .unwrap_or_default();
+                        let cover = kaset_core::paths::covers_dir()
+                            .map(|dir| dir.join(format!("{video_id}.jpg")))
+                            .filter(|p| !video_id.is_empty() && p.exists())
+                            .map(|p| media_controls::cover_lokal(&p));
+                        let tooltip = match playback {
+                            os_integration::OsPlayback::Stopped => "Kaset — Standby".to_string(),
+                            _ => format!("Kaset — {} - {}", kunci.judul, kunci.artis),
+                        };
                         os.send(os_integration::OsUpdate {
-                            title: judul,
-                            artist: artis,
+                            title: kunci.judul.clone(),
+                            artist: kunci.artis.clone(),
+                            album: kunci.album.clone(),
                             cover_path: cover,
-                            duration_ms: root.selected_track.as_ref().and_then(|t| t.duration_ms),
+                            cover_url: media_controls::cover_daring(video_id),
+                            duration_ms: kunci.durasi_ms,
                             playback,
-                            position_ms: root.audio_snap.position_ms,
+                            position_ms: posisi_ms,
                             tooltip,
                         });
                     }
-                    root.os_last = Some(kunci);
                 }
 
                 // Discord Rich Presence: worker thread, non-blocking. Worker
@@ -244,6 +264,11 @@ impl Root {
                     }
                 }
 
+                root.poll_artis(cx);
+
+                // Gapless/crossfade: mesin audio sudah pindah lagu sendiri.
+                root.tangani_sambungan(cx);
+
                 let next_snap = root.audio.snapshot();
                 // Resolving selesai saat audio benar-benar mulai (Playing),
                 // gagal, atau kembali idle — bukan saat resolve selesai.
@@ -260,6 +285,7 @@ impl Root {
                 let status_changed = next_snap.status != root.audio_snap.status
                     || next_snap.generation != root.audio_snap.generation;
                 let volume_changed = (next_snap.volume - root.audio_snap.volume).abs() > 0.001;
+                let loudness_changed = next_snap.loudness_db != root.audio_snap.loudness_db;
 
                 if status_changed {
                     if let PlaybackStatus::Error(err) = &next_snap.status {
@@ -267,7 +293,7 @@ impl Root {
                     }
                 }
 
-                if sec_changed || status_changed || volume_changed {
+                if sec_changed || status_changed || volume_changed || loudness_changed {
                     root.audio_snap = next_snap;
                     cx.notify();
                 }
@@ -286,6 +312,7 @@ impl Root {
 
                 // Prefetch URL lagu berikutnya saat ambang tercapai.
                 root.maybe_prefetch();
+                root.kelola_transisi();
 
                 // Hasil pencarian datang dari thread tokio; buang yang sudah usang.
                 let outcome = root.search_result.lock().ok().and_then(|mut g| g.take());
@@ -383,6 +410,7 @@ impl Root {
                     ActiveView::Playlist(_)
                     | ActiveView::Favorites
                     | ActiveView::History
+                    | ActiveView::Artist
                     | ActiveView::Offline => {
                         let tampil = root.track_indices();
                         let lo = root.cover_window.0.min(tampil.len());
@@ -532,6 +560,10 @@ impl Root {
         theme::set_mode(tema_awal);
         covers::set_ticks(aksen);
 
+        // Audio engine: preferensi berlaku sejak lagu pertama.
+        let audio_cfg = kaset_core::audio_dsp::muat(&state.db);
+        audio.atur_audio(&audio_cfg);
+
         // D3: preferensi bahasa/grid + cek rilis latar (silent bila offline).
         let bahasa_awal = kaset_core::i18n::muat(&state.db);
         let grid_awal = db::get_setting(&state.db, settings_view::KEY_GRID)
@@ -562,11 +594,7 @@ impl Root {
             .map(|v| v.into_iter().map(|t| t.video_id).collect())
             .unwrap_or_default();
         let home_recent = muat_recent(&state, 6);
-        let yt_liked_music_only = db::get_setting(&state.db, "yt_liked_music_only")
-            .ok()
-            .flatten()
-            .map(|v| v != "0")
-            .unwrap_or(true);
+        let yt_liked_mode = kaset_core::import::bersihkan::mode_tersimpan(&state.db);
 
         auth_sync::mulai_fetch_remote_config(state.db.clone());
 
@@ -684,7 +712,8 @@ impl Root {
             listen_id: None,
             listen_last: Instant::now(),
             os: os_integration::start(),
-            os_last: None,
+            os_pelacak: Default::default(),
+            mini: None,
             rpc,
             rpc_enabled: rpc_awal,
             profile_menu: false,
@@ -707,6 +736,11 @@ impl Root {
             create_menu: false,
             lyrics_open: false,
             vol_drag: false,
+            audio_cfg,
+            transisi: Default::default(),
+            audio_panel_open: false,
+            eq_drag: None,
+            eq_bounds: crate::audio_panel::batas_rel_baru(),
             sidebar_width: sidebar_width_awal,
             sidebar_resizing: false,
             sidebar_handle_hover: false,
@@ -714,6 +748,7 @@ impl Root {
             home_recs_loading: false,
             home_recs_gen: Arc::new(AtomicU64::new(0)),
             home_recs_slot: Arc::new(Mutex::new(None)),
+            artis: crate::artist_view::ArtisState::baru(),
             resolving_track_id: None,
             playing_source: None,
             vol_hover: false,
@@ -765,7 +800,7 @@ impl Root {
             // B6: input nama import ikut urutan Tab bersama tombol dialog.
             import_focus: cx.focus_handle().tab_stop(true),
             yt_liked_syncing: false,
-            yt_liked_music_only,
+            yt_liked_mode,
             yt_liked_status: None,
             yt_liked_error: None,
             yt_liked_rx: None,

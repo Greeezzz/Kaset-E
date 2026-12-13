@@ -7,12 +7,15 @@
 
 mod anim;
 mod appdata;
+mod artist_view;
 mod assets;
 mod audio;
+mod audio_panel;
 mod auth_sync;
 mod covers;
 mod dialogs;
 mod discord_rpc;
+mod dsp_source;
 mod file_picks;
 mod files;
 mod home_view;
@@ -21,9 +24,12 @@ mod init;
 mod kaset_mode;
 mod keybindings;
 mod library_view;
+mod liked_filter;
 mod lyrics;
 mod lyrics_fullscreen;
 mod lyrics_view;
+mod media_controls;
+mod mini_player;
 mod mix_dialog;
 mod model;
 mod navigation;
@@ -55,6 +61,7 @@ mod theme;
 mod toasts;
 mod top_bar;
 mod track_list;
+mod transisi;
 mod ui;
 mod updater;
 
@@ -224,7 +231,9 @@ struct Root {
     /// Bridge tray/SMTC (None di OS non-Windows atau saat inisialisasi gagal).
     os: Option<os_integration::OsBridge>,
     /// Snapshot terakhir yang dikirim ke OS, supaya tidak spam update.
-    os_last: Option<(String, String, os_integration::OsPlayback)>,
+    os_pelacak: media_controls::Pelacak,
+    /// `Some` = jendela sedang dalam mode Mini-Player.
+    mini: Option<mini_player::ModeMini>,
     /// Worker Discord Rich Presence (background thread, non-blocking).
     rpc: discord_rpc::DiscordRpc,
     rpc_enabled: bool,
@@ -272,6 +281,15 @@ struct Root {
     lyrics_open: bool,
     /// Drag volume aktif (dipantau handler root).
     vol_drag: bool,
+    /// Preferensi audio engine (normalisasi, EQ, SFX dek).
+    audio_cfg: kaset_core::audio_dsp::AudioSettings,
+    /// Sambungan gapless/crossfade ke lagu berikutnya.
+    transisi: transisi::StatusTransisi,
+    /// Panel AUDIO ENGINE terbuka (modal).
+    audio_panel_open: bool,
+    /// Band EQ yang sedang diseret mouse.
+    eq_drag: Option<usize>,
+    eq_bounds: audio_panel::BatasRel,
     /// Lebar sidebar kiri (px), di-persist di SQLite settings (`ui.sidebar_width`).
     sidebar_width: f32,
     sidebar_resizing: bool,
@@ -281,6 +299,8 @@ struct Root {
     home_recs_loading: bool,
     home_recs_gen: Arc<AtomicU64>,
     home_recs_slot: SlotRekomendasi,
+    /// Halaman Profil Artis (v1.3.0): nama, tab, profil, dan slot hasil.
+    artis: artist_view::ArtisState,
     /// Lagu yang sedang di-resolve (klik putar → audio Playing/gagal).
     resolving_track_id: Option<String>,
     /// Playlist sumber lagu aktif (untuk penanda equalizer di sidebar).
@@ -362,7 +382,8 @@ struct Root {
     import: Option<import_dialog::ImportJob>,
     import_focus: FocusHandle,
     pub yt_liked_syncing: bool,
-    pub yt_liked_music_only: bool,
+    /// Mode filter YouTube Liked (MATI/SEIMBANG/KETAT), disimpan di SQLite.
+    pub yt_liked_mode: kaset_core::import::filter_musik::ModeFilter,
     pub yt_liked_status: Option<String>,
     pub yt_liked_error: Option<String>,
     pub yt_liked_rx: Option<std::sync::mpsc::Receiver<auth_sync::AuthEvent>>,
@@ -377,6 +398,32 @@ struct Root {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.pulihkan_fokus(window, cx);
+
+        // Mode mini: hanya dek ringkas; fokus & shortcut tetap di `root`.
+        if self.mini.is_some() {
+            return div()
+                .id("root")
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(theme::bg())
+                .text_color(theme::ink())
+                .track_focus(&self.root_focus)
+                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                    this.tangani_tombol(ev, window, cx)
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _w, cx| {
+                        if this.fokus_kb {
+                            this.fokus_kb = false;
+                            cx.notify();
+                        }
+                    }),
+                )
+                .child(mini_player::render(self, cx))
+                .into_any_element();
+        }
 
         let mut root = div()
             .id("root")
@@ -515,6 +562,10 @@ impl Render for Root {
                                         stats_view::render(self, cx).into_any_element()
                                     } else if self.view == ActiveView::Settings {
                                         settings_view::render(self, cx).into_any_element()
+                                    } else if self.view == ActiveView::Artist
+                                        && matches!(self.search_state, SearchState::Idle)
+                                    {
+                                        self.render_artist(window, cx).into_any_element()
                                     } else if matches!(self.search_state, SearchState::Idle) {
                                         self.render_library(window, cx).into_any_element()
                                     } else {
@@ -677,6 +728,10 @@ impl Render for Root {
             root = root.child(deferred(import_dialog::render(self, cx)).with_priority(25));
         }
 
+        if self.audio_panel_open {
+            root = root.child(deferred(audio_panel::render(self, cx)).with_priority(24));
+        }
+
         if self.sleep_menu_open {
             root = root.child(
                 deferred(
@@ -754,7 +809,7 @@ impl Render for Root {
             ));
         }
 
-        root
+        root.into_any_element()
     }
 }
 

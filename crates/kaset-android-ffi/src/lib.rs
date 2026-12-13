@@ -31,6 +31,8 @@ uniffi::setup_scaffolding!();
 
 pub mod a6;
 pub mod a7;
+pub mod audio;
+pub mod v130;
 
 /// Batas panjang kata kunci, sama dengan jalur Tauri (`commands/search.rs`).
 const MAX_QUERY_LEN: usize = 256;
@@ -85,6 +87,8 @@ pub struct AndroidStream {
     pub expires_at_ms: i64,
     pub duration_ms: Option<i64>,
     pub bitrate_kbps: Option<i64>,
+    /// `loudnessDb` untuk normalisasi volume (`None` = tidak diketahui).
+    pub loudness_db: Option<f32>,
 }
 
 /// Satu lagu yang tersedia offline (Phase 4B-1).
@@ -205,6 +209,9 @@ fn jalankan_unduhan(
             }
         })
         .map_err(FfiError::from)?;
+
+    // Disimpan agar normalisasi tetap bekerja saat diputar offline.
+    kaset_core::db::loudness::selesaikan(&state.db, id, stream.loudness_db);
 
     if token.load(Ordering::Relaxed) {
         return Err(FfiError::baru("unduhan dibatalkan"));
@@ -519,6 +526,7 @@ impl KasetCoreHandle {
         // berjalan lebih dulu tanpa batas waktu; pada soket mati setelah Doze ia
         // bisa menggantung dan menghabiskan jatah resolve.
         let id_metadata = id.clone();
+        let id_loudness = id.clone();
         let metadata = self.runtime.spawn(async move {
             match tokio::time::timeout(Duration::from_secs(8), katalog.track(&id_metadata)).await {
                 Ok(Ok(t)) => Some(t),
@@ -553,6 +561,9 @@ impl KasetCoreHandle {
             }
         }
 
+        let loudness_db =
+            kaset_core::db::loudness::selesaikan(&self.state.db, &id_loudness, stream.loudness_db);
+
         let mut headers = std::collections::HashMap::new();
         if let Some(ua) = &stream.user_agent {
             headers.insert("User-Agent".to_string(), ua.clone());
@@ -567,6 +578,7 @@ impl KasetCoreHandle {
             expires_at_ms: stream.expires_at_ms,
             duration_ms: track.and_then(|t| t.duration_ms).map(|d| d as i64),
             bitrate_kbps: stream.bitrate_kbps.map(|b| b as i64),
+            loudness_db,
         })
     }
 
@@ -2842,6 +2854,7 @@ mod tests {
     #[test]
     fn cover_playlist_jadi_url_coil() {
         let pl = Playlist {
+            cover_url: None,
             id: 1,
             uuid: None,
             name: "Campur".to_string(),

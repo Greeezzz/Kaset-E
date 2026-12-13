@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,6 +111,11 @@ fun WalkmanSheet(
     onTabChange: (String) -> Unit,
     tiltEnabled: Boolean,
     onTiltToggle: () -> Unit,
+    // v1.3.0: nama artis → sheet Profil Artis (default no-op: pemanggil lama tetap valid).
+    onArtist: (String) -> Unit = {},
+    // v1.3.0: tombol EQ di header → sheet Audio Engine.
+    onAudio: () -> Unit = {},
+    eqAktif: Boolean = false,
 ) {
     val haptic = LocalHapticFeedback.current
     fun ketuk() = haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -157,6 +163,33 @@ fun WalkmanSheet(
                 IconBtn(KasetIcons.ChevronDown, "Tutup pemutar", onClose, size = 40.dp)
                 Spacer(Modifier.width(6.dp))
                 Text("WALKMAN", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, modifier = Modifier.weight(1f))
+                // Slot 48dp untuk target sentuh, bodi chip tetap ringkas.
+                Box(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = I18n.p("Buka Audio Engine", "Open Audio Engine"),
+                            onClick = onAudio,
+                        )
+                        .padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val eqShape = ChamferShape(10.dp)
+                    Box(
+                        Modifier
+                            .clip(eqShape)
+                            .background(if (eqAktif) KasetAccentSoft else KasetPanel2)
+                            .border(1.dp, if (eqAktif) KasetAccent else KasetLine, eqShape)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            "EQ",
+                            style = Mono10.copy(fontWeight = FontWeight.Bold),
+                            color = if (eqAktif) KasetAccentText else KasetInkMuted,
+                        )
+                    }
+                }
                 val sleepShape = ChamferShape(10.dp)
                 val sleepAktif = state.sleepRemainingMs != 0L
                 Box(
@@ -367,12 +400,26 @@ fun WalkmanSheet(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        // v1.3.0: nama artis = tautan ke Profil Artis. Layout tidak diubah
+                        // (Walkman sudah dipas ke tinggi layar); area sentuhnya diperluas
+                        // ke 48dp oleh touch-target Compose, bukan oleh tinggi baris.
+                        val artisBisaDibuka = state.videoId != null && state.artist.isNotBlank()
                         Text(
                             state.artist.ifBlank { "—" },
-                            style = Body12,
+                            style = Body12.copy(
+                                textDecoration = if (artisBisaDibuka) TextDecoration.Underline else null,
+                            ),
                             color = KasetInkMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = if (artisBisaDibuka) {
+                                Modifier.clickable(
+                                    role = Role.Button,
+                                    onClickLabel = I18n.p("Lihat profil artis", "View artist profile"),
+                                ) { onArtist(state.artist) }
+                            } else {
+                                Modifier
+                            },
                         )
                     }
                     val heartScale = remember { Animatable(1f) }

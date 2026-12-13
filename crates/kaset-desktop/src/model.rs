@@ -96,6 +96,9 @@ pub(crate) enum ActiveView {
     Kaset,
     /// Pustaka unduhan offline (Phase 4B-2B).
     Offline,
+    /// Profil artis (v1.3.0). Datanya ada di `Root::artis` (varian ini sengaja
+    /// tanpa isi supaya `ActiveView` tetap `Copy`).
+    Artist,
 }
 
 impl ActiveView {
@@ -118,6 +121,7 @@ impl ActiveView {
             ActiveView::Favorites => "fav",
             ActiveView::History => "hist",
             ActiveView::Offline => "off",
+            ActiveView::Artist => "artist",
             ActiveView::Settings => "settings",
             ActiveView::Stats => "stats",
             ActiveView::Kaset => "kaset",
@@ -199,6 +203,12 @@ pub(crate) enum Urungkan {
         pid: i64,
         track: Box<Track>,
         posisi: usize,
+    },
+    /// Banyak lagu sekaligus (Bersihkan Non-Musik YouTube Liked), lengkap dengan
+    /// posisi aslinya agar urutan playlist kembali persis.
+    PlaylistBanyak {
+        pid: i64,
+        entri: Vec<kaset_core::import::bersihkan::EntriDihapus>,
     },
 }
 

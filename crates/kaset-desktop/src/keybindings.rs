@@ -14,7 +14,11 @@ impl Root {
     /// dialog mix, OTP, atau import. Selama ini `true`, tombol lapisan dasar
     /// (player bar) bukan `tab_stop` dan tidak bereaksi ke `Enter`/`Spasi`.
     pub(crate) fn modal_aktif(&self) -> bool {
-        self.overlay.is_some() || self.mix.is_some() || self.otp.is_some() || self.import.is_some()
+        self.overlay.is_some()
+            || self.mix.is_some()
+            || self.otp.is_some()
+            || self.import.is_some()
+            || self.audio_panel_open
     }
 
     /// Pindah fokus ke tombol berikut/sebelumnya dan nyalakan mode keyboard.
@@ -83,6 +87,12 @@ impl Root {
     ) {
         let ks = &ev.keystroke;
 
+        // Mode mini punya shortcut sendiri; `Tab` tetap berpindah tombol.
+        if self.mini.is_some() && ks.key != "tab" {
+            self.tombol_mini(ev, window, cx);
+            return;
+        }
+
         if ks.key == "f11" || (ks.modifiers.alt && ks.key == "enter") {
             window.toggle_fullscreen();
             return;
@@ -104,7 +114,7 @@ impl Root {
                     return;
                 }
                 "space" => {
-                    self.toggle_pause(cx);
+                    self.tekan_putar(cx);
                     return;
                 }
                 _ => {}
@@ -156,6 +166,13 @@ impl Root {
         if self.import.is_some() {
             if ks.key == "escape" {
                 self.import_close(cx);
+            }
+            return;
+        }
+
+        if self.audio_panel_open {
+            if ks.key == "escape" {
+                self.tutup_panel_audio(cx);
             }
             return;
         }
@@ -241,6 +258,12 @@ impl Root {
             return;
         }
 
+        if ks.modifiers.control && ks.key == "m" {
+            if !typing {
+                self.masuk_mini(window, cx);
+            }
+            return;
+        }
         if ks.modifiers.control && ks.key == "q" {
             self.toggle_queue_panel(cx);
             return;
@@ -273,6 +296,10 @@ impl Root {
         }
         if ks.key == "escape" && self.view == ActiveView::Kaset {
             self.tutup_kaset(cx);
+            return;
+        }
+        if ks.key == "escape" && self.view == ActiveView::Artist && self.search_query.is_empty() {
+            self.tutup_artis(cx);
             return;
         }
         if ks.key == "escape" {
@@ -314,13 +341,13 @@ impl Root {
         }
         if ks.modifiers.shift && ks.key == "left" {
             if !typing {
-                self.play_prev(cx);
+                self.tekan_prev(cx);
             }
             return;
         }
         if ks.modifiers.shift && ks.key == "right" {
             if !typing {
-                self.play_next(cx);
+                self.tekan_next(cx);
             }
             return;
         }
@@ -330,7 +357,7 @@ impl Root {
         // Hint shortcut ini juga tampil di tooltip player bar
         // (`player_bar.rs`) — ubah keduanya bersamaan.
         match ks.key.as_str() {
-            "space" => self.toggle_pause(cx),
+            "space" => self.tekan_putar(cx),
             "left" => self.seek_delta(-5000, cx),
             "right" => self.seek_delta(5000, cx),
             "up" => self.nudge_volume(0.05, cx),

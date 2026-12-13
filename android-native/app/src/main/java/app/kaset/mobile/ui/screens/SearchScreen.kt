@@ -297,6 +297,7 @@ fun SearchScreen(
             onBatalUnduh = aksiBatal,
             onHapusUnduhan = aksiBatal,
             onRelated = { onOpenRelated(menu) },
+            onArtis = { model.bukaArtis(menu.artist) },
         )
     }
 

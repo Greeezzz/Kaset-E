@@ -26,12 +26,15 @@
 //! ketahuan di CI Android. Perilakannya tetap identik di desktop karena
 //! pemanggilnya yang di-gate.
 
+pub mod audio_dsp;
 pub mod audio_proxy;
+pub mod audio_transisi;
 pub mod auth;
 pub mod catalog;
 pub mod clock;
 pub mod cover_gen;
 pub mod db;
+pub mod deck_sfx;
 pub mod error;
 pub mod http_client;
 pub mod i18n;

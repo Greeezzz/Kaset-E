@@ -5,9 +5,16 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use rodio::{Decoder, OutputStream, Sink, Source};
+use kaset_core::audio_dsp::AudioSettings;
+use kaset_core::deck_sfx::{self, SfxDek};
+use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use tokio::sync::Notify;
+
+use crate::dsp_source::{KontrolDek, KontrolDsp, SumberDek, SumberMentah, Trek};
+
+/// Laju sintesis SFX dek; rodio me-resample ke laju perangkat.
+const SFX_RATE: u32 = 44_100;
 
 /// Ukuran satu halaman buffer sparse (256 KiB).
 pub const PAGE_SIZE: usize = 256 * 1024;
@@ -33,6 +40,12 @@ pub struct AudioSnapshot {
     /// Volume aktif (0.0..=1.0). Disimpan di snapshot agar UI bisa menampilkan
     /// level tanpa perlu bertanya ke thread audio.
     pub volume: f32,
+    /// `loudnessDb` lagu aktif (untuk info gain di panel audio).
+    pub loudness_db: Option<f32>,
+    /// Durasi metadata lagu aktif (`0` = tidak diketahui); pemicu crossfade.
+    pub durasi_ms: u64,
+    /// Token lagu titipan yang baru saja mengambil alih (gapless/crossfade).
+    pub pindah: Option<u64>,
 }
 
 impl Default for AudioSnapshot {
@@ -43,6 +56,9 @@ impl Default for AudioSnapshot {
             position_ms: 0,
             finished: false,
             volume: 0.85,
+            loudness_db: None,
+            durasi_ms: 0,
+            pindah: None,
         }
     }
 }
@@ -61,6 +77,73 @@ enum AudioCmd {
     SetVolume(f32),
     /// Seek absolut ke posisi milidetik.
     Seek(i64),
+    /// Bunyikan suara mekanik dek di atas audio yang sedang jalan.
+    Sfx(SfxDek),
+    /// Titipkan lagu berikutnya untuk disambung.
+    Siapkan(Box<Titipan>),
+    BatalSiapkan,
+    AturFade(u64),
+}
+
+/// Lagu titipan di thread audio: (token, loudness, durasi ms, stream).
+type CatatanTitipan = (u64, Option<f32>, u64, Option<Arc<PagedSparseBuffer>>);
+
+/// Data lagu berikutnya: selalu **sudah lengkap di memori**, supaya callback
+/// audio tidak pernah menunggu jaringan di tengah sambungan.
+pub enum SumberTitipan {
+    /// Berkas unduhan offline.
+    Berkas(Vec<u8>),
+    /// Stream online yang sudah diunduh utuh.
+    Stream(Arc<PagedSparseBuffer>),
+}
+
+/// Permintaan sambung: lagu + keterangan yang berlaku begitu ia mengambil alih.
+pub struct Titipan {
+    pub generation: u64,
+    pub token: u64,
+    pub sumber: SumberTitipan,
+    pub loudness_db: Option<f32>,
+    pub durasi_ms: u64,
+    pub fade_ms: u64,
+}
+
+/// Laju sampel perangkat keluaran; dek dicampur langsung di laju ini.
+fn laju_perangkat() -> u32 {
+    use rodio::cpal::traits::HostTrait;
+    rodio::cpal::default_host()
+        .default_output_device()
+        .and_then(|d| rodio::DeviceTrait::default_output_config(&d).ok())
+        .map(|c| c.sample_rate().0)
+        .filter(|hz| (8_000..=384_000).contains(hz))
+        .unwrap_or(48_000)
+}
+
+/// Buat `Sink` baru berisi dek dengan satu lagu aktif.
+fn buat_dek(
+    handle: &OutputStreamHandle,
+    trek: Trek,
+    laju: u32,
+    dsp: &Arc<KontrolDsp>,
+    volume: f32,
+) -> Result<(Sink, Arc<KontrolDek>), String> {
+    let sink = Sink::try_new(handle).map_err(|e| format!("sink audio: {e}"))?;
+    sink.set_volume(volume);
+    let kendali = Arc::new(KontrolDek::default());
+    sink.append(SumberDek::baru(
+        trek,
+        laju,
+        Arc::clone(&kendali),
+        Arc::clone(dsp),
+    ));
+    Ok((sink, kendali))
+}
+
+/// `(loudnessDb, durasi)` lagu yang sedang disiapkan engine.
+fn info_lagu(state: &Mutex<AudioSnapshot>) -> (Option<f32>, u64) {
+    state
+        .lock()
+        .map(|s| (s.loudness_db, s.durasi_ms))
+        .unwrap_or((None, 0))
 }
 
 /// Sumber audio yang bisa dibaca + di-seek, dibungkus trait object supaya
@@ -138,6 +221,21 @@ fn is_page_complete(st: &BufState, page_idx: usize) -> bool {
 }
 
 impl PagedSparseBuffer {
+    /// Buffer yang isinya sudah lengkap: tidak ada pengunduh, tidak ada eviksi,
+    /// dan pembacaan tidak pernah menunggu.
+    pub fn dari_lengkap(data: &[u8], duration_ms: Option<u64>) -> Arc<Self> {
+        let buf = Self::new(Some(data.len() as u64), duration_ms);
+        {
+            let mut st = buf.state.lock().unwrap_or_else(|e| e.into_inner());
+            for (i, halaman) in data.chunks(PAGE_SIZE).enumerate() {
+                st.pages.insert(i, halaman.to_vec());
+                st.seq_next_page = i + 1;
+            }
+            st.eof = true;
+        }
+        buf
+    }
+
     pub fn new(total_len: Option<u64>, duration_ms: Option<u64>) -> Arc<Self> {
         let st = BufState {
             total_len,
@@ -904,6 +1002,13 @@ impl SymphoniaStreamSource {
         Ok(src)
     }
 
+    /// Durasi dari indeks segmen fMP4 (hanya stream yang punya `sidx`).
+    fn durasi_indeks_ms(&self) -> Option<u64> {
+        let (_, indeks) = self.stream_seek.as_ref()?;
+        let detik: f64 = indeks.segments.iter().map(|s| s.duration_secs).sum();
+        (detik > 0.0).then_some((detik * 1_000.0) as u64)
+    }
+
     fn decode_next_packet(&mut self) -> Result<bool, String> {
         self.sample_idx = 0;
         decode_packet_into(
@@ -1036,11 +1141,37 @@ enum PlaySource {
 }
 
 impl PlaySource {
-    fn append_to(self, sink: &Sink) {
-        match self {
-            PlaySource::Native(d) => sink.append(*d),
-            PlaySource::Symphonia(s) => sink.append(*s),
-        }
+    /// Jadikan lagu dek. Durasi dari indeks `sidx` (tepat) mengalahkan metadata.
+    fn jadi_trek(
+        self,
+        laju: u32,
+        loudness_db: Option<f32>,
+        durasi_ms: u64,
+        token: u64,
+        jaga: Option<tempfile::NamedTempFile>,
+    ) -> Trek {
+        let (sumber, durasi): (SumberMentah, u64) = match self {
+            PlaySource::Native(d) => (Box::new(d.convert_samples::<f32>()), durasi_ms),
+            PlaySource::Symphonia(s) => {
+                let durasi = s.durasi_indeks_ms().unwrap_or(durasi_ms);
+                (s, durasi)
+            }
+        };
+        let jaga = jaga.map(|f| Box::new(f) as Box<dyn std::any::Any + Send>);
+        Trek::baru(sumber, laju, loudness_db, durasi, token, jaga)
+    }
+}
+
+/// Campur satu SFX ke output, terpisah dari sink lagu (tidak menyela/menjeda).
+fn bunyikan_sfx(handle: &OutputStreamHandle, jenis: SfxDek, volume: f32) {
+    // Mengikuti volume aplikasi: mute = SFX ikut diam.
+    if volume <= 0.001 {
+        return;
+    }
+    let pcm = deck_sfx::sintesis(jenis, SFX_RATE);
+    let sumber = rodio::buffer::SamplesBuffer::new(1, SFX_RATE, pcm).amplify(volume.sqrt());
+    if let Err(e) = handle.play_raw(sumber) {
+        tracing::debug!(error = %e, "SFX dek gagal diputar");
     }
 }
 
@@ -1108,7 +1239,8 @@ fn buat_sumber(bytes: &[u8]) -> Result<(PlaySource, Option<tempfile::NamedTempFi
 pub struct AudioEngine {
     tx: Sender<AudioCmd>,
     state: Arc<Mutex<AudioSnapshot>>,
-    active_stream: Mutex<Option<Arc<PagedSparseBuffer>>>,
+    active_stream: Arc<Mutex<Option<Arc<PagedSparseBuffer>>>>,
+    dsp: Arc<KontrolDsp>,
 }
 
 impl AudioEngine {
@@ -1116,6 +1248,10 @@ impl AudioEngine {
         let (tx, rx) = mpsc::channel::<AudioCmd>();
         let state = Arc::new(Mutex::new(AudioSnapshot::default()));
         let state_bg = Arc::clone(&state);
+        let dsp = Arc::new(KontrolDsp::default());
+        let dsp_bg = Arc::clone(&dsp);
+        let active_stream = Arc::new(Mutex::new(None::<Arc<PagedSparseBuffer>>));
+        let aktif_bg = Arc::clone(&active_stream);
 
         std::thread::Builder::new()
             .name("kaset-audio".into())
@@ -1134,9 +1270,13 @@ impl AudioEngine {
                     }
                 };
 
+                let laju = laju_perangkat();
                 let mut sink: Option<Sink> = None;
-                // File temporer (fallback decode) harus hidup selama sink memutar.
-                let mut _temp_guard: Option<tempfile::NamedTempFile> = None;
+                let mut dek: Option<Arc<KontrolDek>> = None;
+                // Lagu titipan: (token, loudness, durasi, stream).
+                let mut titipan: Option<CatatanTitipan> = None;
+                // Stream lagu lama yang masih dibaca selama crossfade.
+                let mut stream_ekor: Option<Arc<PagedSparseBuffer>> = None;
                 let mut volume: f32 = 0.85;
                 let mut active_gen: u64 = 0;
 
@@ -1155,22 +1295,25 @@ impl AudioEngine {
                                 if let Some(old) = sink.take() {
                                     old.stop();
                                 }
-                                _temp_guard = None;
+                                dek = None;
+                                titipan = None;
+                                if let Some(lama) = stream_ekor.take() {
+                                    lama.abort();
+                                }
                                 active_gen = generation;
 
                                 let hasil = std::panic::catch_unwind(
                                     std::panic::AssertUnwindSafe(|| {
                                         let source = buat_sumber_stream(stream)?;
-                                        let new_sink = Sink::try_new(&handle)
-                                            .map_err(|e| format!("sink audio: {e}"))?;
-                                        new_sink.set_volume(volume);
-                                        source.append_to(&new_sink);
-                                        Ok::<_, String>(new_sink)
+                                        let (loudness, durasi) = info_lagu(&state_bg);
+                                        let trek =
+                                            source.jadi_trek(laju, loudness, durasi, 0, None);
+                                        buat_dek(&handle, trek, laju, &dsp_bg, volume)
                                     }),
                                 );
 
                                 match hasil {
-                                    Ok(Ok(new_sink)) => {
+                                    Ok(Ok((new_sink, kendali))) => {
                                         let aktif = if let Ok(mut s) = state_bg.lock() {
                                             if s.generation == generation {
                                                 s.status = PlaybackStatus::Playing;
@@ -1185,6 +1328,7 @@ impl AudioEngine {
                                         };
                                         if aktif {
                                             sink = Some(new_sink);
+                                            dek = Some(kendali);
                                         } else {
                                             new_sink.stop();
                                         }
@@ -1229,9 +1373,11 @@ impl AudioEngine {
                                 if let Some(old) = sink.take() {
                                     old.stop();
                                 }
-                                // Sink lama sudah di-stop; file temporer lamanya
-                                // boleh dilepas sekarang.
-                                _temp_guard = None;
+                                dek = None;
+                                titipan = None;
+                                if let Some(lama) = stream_ekor.take() {
+                                    lama.abort();
+                                }
                                 active_gen = generation;
                                 let n_bytes = bytes.len();
 
@@ -1243,16 +1389,15 @@ impl AudioEngine {
                                 let hasil = std::panic::catch_unwind(
                                     std::panic::AssertUnwindSafe(|| {
                                         let (source, guard) = buat_sumber(&bytes)?;
-                                        let new_sink = Sink::try_new(&handle)
-                                            .map_err(|e| format!("sink audio: {e}"))?;
-                                        new_sink.set_volume(volume);
-                                        source.append_to(&new_sink);
-                                        Ok::<_, String>((new_sink, guard))
+                                        let (loudness, durasi) = info_lagu(&state_bg);
+                                        let trek =
+                                            source.jadi_trek(laju, loudness, durasi, 0, guard);
+                                        buat_dek(&handle, trek, laju, &dsp_bg, volume)
                                     }),
                                 );
 
                                 match hasil {
-                                    Ok(Ok((new_sink, guard))) => {
+                                    Ok(Ok((new_sink, kendali))) => {
                                         let aktif = if let Ok(mut s) = state_bg.lock() {
                                             if s.generation == generation {
                                                 s.status = PlaybackStatus::Playing;
@@ -1267,7 +1412,7 @@ impl AudioEngine {
                                         };
                                         if aktif {
                                             sink = Some(new_sink);
-                                            _temp_guard = guard;
+                                            dek = Some(kendali);
                                         } else {
                                             new_sink.stop();
                                         }
@@ -1309,6 +1454,10 @@ impl AudioEngine {
                                             s.status = PlaybackStatus::Playing;
                                         }
                                     } else {
+                                        // Jeda membatalkan crossfade yang berjalan.
+                                        if let Some(d) = &dek {
+                                            d.batalkan_ekor();
+                                        }
                                         s_ref.pause();
                                         if let Ok(mut s) = state_bg.lock() {
                                             s.status = PlaybackStatus::Paused;
@@ -1320,7 +1469,11 @@ impl AudioEngine {
                                 if let Some(old) = sink.take() {
                                     old.stop();
                                 }
-                                _temp_guard = None;
+                                dek = None;
+                                titipan = None;
+                                if let Some(lama) = stream_ekor.take() {
+                                    lama.abort();
+                                }
                                 if let Ok(mut s) = state_bg.lock() {
                                     if stop_gen.is_none_or(|g| s.generation == g) {
                                         s.status = PlaybackStatus::Idle;
@@ -1336,6 +1489,59 @@ impl AudioEngine {
                                 }
                                 if let Ok(mut st) = state_bg.lock() {
                                     st.volume = volume;
+                                }
+                            }
+                            AudioCmd::Sfx(jenis) => bunyikan_sfx(&handle, jenis, volume),
+                            AudioCmd::Siapkan(t) => {
+                                let t = *t;
+                                let Some(d) = dek.as_ref() else { continue };
+                                if t.generation != active_gen {
+                                    continue;
+                                }
+                                let stream = match &t.sumber {
+                                    SumberTitipan::Stream(s) => Some(Arc::clone(s)),
+                                    SumberTitipan::Berkas(_) => None,
+                                };
+                                let (token, loudness, durasi) =
+                                    (t.token, t.loudness_db, t.durasi_ms);
+                                let hasil = std::panic::catch_unwind(
+                                    std::panic::AssertUnwindSafe(|| {
+                                        let (source, guard) = match t.sumber {
+                                            SumberTitipan::Berkas(b) => buat_sumber(&b)?,
+                                            SumberTitipan::Stream(s) => {
+                                                (buat_sumber_stream(s)?, None)
+                                            }
+                                        };
+                                        Ok::<_, String>(
+                                            source.jadi_trek(laju, loudness, durasi, token, guard),
+                                        )
+                                    }),
+                                );
+                                match hasil {
+                                    Ok(Ok(trek)) => {
+                                        titipan = Some((token, loudness, durasi, stream));
+                                        d.atur_fade(t.fade_ms);
+                                        d.siapkan(trek);
+                                    }
+                                    Ok(Err(pesan)) => {
+                                        tracing::warn!(error = %pesan, "lagu titipan gagal di-decode")
+                                    }
+                                    Err(panik) => tracing::warn!(
+                                        panic = %panik_message(&panik),
+                                        "panic saat decode lagu titipan"
+                                    ),
+                                }
+                            }
+                            AudioCmd::BatalSiapkan => {
+                                // Kalau dek sudah terlanjur menyambung, `pindah`
+                                // di bawah masih butuh keterangannya.
+                                if let Some(d) = &dek {
+                                    d.batal_siapkan();
+                                }
+                            }
+                            AudioCmd::AturFade(ms) => {
+                                if let Some(d) = &dek {
+                                    d.atur_fade(ms);
                                 }
                             }
                             AudioCmd::Seek(ms) => {
@@ -1367,12 +1573,28 @@ impl AudioEngine {
                         Err(RecvTimeoutError::Disconnected) => break,
                     }
 
-                    // Perbarui posisi waktu & deteksi lagu selesai.
-                    if let Some(ref s_ref) = sink {
-                        let pos_ms = s_ref.get_pos().as_millis() as u64;
+                    // Perbarui posisi waktu, sambungan lagu & deteksi lagu selesai.
+                    if let (Some(s_ref), Some(d)) = (sink.as_ref(), dek.as_ref()) {
+                        let pindah = d.ambil_pindah();
+                        let pos_ms = d.posisi_ms(laju);
                         let is_empty = s_ref.empty();
                         if let Ok(mut st) = state_bg.lock() {
                             if st.generation == active_gen {
+                                let naik = pindah
+                                    .and_then(|t| titipan.take().filter(|x| x.0 == t));
+                                if let Some((token, loudness, durasi, stream)) = naik {
+                                    st.loudness_db = loudness;
+                                    st.durasi_ms = durasi;
+                                    st.pindah = Some(token);
+                                    // Masih memegang `st`: `set_loading` belum
+                                    // bisa menukar stream aktif di tengah ini.
+                                    if let Ok(mut aktif) = aktif_bg.lock() {
+                                        if let Some(lama) = stream_ekor.take() {
+                                            lama.abort();
+                                        }
+                                        stream_ekor = std::mem::replace(&mut *aktif, stream);
+                                    }
+                                }
                                 st.position_ms = pos_ms;
                                 if is_empty && st.status == PlaybackStatus::Playing {
                                     st.status = PlaybackStatus::Idle;
@@ -1380,9 +1602,15 @@ impl AudioEngine {
                                 }
                             }
                         }
+                        if !d.sedang_fade() {
+                            if let Some(lama) = stream_ekor.take() {
+                                lama.abort();
+                            }
+                        }
                         if is_empty {
                             sink = None;
-                            _temp_guard = None;
+                            dek = None;
+                            titipan = None;
                         }
                     }
                 }
@@ -1392,7 +1620,8 @@ impl AudioEngine {
         Self {
             tx,
             state,
-            active_stream: Mutex::new(None),
+            active_stream,
+            dsp,
         }
     }
 
@@ -1412,12 +1641,62 @@ impl AudioEngine {
             s.status = PlaybackStatus::Loading;
             s.position_ms = 0;
             s.finished = false;
+            s.loudness_db = None;
+            s.durasi_ms = 0;
+            s.pindah = None;
             Some(prev)
         } else {
             None
         };
         self.swap_active_stream(None);
         let _ = self.tx.send(AudioCmd::Stop(prev_gen));
+    }
+
+    /// Terapkan preferensi audio engine (berlaku live, dengan ramp).
+    pub fn atur_audio(&self, settings: &AudioSettings) {
+        self.dsp.atur(settings);
+    }
+
+    /// Loudness lagu `generation`. Panggil sebelum `play_stream`/`play_bytes`
+    /// supaya lagu langsung mulai di gain yang benar.
+    pub fn set_loudness(&self, generation: u64, loudness_db: Option<f32>) {
+        if let Ok(mut s) = self.state.lock() {
+            if s.generation != generation {
+                return;
+            }
+            s.loudness_db = loudness_db;
+        }
+    }
+
+    /// Durasi metadata lagu `generation`; dipakai menentukan titik crossfade.
+    pub fn set_durasi(&self, generation: u64, durasi_ms: u64) {
+        if let Ok(mut s) = self.state.lock() {
+            if s.generation == generation {
+                s.durasi_ms = durasi_ms;
+            }
+        }
+    }
+
+    /// Titipkan lagu berikutnya untuk disambung saat lagu aktif habis.
+    pub fn siapkan_berikut(&self, titipan: Titipan) {
+        let _ = self.tx.send(AudioCmd::Siapkan(Box::new(titipan)));
+    }
+
+    pub fn batal_siapkan(&self) {
+        let _ = self.tx.send(AudioCmd::BatalSiapkan);
+    }
+
+    pub fn atur_fade(&self, fade_ms: u64) {
+        let _ = self.tx.send(AudioCmd::AturFade(fade_ms));
+    }
+
+    /// Token lagu titipan yang mengambil alih sejak pemanggilan terakhir.
+    pub fn take_pindah(&self) -> Option<u64> {
+        self.state.lock().ok().and_then(|mut s| s.pindah.take())
+    }
+
+    pub fn bunyikan(&self, jenis: SfxDek) {
+        let _ = self.tx.send(AudioCmd::Sfx(jenis));
     }
 
     pub fn set_error(&self, generation: u64, message: String) {

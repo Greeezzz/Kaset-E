@@ -351,6 +351,7 @@ mod tests {
                 expires_at_ms: 0,
                 user_agent: None,
                 client: None,
+                loudness_db: None,
             })
         }
     }

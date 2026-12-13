@@ -281,18 +281,18 @@ impl Root {
             )
             .when(self.form_mode == SidebarForm::ImportYt, |el| {
                 let busy = self.yt_liked_syncing;
+                let mode = self.yt_liked_mode;
                 el.child(
                     div()
                         .pt_1()
                         .flex()
-                        .flex_row()
-                        .items_center()
+                        .flex_col()
                         .gap_1()
                         .child(
                             div()
                                 .id("sidebar-yt-liked-sync")
                                 .cursor_pointer()
-                                .flex_1()
+                                .w_full()
                                 .py_1()
                                 .px_2()
                                 .text_xs()
@@ -313,31 +313,30 @@ impl Root {
                         )
                         .child(
                             div()
-                                .id("sidebar-yt-liked-music-only")
+                                .id("sidebar-yt-liked-filter")
                                 .cursor_pointer()
+                                .w_full()
                                 .px_2()
                                 .py_1()
                                 .text_xs()
                                 .font_family(theme::font_mono())
+                                .text_center()
                                 .border_1()
-                                .border_color(if self.yt_liked_music_only {
+                                .border_color(if mode.aktif() {
                                     theme::accent()
                                 } else {
                                     theme::line()
                                 })
-                                .text_color(if self.yt_liked_music_only {
+                                .text_color(if mode.aktif() {
                                     theme::accent_text()
                                 } else {
                                     theme::muted()
                                 })
+                                .hover(|s| s.bg(theme::panel_2()))
                                 .on_click(cx.listener(|this, _, _w, cx| {
-                                    this.toggle_yt_liked_music_only(cx);
+                                    this.siklus_filter_yt_liked(cx);
                                 }))
-                                .child(if self.yt_liked_music_only {
-                                    "MUSIK: ON"
-                                } else {
-                                    "MUSIK: OFF"
-                                }),
+                                .child(SharedString::from(format!("FILTER: {}", mode.label()))),
                         ),
                 )
             })

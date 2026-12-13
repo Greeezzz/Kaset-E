@@ -689,6 +689,7 @@ mod tests {
             expires_at_ms: i64::MAX,
             user_agent: None,
             client: None,
+            loudness_db: None,
         };
         let batal = AtomicBool::new(true);
         let hasil =
