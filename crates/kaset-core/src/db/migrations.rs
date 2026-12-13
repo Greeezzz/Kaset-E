@@ -62,6 +62,10 @@ const MIGRATIONS: &[Migration] = &[
         version: "0013",
         sql: include_str!("../../migrations/0013_playlist_cover_url.sql"),
     },
+    Migration {
+        version: "0014",
+        sql: include_str!("../../migrations/0014_track_loudness.sql"),
+    },
 ];
 
 pub fn run(db: &Db) -> AppResult<()> {

@@ -7,6 +7,7 @@ use std::time::Instant;
 use gpui::Context;
 
 use kaset_core::db;
+use kaset_core::deck_sfx::SfxDek;
 use kaset_core::models::RepeatMode;
 
 use crate::audio::PlaybackStatus;
@@ -66,6 +67,27 @@ impl Root {
         self.audio.seek_ms(ms.max(0));
         self.audio_snap = self.audio.snapshot();
         cx.notify();
+    }
+
+    // Tindakan pengguna (tombol, keyboard, tombol media): bunyikan suara
+    // mekanik dek lalu jalankan. Auto-next, sleep timer, dan jalur internal
+    // memakai `play_next`/`toggle_pause` langsung supaya tetap senyap.
+
+    pub(crate) fn tekan_putar(&mut self, cx: &mut Context<Self>) {
+        if self.selected_track.is_some() {
+            self.sfx(SfxDek::PutarJeda);
+        }
+        self.toggle_pause(cx);
+    }
+
+    pub(crate) fn tekan_next(&mut self, cx: &mut Context<Self>) {
+        self.sfx(SfxDek::Ganti);
+        self.play_next(cx);
+    }
+
+    pub(crate) fn tekan_prev(&mut self, cx: &mut Context<Self>) {
+        self.sfx(SfxDek::Ganti);
+        self.play_prev(cx);
     }
 
     pub(crate) fn play_next(&mut self, cx: &mut Context<Self>) {
@@ -171,19 +193,19 @@ impl Root {
     pub(crate) fn tangani_os_event(&mut self, ev: os_integration::OsEvent, cx: &mut Context<Self>) {
         use os_integration::OsEvent as E;
         match ev {
-            E::PlayPause => self.toggle_pause(cx),
+            E::PlayPause => self.tekan_putar(cx),
             E::Play => {
                 if !matches!(self.audio_snap.status, PlaybackStatus::Playing) {
-                    self.toggle_pause(cx);
+                    self.tekan_putar(cx);
                 }
             }
             E::Pause => {
                 if matches!(self.audio_snap.status, PlaybackStatus::Playing) {
-                    self.toggle_pause(cx);
+                    self.tekan_putar(cx);
                 }
             }
-            E::Next => self.play_next(cx),
-            E::Previous => self.play_prev(cx),
+            E::Next => self.tekan_next(cx),
+            E::Previous => self.tekan_prev(cx),
             E::Stop => {
                 self.audio.stop();
                 self.audio_snap = self.audio.snapshot();

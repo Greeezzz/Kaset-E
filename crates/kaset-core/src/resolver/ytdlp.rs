@@ -1191,6 +1191,7 @@ impl YtDlpResolver {
                 .find(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
                 .map(|(_, v)| v.clone()),
             client: forced_client.map(|c| c.to_string()),
+            loudness_db: None,
         })
     }
 }

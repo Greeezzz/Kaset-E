@@ -263,6 +263,7 @@ impl Root {
                 let status_changed = next_snap.status != root.audio_snap.status
                     || next_snap.generation != root.audio_snap.generation;
                 let volume_changed = (next_snap.volume - root.audio_snap.volume).abs() > 0.001;
+                let loudness_changed = next_snap.loudness_db != root.audio_snap.loudness_db;
 
                 if status_changed {
                     if let PlaybackStatus::Error(err) = &next_snap.status {
@@ -270,7 +271,7 @@ impl Root {
                     }
                 }
 
-                if sec_changed || status_changed || volume_changed {
+                if sec_changed || status_changed || volume_changed || loudness_changed {
                     root.audio_snap = next_snap;
                     cx.notify();
                 }
@@ -536,6 +537,10 @@ impl Root {
         theme::set_mode(tema_awal);
         covers::set_ticks(aksen);
 
+        // Audio engine: preferensi berlaku sejak lagu pertama.
+        let audio_cfg = kaset_core::audio_dsp::muat(&state.db);
+        audio.atur_audio(&audio_cfg);
+
         // D3: preferensi bahasa/grid + cek rilis latar (silent bila offline).
         let bahasa_awal = kaset_core::i18n::muat(&state.db);
         let grid_awal = db::get_setting(&state.db, settings_view::KEY_GRID)
@@ -707,6 +712,10 @@ impl Root {
             create_menu: false,
             lyrics_open: false,
             vol_drag: false,
+            audio_cfg,
+            audio_panel_open: false,
+            eq_drag: None,
+            eq_bounds: crate::audio_panel::batas_rel_baru(),
             sidebar_width: sidebar_width_awal,
             sidebar_resizing: false,
             sidebar_handle_hover: false,

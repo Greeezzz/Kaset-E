@@ -94,6 +94,12 @@ impl Root {
                                 bytes = bytes.len(),
                                 "memutar file offline lokal"
                             );
+                            // Normalisasi file offline memakai loudness yang
+                            // tersimpan saat lagu di-resolve/diunduh.
+                            audio.set_loudness(
+                                gen,
+                                db::loudness::ambil(&state.db, &video_id).ok().flatten(),
+                            );
                             audio.play_bytes(gen, bytes);
                             return;
                         }
@@ -160,6 +166,12 @@ impl Root {
             if play_gen.load(Ordering::SeqCst) != gen {
                 return;
             }
+
+            // Sebelum `play_stream` mana pun, supaya lagu mulai di gain benar.
+            audio.set_loudness(
+                gen,
+                db::loudness::selesaikan(&state.db, &video_id, resolved.loudness_db),
+            );
 
             tracing::info!(
                 video_id = %video_id,

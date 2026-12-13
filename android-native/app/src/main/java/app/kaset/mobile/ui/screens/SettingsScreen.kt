@@ -99,7 +99,11 @@ import app.kaset.mobile.ui.theme.KasetPanel3
 import app.kaset.mobile.ui.theme.KasetSegFill
 
 @Composable
-fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
+fun SettingsScreen(
+    model: KasetAppModel,
+    state: PlaybackUiState,
+    onAudio: () -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var otpBuka by remember { mutableStateOf(false) }
@@ -287,6 +291,19 @@ fun SettingsScreen(model: KasetAppModel, state: PlaybackUiState) {
             Spacer(Modifier.height(4.dp))
             KasetButton("HAPUS AVATAR", { model.hapusAvatar() }, kecil = true)
         }
+
+        Spacer(Modifier.height(22.dp))
+        SysHead("Audio Engine", meta = "DSP · -14 LUFS")
+        Text(
+            I18n.p(
+                "Normalisasi volume, EQ grafis 10-band (termasuk Tape Warmth), dan suara mekanik dek.",
+                "Volume normalization, 10-band graphic EQ (incl. Tape Warmth), and deck SFX.",
+            ),
+            style = Body12,
+            color = KasetInkMuted,
+        )
+        Spacer(Modifier.height(6.dp))
+        KasetButton(I18n.p("BUKA AUDIO ENGINE", "OPEN AUDIO ENGINE"), onAudio, kecil = true)
 
         Spacer(Modifier.height(22.dp))
         SysHead(I18n.t("Tampilan", "TAMPILAN"), nomor = "00", meta = "${I18n.t("Bahasa", "BAHASA")} · ENDFIELD")

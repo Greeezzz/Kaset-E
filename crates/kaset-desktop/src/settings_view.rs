@@ -199,6 +199,38 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             )),
     );
 
+    // ---- AUDIO ENGINE
+    page = page.child(group_label(
+        "AUDIO ENGINE",
+        "Normalisasi volume, EQ 10-band, & suara dek",
+    ));
+    page = page.child(ui::surface_card().gap_0().p_0().child(pref_row(
+        "NORMALISASI · EQ · DECK SFX",
+        &format!(
+            "Normalisasi {} · EQ {} · Suara mekanik dek {}.",
+            root.info_normalisasi(),
+            if root.audio_cfg.eq.enabled {
+                kaset_core::audio_dsp::preset(&root.audio_cfg.eq.preset)
+                    .map_or("CUSTOM", |p| p.label)
+            } else {
+                "NONAKTIF"
+            },
+            if root.audio_cfg.deck_sfx {
+                "NYALA"
+            } else {
+                "MATI"
+            },
+        ),
+        ui::tombol_kb(
+            ui::ghost("set-audio", "BUKA AUDIO ENGINE"),
+            root,
+            ui::Lapisan::Dasar,
+            ui::Ukur::GHOST,
+            cx,
+            |this, _w, cx| this.buka_panel_audio(cx),
+        ),
+    )));
+
     // ---- DATA & BACKUP
     page = page.child(group_label(
         "DATA & BACKUP",

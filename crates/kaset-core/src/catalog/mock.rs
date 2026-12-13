@@ -99,6 +99,7 @@ impl StreamResolver for MockCatalog {
             expires_at_ms: now_ms() + 3_600_000,
             user_agent: None,
             client: None,
+            loudness_db: None,
         })
     }
 }

@@ -479,7 +479,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     Some("SHIFT+←"),
                     root,
                     cx,
-                    |this, cx| this.play_prev(cx),
+                    |this, cx| this.tekan_prev(cx),
                 ))
                 .child(ui::tombol_kb(
                     div()
@@ -517,7 +517,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     ui::Lapisan::Dasar,
                     ui::Ukur::Tetap,
                     cx,
-                    |this, _w, cx| this.toggle_pause(cx),
+                    |this, _w, cx| this.tekan_putar(cx),
                 ))
                 .child(round_btn(
                     "pb-next",
@@ -528,7 +528,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     Some("SHIFT+→"),
                     root,
                     cx,
-                    |this, cx| this.play_next(cx),
+                    |this, cx| this.tekan_next(cx),
                 ))
                 .child(
                     div()
@@ -740,6 +740,33 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
             cx,
             |this, cx| this.toggle_queue_panel(cx),
         ))
+        .child(
+            div()
+                .relative()
+                .child(round_btn(
+                    "pb-eq",
+                    "eq",
+                    root.audio_panel_open,
+                    theme::muted(),
+                    "AUDIO ENGINE / EQ",
+                    None,
+                    root,
+                    cx,
+                    |this, cx| this.buka_panel_audio(cx),
+                ))
+                // Titik aktif: EQ sedang mengubah suara.
+                .when(root.audio_cfg.eq.enabled, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top(px(3.0))
+                            .right(px(3.0))
+                            .w(px(5.0))
+                            .h(px(5.0))
+                            .bg(theme::accent()),
+                    )
+                }),
+        )
         .child(round_btn(
             "pb-mute",
             if muted { "volume-mute" } else { "volume" },

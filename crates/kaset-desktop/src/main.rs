@@ -10,10 +10,12 @@ mod appdata;
 mod artist_view;
 mod assets;
 mod audio;
+mod audio_panel;
 mod auth_sync;
 mod covers;
 mod dialogs;
 mod discord_rpc;
+mod dsp_source;
 mod file_picks;
 mod files;
 mod home_view;
@@ -274,6 +276,13 @@ struct Root {
     lyrics_open: bool,
     /// Drag volume aktif (dipantau handler root).
     vol_drag: bool,
+    /// Preferensi audio engine (normalisasi, EQ, SFX dek).
+    audio_cfg: kaset_core::audio_dsp::AudioSettings,
+    /// Panel AUDIO ENGINE terbuka (modal).
+    audio_panel_open: bool,
+    /// Band EQ yang sedang diseret mouse.
+    eq_drag: Option<usize>,
+    eq_bounds: audio_panel::BatasRel,
     /// Lebar sidebar kiri (px), di-persist di SQLite settings (`ui.sidebar_width`).
     sidebar_width: f32,
     sidebar_resizing: bool,
@@ -684,6 +693,10 @@ impl Render for Root {
 
         if self.import.is_some() {
             root = root.child(deferred(import_dialog::render(self, cx)).with_priority(25));
+        }
+
+        if self.audio_panel_open {
+            root = root.child(deferred(audio_panel::render(self, cx)).with_priority(24));
         }
 
         if self.sleep_menu_open {

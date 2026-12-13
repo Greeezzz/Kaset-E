@@ -2,6 +2,9 @@ package app.kaset.mobile.data
 
 import android.content.Context
 import app.kaset.mobile.audio.CoreProvider
+import app.kaset.mobile.audio.DeckSfx
+import app.kaset.mobile.kasetcore.AndroidAudioSettings
+import app.kaset.mobile.kasetcore.AndroidEqPreset
 import app.kaset.mobile.kasetcore.AndroidArtistProfile
 import app.kaset.mobile.kasetcore.AndroidAuthStatus
 import app.kaset.mobile.kasetcore.AndroidBackupImportResult
@@ -96,6 +99,24 @@ class KasetRepository(context: Context) {
 
     suspend fun removeFromPlaylist(id: String, videoId: String): Result<Boolean> =
         io { it.removeTrackFromPlaylist(id, videoId) }
+
+    // ------------------------------------------------------ audio engine v1.3.0
+
+    suspend fun audioSettings(): Result<AndroidAudioSettings> =
+        io {
+            it.audioSettings().also { s -> if (s.deckSfx) DeckSfx.siapkan(it) }
+        }
+
+    suspend fun audioPresets(): List<AndroidEqPreset> =
+        io { it.audioEqPresets() }.getOrElse { emptyList() }
+
+    /** `blok` memanggil salah satu FFI `audio*` yang mengembalikan setelan baru. */
+    suspend fun ubahAudio(
+        blok: (KasetCoreHandle) -> AndroidAudioSettings,
+    ): Result<AndroidAudioSettings> =
+        io {
+            blok(it).also { s -> if (s.deckSfx) DeckSfx.siapkan(it) }
+        }
 
     // ---------------------------------------------------------- offline 4B-2
 

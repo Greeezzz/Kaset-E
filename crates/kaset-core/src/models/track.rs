@@ -102,6 +102,10 @@ pub struct ResolvedStream {
     /// diagnostik dan diteruskan ke proxy audio.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client: Option<String>,
+    /// `playerConfig.audioConfig.loudnessDb` dari InnerTube (relatif terhadap
+    /// -14 LUFS). `None` bila client/resolver tidak menyediakannya.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loudness_db: Option<f32>,
 }
 
 impl ResolvedStream {

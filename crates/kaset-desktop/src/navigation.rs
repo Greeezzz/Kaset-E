@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui::Context;
 
 use kaset_core::db;
+use kaset_core::deck_sfx::SfxDek;
 use kaset_core::models::Track;
 
 use crate::model::{muat_recent, ActiveView, PlaylistRow, SearchState, TrackRow};
@@ -69,6 +70,9 @@ impl Root {
         self.search_note = None;
 
         self.lyrics_open = false;
+        if self.view == ActiveView::Kaset && view != ActiveView::Kaset {
+            self.sfx(SfxDek::TutupDek);
+        }
         self.view = view;
         match view {
             ActiveView::Home => {
@@ -159,6 +163,7 @@ impl Root {
     pub(crate) fn buka_kaset(&mut self, cx: &mut Context<Self>) {
         if self.view != ActiveView::Kaset {
             self.kaset_prev = self.view;
+            self.sfx(SfxDek::BukaDek);
         }
         self.view = ActiveView::Kaset;
         self.search_state = SearchState::Idle;

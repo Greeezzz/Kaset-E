@@ -317,6 +317,8 @@ impl OfflineManager {
             .resolve(&item.video_id, Quality::High)
             .await
             .map_err(|e| format!("resolve gagal: {e}"))?;
+        // Disimpan agar normalisasi tetap bekerja saat diputar offline.
+        kaset_core::db::loudness::selesaikan(&self.state.db, &item.video_id, stream.loudness_db);
         if flag.load(Ordering::SeqCst) {
             return Err("dibatalkan".into());
         }

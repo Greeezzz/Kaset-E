@@ -1,6 +1,7 @@
 pub mod export;
 pub mod library;
 pub mod listen;
+pub mod loudness;
 pub mod lyrics;
 pub(crate) mod migrations;
 pub mod offline;

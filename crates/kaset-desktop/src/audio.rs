@@ -5,9 +5,16 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use rodio::{Decoder, OutputStream, Sink, Source};
+use kaset_core::audio_dsp::AudioSettings;
+use kaset_core::deck_sfx::{self, SfxDek};
+use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use tokio::sync::Notify;
+
+use crate::dsp_source::{KontrolDsp, SumberDsp};
+
+/// Laju sintesis SFX dek; rodio me-resample ke laju perangkat.
+const SFX_RATE: u32 = 44_100;
 
 /// Ukuran satu halaman buffer sparse (256 KiB).
 pub const PAGE_SIZE: usize = 256 * 1024;
@@ -33,6 +40,8 @@ pub struct AudioSnapshot {
     /// Volume aktif (0.0..=1.0). Disimpan di snapshot agar UI bisa menampilkan
     /// level tanpa perlu bertanya ke thread audio.
     pub volume: f32,
+    /// `loudnessDb` lagu aktif (untuk info gain di panel audio).
+    pub loudness_db: Option<f32>,
 }
 
 impl Default for AudioSnapshot {
@@ -43,6 +52,7 @@ impl Default for AudioSnapshot {
             position_ms: 0,
             finished: false,
             volume: 0.85,
+            loudness_db: None,
         }
     }
 }
@@ -61,6 +71,8 @@ enum AudioCmd {
     SetVolume(f32),
     /// Seek absolut ke posisi milidetik.
     Seek(i64),
+    /// Bunyikan suara mekanik dek di atas audio yang sedang jalan.
+    Sfx(SfxDek),
 }
 
 /// Sumber audio yang bisa dibaca + di-seek, dibungkus trait object supaya
@@ -1036,11 +1048,27 @@ enum PlaySource {
 }
 
 impl PlaySource {
-    fn append_to(self, sink: &Sink) {
+    /// Append lewat audio engine (normalisasi + EQ) apa pun jalur dekodenya.
+    fn append_to(self, sink: &Sink, dsp: &Arc<KontrolDsp>) {
         match self {
-            PlaySource::Native(d) => sink.append(*d),
-            PlaySource::Symphonia(s) => sink.append(*s),
+            PlaySource::Native(d) => {
+                sink.append(SumberDsp::baru(d.convert_samples::<f32>(), Arc::clone(dsp)))
+            }
+            PlaySource::Symphonia(s) => sink.append(SumberDsp::baru(*s, Arc::clone(dsp))),
         }
+    }
+}
+
+/// Campur satu SFX ke output, terpisah dari sink lagu (tidak menyela/menjeda).
+fn bunyikan_sfx(handle: &OutputStreamHandle, jenis: SfxDek, volume: f32) {
+    // Mengikuti volume aplikasi: mute = SFX ikut diam.
+    if volume <= 0.001 {
+        return;
+    }
+    let pcm = deck_sfx::sintesis(jenis, SFX_RATE);
+    let sumber = rodio::buffer::SamplesBuffer::new(1, SFX_RATE, pcm).amplify(volume.sqrt());
+    if let Err(e) = handle.play_raw(sumber) {
+        tracing::debug!(error = %e, "SFX dek gagal diputar");
     }
 }
 
@@ -1109,6 +1137,7 @@ pub struct AudioEngine {
     tx: Sender<AudioCmd>,
     state: Arc<Mutex<AudioSnapshot>>,
     active_stream: Mutex<Option<Arc<PagedSparseBuffer>>>,
+    dsp: Arc<KontrolDsp>,
 }
 
 impl AudioEngine {
@@ -1116,6 +1145,8 @@ impl AudioEngine {
         let (tx, rx) = mpsc::channel::<AudioCmd>();
         let state = Arc::new(Mutex::new(AudioSnapshot::default()));
         let state_bg = Arc::clone(&state);
+        let dsp = Arc::new(KontrolDsp::default());
+        let dsp_bg = Arc::clone(&dsp);
 
         std::thread::Builder::new()
             .name("kaset-audio".into())
@@ -1164,7 +1195,7 @@ impl AudioEngine {
                                         let new_sink = Sink::try_new(&handle)
                                             .map_err(|e| format!("sink audio: {e}"))?;
                                         new_sink.set_volume(volume);
-                                        source.append_to(&new_sink);
+                                        source.append_to(&new_sink, &dsp_bg);
                                         Ok::<_, String>(new_sink)
                                     }),
                                 );
@@ -1246,7 +1277,7 @@ impl AudioEngine {
                                         let new_sink = Sink::try_new(&handle)
                                             .map_err(|e| format!("sink audio: {e}"))?;
                                         new_sink.set_volume(volume);
-                                        source.append_to(&new_sink);
+                                        source.append_to(&new_sink, &dsp_bg);
                                         Ok::<_, String>((new_sink, guard))
                                     }),
                                 );
@@ -1338,6 +1369,7 @@ impl AudioEngine {
                                     st.volume = volume;
                                 }
                             }
+                            AudioCmd::Sfx(jenis) => bunyikan_sfx(&handle, jenis, volume),
                             AudioCmd::Seek(ms) => {
                                 let target = ms.max(0) as u64;
                                 match sink {
@@ -1393,6 +1425,7 @@ impl AudioEngine {
             tx,
             state,
             active_stream: Mutex::new(None),
+            dsp,
         }
     }
 
@@ -1412,12 +1445,35 @@ impl AudioEngine {
             s.status = PlaybackStatus::Loading;
             s.position_ms = 0;
             s.finished = false;
+            s.loudness_db = None;
             Some(prev)
         } else {
             None
         };
         self.swap_active_stream(None);
         let _ = self.tx.send(AudioCmd::Stop(prev_gen));
+        self.dsp.atur_loudness(None);
+    }
+
+    /// Terapkan preferensi audio engine (berlaku live, dengan ramp).
+    pub fn atur_audio(&self, settings: &AudioSettings) {
+        self.dsp.atur(settings);
+    }
+
+    /// Loudness lagu `generation`. Panggil sebelum `play_stream`/`play_bytes`
+    /// supaya lagu langsung mulai di gain yang benar.
+    pub fn set_loudness(&self, generation: u64, loudness_db: Option<f32>) {
+        if let Ok(mut s) = self.state.lock() {
+            if s.generation != generation {
+                return;
+            }
+            s.loudness_db = loudness_db;
+            self.dsp.atur_loudness(loudness_db);
+        }
+    }
+
+    pub fn bunyikan(&self, jenis: SfxDek) {
+        let _ = self.tx.send(AudioCmd::Sfx(jenis));
     }
 
     pub fn set_error(&self, generation: u64, message: String) {

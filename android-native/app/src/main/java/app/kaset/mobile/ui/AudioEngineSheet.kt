@@ -1,0 +1,368 @@
+package app.kaset.mobile.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import app.kaset.mobile.audio.KasetAudioBus
+import app.kaset.mobile.audio.KasetDsp
+import app.kaset.mobile.audio.PlaybackUiState
+import app.kaset.mobile.kasetcore.AndroidAudioSettings
+import app.kaset.mobile.ui.theme.KasetAccent
+import app.kaset.mobile.ui.theme.KasetAccentInk
+import app.kaset.mobile.ui.theme.KasetAccentSoft
+import app.kaset.mobile.ui.theme.KasetAccentText
+import app.kaset.mobile.ui.theme.KasetInk
+import app.kaset.mobile.ui.theme.KasetInkMuted
+import app.kaset.mobile.ui.theme.KasetLine
+import app.kaset.mobile.ui.theme.KasetLineStrong
+import app.kaset.mobile.ui.theme.KasetPanel
+import app.kaset.mobile.ui.theme.KasetPanel3
+import app.kaset.mobile.ui.theme.KasetSegFill
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private val LABEL_BAND = listOf("32", "64", "125", "250", "500", "1K", "2K", "4K", "8K", "16K")
+private const val MAKS = KasetDsp.GAIN_MAKS_DB
+private const val KODE_TAPE = "tape_warmth"
+private const val KODE_CUSTOM = "custom"
+
+/** Di bawah lebar ini slider dibagi dua baris (tiap kolom tetap ≥ 48dp). */
+private val LEBAR_SATU_BARIS = 520.dp
+
+private fun teksDb(db: Float): String =
+    if (db == 0f) "0" else String.format(Locale.US, "%+.1f", db)
+
+/**
+ * AUDIO ENGINE: normalisasi volume, EQ grafis 10-band, preset, dan suara
+ * mekanik dek. `SheetPanel` sudah membawa perisai sentuh anti klik-tembus.
+ */
+@Composable
+fun AudioEngineSheet(
+    model: KasetAppModel,
+    state: PlaybackUiState,
+    onClose: () -> Unit,
+) {
+    LaunchedEffect(Unit) { model.muatAudio() }
+    val loudness by KasetAudioBus.loudnessAktif.collectAsState()
+
+    SheetPanel(judul = "Audio Engine", onTutup = onClose) {
+        val setelan = model.audio
+        if (setelan == null) {
+            Row(Modifier.padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                LoadingDot()
+                Spacer(Modifier.width(10.dp))
+                Text("MEMUAT…", style = Mono10, color = KasetInkMuted)
+            }
+        } else {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val satuBaris = maxWidth >= LEBAR_SATU_BARIS
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
+                        .padding(bottom = 16.dp),
+                ) {
+                    val infoNormalisasi = when {
+                        !setelan.normalize -> I18n.p("NONAKTIF", "OFF")
+                        loudness != null -> {
+                            val gain = KasetDsp.gainNormalisasiDb(loudness)
+                            I18n.p("LAGU INI", "THIS TRACK") + ": " +
+                                String.format(Locale.US, "%+.1f dB", gain)
+                        }
+                        state.videoId != null ->
+                            I18n.p("LAGU INI: DATA TIDAK ADA (0 dB)", "THIS TRACK: NO DATA (0 dB)")
+                        else -> I18n.p("BELUM ADA LAGU", "NO TRACK")
+                    }
+                    BarisSakelar(
+                        judul = I18n.p("NORMALISASI VOLUME", "VOLUME NORMALIZATION"),
+                        keterangan = "TARGET -14 LUFS · $infoNormalisasi",
+                        aktif = setelan.normalize,
+                        onUbah = { model.setNormalisasi(it) },
+                    )
+                    Divider()
+                    BarisSakelar(
+                        judul = I18n.p("EQ GRAFIS 10-BAND", "10-BAND GRAPHIC EQ"),
+                        keterangan = if (setelan.eqEnabled) {
+                            I18n.p("AKTIF · PREAMP OTOMATIS", "ON · AUTO PREAMP")
+                        } else {
+                            I18n.p("NONAKTIF", "OFF")
+                        },
+                        aktif = setelan.eqEnabled,
+                        onUbah = { model.setEqAktif(it) },
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (p in model.audioPresets) {
+                            ChipPreset(p.label, p.code, setelan) { model.pilihPreset(p.code) }
+                        }
+                        ChipPreset("CUSTOM", KODE_CUSTOM, setelan) { model.pilihPreset(KODE_CUSTOM) }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    val kelompok = if (satuBaris) {
+                        listOf(0 until KasetDsp.BAND)
+                    } else {
+                        listOf(0 until 5, 5 until KasetDsp.BAND)
+                    }
+                    for (baris in kelompok) {
+                        Row(Modifier.fillMaxWidth()) {
+                            for (i in baris) {
+                                SliderBand(
+                                    indeks = i,
+                                    db = setelan.bands.getOrElse(i) { 0f },
+                                    aktif = setelan.eqEnabled,
+                                    onGeser = { model.geserBand(i, it) },
+                                    onSelesai = { model.simpanBand(i, it) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    KasetButton("RESET EQ", { model.resetEq() }, kecil = true)
+                    Spacer(Modifier.height(6.dp))
+                    Divider()
+                    BarisSakelar(
+                        judul = I18n.p("SUARA MEKANIK DEK", "DECK SFX"),
+                        keterangan = I18n.p(
+                            "KLIK KASET SAAT PLAY, NEXT, DAN BUKA/TUTUP DEK",
+                            "CASSETTE CLICKS ON PLAY, SKIP, AND DECK OPEN/CLOSE",
+                        ),
+                        aktif = setelan.deckSfx,
+                        onUbah = { model.setDeckSfx(it) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BarisSakelar(
+    judul: String,
+    keterangan: String,
+    aktif: Boolean,
+    onUbah: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .toggleable(value = aktif, role = Role.Switch, onValueChange = onUbah)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(judul, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+            Spacer(Modifier.height(3.dp))
+            Text(keterangan, style = Mono10, color = KasetInkMuted)
+        }
+        Spacer(Modifier.width(12.dp))
+        val bentuk = ChamferShape(6.dp)
+        Box(
+            Modifier
+                .width(44.dp)
+                .height(24.dp)
+                .clip(bentuk)
+                .background(if (aktif) KasetAccent else KasetPanel3)
+                .border(1.dp, if (aktif) KasetAccent else KasetLineStrong, bentuk)
+                .padding(3.dp),
+            contentAlignment = if (aktif) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier
+                    .width(18.dp)
+                    .height(18.dp)
+                    .background(if (aktif) KasetAccentInk else KasetInkMuted),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChipPreset(
+    label: String,
+    kode: String,
+    setelan: AndroidAudioSettings,
+    onClick: () -> Unit,
+) {
+    val dipilih = setelan.eqEnabled && setelan.preset == kode
+    // TAPE WARMTH = preset khas Kaset: disorot walau belum dipilih.
+    val khas = kode == KODE_TAPE
+    val bentuk = ChamferShape(6.dp)
+    Box(
+        Modifier
+            .heightIn(min = 48.dp)
+            .selectable(selected = dipilih, role = Role.RadioButton, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .height(34.dp)
+                .clip(bentuk)
+                .background(
+                    when {
+                        dipilih -> KasetAccent
+                        khas -> KasetAccentSoft
+                        else -> KasetPanel
+                    },
+                )
+                .border(1.dp, if (dipilih || khas) KasetAccent else KasetLine, bentuk)
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                style = Mono10.copy(fontWeight = if (dipilih || khas) FontWeight.Bold else FontWeight.Medium),
+                color = when {
+                    dipilih -> KasetAccentInk
+                    khas -> KasetAccentText
+                    else -> KasetInkMuted
+                },
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** Satu slider vertikal: ketuk atau seret; TalkBack lewat usap atas/bawah. */
+@Composable
+private fun SliderBand(
+    indeks: Int,
+    db: Float,
+    aktif: Boolean,
+    onGeser: (Float) -> Unit,
+    onSelesai: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val geser by rememberUpdatedState(onGeser)
+    val selesai by rememberUpdatedState(onSelesai)
+    val nilai by rememberUpdatedState(db)
+    val warnaIsi = if (aktif) KasetSegFill else KasetInkMuted
+    val warnaRel = KasetPanel3
+    val warnaNol = KasetLineStrong
+    val label = LABEL_BAND[indeks]
+
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            teksDb(db),
+            style = Mono10,
+            color = if (aktif && db != 0f) KasetAccentText else KasetInkMuted,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(136.dp)
+                .clearAndSetSemantics {
+                    contentDescription = "Band $label hertz"
+                    stateDescription = teksDb(nilai) + " desibel"
+                    progressBarRangeInfo = ProgressBarRangeInfo(nilai, -MAKS..MAKS, 23)
+                    setProgress { target ->
+                        val baru = target.coerceIn(-MAKS, MAKS).roundToInt().toFloat()
+                        selesai(baru)
+                        true
+                    }
+                }
+                .pointerInput(indeks) {
+                    detectTapGestures { posisi ->
+                        selesai(dbDariPosisi(posisi.y, size.height.toFloat()))
+                    }
+                }
+                .pointerInput(indeks) {
+                    var terakhir = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { posisi ->
+                            terakhir = dbDariPosisi(posisi.y, size.height.toFloat())
+                            geser(terakhir)
+                        },
+                        onDragEnd = { selesai(terakhir) },
+                        onDragCancel = { selesai(terakhir) },
+                        onVerticalDrag = { perubahan, _ ->
+                            perubahan.consume()
+                            terakhir = dbDariPosisi(perubahan.position.y, size.height.toFloat())
+                            geser(terakhir)
+                        },
+                    )
+                },
+        ) {
+            val tengahX = size.width / 2f
+            val tengahY = size.height / 2f
+            val lebarRel = 4.dp.toPx()
+            val y = tengahY - (db.coerceIn(-MAKS, MAKS) / MAKS) * tengahY
+            val tinggiKenop = 8.dp.toPx()
+            drawRect(warnaRel, Offset(tengahX - lebarRel / 2f, 0f), Size(lebarRel, size.height))
+            drawRect(warnaNol, Offset(tengahX - 12.dp.toPx(), tengahY), Size(24.dp.toPx(), 1.dp.toPx()))
+            drawRect(
+                warnaIsi,
+                Offset(tengahX - lebarRel / 2f, minOf(y, tengahY)),
+                Size(lebarRel, abs(y - tengahY)),
+            )
+            drawRect(
+                warnaIsi,
+                Offset(tengahX - 14.dp.toPx(), (y - tinggiKenop / 2f).coerceIn(0f, size.height - tinggiKenop)),
+                Size(28.dp.toPx(), tinggiKenop),
+            )
+        }
+        Text(
+            label,
+            style = Mono10.copy(fontWeight = FontWeight.Bold),
+            color = KasetInk,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
+    }
+}
+
+/** Posisi vertikal → dB, dibulatkan 0.5 dB. */
+private fun dbDariPosisi(y: Float, tinggi: Float): Float {
+    if (tinggi <= 1f) return 0f
+    val frac = (y / tinggi).coerceIn(0f, 1f)
+    return ((0.5f - frac) * 2f * MAKS * 2f).roundToInt() / 2f
+}

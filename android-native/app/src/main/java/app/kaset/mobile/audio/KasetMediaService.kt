@@ -53,6 +53,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 private data class PrefetchedStream(val stream: AndroidStream, val savedAtMs: Long)
@@ -207,7 +208,8 @@ class KasetMediaService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
-        player = ExoPlayer.Builder(this)
+        // v1.3.0: normalisasi + EQ dipasang sebagai AudioProcessor di sink.
+        player = ExoPlayer.Builder(this, KasetRenderersFactory(this))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -219,6 +221,8 @@ class KasetMediaService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         player.addListener(playerListener)
+        player.addListener(loudnessListener)
+        muatPreferensiAudio()
 
         session = MediaSession.Builder(this, sessionPlayer)
             .setCallback(sessionCallback)
@@ -304,6 +308,56 @@ class KasetMediaService : MediaSessionService() {
         session = null
         player.release()
         super.onDestroy()
+    }
+
+    // ------------------------------------------------------- audio engine v1.3.0
+
+    /** `loudnessDb` per videoId yang sumbernya sudah disiapkan. */
+    private val loudnessTrek = ConcurrentHashMap<String, Float>()
+
+    private fun catatLoudness(videoId: String, loudnessDb: Float?) {
+        if (loudnessDb == null) loudnessTrek.remove(videoId) else loudnessTrek[videoId] = loudnessDb
+    }
+
+    /** Beri prosesor gain lagu aktif + lagu pre-queue. */
+    private fun terapkanLoudness() {
+        val idx = player.currentMediaItemIndex
+        val adaBerikut = idx >= 0 && idx + 1 < player.mediaItemCount
+        val kini = player.currentMediaItem?.mediaId
+        val berikut = if (adaBerikut) player.getMediaItemAt(idx + 1).mediaId else null
+        KasetAudioBus.aturTrek(
+            kini?.let { loudnessTrek[it] },
+            berikut?.let { loudnessTrek[it] },
+            adaBerikut,
+        )
+    }
+
+    // Satu pintu untuk semua perubahan playlist/transisi/seek; tidak menyentuh
+    // logika `playerListener` yang sudah ada.
+    private val loudnessListener = object : Player.Listener {
+        override fun onEvents(p: Player, events: Player.Events) {
+            if (events.containsAny(
+                    Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_POSITION_DISCONTINUITY,
+                )
+            ) {
+                terapkanLoudness()
+            }
+        }
+    }
+
+    /** Preferensi tersimpan berlaku walau UI belum pernah dibuka. */
+    private fun muatPreferensiAudio() {
+        scope.launch {
+            val handle = coreHandle() ?: return@launch
+            val setelan = withContext(Dispatchers.IO) {
+                runCatching {
+                    handle.audioSettings().also { if (it.deckSfx) DeckSfx.siapkan(handle) }
+                }.getOrNull()
+            } ?: return@launch
+            KasetAudioBus.terapkan(setelan)
+        }
     }
 
     /** Inisialisasi kaset-core di IO; dipakai bersama Activity lewat CoreProvider. */
@@ -779,6 +833,7 @@ class KasetMediaService : MediaSessionService() {
         val dataSourceFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(stream.headers)
+        catatLoudness(track.videoId, stream.loudnessDb)
         val item = MediaItem.Builder()
             .setMediaId(track.videoId)
             .setUri(stream.url)
@@ -806,7 +861,10 @@ class KasetMediaService : MediaSessionService() {
     private fun infoOffline(handle: KasetCoreHandle?, videoId: String): OfflineTrackInfo? {
         val info = runCatching { handle?.cekFileOffline(videoId) }.getOrNull() ?: return null
         val file = File(info.filePath)
-        return info.takeIf { file.exists() && file.length() > 0L }
+        if (!file.exists() || file.length() <= 0L) return null
+        // File offline: pakai loudness yang tersimpan saat diunduh/di-resolve.
+        catatLoudness(videoId, runCatching { handle?.audioLoudnessDb(videoId) }.getOrNull())
+        return info
     }
 
     /**

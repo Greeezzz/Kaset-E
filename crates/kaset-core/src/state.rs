@@ -348,6 +348,8 @@ impl StreamResolver for DesktopHybridResolver {
         quality: crate::models::Quality,
     ) -> crate::error::AppResult<crate::models::ResolvedStream> {
         let mut last_err = None;
+        // Loudness dari InnerTube tetap berlaku walau audionya diambil yt-dlp.
+        let mut loudness = None;
         if !self.primary.sedang_cooldown() {
             match self.primary.resolve(video_id, quality).await {
                 Ok(stream) if is_symphonia_compatible_mime(&stream.mime) => {
@@ -359,6 +361,7 @@ impl StreamResolver for DesktopHybridResolver {
                         mime = %stream.mime,
                         "InnerTube mengembalikan format non-MP4/MP3; fallback ke yt-dlp"
                     );
+                    loudness = stream.loudness_db;
                     last_err = Some(crate::error::AppError::invalid(format!(
                         "mime tidak didukung desktop: {}",
                         stream.mime
@@ -376,7 +379,10 @@ impl StreamResolver for DesktopHybridResolver {
         }
         let yd = self.fallback.read().clone();
         if let Some(yd) = yd {
-            return yd.resolve(video_id, quality).await;
+            return yd.resolve(video_id, quality).await.map(|mut s| {
+                s.loudness_db = s.loudness_db.or(loudness);
+                s
+            });
         }
         Err(last_err.unwrap_or_else(|| {
             crate::error::AppError::invalid("InnerTube cooldown dan yt-dlp belum tersedia")
@@ -390,6 +396,7 @@ impl StreamResolver for DesktopHybridResolver {
         client: &str,
     ) -> crate::error::AppResult<crate::models::ResolvedStream> {
         let mut last_err = None;
+        let mut loudness = None;
         if !self.primary.sedang_cooldown() {
             match self
                 .primary
@@ -406,6 +413,7 @@ impl StreamResolver for DesktopHybridResolver {
                         mime = %stream.mime,
                         "InnerTube resolve_with_client non-MP4/MP3; fallback ke yt-dlp"
                     );
+                    loudness = stream.loudness_db;
                     last_err = Some(crate::error::AppError::invalid(format!(
                         "mime tidak didukung desktop: {}",
                         stream.mime
@@ -424,7 +432,13 @@ impl StreamResolver for DesktopHybridResolver {
         }
         let yd = self.fallback.read().clone();
         if let Some(yd) = yd {
-            return yd.resolve_with_client(video_id, quality, client).await;
+            return yd
+                .resolve_with_client(video_id, quality, client)
+                .await
+                .map(|mut s| {
+                    s.loudness_db = s.loudness_db.or(loudness);
+                    s
+                });
         }
         Err(last_err.unwrap_or_else(|| {
             crate::error::AppError::invalid("InnerTube cooldown dan yt-dlp belum tersedia")

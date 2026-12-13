@@ -29,6 +29,14 @@ import app.kaset.mobile.kasetcore.AndroidTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import app.kaset.mobile.audio.DeckSfx
+import app.kaset.mobile.audio.KasetAudioBus
+import app.kaset.mobile.audio.terapkan
+import app.kaset.mobile.kasetcore.AndroidAudioSettings
+import app.kaset.mobile.kasetcore.AndroidEqPreset
+import app.kaset.mobile.kasetcore.KasetCoreHandle
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** State aplikasi A3. Bukan ViewModel: dibuat sekali di `KasetApp` dengan `remember`. */
 class KasetAppModel(
@@ -166,6 +174,70 @@ class KasetAppModel(
     private var syncDengarJob: Job? = null
     private var pesanTimerJob: Job? = null
     private var pendingSync = false
+
+    // ------------------------------------------------------ audio engine v1.3.0
+
+    /** Preferensi audio; `null` sampai termuat dari core. */
+    var audio by mutableStateOf<AndroidAudioSettings?>(null)
+        private set
+    var audioPresets by mutableStateOf<List<AndroidEqPreset>>(emptyList())
+        private set
+    /** Menjaga urutan tulis: FFI audio membaca-ubah-simpan tanpa lock. */
+    private val kunciAudio = Mutex()
+
+    fun muatAudio() {
+        scope.launch {
+            kunciAudio.withLock {
+                if (audioPresets.isEmpty()) audioPresets = repo.audioPresets()
+                repo.audioSettings().onSuccess { terapkanAudio(it) }
+            }
+        }
+    }
+
+    private fun terapkanAudio(s: AndroidAudioSettings) {
+        audio = s
+        KasetAudioBus.terapkan(s)
+    }
+
+    private fun ubahAudio(blok: (KasetCoreHandle) -> AndroidAudioSettings, sesudah: () -> Unit = {}) {
+        scope.launch {
+            kunciAudio.withLock {
+                repo.ubahAudio(blok)
+                    .onSuccess {
+                        terapkanAudio(it)
+                        sesudah()
+                    }
+                    .onFailure { laporGalat(pesanError(it)) }
+            }
+        }
+    }
+
+    fun setNormalisasi(aktif: Boolean) = ubahAudio({ it.audioSetNormalize(aktif) })
+
+    fun setEqAktif(aktif: Boolean) = ubahAudio({ it.audioSetEqEnabled(aktif) })
+
+    fun pilihPreset(kode: String) = ubahAudio({ it.audioSelectPreset(kode) })
+
+    fun resetEq() = ubahAudio({ it.audioResetEq() })
+
+    fun setDeckSfx(aktif: Boolean) =
+        ubahAudio({ it.audioSetDeckSfx(aktif) }, sesudah = { DeckSfx.mainkan(DeckSfx.PUTAR) })
+
+    /** Selama diseret: terapkan ke prosesor tanpa menulis DB. */
+    fun geserBand(indeks: Int, db: Float) {
+        val kini = audio ?: return
+        val band = kini.bands.toMutableList()
+        if (indeks !in band.indices || (kini.eqEnabled && band[indeks] == db)) return
+        band[indeks] = db
+        terapkanAudio(
+            kini.copy(eqEnabled = true, preset = "custom", bands = band, effectiveBands = band),
+        )
+    }
+
+    fun simpanBand(indeks: Int, db: Float) {
+        geserBand(indeks, db)
+        ubahAudio({ it.audioSetBand(indeks.toUInt(), db) })
+    }
 
     fun muatAwal() {
         scope.launch {
