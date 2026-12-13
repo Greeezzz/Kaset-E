@@ -15,7 +15,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 6
-        versionName = "1.1.1"
+        versionName = "1.3.0"
 
         // Satu ABI saja: APK tidak membawa empat salinan Rust/JNA.
         ndk {
