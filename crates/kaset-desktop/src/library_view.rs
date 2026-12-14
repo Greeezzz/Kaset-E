@@ -33,7 +33,7 @@ impl Root {
                         .justify_center()
                         .gap_3()
                         .child(ui::empty_state(
-                            "BELUM ADA DATA // SIAGA",
+                            "BELUM ADA DATA",
                             "Pilih playlist di sidebar, atau tekan Ctrl+K untuk mencari lagu.",
                         ))
                         .child(
@@ -572,7 +572,7 @@ impl Root {
                     "Unduh lagu dari menu titik tiga agar bisa diputar tanpa internet.",
                 ),
                 _ => (
-                    "BELUM ADA LAGU // SIAGA",
+                    "BELUM ADA LAGU",
                     "Playlist ini masih kosong. Cari lagu (Ctrl+K) lalu tambahkan.",
                 ),
             };

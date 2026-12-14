@@ -682,9 +682,9 @@ fn fmt_durasi(ms: i64) -> String {
     let s = (ms / 1000).max(0);
     let (j, m) = (s / 3600, (s % 3600) / 60);
     if j > 0 {
-        format!("{j}J {m:02}M")
+        format!("{j} JAM {m:02} MNT")
     } else {
-        format!("{m}M {:02}D", s % 60)
+        format!("{m} MNT {:02} DTK", s % 60)
     }
 }
 

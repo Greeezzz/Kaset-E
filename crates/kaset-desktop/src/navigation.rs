@@ -160,11 +160,21 @@ impl Root {
     }
 
     /// Buka DEK KASET, mengingat view sebelumnya untuk tombol TUTUP/Esc.
+    /// Taruh kursor di kolom cari atas (Ctrl+K dan tombol "CARI LAGU").
+    pub(crate) fn fokus_cari(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        self.search_force_closed = false;
+        self.search_state = SearchState::Idle;
+        self.search_focus.focus(window);
+        cx.notify();
+    }
+
     pub(crate) fn buka_kaset(&mut self, cx: &mut Context<Self>) {
         if self.view != ActiveView::Kaset {
             self.kaset_prev = self.view;
             self.sfx(SfxDek::BukaDek);
         }
+        // Lirik lebar menimpa area tengah; tutup supaya deknya kelihatan.
+        self.lyrics_open = false;
         self.view = ActiveView::Kaset;
         self.search_state = SearchState::Idle;
         cx.notify();

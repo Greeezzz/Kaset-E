@@ -114,7 +114,8 @@ pub fn label_offset(ms: i64) -> String {
 /// Isi lirik saja (tanpa strip alat) — dipakai Mode Lirik Lebar.
 pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     let mut body = div().flex_1().min_h(px(0.0)).w_full().flex().flex_col();
-    if root.lyrics_search_open {
+    // Di lirik fullscreen panelnya digambar lapisan fullscreen sendiri.
+    if root.lyrics_search_open && !root.lyrics_fullscreen {
         body = body.child(render_search(root, window, cx));
     }
 
@@ -166,7 +167,7 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                             .text_xs()
                             .font_family(theme::font_mono())
                             .text_color(theme::accent_text())
-                            .child("SYS // LIRIK TIDAK ADA"),
+                            .child("LIRIK TIDAK ADA"),
                     )
                     .child(
                         div()
@@ -183,17 +184,10 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                             .items_center()
                             .gap_2()
                             .child(
-                                ui::primary("lyr-open-search", "CARI LRCLIB")
+                                ui::primary("lyr-open-search", "CARI LIRIK")
                                     .min_w(px(240.0))
-                                    .on_click(cx.listener(|this, _, _window, cx| {
-                                        this.lyrics_search_open = true;
-                                        if this.lyrics_search_input.is_empty() {
-                                            if let Some(t) = &this.selected_track {
-                                                this.lyrics_search_input =
-                                                    format!("{} {}", t.title, t.artist);
-                                            }
-                                        }
-                                        cx.notify();
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.buka_cari_lirik(window, cx)
                                     })),
                             )
                             .child(
@@ -496,17 +490,8 @@ fn render_line(
 }
 
 /// Input + hasil pencarian manual LRCLIB.
-fn render_search(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
+pub(crate) fn render_search(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     let focused = root.lyrics_search_focus.is_focused(window);
-    let shown = if root.lyrics_search_input.is_empty() && !focused {
-        "Judul / artis untuk dicari di LRCLIB".to_string()
-    } else {
-        format!(
-            "{}{}",
-            root.lyrics_search_input,
-            if focused { "|" } else { "" }
-        )
-    };
 
     let mut panel = div()
         .w_full()
@@ -542,11 +527,6 @@ fn render_search(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                     } else {
                         theme::line()
                     })
-                    .text_color(if root.lyrics_search_input.is_empty() {
-                        theme::muted()
-                    } else {
-                        theme::ink()
-                    })
                     .overflow_hidden()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -556,47 +536,41 @@ fn render_search(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                             cx.notify();
                         }),
                     )
-                    .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _w, cx| {
-                        cx.stop_propagation();
-                        let ks = &ev.keystroke;
-                        if ks.modifiers.control && ks.key == "v" {
-                            if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                                this.lyrics_search_input.push_str(text.trim());
-                            }
-                            cx.notify();
+                    .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                        // Tab diteruskan ke handler root (pindah fokus).
+                        if ev.keystroke.key == "tab" {
                             return;
                         }
-                        match ks.key.as_str() {
-                            "backspace" => {
-                                this.lyrics_search_input.pop();
-                            }
-                            "enter" => {
-                                this.jalankan_cari_lirik(cx);
-                                return;
-                            }
-                            "escape" => {
-                                this.lyrics_search_open = false;
-                            }
-                            _ => {
-                                if let Some(ch) = ks.key_char.as_ref() {
-                                    if !ks.modifiers.control && !ks.modifiers.platform {
-                                        this.lyrics_search_input.push_str(ch);
-                                    }
-                                }
-                            }
+                        cx.stop_propagation();
+                        match crate::bidang_teks::ketik(
+                            &mut this.lyrics_search_input,
+                            &mut this.lyrics_search_caret,
+                            &ev.keystroke,
+                            200,
+                            cx,
+                        ) {
+                            crate::bidang_teks::Hasil::Kirim => this.jalankan_cari_lirik(cx),
+                            crate::bidang_teks::Hasil::Batal => this.tutup_cari_lirik(window, cx),
+                            crate::bidang_teks::Hasil::Lanjut => cx.notify(),
                         }
-                        cx.notify();
                     }))
-                    .child(SharedString::from(shown)),
+                    .child(crate::bidang_teks::isi(
+                        cx.entity(),
+                        &root.lyrics_search_input,
+                        root.lyrics_search_caret,
+                        root.lyrics_search_focus.clone(),
+                        root.lyrics_search_tampil.clone(),
+                        "Judul / artis untuk dicari di LRCLIB",
+                        |r| Some((&mut r.lyrics_search_input, &mut r.lyrics_search_caret)),
+                    )),
             )
             .child(
                 ui::primary("lyr-search-run", "CARI")
                     .on_click(cx.listener(|this, _, _w, cx| this.jalankan_cari_lirik(cx))),
             )
             .child(ui::ghost("lyr-search-close", "x").on_click(cx.listener(
-                |this, _, _window, cx| {
-                    this.lyrics_search_open = false;
-                    cx.notify();
+                |this, _, window, cx| {
+                    this.tutup_cari_lirik(window, cx);
                 },
             ))),
     );
@@ -624,49 +598,52 @@ fn render_search(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
             .duration
             .map(|d| format!("{}:{:02}", (d as u64) / 60, (d as u64) % 60))
             .unwrap_or_else(|| "--:--".into());
-        let tag = if k.synced { "SYNCED" } else { "PLAIN" };
+        let tag = if k.synced { "TERSINKRON" } else { "TEKS BIASA" };
         let tag_color = if k.synced {
             theme::accent_text()
         } else {
             theme::muted()
         };
-        panel =
-            panel.child(
-                div()
-                    .id(SharedString::from(format!("lyr-cand-{i}")))
-                    .cursor_pointer()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_2()
-                    .border_b_1()
-                    .border_color(theme::line())
-                    .hover(|s| s.bg(theme::panel_2()))
-                    .on_click(cx.listener(move |this, _, _window, cx| {
-                        this.terapkan_kandidat(lrc.clone(), cx)
-                    }))
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(theme::ink())
-                            .child(SharedString::from(k.track_name.clone())),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap_2()
-                            .text_xs()
-                            .font_family(theme::font_mono())
-                            .child(
-                                div()
-                                    .text_color(theme::muted())
-                                    .child(SharedString::from(k.artist_name.clone())),
-                            )
-                            .child(div().text_color(theme::line_strong()).child(durasi))
-                            .child(div().text_color(tag_color).child(tag)),
-                    ),
-            );
+        panel = panel.child(
+            div()
+                .id(SharedString::from(format!("lyr-cand-{i}")))
+                .cursor_pointer()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_2()
+                .border_b_1()
+                .border_color(theme::line())
+                .hover(|s| s.bg(theme::panel_2()))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.terapkan_kandidat(lrc.clone(), cx);
+                    // Panelnya hilang: kembalikan fokus supaya shortcut jalan.
+                    if !this.lyrics_search_open {
+                        this.root_focus.focus(window);
+                    }
+                }))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(theme::ink())
+                        .child(SharedString::from(k.track_name.clone())),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .text_xs()
+                        .font_family(theme::font_mono())
+                        .child(
+                            div()
+                                .text_color(theme::muted())
+                                .child(SharedString::from(k.artist_name.clone())),
+                        )
+                        .child(div().text_color(theme::line_strong()).child(durasi))
+                        .child(div().text_color(tag_color).child(tag)),
+                ),
+        );
     }
 
     panel
@@ -988,6 +965,26 @@ impl Root {
                 *g = Some((gen, hasil));
             }
         });
+    }
+
+    pub(crate) fn buka_cari_lirik(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.lyrics_search_open = true;
+        if self.lyrics_search_input.is_empty() {
+            if let Some(t) = &self.selected_track {
+                self.lyrics_search_input = format!("{} {}", t.title, t.artist);
+            }
+        }
+        self.lyrics_search_caret = crate::text_input::Caret::di_akhir(&self.lyrics_search_input);
+        self.lyrics_search_focus.focus(window);
+        cx.notify();
+    }
+
+    /// Tutup panel dan kembalikan fokus: fokus yang tertinggal di input yang
+    /// sudah hilang membuat shortcut (Spasi dkk.) mati.
+    pub(crate) fn tutup_cari_lirik(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.lyrics_search_open = false;
+        self.root_focus.focus(window);
+        cx.notify();
     }
 
     pub(crate) fn jalankan_cari_lirik(&mut self, cx: &mut Context<Self>) {

@@ -73,7 +73,7 @@ pub fn render(
     let artis = trk
         .as_ref()
         .map(|t| t.artist.clone())
-        .unwrap_or_else(|| "SIAGA".into());
+        .unwrap_or_else(|| "BELUM ADA LAGU".into());
     let seri = trk
         .as_ref()
         .map(|t| kode_seri(&t.video_id))

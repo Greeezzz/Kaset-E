@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, Bounds, Context, Div, MouseButton, Pixels, SharedString};
+use gpui::{div, prelude::*, px, Bounds, Context, Div, MouseButton, Pixels, SharedString, Window};
 use kaset_core::models::RepeatMode;
 
 use crate::audio::PlaybackStatus;
@@ -72,7 +72,60 @@ fn round_btn(
     )
 }
 
-pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
+/// Jendela selebar ini ke atas: ikon zona kanan diberi nama di bawahnya.
+/// Lebih sempit dari itu labelnya tidak muat (nama tetap ada di tooltip).
+const LEBAR_BERLABEL: f32 = 1080.0;
+
+/// Tombol ikon zona kanan dengan nama kecil di bawahnya.
+#[allow(clippy::too_many_arguments)]
+fn tombol_alat(
+    id: &'static str,
+    ikon: &'static str,
+    label: Option<SharedString>,
+    aktif: bool,
+    tip: &'static str,
+    kunci: Option<&'static str>,
+    root: &Root,
+    cx: &mut Context<Root>,
+    aksi: fn(&mut Root, &mut Window, &mut Context<Root>),
+) -> gpui::Stateful<Div> {
+    let warna = if aktif {
+        theme::accent_text()
+    } else {
+        theme::muted()
+    };
+    let el = div()
+        .id(id)
+        .flex_none()
+        .min_w(px(32.0))
+        .h(px(if label.is_some() { 40.0 } else { 32.0 }))
+        .px_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_0p5()
+        .rounded(theme::r_micro())
+        .cursor_pointer()
+        .when(aktif, |el| el.bg(theme::accent_soft()))
+        .hover(|s| s.bg(theme::panel_2()))
+        .tooltip(ui::tip(tip, kunci))
+        .child(assets::icon(ikon, 17.0, warna))
+        .when_some(label, |el, teks| {
+            el.child(
+                div()
+                    .text_size(px(9.0))
+                    .line_height(px(11.0))
+                    .font_family(theme::font_mono())
+                    .whitespace_nowrap()
+                    .text_color(warna)
+                    .child(teks),
+            )
+        });
+    ui::tombol_kb(el, root, ui::Lapisan::Dasar, ui::Ukur::Tetap, cx, aksi)
+}
+
+pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
     let playing = matches!(root.audio_snap.status, PlaybackStatus::Playing);
     let resolving = root.resolving_track_id.is_some();
     let dots = match root.pulse_tick % 3 {
@@ -702,6 +755,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
         .when_some(vol_label, |el, l| el.child(l));
 
     let timer_aktif = root.sleep_deadline.is_some() || root.sleep_end_of_track;
+    let berlabel = lebar_jendela >= LEBAR_BERLABEL;
+    let nama = |teks: &str| berlabel.then(|| SharedString::from(teks.to_string()));
+    let sisa_timer = root.sleep_label();
     let mut kanan = div()
         .flex_1()
         .min_w(px(0.0))
@@ -709,66 +765,61 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
         .flex_row()
         .items_center()
         .justify_end()
-        .gap_1()
-        .child(round_btn(
+        .gap_0p5()
+        .child(tombol_alat(
             "pb-timer",
             "timer",
+            // Timer jalan: sisa waktunya menggantikan nama tombol.
+            sisa_timer
+                .clone()
+                .map(SharedString::from)
+                .or_else(|| nama("TIMER")),
             timer_aktif,
-            theme::muted(),
             "TIMER TIDUR",
             None,
             root,
             cx,
-            |this, cx| {
+            |this, _w, cx| {
                 this.sleep_menu_open = !this.sleep_menu_open;
                 cx.notify();
             },
         ));
-    if let Some(sisa) = root.sleep_label() {
-        kanan = kanan.child(
-            div()
-                .text_xs()
-                .font_family(theme::font_mono())
-                .text_color(theme::accent_text())
-                .child(SharedString::from(sisa)),
-        );
-    }
     kanan = kanan
-        .child(round_btn(
+        .child(tombol_alat(
             "pb-lyrics",
             "lyrics",
+            nama("LIRIK"),
             root.panel_open && root.panel_tab == PanelTab::Lyrics && !root.right_now_playing,
-            theme::muted(),
             "LIRIK",
             Some("L"),
             root,
             cx,
-            |this, cx| this.toggle_lyrics(cx),
+            |this, _w, cx| this.toggle_lyrics(cx),
         ))
-        .child(round_btn(
+        .child(tombol_alat(
             "pb-queue",
             "queue",
+            nama("ANTREAN"),
             root.panel_open && root.panel_tab == PanelTab::Queue && !root.right_now_playing,
-            theme::muted(),
             "ANTREAN",
             Some("Q"),
             root,
             cx,
-            |this, cx| this.toggle_queue_panel(cx),
+            |this, _w, cx| this.toggle_queue_panel(cx),
         ))
         .child(
             div()
                 .relative()
-                .child(round_btn(
+                .child(tombol_alat(
                     "pb-eq",
                     "eq",
+                    nama("SUARA"),
                     root.audio_panel_open,
-                    theme::muted(),
-                    "AUDIO ENGINE / EQ",
+                    "SUARA & EQ",
                     None,
                     root,
                     cx,
-                    |this, cx| this.buka_panel_audio(cx),
+                    |this, _w, cx| this.buka_panel_audio(cx),
                 ))
                 // Titik aktif: EQ sedang mengubah suara.
                 .when(root.audio_cfg.eq.mengubah_suara(), |el| {
@@ -783,23 +834,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     )
                 }),
         )
-        .child(ui::tombol_kb(
-            div()
-                .id("pb-mini")
-                .flex_none()
-                .w(px(32.0))
-                .h(px(32.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme::r_micro())
-                .cursor_pointer()
-                .hover(|s| s.bg(theme::panel_2()))
-                .tooltip(ui::tip("MODE MINI", Some("CTRL+M")))
-                .child(assets::icon("mini", 17.0, theme::muted())),
+        .child(tombol_alat(
+            "pb-mini",
+            "mini",
+            nama("MINI"),
+            false,
+            "MODE MINI",
+            Some("CTRL+M"),
             root,
-            ui::Lapisan::Dasar,
-            ui::Ukur::Tetap,
             cx,
             |this, window, cx| this.masuk_mini(window, cx),
         ))

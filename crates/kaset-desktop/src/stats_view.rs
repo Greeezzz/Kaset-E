@@ -150,7 +150,7 @@ pub fn ekspor(root: &mut Root) {
     match hasil {
         Ok(teks) => crate::files::save_text(
             root.pick_queue.clone(),
-            "Ekspor event mendengar",
+            "Ekspor data mendengar",
             "kaset-events.json",
             teks,
         ),
@@ -165,16 +165,16 @@ pub fn impor(root: &mut Root, isi: &str) {
     let events: Vec<kaset_core::db::listen::ListenEventSync> = match serde_json::from_str(isi) {
         Ok(v) => v,
         Err(e) => {
-            root.show_toast(format!("JSON event tidak valid: {e}"), ToastKind::Danger);
+            root.show_toast(format!("File JSON-nya tidak valid: {e}"), ToastKind::Danger);
             return;
         }
     };
     match kaset_core::db::listen::impor_event(&root.state.db, &events) {
         Ok(n) => {
             muat(root);
-            root.show_toast(format!("{n} event mendengar diimpor"), ToastKind::Ok);
+            root.show_toast(format!("{n} data mendengar diimpor"), ToastKind::Ok);
         }
-        Err(e) => root.show_toast(format!("Impor event gagal: {e}"), ToastKind::Danger),
+        Err(e) => root.show_toast(format!("Impor data gagal: {e}"), ToastKind::Danger),
     }
 }
 
@@ -191,7 +191,7 @@ pub fn reset(root: &mut Root) {
     match kaset_core::db::listen::hapus_semua(&root.state.db) {
         Ok(n) => {
             muat(root);
-            root.show_toast(format!("{n} event statistik dihapus"), ToastKind::Ok);
+            root.show_toast(format!("{n} data statistik dihapus"), ToastKind::Ok);
         }
         Err(e) => root.show_toast(format!("Reset gagal: {e}"), ToastKind::Danger),
     }
@@ -201,9 +201,9 @@ fn fmt_durasi(ms: i64) -> String {
     let s = (ms / 1000).max(0);
     let (j, m) = (s / 3600, (s % 3600) / 60);
     if j > 0 {
-        format!("{j}J {m:02}M")
+        format!("{j} jam {m:02} mnt")
     } else {
-        format!("{m}M {:02}D", s % 60)
+        format!("{m} mnt {:02} dtk", s % 60)
     }
 }
 
@@ -363,15 +363,13 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .flex()
                         .flex_row()
                         .gap_2()
-                        .child(
-                            ui::ghost("stat-expor", "EKSPOR EVENT").on_click(cx.listener(
-                                |this, _, _w, cx| {
-                                    ekspor(this);
-                                    cx.notify();
-                                },
-                            )),
-                        )
-                        .child(ui::ghost("stat-impor", "IMPOR EVENT").on_click(cx.listener(
+                        .child(ui::ghost("stat-expor", "EKSPOR DATA").on_click(cx.listener(
+                            |this, _, _w, cx| {
+                                ekspor(this);
+                                cx.notify();
+                            },
+                        )))
+                        .child(ui::ghost("stat-impor", "IMPOR DATA").on_click(cx.listener(
                             |this, _, _w, cx| {
                                 crate::files::open_stats(this.pick_queue.clone());
                                 cx.notify();
@@ -509,7 +507,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             format!("{}", st.streak_hari),
             "hari berturut",
         ))
-        .child(kartu("EVENT", format!("{}", st.event_rows), "baris mentah"));
+        .child(kartu(
+            "CATATAN",
+            format!("{}", st.event_rows),
+            "data tersimpan",
+        ));
 
     // ---- Heatmap 12 minggu x 7 hari ----
     let peta: std::collections::HashMap<&str, i64> = st
@@ -981,9 +983,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .text_xs()
                                 .font_family(theme::font_body())
                                 .text_color(theme::muted())
-                                .child(
-                                    "Seluruh event mendengar di perangkat ini dihapus permanen.",
-                                ),
+                                .child("Seluruh data mendengar di perangkat ini dihapus permanen."),
                         )
                         .child(
                             div()

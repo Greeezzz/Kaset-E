@@ -60,11 +60,11 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
         .map(|t| (t.title.clone(), t.artist.clone()))
         .unwrap_or_else(|| ("Belum ada lagu".into(), "-".into()));
     let (status, sumber, synced) = match &root.lyrics_state {
-        LyricsState::Ready(p) if p.is_synced => ("SYNCED", "LRCLIB", true),
-        LyricsState::Ready(_) => ("PLAIN", "LRCLIB", false),
+        LyricsState::Ready(p) if p.is_synced => ("TERSINKRON", "LRCLIB", true),
+        LyricsState::Ready(_) => ("TEKS BIASA", "LRCLIB", false),
         LyricsState::Loading => ("MEMUAT", "LRCLIB", false),
         LyricsState::Empty(_) => ("KOSONG", "-", false),
-        LyricsState::Idle => ("SIAGA", "-", false),
+        LyricsState::Idle => ("SIAP", "-", false),
     };
     let mixed = match &root.lyrics_state {
         LyricsState::Ready(p) => p
@@ -82,6 +82,8 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
         .py_3()
         .flex()
         .flex_row()
+        // Jendela sempit: baris tombol turun ke bawah judul, bukan meremasnya.
+        .flex_wrap()
         .items_center()
         .gap_3()
         .bg(theme::lirik_dasar().opacity(0.35))
@@ -98,26 +100,28 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 .flex()
                 .flex_col()
                 .gap_1()
-                .min_w(px(0.0))
+                .min_w(px(240.0))
                 .flex_1()
+                // Judul sebaris sendiri supaya tidak kalah tempat dari lencana.
+                .child(
+                    div()
+                        .w_full()
+                        .text_size(theme::ts_title())
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .font_family(theme::font_body())
+                        .text_color(theme::lirik_putih())
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .line_clamp(1)
+                        .child(SharedString::from(judul)),
+                )
                 .child(
                     div()
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap_2()
+                        .gap_1p5()
                         .min_w(px(0.0))
-                        .child(
-                            div()
-                                .text_size(theme::ts_title())
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .font_family(theme::font_body())
-                                .text_color(theme::lirik_putih())
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .line_clamp(1)
-                                .child(SharedString::from(judul)),
-                        )
                         .child(
                             div()
                                 .flex_none()
@@ -136,34 +140,30 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                                     synced,
                                 )),
                         )
-                        .child(div().flex_none().bg(theme::panel_2()).child(badge(
-                            sumber,
-                            theme::muted(),
-                            false,
-                        ))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1p5()
-                        .min_w(px(0.0))
-                        .text_size(theme::ts_label())
-                        .font_family(theme::font_mono())
-                        .text_color(theme::lirik_redup())
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        // Titik status: kotak kecil (bahasa bentuk Endfield),
-                        // bukan glyph `●`.
-                        .child(div().flex_none().size(px(5.0)).bg(theme::lirik_aksen()))
-                        .child(SharedString::from(format!(
-                            "{} · {} · {}{} ms",
-                            status,
-                            artis,
-                            if offset >= 0 { "+" } else { "" },
-                            offset
-                        ))),
+                        // Sumber "-" tidak memberi tahu apa-apa.
+                        .when(sumber != "-", |el| {
+                            el.child(div().flex_none().bg(theme::panel_2()).child(badge(
+                                sumber,
+                                theme::muted(),
+                                false,
+                            )))
+                        })
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_size(theme::ts_label())
+                                .font_family(theme::font_mono())
+                                .text_color(theme::lirik_redup())
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .child(SharedString::from(format!(
+                                    "{} · {}{} ms",
+                                    artis,
+                                    if offset >= 0 { "+" } else { "" },
+                                    offset
+                                ))),
+                        ),
                 ),
         )
         .child(
@@ -174,6 +174,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 .gap_1p5()
                 .flex_wrap()
                 .justify_end()
+                .ml_auto()
                 .child(
                     chip(
                         "lyr-translate",
@@ -181,8 +182,8 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                             "MENERJEMAHKAN…"
                         } else if root.lyrics_trans {
                             match root.lyrics_lang.as_str() {
-                                "en" => "TRANSLATE: EN",
-                                _ => "TRANSLATE: ID",
+                                "en" => "TERJEMAHAN: EN",
+                                _ => "TERJEMAHAN: ID",
                             }
                         } else {
                             "TERJEMAHAN: MATI"
@@ -212,7 +213,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                     )
                 })
                 .child(
-                    chip("lyr-calib", "KALIBRASI", root.lyrics_tools).on_click(cx.listener(
+                    chip("lyr-calib", "ATUR LIRIK", root.lyrics_tools).on_click(cx.listener(
                         |this, _, _w, cx| {
                             this.lyrics_tools = !this.lyrics_tools;
                             cx.notify();
@@ -322,15 +323,9 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 )
                 .child(div().flex_1())
                 .child(
-                    ui::ghost("lyr-tools-search", "CARI LRCLIB").on_click(cx.listener(
-                        |this, _, _w, cx| {
-                            this.lyrics_search_open = true;
-                            if this.lyrics_search_input.is_empty() {
-                                if let Some(t) = &this.selected_track {
-                                    this.lyrics_search_input = format!("{} {}", t.title, t.artist);
-                                }
-                            }
-                            cx.notify();
+                    ui::ghost("lyr-tools-search", "CARI LIRIK").on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.buka_cari_lirik(window, cx);
                         },
                     )),
                 )
@@ -367,15 +362,9 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                         .on_click(cx.listener(|this, _, _w, cx| this.toggle_roman(cx))),
                 )
                 .child(
-                    ui::ghost("lyr-menu-search", "CARI LRCLIB").on_click(cx.listener(
-                        |this, _, _w, cx| {
-                            this.lyrics_search_open = true;
-                            if this.lyrics_search_input.is_empty() {
-                                if let Some(t) = &this.selected_track {
-                                    this.lyrics_search_input = format!("{} {}", t.title, t.artist);
-                                }
-                            }
-                            cx.notify();
+                    ui::ghost("lyr-menu-search", "CARI LIRIK").on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.buka_cari_lirik(window, cx);
                         },
                     )),
                 )

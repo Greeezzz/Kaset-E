@@ -117,11 +117,16 @@ impl Root {
                     self.toggle_fullscreen_lyrics(cx);
                     return;
                 }
+                "escape" if self.lyrics_search_open => {
+                    self.tutup_cari_lirik(window, cx);
+                    return;
+                }
                 "escape" => {
                     self.toggle_fullscreen_lyrics(cx);
                     return;
                 }
-                "space" => {
+                // Ditahan (key repeat) tidak boleh men-toggle berulang.
+                "space" if !ev.is_held => {
                     self.tekan_putar(cx);
                     return;
                 }
@@ -277,10 +282,7 @@ impl Root {
             return;
         }
         if ks.modifiers.control && ks.key == "k" {
-            self.search_force_closed = false;
-            self.search_state = SearchState::Idle;
-            self.search_focus.focus(window);
-            cx.notify();
+            self.fokus_cari(window, cx);
             return;
         }
         if ks.modifiers.control && ks.key == "l" {
@@ -365,7 +367,8 @@ impl Root {
         // Hint shortcut ini juga tampil di tooltip player bar
         // (`player_bar.rs`) — ubah keduanya bersamaan.
         match ks.key.as_str() {
-            "space" => self.tekan_putar(cx),
+            // Ditahan (key repeat) tidak boleh men-toggle berulang.
+            "space" if !ev.is_held => self.tekan_putar(cx),
             "left" => self.seek_delta(-5000, cx),
             "right" => self.seek_delta(5000, cx),
             "up" => self.nudge_volume(0.05, cx),

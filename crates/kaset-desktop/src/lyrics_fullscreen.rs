@@ -4,7 +4,7 @@
 //! ini hanya mengatur tata letak sinematik, ukuran teks, dan kontrol transport.
 //! Semua warna memakai token tema supaya tetap terbaca di `Terminal Kertas`.
 
-use gpui::{div, prelude::*, px, Context, Div, MouseButton, SharedString};
+use gpui::{div, prelude::*, px, Context, Div, MouseButton, SharedString, Window};
 
 use crate::audio::PlaybackStatus;
 use crate::{assets, lyrics, player_bar, scrollbar, theme, ui, Root};
@@ -58,7 +58,7 @@ fn chip(id: &'static str, label: &str, on: bool, accent: bool) -> gpui::Stateful
         .child(SharedString::from(label.to_string()))
 }
 
-pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
+pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     let (title, artist, video_id) = match &root.selected_track {
         Some(t) => (t.title.clone(), t.artist.clone(), t.video_id.clone()),
         None => ("Belum ada lagu".into(), String::new(), String::new()),
@@ -140,10 +140,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
     // Header ringkas: tutup (chevron), judul + status, pil KALIBRASI.
     let (status, synced) = match &root.lyrics_state {
         lyrics::LyricsState::Ready(p) if p.is_synced => ("TERSINKRON", true),
-        lyrics::LyricsState::Ready(_) => ("POLOS", false),
+        lyrics::LyricsState::Ready(_) => ("TEKS BIASA", false),
         lyrics::LyricsState::Loading => ("MEMUAT", false),
         lyrics::LyricsState::Empty(_) => ("KOSONG", false),
-        lyrics::LyricsState::Idle => ("SIAGA", false),
+        lyrics::LyricsState::Idle => ("SIAP", false),
     };
     body = body
         .child(
@@ -265,7 +265,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                                 } else {
                                     theme::lirik_putih()
                                 })
-                                .child("≡ KALIBRASI"),
+                                .child("≡ ATUR LIRIK"),
                         ),
                 ),
         )
@@ -373,15 +373,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     )),
                 )
                 .child(div().flex_1())
-                .child(ui::ghost("fs-cari", "CARI LRCLIB").on_click(cx.listener(
-                    |this, _, _w, cx| {
-                        this.lyrics_search_open = true;
-                        if this.lyrics_search_input.is_empty() {
-                            if let Some(t) = &this.selected_track {
-                                this.lyrics_search_input = format!("{} {}", t.title, t.artist);
-                            }
-                        }
-                        cx.notify();
+                .child(ui::ghost("fs-cari", "CARI LIRIK").on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.buka_cari_lirik(window, cx);
                     },
                 )))
                 .child(
@@ -394,6 +388,30 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                 ),
         );
     }
+
+    // Panel cari LRCLIB; lapisan normal tertutup, jadi digambar di sini.
+    let panel_cari = root.lyrics_search_open.then(|| {
+        div()
+            .absolute()
+            .top(px(168.0))
+            .left(px(0.0))
+            .right(px(0.0))
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .id("fs-cari-panel")
+                    .occlude()
+                    .w(px(520.0))
+                    .max_h(px(420.0))
+                    .overflow_y_scroll()
+                    .rounded(theme::r_micro())
+                    .bg(theme::panel())
+                    .border_1()
+                    .border_color(theme::line())
+                    .child(lyrics::render_search(root, window, cx)),
+            )
+    });
 
     // Toast sementara (translation/error), bukan pill permanen.
     if let Some((pesan, at)) = &root.lyrics_fs_toast {
@@ -835,6 +853,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     .bg(theme::lirik_aksen().opacity(if dim { 0.35 } else { 0.85 })),
             ),
     )
+    // Terakhir supaya berada di atas lirik dan bar bawah.
+    .children(panel_cari)
 }
 
 #[cfg(test)]

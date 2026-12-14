@@ -12,6 +12,7 @@ mod assets;
 mod audio;
 mod audio_panel;
 mod auth_sync;
+mod bidang_teks;
 mod covers;
 mod dialogs;
 mod discord_rpc;
@@ -202,6 +203,9 @@ struct Root {
     lyrics_search_open: bool,
     lyrics_search_input: String,
     lyrics_search_focus: FocusHandle,
+    lyrics_search_caret: text_input::Caret,
+    lyrics_search_tampil: std::rc::Rc<bidang_teks::Keadaan>,
+    import_nama_tampil: std::rc::Rc<bidang_teks::Keadaan>,
     lyrics_search_loading: bool,
     lyrics_search_msg: Option<String>,
     lyrics_search_results: Vec<kaset_core::lyrics::lrclib::KandidatLirik>,
@@ -596,7 +600,11 @@ impl Render for Root {
                         el.child(right_panel::render(self, window, cx))
                     }),
             )
-            .child(player_bar::render(self, cx));
+            .child(player_bar::render(
+                self,
+                f32::from(window.viewport_size().width),
+                cx,
+            ));
 
         // Layer popover teratas: backdrop hanya untuk menu. Dropdown cari tidak
         // memakai backdrop supaya klik di mana pun tetap sampai ke targetnya
@@ -714,7 +722,7 @@ impl Render for Root {
                         .size_full()
                         .occlude()
                         .child(anim::enter(
-                            lyrics_fullscreen::render(self, cx),
+                            lyrics_fullscreen::render(self, window, cx),
                             SharedString::from("lyrics-fs"),
                             self.animations_enabled,
                             anim::TRANSITION_MS,

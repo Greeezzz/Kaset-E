@@ -114,7 +114,14 @@ pub fn tombol_kb(
                 }
             }),
         )
-        .on_click(cx.listener(move |this, _, window, cx| (*aksi_klik)(this, window, cx)))
+        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+            // GPUI "mengklik" elemen berfokus saat Spasi/Enter dilepas.
+            // Keyboard sudah ditangani `on_key_down` di bawah (dan setelah
+            // klik mouse, Spasi milik play/pause), jadi ini diabaikan.
+            if matches!(ev, gpui::ClickEvent::Mouse(_)) {
+                (*aksi_klik)(this, window, cx);
+            }
+        }))
         .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
             let ks = &ev.keystroke;
             let m = &ks.modifiers;
@@ -127,7 +134,9 @@ pub fn tombol_kb(
             if ks.key == "enter" || ks.key == "space" {
                 // Jangan sampai ke handler root (Spasi = play/pause, Enter = kirim).
                 cx.stop_propagation();
-                (*aksi)(this, window, cx);
+                if !ev.is_held {
+                    (*aksi)(this, window, cx);
+                }
             }
         }))
 }

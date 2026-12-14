@@ -481,7 +481,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .text_xs()
                 .font_family(theme::font_mono())
                 .text_color(theme::accent_text())
-                .child("AUDIO ENGINE // DSP"),
+                .child("PENGATURAN SUARA"),
         )
         .child(ui::tombol_kb(
             ui::ghost("audio-x", "×"),
@@ -498,7 +498,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .items_center()
         .gap_3()
         .child(judul_seksi(
-            "NORMALISASI VOLUME",
+            "SAMAKAN VOLUME ANTAR LAGU",
             format!("TARGET -14 LUFS · {}", root.info_normalisasi()),
         ))
         .child(saklar(

@@ -26,7 +26,7 @@ const MAKS_CONTOH: usize = 8;
 /// Penjelasan satu kalimat tiap mode (toast + Pengaturan).
 pub(crate) fn deskripsi_mode(mode: ModeFilter) -> &'static str {
     match mode {
-        ModeFilter::Mati => "Semua video yang Anda Like ikut ditarik saat sync.",
+        ModeFilter::Mati => "Semua video yang kamu Like ikut ditarik saat sync.",
         ModeFilter::Seimbang => {
             "Menyaring Shorts, video terlalu pendek/panjang, dan kata kunci non-musik yang jelas."
         }

@@ -166,7 +166,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         .selected_track
         .as_ref()
         .map(|t| (t.title.clone(), t.artist.clone()))
-        .unwrap_or_else(|| ("SIAGA".into(), "Belum ada lagu diputar".into()));
+        .unwrap_or_else(|| ("BELUM ADA LAGU".into(), "Pilih lagu untuk mulai".into()));
     let memuat = root
         .selected_track
         .as_ref()
@@ -181,11 +181,11 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         format!("MEMUAT{dots}")
     } else {
         match root.audio_snap.status {
-            PlaybackStatus::Playing => "PLAYING",
-            PlaybackStatus::Paused => "PAUSED",
+            PlaybackStatus::Playing => "DIPUTAR",
+            PlaybackStatus::Paused => "DIJEDA",
             PlaybackStatus::Loading => "MEMUAT",
             PlaybackStatus::Error(_) => "GAGAL",
-            PlaybackStatus::Idle => "SIAGA",
+            PlaybackStatus::Idle => "SIAP",
         }
         .to_string()
     };
@@ -222,7 +222,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     .font_family(theme::font_mono())
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(theme::accent_text())
-                    .child("SIAGA // SIAP MEMUTAR"),
+                    .child("SIAP MEMUTAR"),
             )
             .child(
                 div()
@@ -408,7 +408,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::muted())
-                        .child("PITA //"),
+                        .child("STATUS"),
                 )
                 .child(div().flex_1().h(px(1.0)).bg(theme::line()))
                 .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(if aktif {
@@ -428,6 +428,22 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                         })
                         .child(SharedString::from(status)),
                 ),
+        )
+        // Gagal: jelaskan apa yang bisa dilakukan, tidak hanya "GAGAL".
+        .when_some(
+            match &root.audio_snap.status {
+                PlaybackStatus::Error(galat) => Some(crate::init::pesan_gagal_putar(galat)),
+                _ => None,
+            },
+            |el, pesan| {
+                el.child(
+                    div()
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_body())
+                        .text_color(theme::muted())
+                        .child(pesan),
+                )
+            },
         )
         .when(aktif && root.animations_enabled, |el| {
             el.child(anim::cassette_telemetry_strip(root.anim_phase, playing))

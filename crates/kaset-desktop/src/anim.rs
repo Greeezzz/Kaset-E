@@ -169,7 +169,6 @@ fn reel(phase: f32, playing: bool, accent: Hsla, reverse: bool) -> Div {
 /// Mikro-dek kaset untuk panel NOW PLAYING.
 pub fn cassette_telemetry_strip(phase: f32, playing: bool) -> Div {
     let accent = crate::theme::accent();
-    let tick = ((phase * 100.0) as u32) % 100;
     div()
         .w_full()
         .h(px(24.0))
@@ -191,9 +190,9 @@ pub fn cassette_telemetry_strip(phase: f32, playing: bool) -> Div {
                 .whitespace_nowrap()
                 .overflow_hidden()
                 .child(if playing {
-                    format!("PITA // T-{tick:02}")
+                    "PITA BERPUTAR".to_string()
                 } else {
-                    "PITA // SIAGA".to_string()
+                    "MENYIAPKAN PITA".to_string()
                 }),
         )
         .child(div().w(px(4.0)).h(px(4.0)).rounded_full().bg(if playing {

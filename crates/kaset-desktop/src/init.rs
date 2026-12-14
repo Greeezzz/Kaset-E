@@ -291,10 +291,8 @@ impl Root {
 
                 if status_changed {
                     if let PlaybackStatus::Error(err) = &next_snap.status {
-                        root.show_toast(
-                            format!("Playback gagal: {}", ringkas_galat(err)),
-                            ToastKind::Danger,
-                        );
+                        tracing::warn!(error = %err, "gagal memutar");
+                        root.show_toast(pesan_gagal_putar(err), ToastKind::Danger);
                     }
                 }
 
@@ -685,6 +683,9 @@ impl Root {
             lyrics_search_open: false,
             lyrics_search_input: String::new(),
             lyrics_search_focus: cx.focus_handle(),
+            lyrics_search_caret: text_input::Caret::default(),
+            lyrics_search_tampil: Default::default(),
+            import_nama_tampil: Default::default(),
             lyrics_search_loading: false,
             lyrics_search_msg: None,
             lyrics_search_results: Vec::new(),
@@ -897,6 +898,29 @@ impl Root {
     }
 }
 
+/// Galat pemutaran dalam bahasa orang biasa: apa yang terjadi + harus apa.
+/// Rincian teknisnya tetap masuk log.
+pub(crate) fn pesan_gagal_putar(galat: &str) -> &'static str {
+    let ada = |kata: &str| galat.contains(kata);
+    if ada("Perangkat audio") {
+        "Speaker atau headset tidak terdeteksi. Cek sambungannya, lalu tekan putar lagi."
+    } else if ada("[usia]") || ada("dibatasi") {
+        "Lagu ini dibatasi YouTube (wajib login). Coba versi lain."
+    } else if ada("[privat]") {
+        "Video lagu ini privat. Coba versi lain."
+    } else if ada("[wilayah]") {
+        "Lagu ini tidak tersedia di wilayah kamu. Coba versi lain."
+    } else if ada("[dihapus]") {
+        "Videonya sudah dihapus dari YouTube. Coba versi lain."
+    } else if ada("[bot]") {
+        "YouTube sedang minta verifikasi. Tunggu sebentar, lalu coba lagi."
+    } else if ada("[jaringan]") || ada("Stream HTTP") {
+        "Lagu belum bisa diputar. Cek internet kamu, lalu tekan putar lagi."
+    } else {
+        "Lagu ini tidak bisa diputar. Coba lagi atau pilih versi lain."
+    }
+}
+
 /// Galat resolver bisa memuat rincian per client yang sangat panjang (tetap
 /// tercatat di log); toast cukup menampilkan sebab utamanya.
 pub(crate) fn ringkas_galat(pesan: &str) -> String {
@@ -911,7 +935,17 @@ pub(crate) fn ringkas_galat(pesan: &str) -> String {
 
 #[cfg(test)]
 mod tests_galat {
-    use super::ringkas_galat;
+    use super::{pesan_gagal_putar, ringkas_galat};
+
+    #[test]
+    fn pesan_gagal_putar_tanpa_istilah_teknis() {
+        let p = "Resolve gagal: stream: semua client InnerTube gagal: [jaringan] x. Rincian: y";
+        assert!(pesan_gagal_putar(p).contains("Cek internet"));
+        assert!(!pesan_gagal_putar(p).contains("InnerTube"));
+        assert!(pesan_gagal_putar("[usia] dibatasi umur").contains("wajib login"));
+        assert!(pesan_gagal_putar("Perangkat audio tidak tersedia: x").contains("Speaker"));
+        assert!(pesan_gagal_putar("Panic decode audio: x").contains("versi lain"));
+    }
 
     #[test]
     fn toast_hanya_memuat_sebab_utama() {

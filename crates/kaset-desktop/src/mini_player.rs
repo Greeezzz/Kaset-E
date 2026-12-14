@@ -274,7 +274,8 @@ impl Root {
             return;
         }
         match ks.key.as_str() {
-            "space" => self.tekan_putar(cx),
+            // Ditahan (key repeat) tidak boleh men-toggle berulang.
+            "space" if !ev.is_held => self.tekan_putar(cx),
             "left" => self.seek_delta(-5000, cx),
             "right" => self.seek_delta(5000, cx),
             "up" => self.nudge_volume(0.05, cx),

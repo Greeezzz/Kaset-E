@@ -59,6 +59,7 @@ pub struct Progress {
 pub struct ImportJob {
     pub path: PathBuf,
     pub nama: String,
+    pub nama_caret: crate::text_input::Caret,
     pub stage: Stage,
     pub lagu: Vec<import::LaguImport>,
     pub rows: Vec<Row>,
@@ -141,6 +142,7 @@ pub fn buka(root: &mut Root, path: PathBuf, cx: &mut Context<Root>) {
     let total = lagu.len();
     root.import = Some(ImportJob {
         path,
+        nama_caret: crate::text_input::Caret::di_akhir(&nama),
         nama,
         stage: Stage::Ringkasan,
         lagu,
@@ -496,7 +498,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         );
 
     let body = match job.stage {
-        Stage::Ringkasan => render_ringkasan(job, &root.import_focus, cx),
+        Stage::Ringkasan => render_ringkasan(job, root, cx),
         Stage::Mencocok => render_mencocok(job, cx),
         Stage::Review => render_review(job, cx),
         Stage::Selesai => render_selesai(job, cx),
@@ -532,7 +534,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .child(card)
 }
 
-fn render_ringkasan(job: &ImportJob, focus: &gpui::FocusHandle, cx: &mut Context<Root>) -> Div {
+fn render_ringkasan(job: &ImportJob, root: &Root, cx: &mut Context<Root>) -> Div {
+    let focus = &root.import_focus;
     let focused = true; // satu-satunya input di tahap ini; selalu siap ketik
     div()
         .flex()
@@ -587,42 +590,38 @@ fn render_ringkasan(job: &ImportJob, focus: &gpui::FocusHandle, cx: &mut Context
                         cx.notify();
                     }),
                 )
+                .overflow_hidden()
+                .cursor_text()
                 .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _w, cx| {
-                    let ks = &ev.keystroke;
-                    if ks.modifiers.control && ks.key == "v" {
-                        if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                            if let Some(job) = &mut this.import {
-                                job.nama.push_str(t.trim());
-                            }
-                        }
-                    } else {
-                        match ks.key.as_str() {
-                            "backspace" => {
-                                if let Some(job) = &mut this.import {
-                                    job.nama.pop();
-                                }
-                            }
-                            "enter" => {
-                                this.import_mulai(cx);
-                                return;
-                            }
-                            // B6: Tab diteruskan ke handler root (pindah fokus),
-                            // jangan disisipkan sebagai karakter.
-                            "tab" => return,
-                            _ => {
-                                if let (Some(ch), Some(job)) =
-                                    (ks.key_char.as_ref(), &mut this.import)
-                                {
-                                    if !ks.modifiers.control && !ks.modifiers.platform {
-                                        job.nama.push_str(ch);
-                                    }
-                                }
-                            }
-                        }
+                    // Tab diteruskan ke handler root (pindah fokus); Esc juga,
+                    // supaya dialognya tertutup.
+                    if matches!(ev.keystroke.key.as_str(), "tab" | "escape") {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    let Some(job) = &mut this.import else { return };
+                    let hasil = crate::bidang_teks::ketik(
+                        &mut job.nama,
+                        &mut job.nama_caret,
+                        &ev.keystroke,
+                        80,
+                        cx,
+                    );
+                    if hasil == crate::bidang_teks::Hasil::Kirim {
+                        this.import_mulai(cx);
+                        return;
                     }
                     cx.notify();
                 }))
-                .child(SharedString::from(job.nama.clone())),
+                .child(crate::bidang_teks::isi(
+                    cx.entity(),
+                    &job.nama,
+                    job.nama_caret,
+                    focus.clone(),
+                    root.import_nama_tampil.clone(),
+                    "Nama playlist",
+                    |r| r.import.as_mut().map(|j| (&mut j.nama, &mut j.nama_caret)),
+                )),
         )
         .child(
             div()

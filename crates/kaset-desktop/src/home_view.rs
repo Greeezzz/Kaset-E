@@ -374,6 +374,41 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         );
     }
 
+    // Pemakai baru (belum punya apa-apa): satu ajakan jelas menggantikan
+    // deretan kotak kosong.
+    let baru = root.load.playlists.is_empty() && root.home_recent.is_empty();
+    let mulai = baru.then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_3()
+            .p_5()
+            .rounded(theme::r_micro())
+            .bg(theme::panel())
+            .border_1()
+            .border_color(theme::line())
+            .child(judul_seksi("01 // MULAI DI SINI", ""))
+            .child(
+                div()
+                    .text_sm()
+                    .font_family(theme::font_body())
+                    .text_color(theme::ink())
+                    .child("Cari lagu atau artis, lalu klik lagunya untuk memutar."),
+            )
+            .child(
+                ui::primary("home-cari", "CARI LAGU")
+                    .on_click(cx.listener(|this, _, window, cx| this.fokus_cari(window, cx))),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .font_family(theme::font_body())
+                    .text_color(theme::muted())
+                    .child("Punya playlist di YouTube? Impor lewat tombol + di kiri."),
+            )
+    });
+
     div()
         .id("home-view")
         .flex_1()
@@ -405,86 +440,89 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .child("SELAMAT DATANG"),
                 ),
         )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(judul_seksi("01 // LANJUTKAN", ""))
-                .child(if root.load.playlists.is_empty() {
-                    ui::empty_state(
-                        "BELUM ADA PLAYLIST",
-                        "Buat playlist dari tombol + di sidebar.",
+        .children(mulai)
+        .when(!baru, |el| {
+            el.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(judul_seksi("01 // LANJUTKAN", ""))
+                    .child(if root.load.playlists.is_empty() {
+                        ui::empty_state(
+                            "BELUM ADA PLAYLIST",
+                            "Buat playlist dari tombol + di sidebar.",
+                        )
+                    } else {
+                        kartu
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(judul_seksi("02 // TERAKHIR DIPUTAR", ""))
+                            .child(
+                                div()
+                                    .id("home-lihat-semua")
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .font_family(theme::font_mono())
+                                    .text_color(theme::accent_text())
+                                    .hover(|s| s.text_color(theme::ink()))
+                                    .on_click(cx.listener(|this, _, _w, cx| {
+                                        this.set_view(ActiveView::History, cx)
+                                    }))
+                                    .child("LIHAT SEMUA →"),
+                            ),
                     )
-                } else {
-                    kartu
-                }),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .child(judul_seksi("02 // TERAKHIR DIPUTAR", ""))
-                        .child(
-                            div()
-                                .id("home-lihat-semua")
-                                .cursor_pointer()
-                                .text_xs()
-                                .font_family(theme::font_mono())
-                                .text_color(theme::accent_text())
-                                .hover(|s| s.text_color(theme::ink()))
-                                .on_click(cx.listener(|this, _, _w, cx| {
-                                    this.set_view(ActiveView::History, cx)
-                                }))
-                                .child("LIHAT SEMUA →"),
-                        ),
-                )
-                .child(if !root.home_recent.is_empty() {
-                    grid_hist
-                } else {
-                    ui::empty_state(
-                        "BELUM ADA RIWAYAT",
-                        "Lagu yang diputar akan muncul di sini.",
+                    .child(if !root.home_recent.is_empty() {
+                        grid_hist
+                    } else {
+                        ui::empty_state(
+                            "BELUM ADA RIWAYAT",
+                            "Lagu yang diputar akan muncul di sini.",
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(judul_seksi("03 // SARAN UNTUKMU", ""))
+                            .child(
+                                div()
+                                    .id("home-reload")
+                                    .w(px(28.0))
+                                    .h(px(28.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(theme::r_micro())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(theme::panel_2()))
+                                    .on_click(cx.listener(|this, _, _w, cx| {
+                                        this.home_recs_muat(true);
+                                        cx.notify();
+                                    }))
+                                    .child(assets::icon("repeat", 14.0, theme::muted())),
+                            ),
                     )
-                }),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .child(judul_seksi("03 // SARAN UNTUKMU", ""))
-                        .child(
-                            div()
-                                .id("home-reload")
-                                .w(px(28.0))
-                                .h(px(28.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(theme::r_micro())
-                                .cursor_pointer()
-                                .hover(|s| s.bg(theme::panel_2()))
-                                .on_click(cx.listener(|this, _, _w, cx| {
-                                    this.home_recs_muat(true);
-                                    cx.notify();
-                                }))
-                                .child(assets::icon("repeat", 14.0, theme::muted())),
-                        ),
-                )
-                .child(saran_list),
-        )
+                    .child(saran_list),
+            )
+        })
 }

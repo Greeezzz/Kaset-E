@@ -186,8 +186,8 @@ pub fn save_recap_png(
 pub fn open_stats(q: PickQueue) {
     std::thread::spawn(move || {
         let Some(path) = rfd::FileDialog::new()
-            .set_title("Pilih berkas event Kaset (.json)")
-            .add_filter("Event Kaset", &["json"])
+            .set_title("Pilih berkas data mendengar Kaset (.json)")
+            .add_filter("Data Kaset", &["json"])
             .pick_file()
         else {
             return;

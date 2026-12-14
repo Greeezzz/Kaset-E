@@ -76,7 +76,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                             .font_family(theme::font_mono())
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(theme::muted())
-                            .child("03 // PENGATURAN"),
+                            .child("03 // SISTEM"),
                     )
                     .child(
                         div()
@@ -85,7 +85,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                             .font_family(theme::font_display())
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(theme::ink())
-                            .child("SETTINGS"),
+                            .child(match root.bahasa {
+                                kaset_core::i18n::Bahasa::Id => "PENGATURAN",
+                                kaset_core::i18n::Bahasa::En => "SETTINGS",
+                            }),
                     ),
             )
             .child(
@@ -172,7 +175,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             .child(ui::card_rule())
             .child(pref_row(
                 "GARIS AKSEN",
-                "Hairline aksen di atas judul halaman & penanda aktif.",
+                "Garis tipis warna aksen di atas judul halaman & penanda aktif.",
                 ui::switch("set-garis", root.accent_lines)
                     .on_click(cx.listener(|this, _, _window, cx| this.toggle_accent_lines(cx))),
             ))
@@ -200,12 +203,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     );
 
     // ---- AUDIO ENGINE
-    page = page.child(group_label(
-        "AUDIO ENGINE",
-        "Normalisasi volume, EQ 10-band, transisi lagu, & suara dek",
-    ));
+    page = page.child(group_label("SUARA", "Volume, EQ, transisi, & suara dek"));
     page = page.child(ui::surface_card().gap_0().p_0().child(pref_row(
-        "NORMALISASI · EQ · TRANSISI · DECK SFX",
+        "VOLUME RATA · EQ · TRANSISI · SUARA DEK",
         &format!(
             "Normalisasi {} · EQ {} · Transisi {} · Suara mekanik dek {}.",
             root.info_normalisasi(),
@@ -228,7 +228,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             },
         ),
         ui::tombol_kb(
-            ui::ghost("set-audio", "BUKA AUDIO ENGINE"),
+            ui::ghost("set-audio", "BUKA PENGATURAN SUARA"),
             root,
             ui::Lapisan::Dasar,
             ui::Ukur::GHOST,
@@ -240,18 +240,19 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     // ---- DATA & BACKUP
     page = page.child(group_label(
         "DATA & BACKUP",
-        "Cadangan favorit, playlist, & sinkronisasi YouTube Liked",
+        "Favorit, playlist, & YouTube Liked",
     ));
     page = page.child(
         ui::surface_card()
             .gap_0()
             .p_0()
-            .child(pref_row(
+            .child(pref_row_bawah(
                 "BACKUP JSON",
                 "Ekspor seluruh library, impor kembali dari berkas .json.",
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .gap_2()
                     .child(
                         ui::ghost("set-export", "EKSPOR BACKUP (.JSON)")
@@ -265,7 +266,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             .child(ui::card_rule())
             .child(pref_row_bawah(
                 "SINKRON YOUTUBE LIKED",
-                "Tarik video yang Anda Like di YouTube ke playlist khusus \"YouTube Liked\". Filter: klik untuk memutar MATI / SEIMBANG / KETAT; BERSIHKAN NON-MUSIK memindai ulang entri yang sudah tersimpan.",
+                "Tarik video yang kamu Like di YouTube ke playlist khusus \"YouTube Liked\". Filter: klik untuk memutar MATI / SEIMBANG / KETAT; BERSIHKAN NON-MUSIK memindai ulang entri yang sudah tersimpan.",
                 div()
                     .flex()
                     .flex_row()
@@ -333,12 +334,13 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         "Rilis GitHub resmi + verifikasi SHA-256",
     ));
     page = page.child(
-        ui::surface_card().gap_0().p_0().child(pref_row(
+        ui::surface_card().gap_0().p_0().child(pref_row_bawah(
             &format!("VERSI {}", env!("CARGO_PKG_VERSION")),
             "Pemeriksaan pembaruan hanya dari repo resmi.",
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .gap_2()
                 .child(
                     ui::ghost(
@@ -360,7 +362,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     // ---- PENYIMPANAN OFFLINE
     page = page.child(group_label(
         "PENYIMPANAN OFFLINE",
-        "Lagu unduhan diputar langsung dari disk — tanpa internet",
+        "Bisa diputar tanpa internet",
     ));
     page =
         page.child(ui::surface_card().gap_0().p_0().child(pref_row(
@@ -505,15 +507,18 @@ fn group_label(title: &str, hint: &str) -> Div {
         .pt_1()
         .child(
             div()
+                .flex_none()
                 .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(theme::accent_text())
                 .child(SharedString::from(title.to_string())),
         )
-        .child(div().flex_1().h(px(1.0)).bg(theme::line()))
+        .child(div().flex_1().min_w(px(24.0)).h(px(1.0)).bg(theme::line()))
         .child(
             div()
+                .min_w(px(0.0))
+                .text_right()
                 .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .text_color(theme::muted())
@@ -603,6 +608,7 @@ fn diag_line(key: &str, value: String) -> Div {
         .py_2p5()
         .child(
             div()
+                .flex_none()
                 .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .text_color(theme::muted())
@@ -610,6 +616,9 @@ fn diag_line(key: &str, value: String) -> Div {
         )
         .child(
             div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_right()
                 .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .text_color(theme::ink())
