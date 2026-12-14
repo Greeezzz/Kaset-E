@@ -1,16 +1,20 @@
-//! Integrasi jendela khusus Windows: ikon titlebar/taskbar dan perbaikan hook titlebar Win10.
+//! Integrasi jendela khusus Windows: ikon titlebar/taskbar dan tombol titlebar.
 
-use std::sync::atomic::Ordering;
+#[cfg(target_os = "windows")]
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 
+#[cfg(target_os = "windows")]
 use gpui::Window;
 
-/// Subclass Win32 WndProc untuk memperbaiki bug gpui 0.2.2 di Windows 10:
-/// gpui mencegat `WM_NCLBUTTONDOWN` untuk `HTMINBUTTON`/`HTMAXBUTTON`/`HTCLOSE`
-/// bahkan pada titlebar native (`hide_title_bar == false`), sehingga tombol
-/// minimize/maximize/close tidak merespons klik. Meneruskannya langsung ke
-/// `DefWindowProcW` mengembalikan perilaku tombol native Windows 10.
 #[cfg(target_os = "windows")]
-static ORIG_WNDPROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+use crate::titlebar::{aksi_saat_lepas, tombol_jendela, Aksi};
+
+/// WndProc gpui yang dibungkus subclass di bawah.
+#[cfg(target_os = "windows")]
+static ORIG_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+/// Kode hit-test tombol yang sedang ditekan (`0` = tidak ada).
+#[cfg(target_os = "windows")]
+static DITEKAN: AtomicU32 = AtomicU32::new(0);
 
 /// Pasang ikon resource `.exe` (ID 1) langsung ke HWND. GPUI membuat window
 /// class sendiri dan tidak selalu mewarisi ikon executable, jadi titlebar,
@@ -49,23 +53,59 @@ pub(crate) fn pasang_icon_jendela(window: &Window) {
     }
 }
 
+/// Tombol `_` `□` `×` dikerjakan sendiri, tanpa lewat gpui 0.2.2 (yang
+/// menelan `WM_NCLBUTTONDOWN` tombol titlebar) dan tanpa bergantung pada loop
+/// pelacakan modal `DefWindowProcW`:
+///
+/// - hit-test dijawab langsung oleh Windows (benar di semua skala DPI, dan
+///   Snap Layouts Windows 11 tetap muncul),
+/// - aksi dikirim sebagai `WM_SYSCOMMAND` saat tombol mouse dilepas.
+///
+/// Geser dan klik ganda di area titlebar tidak disentuh.
 #[cfg(target_os = "windows")]
-unsafe extern "system" fn wndproc_titlebar_fix(
+unsafe extern "system" fn wndproc_titlebar(
     hwnd: windows_sys::Win32::Foundation::HWND,
     msg: u32,
     wparam: windows_sys::Win32::Foundation::WPARAM,
     lparam: windows_sys::Win32::Foundation::LPARAM,
 ) -> windows_sys::Win32::Foundation::LRESULT {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, DefWindowProcW, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, WM_NCLBUTTONDOWN,
-        WNDPROC,
+        CallWindowProcW, DefWindowProcW, IsZoomed, PostMessageW, SC_CLOSE, SC_MAXIMIZE,
+        SC_MINIMIZE, SC_RESTORE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+        WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_SYSCOMMAND, WNDPROC,
     };
 
-    if msg == WM_NCLBUTTONDOWN && matches!(wparam as u32, HTMINBUTTON | HTMAXBUTTON | HTCLOSE) {
-        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    match msg {
+        WM_NCHITTEST => return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
+            let hit = wparam as u32;
+            if tombol_jendela(hit) {
+                DITEKAN.store(hit, Ordering::SeqCst);
+                return 0;
+            }
+            DITEKAN.store(0, Ordering::SeqCst);
+        }
+        WM_NCLBUTTONUP => {
+            let ditekan = DITEKAN.swap(0, Ordering::SeqCst);
+            let maksimal = unsafe { IsZoomed(hwnd) } != 0;
+            if let Some(aksi) = aksi_saat_lepas(ditekan, wparam as u32, maksimal) {
+                let perintah = match aksi {
+                    Aksi::Minimize => SC_MINIMIZE,
+                    Aksi::Maximize => SC_MAXIMIZE,
+                    Aksi::Restore => SC_RESTORE,
+                    Aksi::Tutup => SC_CLOSE,
+                };
+                unsafe { PostMessageW(hwnd, WM_SYSCOMMAND, perintah as usize, 0) };
+                return 0;
+            }
+        }
+        // Ditekan di tombol lalu dilepas di dalam jendela: batal.
+        WM_LBUTTONDOWN | WM_LBUTTONUP => DITEKAN.store(0, Ordering::SeqCst),
+        _ => {}
     }
+
     let orig = ORIG_WNDPROC.load(Ordering::SeqCst);
-    let my_proc = wndproc_titlebar_fix as *const () as isize;
+    let my_proc = wndproc_titlebar as *const () as isize;
     if orig != 0 && orig != my_proc {
         let proc_fn: WNDPROC = unsafe { std::mem::transmute(orig) };
         unsafe { CallWindowProcW(proc_fn, hwnd, msg, wparam, lparam) }
@@ -75,7 +115,7 @@ unsafe extern "system" fn wndproc_titlebar_fix(
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) fn pasang_hook_titlebar_win10(window: &Window) {
+pub(crate) fn pasang_hook_titlebar(window: &Window) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, GWLP_WNDPROC};
 
@@ -89,7 +129,7 @@ pub(crate) fn pasang_hook_titlebar_win10(window: &Window) {
         return;
     };
     let hwnd = w.hwnd.get() as windows_sys::Win32::Foundation::HWND;
-    let my_proc = wndproc_titlebar_fix as *const () as isize;
+    let my_proc = wndproc_titlebar as *const () as isize;
     let prev = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, my_proc) };
     if prev != 0 && prev != my_proc {
         ORIG_WNDPROC.store(prev, Ordering::SeqCst);

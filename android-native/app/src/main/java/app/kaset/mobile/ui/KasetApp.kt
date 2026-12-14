@@ -91,6 +91,11 @@ fun KasetApp() {
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 model.sinkronSaatResume()
             }
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE ||
+                event == androidx.lifecycle.Lifecycle.Event.ON_STOP
+            ) {
+                playback.simpanPosisi()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }

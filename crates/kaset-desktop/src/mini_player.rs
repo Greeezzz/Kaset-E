@@ -319,7 +319,10 @@ pub(crate) fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
     let memutar = matches!(root.audio_snap.status, PlaybackStatus::Playing);
     let lagu = root.selected_track.as_ref();
     let total = lagu.and_then(|t| t.duration_ms).unwrap_or(0);
-    let posisi = root.audio_snap.position_ms.min(total.max(1));
+    let posisi = match total {
+        0 => root.audio_snap.position_ms,
+        t => root.audio_snap.position_ms.min(t),
+    };
     let frac = if total > 0 {
         (posisi as f32 / total as f32).clamp(0.0, 1.0)
     } else {
@@ -480,13 +483,13 @@ pub(crate) fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         )
         .child(kontrol);
 
-    let teks_waktu = |ms: u64| {
+    let teks_waktu = |teks: String| {
         div()
             .flex_none()
             .text_size(theme::ts_label())
             .font_family(theme::font_mono())
             .text_color(theme::muted())
-            .child(SharedString::from(waktu(ms)))
+            .child(SharedString::from(teks))
     };
     let slot = Rc::clone(&mini.rel);
     let slot_klik = Rc::clone(&mini.rel);
@@ -542,9 +545,13 @@ pub(crate) fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(teks_waktu(posisi.min(total)))
+                .child(teks_waktu(waktu(posisi)))
                 .child(progres)
-                .child(teks_waktu(total)),
+                .child(teks_waktu(if total > 0 {
+                    waktu(total)
+                } else {
+                    "--:--".into()
+                })),
         )
         .into_any_element()
 }

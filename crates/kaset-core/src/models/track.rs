@@ -106,6 +106,9 @@ pub struct ResolvedStream {
     /// -14 LUFS). `None` bila client/resolver tidak menyediakannya.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loudness_db: Option<f32>,
+    /// Durasi menurut resolver; cadangan saat metadata lagu kosong/`0`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
 }
 
 impl ResolvedStream {

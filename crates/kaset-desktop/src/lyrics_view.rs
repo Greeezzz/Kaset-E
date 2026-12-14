@@ -221,6 +221,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 )
                 .child(
                     chip("lyr-fullscreen", "⤢ FULLSCREEN", false)
+                        .tooltip(ui::tip("LIRIK FULLSCREEN", Some("F")))
                         .on_click(cx.listener(|this, _, _w, cx| this.toggle_fullscreen_lyrics(cx))),
                 )
                 .child(

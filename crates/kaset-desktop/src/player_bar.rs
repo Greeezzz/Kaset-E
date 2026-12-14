@@ -86,7 +86,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
         .as_ref()
         .and_then(|t| t.duration_ms)
         .unwrap_or(0);
-    let pos_ms = root.audio_snap.position_ms.min(total_ms.max(1));
+    // Durasi belum diketahui: waktu berjalan tetap tampil apa adanya.
+    let pos_ms = match total_ms {
+        0 => root.audio_snap.position_ms,
+        t => root.audio_snap.position_ms.min(t),
+    };
     let frac = if total_ms > 0 {
         (pos_ms as f64 / total_ms as f64).clamp(0.0, 1.0)
     } else {
@@ -586,7 +590,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .text_xs()
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
-                        .child(SharedString::from(fmt((preview * total_ms as f64) as u64))),
+                        .child(SharedString::from(fmt(if total_ms > 0 {
+                            (preview * total_ms as f64) as u64
+                        } else {
+                            pos_ms
+                        }))),
                 )
                 .child(
                     div()
@@ -602,7 +610,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                         .text_xs()
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
-                        .child(SharedString::from(fmt(total_ms))),
+                        .child(SharedString::from(if total_ms > 0 {
+                            fmt(total_ms)
+                        } else {
+                            "--:--".into()
+                        })),
                 ),
         );
 
@@ -759,7 +771,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                     |this, cx| this.buka_panel_audio(cx),
                 ))
                 // Titik aktif: EQ sedang mengubah suara.
-                .when(root.audio_cfg.eq.enabled, |el| {
+                .when(root.audio_cfg.eq.mengubah_suara(), |el| {
                     el.child(
                         div()
                             .absolute()

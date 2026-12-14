@@ -177,6 +177,12 @@ impl EqConfig {
         self.preset = KODE_FLAT.to_string();
     }
 
+    /// `true` hanya bila EQ aktif DAN ada band yang tidak flat (termasuk
+    /// preset Tape Warmth). Dipakai penanda di ikon EQ.
+    pub fn mengubah_suara(&self) -> bool {
+        self.gain_efektif().iter().any(|g| g.abs() >= 0.05)
+    }
+
     /// Gain yang benar-benar diterapkan (nol semua saat EQ mati).
     pub fn gain_efektif(&self) -> [f32; BAND] {
         if self.enabled {
@@ -641,6 +647,23 @@ impl Prosesor {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn penanda_eq_hanya_saat_suara_benar_benar_diubah() {
+        let mut eq = EqConfig::default();
+        assert!(!eq.mengubah_suara());
+        // Memilih preset FLAT menyalakan EQ, tapi suaranya tetap sama.
+        eq.pilih_preset(KODE_FLAT);
+        assert!(eq.enabled);
+        assert!(!eq.mengubah_suara());
+        eq.pilih_preset(KODE_TAPE_WARMTH);
+        assert!(eq.mengubah_suara());
+        eq.enabled = false;
+        assert!(!eq.mengubah_suara());
+        eq.enabled = true;
+        eq.reset();
+        assert!(!eq.mengubah_suara());
+    }
 
     fn sinus(hz: f32, sr: u32, n: usize, amp: f32) -> Vec<f32> {
         (0..n)

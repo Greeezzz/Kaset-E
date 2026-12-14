@@ -25,6 +25,8 @@ const val CMD_ENQUEUE_PRIORITY = "app.kaset.ENQUEUE_PRIORITY"
 const val CMD_CLEAR_PRIORITY = "app.kaset.CLEAR_PRIORITY"
 /** URUNGKAN hapus/kosongkan antrean terakhir (snapshot dipegang service). */
 const val CMD_UNDO_QUEUE = "app.kaset.UNDO_QUEUE"
+/** Simpan posisi putar sekarang (aplikasi masuk latar/ditutup). */
+const val CMD_SAVE_POSITION = "app.kaset.SAVE_POSITION"
 
 const val ARG_QUEUE_JSON = "queue_json"
 const val ARG_TOKEN = "queue_token"

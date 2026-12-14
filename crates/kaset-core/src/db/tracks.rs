@@ -26,7 +26,8 @@ pub fn ensure_track(db: &crate::db::Db, track: &Track) -> AppResult<()> {
                title       = excluded.title,
                artist      = excluded.artist,
                album       = excluded.album,
-               duration_ms = excluded.duration_ms,
+               duration_ms = CASE WHEN excluded.duration_ms > 0
+                                  THEN excluded.duration_ms ELSE tracks.duration_ms END,
                updated_at  = excluded.updated_at",
             params![
                 track.video_id,
@@ -60,7 +61,8 @@ pub fn ensure_tracks(db: &crate::db::Db, tracks: &[Track]) -> AppResult<()> {
                    title       = excluded.title,
                    artist      = excluded.artist,
                    album       = excluded.album,
-                   duration_ms = excluded.duration_ms,
+                   duration_ms = CASE WHEN excluded.duration_ms > 0
+                                      THEN excluded.duration_ms ELSE tracks.duration_ms END,
                    updated_at  = excluded.updated_at",
             )?;
             for t in tracks {
@@ -75,6 +77,22 @@ pub fn ensure_tracks(db: &crate::db::Db, tracks: &[Track]) -> AppResult<()> {
             }
         }
         tx.commit()?;
+        Ok(())
+    })
+}
+
+/// Isi durasi lagu yang tadinya kosong/`0` (hasil resolver atau decoder).
+/// Durasi yang sudah ada tidak disentuh.
+pub fn isi_durasi(db: &crate::db::Db, video_id: &str, durasi_ms: u64) -> AppResult<()> {
+    if durasi_ms == 0 {
+        return Ok(());
+    }
+    db.with(|c| {
+        c.execute(
+            "UPDATE tracks SET duration_ms = ?2
+             WHERE video_id = ?1 AND COALESCE(duration_ms, 0) <= 0",
+            params![video_id, durasi_ms as i64],
+        )?;
         Ok(())
     })
 }
@@ -211,5 +229,35 @@ mod tests {
             Ok(())
         })
         .expect("setelah ensure_track, FK harus lolos");
+    }
+
+    #[test]
+    fn durasi_nol_tidak_menimpa_dan_bisa_diisi() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        let mut t = Track {
+            video_id: "d1".into(),
+            title: "Lagu".into(),
+            artist: "Artis".into(),
+            album: None,
+            duration_ms: None,
+            cover_key: Track::cover_key_for("d1"),
+        };
+        ensure_track(&db, &t).unwrap();
+        isi_durasi(&db, "d1", 0).unwrap();
+        isi_durasi(&db, "d1", 90_000).unwrap();
+        // Simpan ulang dengan metadata kosong / 0: durasi tetap.
+        ensure_track(&db, &t).unwrap();
+        t.duration_ms = Some(0);
+        ensure_tracks(&db, std::slice::from_ref(&t)).unwrap();
+        assert_eq!(
+            get_track(&db, "d1").unwrap().unwrap().duration_ms,
+            Some(90_000)
+        );
+        // `isi_durasi` tidak mengganti durasi yang sudah ada.
+        isi_durasi(&db, "d1", 1_000).unwrap();
+        assert_eq!(
+            get_track(&db, "d1").unwrap().unwrap().duration_ms,
+            Some(90_000)
+        );
     }
 }

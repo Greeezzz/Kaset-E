@@ -84,6 +84,20 @@ impl Root {
     /// Mulai memutar `track`. Tidak menyentuh cursor antrean — pemanggil yang
     /// mengatur, supaya navigasi NEXT/PREV dari QueueManager tidak di-jump ulang.
     pub(crate) fn start_playback(&mut self, track: TrackRow, cx: &mut Context<Self>) {
+        self.mulai_putar(track, 0, cx);
+    }
+
+    /// Seperti [`Root::start_playback`], tapi mulai dari `mulai_ms`.
+    pub(crate) fn mulai_putar(
+        &mut self,
+        mut track: TrackRow,
+        mulai_ms: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if track.duration_ms.unwrap_or(0) == 0 {
+            track.duration_ms = self.durasi_tersimpan(&track.video_id);
+        }
+        self.posisi.tunggu = (mulai_ms > 0).then(|| (track.video_id.clone(), mulai_ms));
         let gen = self.play_gen.fetch_add(1, Ordering::SeqCst) + 1;
         self.transisi.lepas();
         // URL lagu ini mungkin sudah disiapkan prefetch — pakai kalau masih valid
@@ -97,6 +111,8 @@ impl Root {
         self.tampilkan_lagu(&track, cx);
         self.audio.set_loading(gen);
         self.audio.set_durasi(gen, track.duration_ms.unwrap_or(0));
+        self.audio.set_mulai(gen, mulai_ms);
+        self.tulis_posisi(&track.video_id, mulai_ms, false);
         self.audio_snap = self.audio.snapshot();
         cx.notify();
 
@@ -264,6 +280,14 @@ impl Root {
 
             if play_gen.load(Ordering::SeqCst) != gen {
                 return;
+            }
+
+            // Metadata tanpa durasi: pakai durasi dari resolver.
+            let durasi_asli = durasi_asli
+                .filter(|&d| d > 0)
+                .or(resolved.duration_ms);
+            if let Some(d) = durasi_asli {
+                audio.set_durasi(gen, d);
             }
 
             // Sebelum `play_stream` mana pun, supaya lagu mulai di gain benar.

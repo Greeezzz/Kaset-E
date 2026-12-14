@@ -109,6 +109,14 @@ impl Root {
 
         if self.lyrics_fullscreen {
             match ks.key.as_str() {
+                "f" if !ks.modifiers.control
+                    && !ks.modifiers.alt
+                    && !ks.modifiers.platform
+                    && !self.lyrics_search_focus.is_focused(window) =>
+                {
+                    self.toggle_fullscreen_lyrics(cx);
+                    return;
+                }
                 "escape" => {
                     self.toggle_fullscreen_lyrics(cx);
                     return;
@@ -366,6 +374,8 @@ impl Root {
             "s" => self.toggle_shuffle(cx),
             "r" => self.cycle_repeat(cx),
             "l" => self.toggle_lyrics(cx),
+            // Lirik fullscreen (keluarnya `F`/`Esc` ditangani di atas).
+            "f" if self.selected_track.is_some() => self.toggle_fullscreen_lyrics(cx),
             "q" => self.toggle_queue_panel(cx),
             _ => {}
         }

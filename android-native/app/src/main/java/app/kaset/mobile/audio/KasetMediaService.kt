@@ -54,6 +54,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 private data class PrefetchedStream(val stream: AndroidStream, val savedAtMs: Long)
@@ -66,6 +68,9 @@ private const val PREFETCH_TTL_MS = 5 * 60_000L
 
 /** Lanjut putar dalam jarak ini dari kedaluwarsa URL = resolve ulang dulu. */
 private const val STREAM_MARGIN_KEDALUWARSA_MS = 2 * 60_000L
+
+/** Jarak minimal penulisan posisi putar saat lagu berjalan. */
+private const val JEDA_SIMPAN_POSISI_MS = 5_000L
 
 /** Tanpa info kedaluwarsa: jeda selama ini dianggap cukup untuk mematikan URL/soket. */
 private const val JEDA_LAMA_TANPA_KEDALUWARSA_MS = 30 * 60_000L
@@ -164,6 +169,15 @@ class KasetMediaService : MediaSessionService() {
     private var tickerJob: Job? = null
     private var sleepJob: Job? = null
     private var saveQueueJob: Job? = null
+
+    /**
+     * Titik lanjut yang belum sampai ke player: `videoId` to milidetik, untuk
+     * lagu sesi lalu yang masih jeda dan belum dimuat.
+     */
+    private var titikLanjut: Pair<String, Long>? = null
+    /** Satu thread supaya penulisan posisi tidak saling mendahului. */
+    private val penulisPosisi = Executors.newSingleThreadExecutor()
+    private var posisiDitulisPadaMs = 0L
     private var sleepEndOfTrack = false
     private var retried = false
 
@@ -303,7 +317,15 @@ class KasetMediaService : MediaSessionService() {
         }
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        simpanPosisiSekarang(tunggu = true)
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        // Sebelum player dilepas: posisinya masih bisa dibaca.
+        simpanPosisiSekarang(tunggu = true)
+        penulisPosisi.shutdown()
         flushListen(minMs = 1_000L, resetTrack = true)
         sleepJob?.cancel()
         tickerJob?.cancel()
@@ -486,6 +508,7 @@ class KasetMediaService : MediaSessionService() {
                 .add(SessionCommand(CMD_ENQUEUE_PRIORITY, Bundle.EMPTY))
                 .add(SessionCommand(CMD_CLEAR_PRIORITY, Bundle.EMPTY))
                 .add(SessionCommand(CMD_UNDO_QUEUE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SAVE_POSITION, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -516,7 +539,8 @@ class KasetMediaService : MediaSessionService() {
                 CMD_TOGGLE -> toggle()
                 CMD_NEXT -> next()
                 CMD_PREV -> previous()
-                CMD_SEEK -> player.seekTo(args.getLong(ARG_SEEK_MS, 0L).coerceAtLeast(0L))
+                CMD_SEEK -> seekPengguna(args.getLong(ARG_SEEK_MS, 0L).coerceAtLeast(0L))
+                CMD_SAVE_POSITION -> simpanPosisiSekarang()
                 CMD_SET_SLEEP -> setSleepTimer(args.getLong(ARG_SLEEP_SECONDS, 0L))
                 CMD_JUMP -> jumpTo(args.getInt(ARG_INDEX, -1))
                 CMD_REMOVE_ITEM -> removeQueueItem(args.getInt(ARG_INDEX, -1))
@@ -695,7 +719,7 @@ class KasetMediaService : MediaSessionService() {
         }
         syncQueueState()
         simpanAntrean()
-        if (player.mediaItemCount == 0) playCurrent(0L)
+        if (player.mediaItemCount == 0) playCurrent(titikLanjutAktif() ?: 0L)
     }
 
     /** Kosongkan Antrean Spesial; playback & antrean biasa tidak tersentuh. */
@@ -759,6 +783,8 @@ class KasetMediaService : MediaSessionService() {
         antreanBerikutnyaVideoId = null
         antreanBerikutnyaIndex = null
         antreanBerikutnyaKedaluwarsaMs = 0L
+        titikLanjut = null
+        tulisPosisi(track.videoId, startPositionMs)
 
         PlaybackStateHolder.edit {
             it.copy(
@@ -1562,11 +1588,12 @@ class KasetMediaService : MediaSessionService() {
                 // Resolve yang gagal meninggalkan player kosong: COBA LAGI harus
                 // kembali ke posisi terakhir, bukan memulai ulang dari 0.
                 val ui = PlaybackStateHolder.state.value
-                val lanjutDari = if (ui.status == "error" && ui.videoId == queue[currentIndex].videoId) {
-                    ui.positionMs.coerceAtLeast(0L)
-                } else {
-                    0L
-                }
+                val lanjutDari = titikLanjutAktif()
+                    ?: if (ui.status == "error" && ui.videoId == queue[currentIndex].videoId) {
+                        ui.positionMs.coerceAtLeast(0L)
+                    } else {
+                        0L
+                    }
                 playCurrent(lanjutDari)
             }
             return
@@ -1678,6 +1705,7 @@ class KasetMediaService : MediaSessionService() {
                     )
                 }
                 runCatching { catatRiwayat(berikut) }
+                tulisPosisi(berikut.videoId, 0L)
             }
             runCatching { simpanAntrean() }
 
@@ -1716,6 +1744,7 @@ class KasetMediaService : MediaSessionService() {
             if (isPlaying && player.currentMediaItem?.mediaId != aktifId) return
             PlaybackStateHolder.edit { it.copy(isPlaying = isPlaying) }
             if (!isPlaying) {
+                simpanPosisiSekarang()
                 flushListen(minMs = 1_000L)
                 // Pause/stop: batalkan prefetch yang menunggu atau sedang jalan.
                 cancelPrefetch()
@@ -1727,6 +1756,14 @@ class KasetMediaService : MediaSessionService() {
                     resetPrefetchWindow()
                 }
             }
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) simpanPosisiSekarang()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -1742,6 +1779,7 @@ class KasetMediaService : MediaSessionService() {
 
                 Player.STATE_READY -> {
                     retried = false
+                    adopsiDurasi()
                     PlaybackStateHolder.edit {
                         it.copy(
                             isBuffering = false,
@@ -1961,6 +1999,10 @@ class KasetMediaService : MediaSessionService() {
                             durationMs = player.duration.takeIf { d -> d > 0L } ?: it.durationMs,
                         )
                     }
+                    adopsiDurasi()
+                    if (SystemClock.elapsedRealtime() - posisiDitulisPadaMs >= JEDA_SIMPAN_POSISI_MS) {
+                        tulisPosisi(aktif.videoId, pos)
+                    }
                     trackListenTick(aktif, pos)
                     maybePrefetch()
                     antrekanLaguBerikutnyaJikaSiap()
@@ -2021,6 +2063,73 @@ class KasetMediaService : MediaSessionService() {
         }
     }
 
+    // ------------------------------------------------- posisi & durasi
+
+    private fun titikLanjutAktif(): Long? {
+        val id = queue.getOrNull(currentIndex)?.videoId ?: return null
+        return titikLanjut?.takeIf { it.first == id }?.second
+    }
+
+    /** `tunggu` = selesaikan penulisan sebelum kembali (service akan mati). */
+    private fun tulisPosisi(videoId: String, posisiMs: Long, tunggu: Boolean = false) {
+        posisiDitulisPadaMs = SystemClock.elapsedRealtime()
+        if (penulisPosisi.isShutdown) return
+        val dataDir = filesDir.absolutePath
+        val tugas = penulisPosisi.submit {
+            runCatching { CoreProvider.get(dataDir).savePosition(videoId, posisiMs) }
+        }
+        if (tunggu) runCatching { tugas.get(1L, TimeUnit.SECONDS) }
+    }
+
+    /**
+     * Simpan posisi lagu yang sedang dipegang player. Diam saat player belum
+     * memuatnya (startup, resolve), supaya catatan tidak tertimpa `0`.
+     */
+    private fun simpanPosisiSekarang(tunggu: Boolean = false) {
+        val aktif = queue.getOrNull(currentIndex) ?: return
+        if (loadedVideoId != aktif.videoId || player.currentMediaItem?.mediaId != aktif.videoId) return
+        val pos = if (player.playbackState == Player.STATE_ENDED) {
+            0L
+        } else {
+            player.currentPosition.coerceAtLeast(0L)
+        }
+        tulisPosisi(aktif.videoId, pos, tunggu)
+    }
+
+    private fun seekPengguna(posisiMs: Long) {
+        if (player.mediaItemCount > 0) {
+            player.seekTo(posisiMs)
+            return
+        }
+        // Lagu pulihan belum dimuat: pindahkan titik lanjutnya saja.
+        val id = queue.getOrNull(currentIndex)?.videoId ?: return
+        if (PlaybackStateHolder.state.value.isResolving) return
+        titikLanjut = id to posisiMs
+        PlaybackStateHolder.edit { it.copy(positionMs = posisiMs) }
+        tulisPosisi(id, posisiMs)
+    }
+
+    /** Metadata tanpa durasi: pakai durasi ExoPlayer dan simpan ke database. */
+    private fun adopsiDurasi() {
+        val durasi = player.duration.takeIf { it > 0L } ?: return
+        val aktif = queue.getOrNull(currentIndex) ?: return
+        if (aktif.durationMs > 0L || player.currentMediaItem?.mediaId != aktif.videoId) return
+        val isi = { t: QueueTrack ->
+            if (t.videoId == aktif.videoId && t.durationMs <= 0L) t.copy(durationMs = durasi) else t
+        }
+        queue = queue.map(isi)
+        queueAsli = queueAsli.map(isi)
+        PlaybackStateHolder.edit { it.copy(durationMs = durasi) }
+        syncQueueState()
+        val lagu = aktif.copy(durationMs = durasi).toAndroidTrack()
+        val dataDir = filesDir.absolutePath
+        if (!penulisPosisi.isShutdown) {
+            penulisPosisi.execute {
+                runCatching { CoreProvider.get(dataDir).saveTrackDuration(lagu) }
+            }
+        }
+    }
+
     private fun simpanAntrean() {
         val snapshot = queue
         val index = currentIndex
@@ -2041,6 +2150,9 @@ class KasetMediaService : MediaSessionService() {
             val tersimpan = withContext(Dispatchers.IO) {
                 runCatching { handle.loadQueue() }.getOrNull()
             } ?: return@launch
+            val posisi = withContext(Dispatchers.IO) {
+                runCatching { handle.loadPosition() }.getOrNull()
+            }
             if (queueTouched || tersimpan.tracks.isEmpty()) return@launch
 
             queue = tersimpan.tracks.map { QueueTrack.from(it) }
@@ -2053,13 +2165,21 @@ class KasetMediaService : MediaSessionService() {
             // dianggap ACAK agar perilaku acak tetap konsisten.
             shuffleMode = if (tersimpan.shuffle) "acak" else "off"
 
+            // Lagu terakhir menurut catatan posisi menang atas indeks antrean.
+            if (posisi != null && queue[currentIndex].videoId != posisi.videoId) {
+                val i = queue.indexOfFirst { it.videoId == posisi.videoId }
+                if (i >= 0) currentIndex = i
+            }
             val t = queue[currentIndex]
+            val lanjut = posisi?.takeIf { it.videoId == t.videoId }?.positionMs ?: 0L
+            titikLanjut = t.videoId to lanjut
             PlaybackStateHolder.edit {
                 it.copy(
                     videoId = t.videoId,
                     title = t.title,
                     artist = t.artist,
                     coverUrl = t.coverUrl,
+                    positionMs = lanjut,
                     durationMs = t.durationMs,
                     index = currentIndex,
                     total = queue.size,

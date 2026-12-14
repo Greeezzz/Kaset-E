@@ -69,7 +69,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
         .as_ref()
         .and_then(|t| t.duration_ms)
         .unwrap_or(0);
-    let pos = root.audio_snap.position_ms.min(total.max(1));
+    let pos = match total {
+        0 => root.audio_snap.position_ms,
+        t => root.audio_snap.position_ms.min(t),
+    };
     let frac = if total > 0 {
         (pos as f64 / total as f64).clamp(0.0, 1.0)
     } else {
@@ -157,6 +160,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> Div {
                 .child(
                     div()
                         .id("fs-tutup")
+                        .tooltip(ui::tip("TUTUP LIRIK FULLSCREEN", Some("F / ESC")))
                         .cursor_pointer()
                         .w(px(30.0))
                         .h(px(30.0))

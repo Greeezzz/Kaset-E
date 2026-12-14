@@ -1161,7 +1161,6 @@ impl YtDlpResolver {
         });
 
         let _ = parsed.title;
-        let _ = parsed.duration;
         let _ = quality; // pemilihan bitrate mengikuti yang terbaik tersedia
 
         tracing::debug!(
@@ -1193,6 +1192,10 @@ impl YtDlpResolver {
                 .map(|(_, v)| v.clone()),
             client: forced_client.map(|c| c.to_string()),
             loudness_db: None,
+            duration_ms: parsed
+                .duration
+                .filter(|d| *d > 0.0)
+                .map(|d| (d * 1_000.0).round() as u64),
         })
     }
 }

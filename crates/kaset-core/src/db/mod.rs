@@ -6,6 +6,7 @@ pub mod lyrics;
 pub(crate) mod migrations;
 pub mod offline;
 pub mod playlist;
+pub mod posisi;
 pub mod queue;
 pub mod search_history;
 pub mod stats;

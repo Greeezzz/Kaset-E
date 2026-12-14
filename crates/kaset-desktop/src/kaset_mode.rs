@@ -28,7 +28,7 @@ fn mmss(ms: u64) -> String {
 /// Chip status untuk label kaset, dari preferensi Audio Engine.
 fn indikator(cfg: &AudioSettings) -> Vec<SharedString> {
     let mut chip = Vec::new();
-    if cfg.eq.enabled {
+    if cfg.eq.mengubah_suara() {
         chip.push(if cfg.eq.preset == KODE_TAPE_WARMTH {
             "TAPE WARMTH".into()
         } else {
@@ -53,9 +53,16 @@ pub fn render(
 ) -> gpui::Stateful<Div> {
     let snap: &AudioSnapshot = &root.audio_snap;
     let trk = root.selected_track.clone();
-    let durasi = trk.as_ref().and_then(|t| t.duration_ms).unwrap_or(0).max(1);
-    let pos = snap.position_ms.min(durasi);
-    let frac = pos as f32 / durasi as f32;
+    let durasi = trk.as_ref().and_then(|t| t.duration_ms).unwrap_or(0);
+    let pos = match durasi {
+        0 => snap.position_ms,
+        d => snap.position_ms.min(d),
+    };
+    let frac = if durasi > 0 {
+        pos as f32 / durasi as f32
+    } else {
+        0.0
+    };
     let playing = matches!(snap.status, PlaybackStatus::Playing);
     let paused = matches!(snap.status, PlaybackStatus::Paused);
 
@@ -108,7 +115,7 @@ pub fn render(
             Some(i) if total > 0 => format!("T{:02}/{total:02}", i + 1).into(),
             _ => "T--/--".into(),
         },
-        durasi: if trk.is_some() {
+        durasi: if durasi > 0 {
             mmss(durasi).into()
         } else {
             "--:--".into()
@@ -145,7 +152,11 @@ pub fn render(
                         .child(SharedString::from(format!(
                             "{} / {}",
                             mmss(pos),
-                            mmss(durasi)
+                            if durasi > 0 {
+                                mmss(durasi)
+                            } else {
+                                "--:--".into()
+                            }
                         ))),
                 )
                 .child(

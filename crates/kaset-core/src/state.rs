@@ -350,6 +350,7 @@ impl StreamResolver for DesktopHybridResolver {
         let mut last_err = None;
         // Loudness dari InnerTube tetap berlaku walau audionya diambil yt-dlp.
         let mut loudness = None;
+        let mut durasi = None;
         if !self.primary.sedang_cooldown() {
             match self.primary.resolve(video_id, quality).await {
                 Ok(stream) if is_symphonia_compatible_mime(&stream.mime) => {
@@ -362,6 +363,7 @@ impl StreamResolver for DesktopHybridResolver {
                         "InnerTube mengembalikan format non-MP4/MP3; fallback ke yt-dlp"
                     );
                     loudness = stream.loudness_db;
+                    durasi = stream.duration_ms;
                     last_err = Some(crate::error::AppError::invalid(format!(
                         "mime tidak didukung desktop: {}",
                         stream.mime
@@ -381,6 +383,7 @@ impl StreamResolver for DesktopHybridResolver {
         if let Some(yd) = yd {
             return yd.resolve(video_id, quality).await.map(|mut s| {
                 s.loudness_db = s.loudness_db.or(loudness);
+                s.duration_ms = s.duration_ms.or(durasi);
                 s
             });
         }
@@ -397,6 +400,7 @@ impl StreamResolver for DesktopHybridResolver {
     ) -> crate::error::AppResult<crate::models::ResolvedStream> {
         let mut last_err = None;
         let mut loudness = None;
+        let mut durasi = None;
         if !self.primary.sedang_cooldown() {
             match self
                 .primary
@@ -414,6 +418,7 @@ impl StreamResolver for DesktopHybridResolver {
                         "InnerTube resolve_with_client non-MP4/MP3; fallback ke yt-dlp"
                     );
                     loudness = stream.loudness_db;
+                    durasi = stream.duration_ms;
                     last_err = Some(crate::error::AppError::invalid(format!(
                         "mime tidak didukung desktop: {}",
                         stream.mime
@@ -437,6 +442,7 @@ impl StreamResolver for DesktopHybridResolver {
                 .await
                 .map(|mut s| {
                     s.loudness_db = s.loudness_db.or(loudness);
+                    s.duration_ms = s.duration_ms.or(durasi);
                     s
                 });
         }
