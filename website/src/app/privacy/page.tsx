@@ -1,9 +1,5 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { BandWrapper } from "@/components/layout/BandWrapper";
-import { ChamferPanel } from "@/components/ui/ChamferPanel";
-import { CornerBrackets } from "@/components/ui/CornerBrackets";
-import { PanelHeader } from "@/components/ui/PanelHeader";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
@@ -66,59 +62,36 @@ const SECTIONS = [
 
 export default function PrivacyPolicyPage() {
   return (
-    <main>
-      <BandWrapper surface="night" className="min-h-screen pb-20 pt-24">
-        <div className="mx-auto max-w-[960px] px-4 sm:px-6">
-          <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
-            <Link
-              href="/"
-              data-reticle="lock"
-              className="mono-label inline-flex min-h-11 items-center gap-2 border border-line-strong px-3 text-ink transition-colors hover:bg-panel-2"
-            >
-              <span aria-hidden="true">←</span> BACK TO KASET
-            </Link>
-            <div className="mono-label flex items-center gap-4 text-ink-muted">
-              <Link href="/terms" className="underline decoration-1 underline-offset-4 hover:text-ink">
-                TERMS OF SERVICE →
-              </Link>
-            </div>
-          </div>
-
-          <PanelHeader index="LEGAL // 01" title="PRIVACY POLICY" meta="LAST UPDATED · 2026-12-09" />
-
-          <h1 className="font-display mt-4 text-[clamp(2.2rem,5vw,3.8rem)] font-bold uppercase leading-[0.95] text-ink">
-            Privacy Policy
-          </h1>
-          <p className="mt-3 max-w-[66ch] font-sans text-[14.5px] leading-[1.65] text-ink-muted">
-            How Kaset handles local audio library storage, optional Supabase cloud sync, and
-            read-only Google YouTube Data API v3 authorization.
-          </p>
-
-          <div className="mt-10 space-y-5">
-            {SECTIONS.map((section) => (
-              <ChamferPanel key={section.code} cut="sm" tone="panel" innerClassName="relative p-5 sm:p-6">
-                <CornerBrackets className="m-2" size={8} thickness={1.25} tone="currentColor" />
-                <div className="flex items-baseline gap-3 border-b border-line pb-2.5">
-                  <span className="mono-label text-accent">{section.code}</span>
-                  <h2 className="font-display text-[22px] font-bold uppercase leading-tight text-ink">
-                    {section.title}
-                  </h2>
-                </div>
-                <div className="mt-3 space-y-2.5">
-                  {section.body.map((paragraph, idx) => (
-                    <p
-                      key={idx}
-                      className="font-sans text-[13.5px] leading-[1.7] text-ink-muted"
-                    >
-                      {paragraph}
-                    </p>
-                  ))}
-                </div>
-              </ChamferPanel>
-            ))}
-          </div>
+    <main id="isi" className="legal">
+      <div className="wrap">
+        <p className="hero-actions">
+          <Link href="/" className="btn btn-ghost">
+            <span aria-hidden="true">←</span> Kembali ke Kaset
+          </Link>
+          <Link href="/terms" className="btn btn-ghost">
+            Ketentuan layanan
+          </Link>
+        </p>
+        <h1>Privacy Policy</h1>
+        <p className="mono muted">LAST UPDATED · 2026-12-09</p>
+        <p className="lead">How Kaset handles local audio library storage, optional Supabase cloud sync, and read-only Google YouTube Data API v3 authorization.</p>
+        <p className="note" lang="id">
+          Dokumen hukum ini ditulis dalam bahasa Inggris karena dipakai juga untuk layar persetujuan
+          Google.
+        </p>
+        <div lang="en">
+          {SECTIONS.map((section) => (
+            <section key={section.code} className="panel">
+              <h2 className="!text-2xl">
+                {section.code} · {section.title}
+              </h2>
+              {section.body.map((paragraph) => (
+                <p key={paragraph}>{paragraph}</p>
+              ))}
+            </section>
+          ))}
         </div>
-      </BandWrapper>
+      </div>
     </main>
   );
 }
