@@ -6,6 +6,7 @@ export interface OperatorProfile {
   readonly bio: string;
   readonly avatarUrl: string;
   readonly artUrl?: string;
+  readonly artClassName?: string;
   readonly profileUrl: string;
   readonly commitCount: number | null;
 }
@@ -17,39 +18,42 @@ interface OperatorSeed {
   readonly role: string;
   readonly fallbackBio: string;
   readonly artUrl?: string;
+  readonly artClassName?: string;
 }
 
 const REPO_OWNER = "Greeezzz";
 const REPO_NAME = "Kaset-E";
-// API tanpa token cuma 60 permintaan/jam: jangan diperpendek tanpa GITHUB_TOKEN.
-const REVALIDATE_SEC = 1800;
+const REVALIDATE_SEC = 60; // 1 menit — ngikutin commit repo asli
 
 const OPERATOR_SEEDS: readonly OperatorSeed[] = [
   {
     code: "OP-01",
     username: "Greeezzz",
     fallbackName: "Chelo",
-    role: "PEMBUAT // ARSITEKTUR INTI",
+    role: "CREATOR // CORE ARCH",
     fallbackBio:
-      "Inti Rust, aplikasi desktop GPUI, cache SQLite lokal, dan perkakas pemutaran.",
-    artUrl: "/operators/chelo.webp",
+      "Rust core, native GPUI desktop, local SQLite caching, and systems-level playback tooling.",
+    artUrl: "/operators/chelo.jpg",
+    artClassName: "object-[center_18%] scale-[1.18] group-hover:scale-[1.23]",
   },
   {
     code: "OP-02",
     username: "arimakaori",
     fallbackName: "Arima Nara",
-    role: "REKAN PEMBUAT // KONTRIBUTOR",
-    fallbackBio: "Ikut membangun pengalaman Kaset, arah antarmuka, dan pengujian bareng.",
-    artUrl: "/operators/arima.webp",
+    role: "CO-CREATOR // CONTRIBUTOR",
+    fallbackBio: "Co-building Kaset experience, interface direction, and collaborative testing.",
+    artUrl: "/operators/arima.jpg",
+    artClassName: "object-[center_10%] scale-[1.06] group-hover:scale-[1.11]",
   },
   {
     code: "OP-03",
     username: "kabayy-sys",
     fallbackName: "raebn",
-    role: "KONTRIBUTOR // KEAMANAN",
+    role: "CONTRIBUTOR // SECURITY",
     fallbackBio:
-      "Audit keamanan, penguatan OAuth PKCE & RLS, dan tinjauan ancaman local-first.",
-    artUrl: "/operators/raebn.webp",
+      "Security auditing, OAuth PKCE & RLS hardening, and local-first threat review.",
+    artUrl: "/operators/raebn.jpg",
+    artClassName: "object-[center_22%] scale-[1.12] group-hover:scale-[1.17]",
   },
 ];
 
@@ -129,6 +133,7 @@ async function fetchSingleOperator(
       bio: seed.fallbackBio,
       avatarUrl: fallbackAvatar,
       artUrl: seed.artUrl,
+      artClassName: seed.artClassName,
       profileUrl: fallbackProfile,
       commitCount,
     };
@@ -140,9 +145,10 @@ async function fetchSingleOperator(
     username: seed.username,
     displayName: user.name?.trim() || seed.fallbackName,
     role: seed.role,
-    bio: seed.fallbackBio,
+    bio: user.bio?.trim() || seed.fallbackBio,
     avatarUrl: user.avatar_url || fallbackAvatar,
     artUrl: seed.artUrl,
+    artClassName: seed.artClassName,
     profileUrl: user.html_url || fallbackProfile,
     commitCount,
   };
