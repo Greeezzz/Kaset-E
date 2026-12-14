@@ -227,7 +227,7 @@ impl Tugas {
         });
     }
 
-    async fn jalankan(self, prefetched: Option<kaset_core::models::ResolvedStream>) {
+    async fn jalankan(mut self, prefetched: Option<kaset_core::models::ResolvedStream>) {
         // Unduhan offline: tanpa satu pun request audio.
         if let Some(dir) = kaset_core::paths::downloads_dir() {
             if let Some(file) =
@@ -269,6 +269,9 @@ impl Tugas {
                 }
             }
         };
+        if self.durasi_ms == 0 {
+            self.durasi_ms = resolved.duration_ms.unwrap_or(0);
+        }
         match unduh_utuh(
             &self.client,
             &resolved.url,

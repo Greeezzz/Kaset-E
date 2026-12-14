@@ -256,6 +256,28 @@ struct PlayerResponse {
     video_details: Option<serde_json::Value>,
 }
 
+/// Durasi dari `adaptiveFormats[].approxDurationMs` (presisi ms), cadangan
+/// `videoDetails.lengthSeconds`. `0` dianggap tidak diketahui.
+fn baca_durasi_ms(
+    approx_ms: Option<&str>,
+    video_details: Option<&serde_json::Value>,
+) -> Option<u64> {
+    approx_ms
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|&ms| ms > 0)
+        .or_else(|| {
+            video_details
+                .and_then(|d| d.get("lengthSeconds"))
+                .and_then(|v| {
+                    v.as_str()
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .or(v.as_u64())
+                })
+                .filter(|&s| s > 0)
+                .map(|s| s.saturating_mul(1_000))
+        })
+}
+
 /// `playerConfig.audioConfig.loudnessDb`, dengan `loudnessDb` milik format
 /// sebagai cadangan. Dibaca sebagai JSON longgar: bentuk yang tak terduga hanya
 /// menghilangkan normalisasi, tidak boleh menggagalkan pemutaran.
@@ -690,6 +712,10 @@ impl InnerTubeResolver {
                         user_agent: Some(profil.user_agent.to_string()),
                         client: Some(profil.label.to_string()),
                         loudness_db,
+                        duration_ms: baca_durasi_ms(
+                            item.approx_duration_ms.as_deref(),
+                            player_res.video_details.as_ref(),
+                        ),
                     });
                 }
                 Err(err) => {
@@ -2029,5 +2055,16 @@ mod tests {
             2,
             "melewati TTL: visitorData diambil ulang"
         );
+    }
+
+    #[test]
+    fn durasi_dari_format_lalu_video_details() {
+        let detail = serde_json::json!({ "lengthSeconds": "213" });
+        assert_eq!(baca_durasi_ms(Some("212987"), Some(&detail)), Some(212_987));
+        assert_eq!(baca_durasi_ms(None, Some(&detail)), Some(213_000));
+        assert_eq!(baca_durasi_ms(Some("0"), Some(&detail)), Some(213_000));
+        let nol = serde_json::json!({ "lengthSeconds": "0" });
+        assert_eq!(baca_durasi_ms(None, Some(&nol)), None);
+        assert_eq!(baca_durasi_ms(None, None), None);
     }
 }

@@ -213,6 +213,8 @@ impl Root {
                 // sendiri yang men-dedupe tick & seek < 2 dtk.
                 if root.rpc_enabled {
                     match (&root.selected_track, &root.audio_snap.status) {
+                        // Lagu pulihan yang belum diputar bukan "sedang didengar".
+                        _ if root.posisi.tunggu.is_some() => root.rpc.clear(),
                         (Some(_), PlaybackStatus::Idle)
                         | (Some(_), PlaybackStatus::Error(_))
                         | (None, _) => root.rpc.clear(),
@@ -301,7 +303,11 @@ impl Root {
                     cx.notify();
                 }
 
+                root.adopsi_durasi(cx);
+                root.catat_posisi();
+
                 if finished {
+                    root.posisi_lagu_habis();
                     if root.sleep_end_of_track {
                         root.sleep_end_of_track = false;
                         root.sleep_deadline = None;
@@ -604,6 +610,7 @@ impl Root {
         let mut root = Self {
             rt,
             state,
+            posisi: Default::default(),
             offline,
             offline_snap: offline_manager::OfflineSnapshot::default(),
             offline_versi: u64::MAX,
@@ -835,6 +842,7 @@ impl Root {
             }
         }
         root.refresh_queue();
+        root.pulihkan_posisi(cx);
         root
     }
 

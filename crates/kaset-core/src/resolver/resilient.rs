@@ -352,6 +352,7 @@ mod tests {
                 user_agent: None,
                 client: None,
                 loudness_db: None,
+                duration_ms: None,
             })
         }
     }

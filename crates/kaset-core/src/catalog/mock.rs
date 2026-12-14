@@ -100,6 +100,7 @@ impl StreamResolver for MockCatalog {
             user_agent: None,
             client: None,
             loudness_db: None,
+            duration_ms: None,
         })
     }
 }

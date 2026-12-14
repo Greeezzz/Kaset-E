@@ -527,7 +527,9 @@ private fun NowPlayingQueueCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "${track.artist.ifBlank { "—" }} · ${formatWaktu(track.durationMs)}",
+                "${track.artist.ifBlank { "—" }} · ${
+                    if (track.durationMs > 0) formatWaktu(track.durationMs) else "--:--"
+                }",
                 style = Body12,
                 color = KasetInkMuted,
                 maxLines = 1,

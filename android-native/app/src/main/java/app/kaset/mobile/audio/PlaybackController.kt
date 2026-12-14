@@ -55,6 +55,8 @@ class PlaybackController(context: Context) {
 
     fun next() = kirim(CMD_NEXT)
 
+    fun simpanPosisi() = kirim(CMD_SAVE_POSITION)
+
     fun previous() = kirim(CMD_PREV)
 
     fun seekTo(positionMs: Long) = kirim(CMD_SEEK, bundleOf(ARG_SEEK_MS to positionMs))

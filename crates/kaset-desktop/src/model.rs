@@ -298,7 +298,7 @@ pub(crate) fn muat_recent(state: &AppState, n: usize) -> Vec<TrackRow> {
 }
 
 pub(crate) fn format_duration(ms: Option<u64>) -> String {
-    match ms {
+    match ms.filter(|&ms| ms > 0) {
         Some(ms) => {
             let total_secs = ms / 1000;
             let mins = total_secs / 60;

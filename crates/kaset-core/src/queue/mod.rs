@@ -163,6 +163,27 @@ impl QueueManager {
         self.order.get(self.cursor).and_then(|&i| self.items.get(i))
     }
 
+    /// Isi durasi yang tadinya kosong/`0` pada semua salinan lagu ini.
+    /// `true` bila ada yang berubah.
+    pub fn isi_durasi(&mut self, video_id: &str, durasi_ms: u64) -> bool {
+        if durasi_ms == 0 {
+            return false;
+        }
+        let mut berubah = false;
+        for it in self
+            .items
+            .iter_mut()
+            .chain(self.user_queue.iter_mut())
+            .chain(self.current_user_item.iter_mut())
+        {
+            if it.track.video_id == video_id && it.track.duration_ms.unwrap_or(0) == 0 {
+                it.track.duration_ms = Some(durasi_ms);
+                berubah = true;
+            }
+        }
+        berubah
+    }
+
     /// Indeks lagu aktif di dalam `order` (dipakai UI untuk menyorot baris).
     pub fn cursor(&self) -> usize {
         self.cursor

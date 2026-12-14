@@ -155,7 +155,7 @@ internal fun LyricsTransportBar(
             }
         }
         Spacer(Modifier.width(14.dp))
-        val posisiTampil = seret?.let { (it * durasi).toLong() } ?: state.positionMs
+        val posisiTampil = seret?.takeIf { durasi > 0 }?.let { (it * durasi).toLong() } ?: state.positionMs
         // Sudah dibacakan oleh node slider di atas; jangan diulang TalkBack.
         Text(
             formatWaktu(posisiTampil),

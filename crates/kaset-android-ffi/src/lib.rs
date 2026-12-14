@@ -91,6 +91,13 @@ pub struct AndroidStream {
     pub loudness_db: Option<f32>,
 }
 
+/// Posisi putar terakhir (lanjut sesi).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AndroidPosition {
+    pub video_id: String,
+    pub position_ms: i64,
+}
+
 /// Satu lagu yang tersedia offline (Phase 4B-1).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct OfflineTrackInfo {
@@ -561,6 +568,17 @@ impl KasetCoreHandle {
         let loudness_db =
             kaset_core::db::loudness::selesaikan(&self.state.db, &id_loudness, stream.loudness_db);
 
+        // Metadata tanpa durasi: pakai durasi dari resolver dan simpan.
+        let durasi = track
+            .and_then(|t| t.duration_ms)
+            .filter(|&d| d > 0)
+            .or(stream.duration_ms);
+        if let Some(d) = durasi {
+            if let Err(e) = kaset_core::db::tracks::isi_durasi(&self.state.db, &id_loudness, d) {
+                tracing::warn!(error = %e, "gagal menyimpan durasi lagu (Android)");
+            }
+        }
+
         let mut headers = std::collections::HashMap::new();
         if let Some(ua) = &stream.user_agent {
             headers.insert("User-Agent".to_string(), ua.clone());
@@ -573,7 +591,7 @@ impl KasetCoreHandle {
             client: stream.client,
             headers,
             expires_at_ms: stream.expires_at_ms,
-            duration_ms: track.and_then(|t| t.duration_ms).map(|d| d as i64),
+            duration_ms: durasi.map(|d| d as i64),
             bitrate_kbps: stream.bitrate_kbps.map(|b| b as i64),
             loudness_db,
         })
@@ -634,6 +652,35 @@ impl KasetCoreHandle {
             shuffle: q.shuffle_enabled(),
             repeat: repeat_ke_str(q.repeat()).to_string(),
         }))
+    }
+
+    /// Catat lagu aktif + posisinya supaya sesi berikutnya bisa dilanjutkan.
+    pub fn save_position(&self, video_id: String, position_ms: i64) -> Result<(), FfiError> {
+        kaset_core::db::posisi::simpan(&self.state.db, &video_id, position_ms.max(0) as u64)
+            .map_err(FfiError::from)
+    }
+
+    /// Posisi terakhir. Kembali `0` bila sudah mepet/melewati akhir lagu.
+    pub fn load_position(&self) -> Result<Option<AndroidPosition>, FfiError> {
+        let Some((video_id, ms)) =
+            kaset_core::db::posisi::muat(&self.state.db).map_err(FfiError::from)?
+        else {
+            return Ok(None);
+        };
+        let durasi = kaset_core::db::tracks::get_track(&self.state.db, &video_id)
+            .map_err(FfiError::from)?
+            .and_then(|t| t.duration_ms);
+        Ok(Some(AndroidPosition {
+            position_ms: kaset_core::db::posisi::posisi_aman(ms, durasi) as i64,
+            video_id,
+        }))
+    }
+
+    /// Simpan durasi yang baru diketahui player untuk lagu yang metadatanya `0`.
+    pub fn save_track_duration(&self, track: AndroidTrack) -> Result<(), FfiError> {
+        let t = peta_ke_track(&track);
+        // `ensure_track` memakai durasi baru bila > 0.
+        kaset_core::db::tracks::ensure_track(&self.state.db, &t).map_err(FfiError::from)
     }
 
     /// Catat satu putaran ke riwayat (`history` lewat core).

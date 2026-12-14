@@ -541,7 +541,7 @@ fun KasetSeekBar(
     var seret by remember { mutableStateOf(0f) }
     var lebar by remember { mutableStateOf(1f) }
     val pecahan = if (dragging) seret else if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-    val posisiTampil = if (dragging) (seret * durationMs.toFloat()).toLong() else positionMs
+    val posisiTampil = if (dragging && durationMs > 0) (seret * durationMs.toFloat()).toLong() else positionMs
 
     // B5: satu node slider untuk TalkBack (teks waktu di bawahnya ikut dibersihkan
     // supaya tidak dibaca dua kali). Geser = usap atas/bawah (TalkBack memetakan
@@ -603,7 +603,11 @@ fun KasetSeekBar(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(formatWaktu(posisiTampil), style = Mono10, color = if (dragging) KasetInk else KasetInkMuted)
-            Text(formatWaktu(durationMs), style = Mono10, color = KasetInkMuted)
+            Text(
+                if (durationMs > 0) formatWaktu(durationMs) else "--:--",
+                style = Mono10,
+                color = KasetInkMuted,
+            )
         }
     }
 }
@@ -654,6 +658,9 @@ fun Modifier.semantikSeek(
             "${formatWaktuBaca(posisiMs)} dari ${formatWaktuBaca(durasiMs)}",
             "${formatWaktuBaca(posisiMs)} of ${formatWaktuBaca(durasiMs)}",
         )
+    } else if (posisiMs > 0) {
+        // Durasi total belum diketahui; waktu berjalan tetap dibacakan.
+        formatWaktuBaca(posisiMs)
     } else {
         I18n.p("Belum ada lagu", "No track")
     }

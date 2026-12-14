@@ -46,6 +46,7 @@ mod playback;
 mod player_bar;
 mod playlist_ops;
 mod pointer;
+mod posisi;
 mod preferences;
 mod queue_panel;
 mod right_panel;
@@ -59,6 +60,7 @@ mod stats_view;
 mod streaming;
 mod text_input;
 mod theme;
+mod titlebar;
 mod toasts;
 mod top_bar;
 mod track_list;
@@ -93,11 +95,13 @@ use crate::overlay::Overlay;
 use crate::queue_panel::PanelTab;
 
 #[cfg(target_os = "windows")]
-use crate::platform::{pasang_hook_titlebar_win10, pasang_icon_jendela};
+use crate::platform::{pasang_hook_titlebar, pasang_icon_jendela};
 
 struct Root {
     rt: Arc<tokio::runtime::Runtime>,
     state: Arc<AppState>,
+    /// Lanjut-posisi antar sesi.
+    posisi: posisi::StatusPosisi,
     /// Unduhan offline (Phase 4B-2B): worker paralel maks 2 di runtime ini.
     offline: offline_manager::OfflineManager,
     /// Snapshot beku untuk render; diperbarui hanya saat versi berubah.
@@ -1003,8 +1007,14 @@ fn main() {
                     #[cfg(target_os = "windows")]
                     pasang_icon_jendela(window);
                     #[cfg(target_os = "windows")]
-                    pasang_hook_titlebar_win10(window);
-                    cx.new(|cx| {
+                    pasang_hook_titlebar(window);
+                    let root = cx.new(|cx| {
+                        // Simpan posisi putar saat keluar lewat tray.
+                        cx.on_app_quit(|this: &mut Root, _| {
+                            this.simpan_posisi_akhir();
+                            async {}
+                        })
+                        .detach();
                         // Auto-pull saat jendela kembali fokus (cooldown 60 dtk).
                         cx.observe_window_activation(window, |this: &mut Root, window, cx| {
                             if !window.is_window_active()
@@ -1033,7 +1043,14 @@ fn main() {
                             load,
                             cx,
                         )
-                    })
+                    });
+                    // Tombol × / Alt+F4: simpan posisi sebelum jendela dibongkar.
+                    let lemah = root.downgrade();
+                    window.on_window_should_close(cx, move |_, cx| {
+                        let _ = lemah.update(cx, |this, _| this.simpan_posisi_akhir());
+                        true
+                    });
+                    root
                 },
             )
             .unwrap();

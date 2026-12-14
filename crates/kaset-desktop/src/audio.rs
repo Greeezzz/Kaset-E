@@ -42,8 +42,11 @@ pub struct AudioSnapshot {
     pub volume: f32,
     /// `loudnessDb` lagu aktif (untuk info gain di panel audio).
     pub loudness_db: Option<f32>,
-    /// Durasi metadata lagu aktif (`0` = tidak diketahui); pemicu crossfade.
+    /// Durasi lagu aktif (`0` = tidak diketahui); pemicu crossfade. Diisi
+    /// metadata, atau hasil probe decoder bila metadata kosong.
     pub durasi_ms: u64,
+    /// Titik mulai (ms) untuk stream yang sedang disiapkan (lanjut posisi).
+    pub mulai_ms: u64,
     /// Token lagu titipan yang baru saja mengambil alih (gapless/crossfade).
     pub pindah: Option<u64>,
 }
@@ -58,6 +61,7 @@ impl Default for AudioSnapshot {
             volume: 0.85,
             loudness_db: None,
             durasi_ms: 0,
+            mulai_ms: 0,
             pindah: None,
         }
     }
@@ -125,25 +129,31 @@ fn buat_dek(
     laju: u32,
     dsp: &Arc<KontrolDsp>,
     volume: f32,
-) -> Result<(Sink, Arc<KontrolDek>), String> {
+    mulai_ms: u64,
+) -> Result<(Sink, Arc<KontrolDek>, u64), String> {
     let sink = Sink::try_new(handle).map_err(|e| format!("sink audio: {e}"))?;
     sink.set_volume(volume);
     let kendali = Arc::new(KontrolDek::default());
-    sink.append(SumberDek::baru(
-        trek,
-        laju,
-        Arc::clone(&kendali),
-        Arc::clone(dsp),
-    ));
-    Ok((sink, kendali))
+    let mut sumber = SumberDek::baru(trek, laju, Arc::clone(&kendali), Arc::clone(dsp));
+    // Seek SEBELUM masuk sink: tidak ada satu pun sampel dari awal lagu yang
+    // sempat berbunyi, dan thread audio tidak menunggu callback mixer.
+    let mut mulai = 0;
+    if mulai_ms > 0 {
+        match sumber.try_seek(Duration::from_millis(mulai_ms)) {
+            Ok(()) => mulai = mulai_ms,
+            Err(e) => tracing::warn!(mulai_ms, error = %e, "lanjut posisi gagal; mulai dari awal"),
+        }
+    }
+    sink.append(sumber);
+    Ok((sink, kendali, mulai))
 }
 
-/// `(loudnessDb, durasi)` lagu yang sedang disiapkan engine.
-fn info_lagu(state: &Mutex<AudioSnapshot>) -> (Option<f32>, u64) {
+/// `(loudnessDb, durasi, mulai)` lagu yang sedang disiapkan engine.
+fn info_lagu(state: &Mutex<AudioSnapshot>) -> (Option<f32>, u64, u64) {
     state
         .lock()
-        .map(|s| (s.loudness_db, s.durasi_ms))
-        .unwrap_or((None, 0))
+        .map(|s| (s.loudness_db, s.durasi_ms, s.mulai_ms))
+        .unwrap_or((None, 0, 0))
 }
 
 /// Sumber audio yang bisa dibaca + di-seek, dibungkus trait object supaya
@@ -1152,15 +1162,31 @@ impl PlaySource {
         jaga: Option<tempfile::NamedTempFile>,
     ) -> Trek {
         let (sumber, durasi): (SumberMentah, u64) = match self {
-            PlaySource::Native(d) => (Box::new(d.convert_samples::<f32>()), durasi_ms),
+            PlaySource::Native(d) => {
+                let durasi = pilih_durasi_ms(None, durasi_ms, d.total_duration());
+                (Box::new(d.convert_samples::<f32>()), durasi)
+            }
             PlaySource::Symphonia(s) => {
-                let durasi = s.durasi_indeks_ms().unwrap_or(durasi_ms);
+                let durasi = pilih_durasi_ms(s.durasi_indeks_ms(), durasi_ms, s.total_duration());
                 (s, durasi)
             }
         };
         let jaga = jaga.map(|f| Box::new(f) as Box<dyn std::any::Any + Send>);
         Trek::baru(sumber, laju, loudness_db, durasi, token, jaga)
     }
+}
+
+/// Durasi lagu: indeks `sidx` (tepat) → metadata → hasil probe decoder.
+/// Probe di bawah 1 detik dianggap tidak bermakna.
+fn pilih_durasi_ms(indeks: Option<u64>, metadata_ms: u64, probe: Option<Duration>) -> u64 {
+    indeks
+        .or((metadata_ms > 0).then_some(metadata_ms))
+        .or_else(|| {
+            probe
+                .map(|d| d.as_millis() as u64)
+                .filter(|&ms| ms >= 1_000)
+        })
+        .unwrap_or(0)
 }
 
 /// Campur satu SFX ke output, terpisah dari sink lagu (tidak menyela/menjeda).
@@ -1306,20 +1332,25 @@ impl AudioEngine {
                                 let hasil = std::panic::catch_unwind(
                                     std::panic::AssertUnwindSafe(|| {
                                         let source = buat_sumber_stream(stream)?;
-                                        let (loudness, durasi) = info_lagu(&state_bg);
+                                        let (loudness, durasi, mulai) = info_lagu(&state_bg);
                                         let trek =
                                             source.jadi_trek(laju, loudness, durasi, 0, None);
-                                        buat_dek(&handle, trek, laju, &dsp_bg, volume)
+                                        let durasi = trek.durasi_ms(laju);
+                                        buat_dek(&handle, trek, laju, &dsp_bg, volume, mulai)
+                                            .map(|(s, k, awal)| (s, k, awal, durasi))
                                     }),
                                 );
 
                                 match hasil {
-                                    Ok(Ok((new_sink, kendali))) => {
+                                    Ok(Ok((new_sink, kendali, awal, durasi))) => {
                                         let aktif = if let Ok(mut s) = state_bg.lock() {
                                             if s.generation == generation {
                                                 s.status = PlaybackStatus::Playing;
-                                                s.position_ms = 0;
+                                                s.position_ms = awal;
                                                 s.finished = false;
+                                                if s.durasi_ms == 0 {
+                                                    s.durasi_ms = durasi;
+                                                }
                                                 true
                                             } else {
                                                 false
@@ -1390,20 +1421,25 @@ impl AudioEngine {
                                 let hasil = std::panic::catch_unwind(
                                     std::panic::AssertUnwindSafe(|| {
                                         let (source, guard) = buat_sumber(&bytes)?;
-                                        let (loudness, durasi) = info_lagu(&state_bg);
+                                        let (loudness, durasi, mulai) = info_lagu(&state_bg);
                                         let trek =
                                             source.jadi_trek(laju, loudness, durasi, 0, guard);
-                                        buat_dek(&handle, trek, laju, &dsp_bg, volume)
+                                        let durasi = trek.durasi_ms(laju);
+                                        buat_dek(&handle, trek, laju, &dsp_bg, volume, mulai)
+                                            .map(|(s, k, awal)| (s, k, awal, durasi))
                                     }),
                                 );
 
                                 match hasil {
-                                    Ok(Ok((new_sink, kendali))) => {
+                                    Ok(Ok((new_sink, kendali, awal, durasi))) => {
                                         let aktif = if let Ok(mut s) = state_bg.lock() {
                                             if s.generation == generation {
                                                 s.status = PlaybackStatus::Playing;
-                                                s.position_ms = 0;
+                                                s.position_ms = awal;
                                                 s.finished = false;
+                                                if s.durasi_ms == 0 {
+                                                    s.durasi_ms = durasi;
+                                                }
                                                 true
                                             } else {
                                                 false
@@ -1520,6 +1556,7 @@ impl AudioEngine {
                                 );
                                 match hasil {
                                     Ok(Ok(trek)) => {
+                                        let durasi = trek.durasi_ms(laju);
                                         titipan = Some((token, loudness, durasi, stream));
                                         d.atur_fade(t.fade_ms);
                                         d.siapkan(trek);
@@ -1644,6 +1681,7 @@ impl AudioEngine {
             s.finished = false;
             s.loudness_db = None;
             s.durasi_ms = 0;
+            s.mulai_ms = 0;
             s.pindah = None;
             Some(prev)
         } else {
@@ -1675,6 +1713,27 @@ impl AudioEngine {
             if s.generation == generation {
                 s.durasi_ms = durasi_ms;
             }
+        }
+    }
+
+    /// Mulai lagu `generation` dari `ms`. Panggil sebelum
+    /// `play_stream`/`play_bytes`; timer langsung menampilkan posisi itu.
+    pub fn set_mulai(&self, generation: u64, ms: u64) {
+        if let Ok(mut s) = self.state.lock() {
+            if s.generation == generation {
+                s.mulai_ms = ms;
+                s.position_ms = ms;
+            }
+        }
+    }
+
+    /// Tampilkan lagu sesi lalu dalam keadaan jeda TANPA memuat audio apa pun.
+    pub fn pulihkan_jeda(&self, posisi_ms: u64, durasi_ms: u64) {
+        if let Ok(mut s) = self.state.lock() {
+            s.status = PlaybackStatus::Paused;
+            s.position_ms = posisi_ms;
+            s.durasi_ms = durasi_ms;
+            s.finished = false;
         }
     }
 
@@ -1778,6 +1837,21 @@ impl AudioEngine {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod durasi_tests {
+    use super::*;
+
+    #[test]
+    fn urutan_sumber_durasi() {
+        let probe = Some(Duration::from_millis(61_000));
+        assert_eq!(pilih_durasi_ms(Some(60_500), 60_000, probe), 60_500);
+        assert_eq!(pilih_durasi_ms(None, 60_000, probe), 60_000);
+        assert_eq!(pilih_durasi_ms(None, 0, probe), 61_000);
+        assert_eq!(pilih_durasi_ms(None, 0, Some(Duration::from_millis(10))), 0);
+        assert_eq!(pilih_durasi_ms(None, 0, None), 0);
     }
 }
 

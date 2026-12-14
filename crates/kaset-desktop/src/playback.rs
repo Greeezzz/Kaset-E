@@ -64,7 +64,10 @@ impl Root {
 
     /// Seek dari klik baris lirik (milidetik).
     pub(crate) fn seek_to_ms(&mut self, ms: i64, cx: &mut Context<Self>) {
-        self.audio.seek_ms(ms.max(0));
+        let ms = ms.max(0);
+        if !self.seek_posisi(ms as u64) {
+            self.audio.seek_ms(ms);
+        }
         self.audio_snap = self.audio.snapshot();
         cx.notify();
     }
@@ -129,6 +132,10 @@ impl Root {
     }
 
     pub(crate) fn toggle_pause(&mut self, cx: &mut Context<Self>) {
+        // Lagu sesi lalu belum ada di mesin audio: muat lalu mulai di posisinya.
+        if self.lanjutkan_tertunda(cx) {
+            return;
+        }
         self.audio.toggle_pause();
         self.audio_snap = self.audio.snapshot();
         if !matches!(self.audio_snap.status, PlaybackStatus::Playing) {
@@ -207,12 +214,14 @@ impl Root {
             E::Next => self.tekan_next(cx),
             E::Previous => self.tekan_prev(cx),
             E::Stop => {
+                self.simpan_posisi_akhir();
                 self.audio.stop();
                 self.audio_snap = self.audio.snapshot();
                 cx.notify();
             }
             E::ShowWindow => os_integration::bring_to_front(),
             E::Quit => {
+                self.simpan_posisi_akhir();
                 self.audio.stop();
                 tracing::info!("keluar dari tray — aplikasi ditutup");
                 cx.quit();
@@ -316,9 +325,7 @@ impl Root {
             return;
         }
         let target = (total as f64 * frac.clamp(0.0, 1.0)) as i64;
-        self.audio.seek_ms(target);
-        self.audio_snap = self.audio.snapshot();
-        cx.notify();
+        self.seek_to_ms(target, cx);
     }
 }
 

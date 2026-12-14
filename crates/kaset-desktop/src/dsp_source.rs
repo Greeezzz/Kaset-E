@@ -148,6 +148,13 @@ fn ms_ke_frame(ms: u64, laju: u32) -> u64 {
     ms.saturating_mul(u64::from(laju)) / 1_000
 }
 
+impl Trek {
+    /// Durasi yang dipakai dek (`0` = tidak diketahui).
+    pub fn durasi_ms(&self, laju: u32) -> u64 {
+        self.durasi_frame.saturating_mul(1_000) / u64::from(laju.max(1))
+    }
+}
+
 /// Kendali satu dek dari thread audio engine.
 #[derive(Default)]
 pub struct KontrolDek {
