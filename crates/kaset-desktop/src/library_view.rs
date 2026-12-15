@@ -521,11 +521,14 @@ impl Root {
                                 .overflow_hidden()
                                 .text_sm()
                                 .font_family(theme::font_body())
-                                .children(text_input::tampilan(
+                                .child(crate::bidang_teks::isi(
+                                    cx.entity(),
                                     &self.track_filter,
-                                    &self.track_filter_caret,
+                                    self.track_filter_caret,
                                     filter_focused,
+                                    self.track_filter_tampil.clone(),
                                     "Cari di playlist ini…",
+                                    |r| Some((&mut r.track_filter, &mut r.track_filter_caret)),
                                 )),
                         )
                         .when(!self.track_filter.is_empty(), |el| {

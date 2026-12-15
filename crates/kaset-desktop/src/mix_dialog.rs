@@ -327,11 +327,17 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .border_color(theme::accent())
                                         .text_sm()
                                         .font_family(theme::font_body())
-                                        .children(crate::text_input::tampilan(
+                                        .child(crate::bidang_teks::isi(
+                                            cx.entity(),
                                             &st.nama,
-                                            &root.mix_caret,
+                                            root.mix_caret,
                                             true,
+                                            root.mix_tampil.clone(),
                                             "Nama playlist…",
+                                            |r| match (&mut r.mix, &mut r.mix_caret) {
+                                                (Some(m), c) => Some((&mut m.nama, c)),
+                                                _ => None,
+                                            },
                                         )),
                                 )
                                 .child(

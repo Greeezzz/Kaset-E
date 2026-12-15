@@ -1,5 +1,5 @@
 //! Isi field teks satu baris yang digambar sendiri, supaya mouse bisa menaruh
-//! kursor dan memblok teks (`text_input::tampilan` hanya mendukung keyboard).
+//! kursor dan memblok teks. Dipakai semua kolom teks Kaset.
 //!
 //! - klik = taruh kursor, drag = blok, `Shift`+klik = perluas blok
 //! - klik dua kali = pilih kata, tiga kali = pilih semua
@@ -12,8 +12,8 @@ use std::rc::Rc;
 
 use gpui::{
     canvas, fill, point, prelude::*, px, size, App, Bounds, ContentMask, DispatchPhase, Entity,
-    FocusHandle, HitboxBehavior, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, SharedString, TextRun, Window,
+    HitboxBehavior, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    SharedString, TextRun, Window,
 };
 
 use crate::text_input::{self, Aksi, Caret};
@@ -105,12 +105,13 @@ fn geser_baru(geser: f32, x_kursor: f32, lebar_teks: f32, lebar: f32) -> f32 {
     g.clamp(0.0, (lebar_teks - lebar).max(0.0))
 }
 
-/// Elemen isi field. Font dan ukuran mengikuti gaya teks induknya.
+/// Elemen isi field. Font dan ukuran mengikuti gaya teks induknya. `aktif` =
+/// field sedang menerima ketikan (kursor/blok digambar hanya saat aktif).
 pub fn isi(
     entity: Entity<Root>,
     teks: &str,
     caret: Caret,
-    fokus: FocusHandle,
+    aktif: bool,
     keadaan: Rc<Keadaan>,
     kosong: &'static str,
     akses: Akses,
@@ -146,11 +147,16 @@ pub fn isi(
                 window
                     .text_system()
                     .shape_line(SharedString::from(tampil), ukuran, &[run], None);
-            let hitbox = window.insert_hitbox(batas, HitboxBehavior::Normal);
+            // Zona klik sedikit lebih luas dari teksnya: klik di bantalan kiri/kanan
+            // atau di tepi atas/bawah kotak tetap menaruh kursor (di awal/akhir).
+            let zona = Bounds::new(
+                point(batas.left() - px(12.0), batas.top() - px(8.0)),
+                size(batas.size.width + px(24.0), batas.size.height + px(16.0)),
+            );
+            let hitbox = window.insert_hitbox(zona, HitboxBehavior::Normal);
             (teks, baris, hitbox)
         },
         move |batas, (teks, baris, hitbox), window, cx| {
-            let aktif = fokus.is_focused(window);
             let x_dari = |i: usize| {
                 if ada_teks {
                     f32::from(baris.x_for_index(i))

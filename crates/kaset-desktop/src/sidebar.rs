@@ -236,11 +236,14 @@ impl Root {
                             }
                         }
                     }))
-                    .children(text_input::tampilan(
+                    .child(crate::bidang_teks::isi(
+                        cx.entity(),
                         &self.form_input,
-                        &self.form_caret,
+                        self.form_caret,
                         focused,
+                        self.form_tampil.clone(),
                         placeholder,
+                        |r| Some((&mut r.form_input, &mut r.form_caret)),
                     )),
             )
             .child(
@@ -502,6 +505,11 @@ impl Root {
                         div()
                             .px_2()
                             .py_1()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .overflow_hidden()
+                            .cursor_text()
                             .bg(theme::bg())
                             .border_1()
                             .border_color(theme::line())
@@ -515,11 +523,15 @@ impl Root {
                             } else {
                                 theme::ink()
                             })
-                            .child(SharedString::from(if self.pl_filter.is_empty() {
-                                "Filter playlist…".to_string()
-                            } else {
-                                format!("{}|", self.pl_filter)
-                            })),
+                            .child(crate::bidang_teks::isi(
+                                cx.entity(),
+                                &self.pl_filter,
+                                self.pl_filter_caret,
+                                true,
+                                self.pl_filter_tampil.clone(),
+                                "Filter playlist…",
+                                |r| Some((&mut r.pl_filter, &mut r.pl_filter_caret)),
+                            )),
                     )
                 }),
         );

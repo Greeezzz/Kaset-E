@@ -617,6 +617,10 @@ fn render_picker(
             div()
                 .id("picker-new-input")
                 .track_focus(focus)
+                .flex()
+                .flex_row()
+                .items_center()
+                .overflow_hidden()
                 .cursor_text()
                 .px_3()
                 .py_2()
@@ -635,11 +639,14 @@ fn render_picker(
                 .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                     this.picker_key(ev, window, cx)
                 }))
-                .children(text_input::tampilan(
+                .child(crate::bidang_teks::isi(
+                    cx.entity(),
                     new_name,
-                    new_caret,
+                    *new_caret,
                     true,
+                    root.picker_tampil.clone(),
                     "Nama playlist baru…",
+                    akses_picker,
                 )),
         );
         c = c.child(
@@ -696,9 +703,11 @@ fn input_box(
     id: &str,
     value: &str,
     caret: &text_input::Caret,
-    placeholder: &str,
+    placeholder: &'static str,
     focused: bool,
     handle: FocusHandle,
+    tampil: std::rc::Rc<crate::bidang_teks::Keadaan>,
+    akses: crate::bidang_teks::Akses,
     cx: &mut Context<Root>,
     on_click: impl Fn(&mut Root, &mut gpui::Window, &mut Context<Root>) + 'static,
     on_key: impl Fn(&mut Root, &KeyDownEvent, &mut gpui::Window, &mut Context<Root>) + 'static,
@@ -735,7 +744,44 @@ fn input_box(
             cx.stop_propagation();
             on_key(this, ev, window, cx);
         }))
-        .children(text_input::tampilan(value, caret, focused, placeholder))
+        .child(crate::bidang_teks::isi(
+            cx.entity(),
+            value,
+            *caret,
+            focused,
+            tampil,
+            placeholder,
+            akses,
+        ))
+}
+
+fn akses_picker(r: &mut Root) -> Option<(&mut String, &mut text_input::Caret)> {
+    match r.overlay.as_mut() {
+        Some(Overlay::Picker {
+            new_name,
+            new_caret,
+            ..
+        }) => Some((new_name, new_caret)),
+        _ => None,
+    }
+}
+
+fn akses_edit_nama(r: &mut Root) -> Option<(&mut String, &mut text_input::Caret)> {
+    match r.overlay.as_mut() {
+        Some(Overlay::EditPlaylist {
+            name, name_caret, ..
+        }) => Some((name, name_caret)),
+        _ => None,
+    }
+}
+
+fn akses_edit_desc(r: &mut Root) -> Option<(&mut String, &mut text_input::Caret)> {
+    match r.overlay.as_mut() {
+        Some(Overlay::EditPlaylist {
+            desc, desc_caret, ..
+        }) => Some((desc, desc_caret)),
+        _ => None,
+    }
 }
 
 /// Tombol pilihan mode cover dengan status aktif. Memakai tombol kecil yang
@@ -882,6 +928,8 @@ fn render_edit(
             "Nama playlist…",
             name_focused,
             name_focus.clone(),
+            root.edit_nama_tampil.clone(),
+            akses_edit_nama,
             cx,
             move |this, window, cx| this.edit_focus(EditField::Name, &nf, window, cx),
             |this, ev, window, cx| this.edit_key(EditField::Name, ev, window, cx),
@@ -909,6 +957,8 @@ fn render_edit(
             "Tambahkan bio atau deskripsi…",
             desc_focused,
             desc_focus.clone(),
+            root.edit_desc_tampil.clone(),
+            akses_edit_desc,
             cx,
             move |this, window, cx| this.edit_focus(EditField::Desc, &df, window, cx),
             |this, ev, window, cx| this.edit_key(EditField::Desc, ev, window, cx),

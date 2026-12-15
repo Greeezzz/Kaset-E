@@ -80,11 +80,15 @@ impl Root {
             .flex_1()
             .min_w(px(0.0))
             .overflow_hidden();
-        for span in
-            text_input::tampilan(&self.search_query, &self.search_caret, focused, placeholder)
-        {
-            isi = isi.child(span);
-        }
+        isi = isi.child(crate::bidang_teks::isi(
+            cx.entity(),
+            &self.search_query,
+            self.search_caret,
+            focused,
+            self.search_tampil.clone(),
+            placeholder,
+            |r| Some((&mut r.search_query, &mut r.search_caret)),
+        ));
 
         let input = div()
             .id("search-input")

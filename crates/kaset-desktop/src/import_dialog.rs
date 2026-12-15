@@ -617,7 +617,7 @@ fn render_ringkasan(job: &ImportJob, root: &Root, cx: &mut Context<Root>) -> Div
                     cx.entity(),
                     &job.nama,
                     job.nama_caret,
-                    focus.clone(),
+                    focused,
                     root.import_nama_tampil.clone(),
                     "Nama playlist",
                     |r| r.import.as_mut().map(|j| (&mut j.nama, &mut j.nama_caret)),

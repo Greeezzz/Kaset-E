@@ -558,7 +558,7 @@ pub(crate) fn render_search(root: &Root, window: &Window, cx: &mut Context<Root>
                         cx.entity(),
                         &root.lyrics_search_input,
                         root.lyrics_search_caret,
-                        root.lyrics_search_focus.clone(),
+                        focused,
                         root.lyrics_search_tampil.clone(),
                         "Judul / artis untuk dicari di LRCLIB",
                         |r| Some((&mut r.lyrics_search_input, &mut r.lyrics_search_caret)),

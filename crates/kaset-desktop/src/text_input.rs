@@ -7,14 +7,13 @@
 //! - `Ctrl+A` pilih semua, `Ctrl+C`/`Ctrl+X` salin/potong, `Ctrl+V` tempel
 //! - `Backspace`/`Delete` menghapus seleksi atau satu karakter di sisi caret
 //! - `Home`/`End`, panah kiri/kanan, `Shift` + panah untuk memperluas seleksi
-//! - `tampilan()` menggambar teks + highlight seleksi + caret vertikal
+//! - tampilan (teks, blok seleksi, caret) digambar `bidang_teks::isi`, yang juga
+//!   membaca klik dan drag mouse
 //!
 //! Semua batas dihitung pada boundary `char` UTF-8 sehingga teks Indonesia
 //! (dan emoji) tidak pernah memotong karakter di tengah.
 
-use gpui::{div, prelude::*, px, Div, Keystroke, SharedString};
-
-use crate::theme;
+use gpui::Keystroke;
 
 /// Posisi caret dan anchor seleksi (offset byte di dalam `String`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -252,89 +251,4 @@ pub fn kunci(text: &mut String, caret: &mut Caret, ks: &Keystroke, maks: usize) 
             }
         }
     }
-}
-
-/// Isi field: teks + highlight seleksi + caret (saat fokus).
-///
-/// Dipisah menjadi tiga span supaya highlight hanya menutup bagian yang
-/// terseleksi, sama seperti seleksi teks native. Placeholder dipakai saat teks
-/// kosong (tanpa caret kalau tidak fokus).
-pub fn tampilan(text: &str, caret: &Caret, fokus: bool, kosong: &str) -> Vec<Div> {
-    let warna = if text.is_empty() {
-        // Placeholder tetap butuh 4.5:1 → `muted`, bukan `dim`.
-        theme::muted()
-    } else {
-        theme::ink()
-    };
-
-    if text.is_empty() {
-        let mut parts = Vec::new();
-        if fokus {
-            parts.push(caret_bar());
-        }
-        parts.push(
-            div()
-                .flex_none()
-                .whitespace_nowrap()
-                .text_color(warna)
-                .child(SharedString::from(kosong.to_string())),
-        );
-        return parts;
-    }
-
-    let mut parts = Vec::new();
-
-    if caret.seleksi() {
-        let (a, b) = caret.range();
-        let (a, b) = (a.min(text.len()), b.min(text.len()));
-        if a > 0 {
-            parts.push(teks(&text[..a], warna));
-        }
-        parts.push(
-            div()
-                .flex_none()
-                .whitespace_nowrap()
-                .bg(theme::accent_soft())
-                .text_color(theme::ink())
-                .child(SharedString::from(text[a..b].to_string())),
-        );
-        if b < text.len() {
-            parts.push(teks(&text[b..], warna));
-        }
-        return parts;
-    }
-
-    let pos = caret.head.min(text.len());
-    let pos = if text.is_char_boundary(pos) {
-        pos
-    } else {
-        sebelum(text, pos)
-    };
-    if pos > 0 {
-        parts.push(teks(&text[..pos], warna));
-    }
-    if fokus {
-        parts.push(caret_bar());
-    }
-    if pos < text.len() {
-        parts.push(teks(&text[pos..], warna));
-    }
-    parts
-}
-
-fn teks(isi: &str, warna: gpui::Hsla) -> Div {
-    div()
-        .flex_none()
-        .whitespace_nowrap()
-        .text_color(warna)
-        .child(SharedString::from(isi.to_string()))
-}
-
-fn caret_bar() -> Div {
-    div()
-        .flex_none()
-        .w(px(1.5))
-        .h(px(15.0))
-        .my_auto()
-        .bg(theme::accent())
 }
