@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kaset_core::audio_dsp::AudioSettings;
 use kaset_core::deck_sfx::{self, SfxDek};
@@ -12,6 +12,7 @@ use symphonia::core::io::{MediaSource, MediaSourceStream};
 use tokio::sync::Notify;
 
 use crate::dsp_source::{KontrolDek, KontrolDsp, SumberDek, SumberMentah, Trek};
+use crate::perangkat;
 
 /// Laju sintesis SFX dek; rodio me-resample ke laju perangkat.
 const SFX_RATE: u32 = 44_100;
@@ -49,6 +50,10 @@ pub struct AudioSnapshot {
     pub mulai_ms: u64,
     /// Token lagu titipan yang baru saja mengambil alih (gapless/crossfade).
     pub pindah: Option<u64>,
+    /// Perangkat keluaran hilang (headset dicabut, Bluetooth putus, tidak ada
+    /// speaker) dan belum dibuka ulang. Mesin sudah menjeda dan membuang
+    /// stream matinya; `Play` harus memulai ulang lagu dari posisi tersimpan.
+    pub perangkat_hilang: bool,
 }
 
 impl Default for AudioSnapshot {
@@ -63,6 +68,7 @@ impl Default for AudioSnapshot {
             durasi_ms: 0,
             mulai_ms: 0,
             pindah: None,
+            perangkat_hilang: false,
         }
     }
 }
@@ -120,6 +126,83 @@ fn laju_perangkat() -> u32 {
         .map(|c| c.sample_rate().0)
         .filter(|hz| (8_000..=384_000).contains(hz))
         .unwrap_or(48_000)
+}
+
+/// Stream keluaran yang sedang terbuka di perangkat bawaan.
+struct Keluaran {
+    /// Wajib dipegang: stream berhenti begitu ini di-drop.
+    _stream: OutputStream,
+    handle: OutputStreamHandle,
+    laju: u32,
+    nama: Option<String>,
+}
+
+impl Keluaran {
+    /// Buka stream di perangkat bawaan **saat ini**. Tidak pernah panik;
+    /// tanpa perangkat hasilnya `Err`.
+    fn buka() -> Result<Self, String> {
+        let nama =
+            perangkat::nama_terpantau(perangkat::nama_bawaan(), perangkat::baca_daftar().as_ref());
+        let laju = laju_perangkat();
+        match std::panic::catch_unwind(OutputStream::try_default) {
+            Ok(Ok((stream, handle))) => Ok(Self {
+                _stream: stream,
+                handle,
+                laju,
+                nama,
+            }),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(p) => Err(format!("panic buka perangkat: {}", panik_message(&p))),
+        }
+    }
+}
+
+/// Pastikan ada stream keluaran yang hidup sebelum lagu baru dimulai. Stream
+/// yang perangkatnya sudah tidak ada dibuang dan dibuka ulang di perangkat
+/// bawaan sekarang. `false` = tidak ada perangkat; status `generation`
+/// dijadikan galat (bukan panik, thread tetap hidup).
+fn pastikan_keluaran(
+    keluaran: &mut Option<Keluaran>,
+    pantau: &mut Option<perangkat::Pantau>,
+    laju: &mut u32,
+    state: &Mutex<AudioSnapshot>,
+    generation: u64,
+    kini_ms: u64,
+) -> bool {
+    let mati = match (keluaran.as_ref(), perangkat::baca_daftar()) {
+        (Some(k), Some(daftar)) => k
+            .nama
+            .as_deref()
+            .is_some_and(|n| !daftar.semua.iter().any(|x| x == n)),
+        _ => false,
+    };
+    if mati {
+        tracing::info!("perangkat audio lama sudah tidak ada; membuka ulang");
+        *keluaran = None;
+    }
+    if keluaran.is_none() {
+        match Keluaran::buka() {
+            Ok(k) => {
+                tracing::info!(perangkat = ?k.nama, laju = k.laju, "perangkat audio dibuka");
+                *laju = k.laju;
+                *pantau = Some(perangkat::Pantau::baru(k.nama.clone(), kini_ms));
+                *keluaran = Some(k);
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "perangkat audio tidak tersedia");
+                if let Ok(mut s) = state.lock() {
+                    s.perangkat_hilang = true;
+                    if s.generation == generation {
+                        s.status =
+                            PlaybackStatus::Error(format!("Perangkat audio tidak tersedia: {e}"));
+                        s.finished = false;
+                    }
+                }
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Buat `Sink` baru berisi dek dengan satu lagu aktif.
@@ -1283,21 +1366,30 @@ impl AudioEngine {
         std::thread::Builder::new()
             .name("kaset-audio".into())
             .spawn(move || {
-                let output = OutputStream::try_default();
-                let (_stream, handle) = match output {
-                    Ok(pair) => pair,
+                let jam = Instant::now();
+                let kini_ms = move || jam.elapsed().as_millis() as u64;
+                // Stream keluaran bisa mati di tengah jalan (headset dicabut) atau
+                // belum ada saat startup (tanpa speaker), jadi dibuka ulang saat
+                // dibutuhkan, tidak sekali seumur aplikasi.
+                let mut keluaran: Option<Keluaran> = None;
+                let mut pantau: Option<perangkat::Pantau> = None;
+                let mut laju: u32 = 48_000;
+                match Keluaran::buka() {
+                    Ok(k) => {
+                        laju = k.laju;
+                        pantau = Some(perangkat::Pantau::baru(k.nama.clone(), kini_ms()));
+                        keluaran = Some(k);
+                    }
                     Err(e) => {
                         tracing::warn!(error = %e, "OutputStream audio gagal dibuat");
                         if let Ok(mut s) = state_bg.lock() {
                             s.status = PlaybackStatus::Error(format!(
                                 "Perangkat audio tidak tersedia: {e}"
                             ));
+                            s.perangkat_hilang = true;
                         }
-                        return;
                     }
-                };
-
-                let laju = laju_perangkat();
+                }
                 let mut sink: Option<Sink> = None;
                 let mut dek: Option<Arc<KontrolDek>> = None;
                 // Lagu titipan: (token, loudness, durasi, stream).
@@ -1328,6 +1420,20 @@ impl AudioEngine {
                                     lama.abort();
                                 }
                                 active_gen = generation;
+                                if !pastikan_keluaran(
+                                    &mut keluaran,
+                                    &mut pantau,
+                                    &mut laju,
+                                    &state_bg,
+                                    generation,
+                                    kini_ms(),
+                                ) {
+                                    stream.abort();
+                                    continue;
+                                }
+                                let Some(handle) = keluaran.as_ref().map(|k| &k.handle) else {
+                                    continue;
+                                };
 
                                 let hasil = std::panic::catch_unwind(
                                     std::panic::AssertUnwindSafe(|| {
@@ -1336,7 +1442,7 @@ impl AudioEngine {
                                         let trek =
                                             source.jadi_trek(laju, loudness, durasi, 0, None);
                                         let durasi = trek.durasi_ms(laju);
-                                        buat_dek(&handle, trek, laju, &dsp_bg, volume, mulai)
+                                        buat_dek(handle, trek, laju, &dsp_bg, volume, mulai)
                                             .map(|(s, k, awal)| (s, k, awal, durasi))
                                     }),
                                 );
@@ -1348,6 +1454,7 @@ impl AudioEngine {
                                                 s.status = PlaybackStatus::Playing;
                                                 s.position_ms = awal;
                                                 s.finished = false;
+                                                s.perangkat_hilang = false;
                                                 if s.durasi_ms == 0 {
                                                     s.durasi_ms = durasi;
                                                 }
@@ -1412,6 +1519,19 @@ impl AudioEngine {
                                 }
                                 active_gen = generation;
                                 let n_bytes = bytes.len();
+                                if !pastikan_keluaran(
+                                    &mut keluaran,
+                                    &mut pantau,
+                                    &mut laju,
+                                    &state_bg,
+                                    generation,
+                                    kini_ms(),
+                                ) {
+                                    continue;
+                                }
+                                let Some(handle) = keluaran.as_ref().map(|k| &k.handle) else {
+                                    continue;
+                                };
 
                                 // Symphonia bisa `unreachable!()` saat init untuk
                                 // sebagian stream MP4/AAC YouTube. Bungkus decode +
@@ -1425,7 +1545,7 @@ impl AudioEngine {
                                         let trek =
                                             source.jadi_trek(laju, loudness, durasi, 0, guard);
                                         let durasi = trek.durasi_ms(laju);
-                                        buat_dek(&handle, trek, laju, &dsp_bg, volume, mulai)
+                                        buat_dek(handle, trek, laju, &dsp_bg, volume, mulai)
                                             .map(|(s, k, awal)| (s, k, awal, durasi))
                                     }),
                                 );
@@ -1437,6 +1557,7 @@ impl AudioEngine {
                                                 s.status = PlaybackStatus::Playing;
                                                 s.position_ms = awal;
                                                 s.finished = false;
+                                                s.perangkat_hilang = false;
                                                 if s.durasi_ms == 0 {
                                                     s.durasi_ms = durasi;
                                                 }
@@ -1484,6 +1605,11 @@ impl AudioEngine {
                                 }
                             }
                             AudioCmd::TogglePause => {
+                                // Cek perangkat saat itu juga: kalau stream sudah
+                                // mati, jangan "melanjutkan" sink yang tak berbunyi.
+                                if let Some(p) = pantau.as_mut() {
+                                    p.paksa_periksa();
+                                }
                                 if let Some(ref s_ref) = sink {
                                     if s_ref.is_paused() {
                                         s_ref.play();
@@ -1528,7 +1654,11 @@ impl AudioEngine {
                                     st.volume = volume;
                                 }
                             }
-                            AudioCmd::Sfx(jenis) => bunyikan_sfx(&handle, jenis, volume),
+                            AudioCmd::Sfx(jenis) => {
+                                if let Some(k) = keluaran.as_ref() {
+                                    bunyikan_sfx(&k.handle, jenis, volume);
+                                }
+                            }
                             AudioCmd::Siapkan(t) => {
                                 let t = *t;
                                 let Some(d) = dek.as_ref() else { continue };
@@ -1609,6 +1739,53 @@ impl AudioEngine {
                         },
                         Err(RecvTimeoutError::Timeout) => {}
                         Err(RecvTimeoutError::Disconnected) => break,
+                    }
+
+                    // Pantau perangkat keluaran: headset dicabut / Bluetooth putus
+                    // mematikan stream tanpa kabar ke aplikasi. Begitu terdeteksi:
+                    // jeda bersih (posisi tetap), buang sink + stream mati, tandai
+                    // perlu dibuka ulang. `Play` lalu memulai ulang dari posisi itu.
+                    if let (Some(p), Some(s_ref), Some(d)) =
+                        (pantau.as_mut(), sink.as_ref(), dek.as_ref())
+                    {
+                        let kini = kini_ms();
+                        if p.waktunya_periksa(kini) {
+                            let memutar = !s_ref.is_paused()
+                                && state_bg
+                                    .lock()
+                                    .map(|s| s.status == PlaybackStatus::Playing)
+                                    .unwrap_or(false);
+                            let daftar = perangkat::baca_daftar();
+                            if p.mati(kini, d.posisi_ms(laju), memutar, daftar.as_ref()) {
+                                tracing::warn!("perangkat audio hilang; pemutaran dijeda");
+                                let pos = d.posisi_ms(laju);
+                                d.batalkan_ekor();
+                                if let Some(old) = sink.take() {
+                                    old.stop();
+                                }
+                                dek = None;
+                                titipan = None;
+                                if let Some(lama) = stream_ekor.take() {
+                                    lama.abort();
+                                }
+                                if let Ok(mut aktif) = aktif_bg.lock() {
+                                    if let Some(lama) = aktif.take() {
+                                        lama.abort();
+                                    }
+                                }
+                                keluaran = None;
+                                pantau = None;
+                                if let Ok(mut st) = state_bg.lock() {
+                                    if st.generation == active_gen {
+                                        st.status = PlaybackStatus::Paused;
+                                        st.position_ms = pos;
+                                        st.finished = false;
+                                    }
+                                    st.perangkat_hilang = true;
+                                }
+                                continue;
+                            }
+                        }
                     }
 
                     // Perbarui posisi waktu, sambungan lagu & deteksi lagu selesai.
@@ -2195,5 +2372,70 @@ mod decode_probe {
         buf_r.insert_page(20, p20);
 
         assert_eq!(reader.join().unwrap(), [0xDE, 0xAD, 0xBE]);
+    }
+}
+
+#[cfg(test)]
+mod tests_perangkat {
+    use super::*;
+
+    fn tunggu_status(e: &AudioEngine, apa: impl Fn(&AudioSnapshot) -> bool) -> AudioSnapshot {
+        for _ in 0..100 {
+            let s = e.snapshot();
+            if apa(&s) {
+                return s;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        e.snapshot()
+    }
+
+    /// Tanpa perangkat audio (mis. CI): thread audio tidak boleh mati. Dulu
+    /// thread langsung `return` kalau stream gagal dibuka sekali di startup
+    /// sehingga Play tidak pernah bisa jalan lagi walau perangkat muncul.
+    #[test]
+    fn tanpa_perangkat_thread_tetap_hidup_dan_melapor_galat() {
+        if Keluaran::buka().is_ok() {
+            return; // mesin ini punya perangkat audio; skenario tidak berlaku
+        }
+        let e = AudioEngine::new();
+        let awal = tunggu_status(&e, |s| s.perangkat_hilang);
+        assert!(awal.perangkat_hilang);
+        assert!(matches!(awal.status, PlaybackStatus::Error(_)));
+
+        // Tiga kali tekan putar beruntun: tiap kali galat informatif, tanpa
+        // panik, dan thread masih menjawab perintah berikutnya.
+        for gen in 1..=3u64 {
+            e.set_loading(gen);
+            e.play_bytes(gen, vec![0u8; 64]);
+            let s = tunggu_status(&e, |s| matches!(s.status, PlaybackStatus::Error(_)));
+            match s.status {
+                PlaybackStatus::Error(m) => assert!(m.contains("Perangkat audio"), "{m}"),
+                lain => panic!("harusnya Error, dapat {lain:?}"),
+            }
+            assert!(s.perangkat_hilang);
+        }
+
+        // Perintah lain tidak boleh membuat thread panik.
+        e.toggle_pause();
+        e.seek_ms(5_000);
+        e.set_volume(0.3);
+        e.bunyikan(SfxDek::Ganti);
+        e.stop();
+        let s = tunggu_status(&e, |s| s.status == PlaybackStatus::Idle);
+        assert_eq!(s.status, PlaybackStatus::Idle);
+        assert!((s.volume - 0.3).abs() < 0.01);
+    }
+
+    #[test]
+    fn pulihkan_jeda_mengembalikan_status_jeda_di_titik_lanjut() {
+        let e = AudioEngine::new();
+        e.set_loading(1);
+        e.set_error(1, "Perangkat audio tidak tersedia: x".into());
+        e.pulihkan_jeda(93_000, 200_000);
+        let s = e.snapshot();
+        assert_eq!(s.status, PlaybackStatus::Paused);
+        assert_eq!(s.position_ms, 93_000);
+        assert_eq!(s.durasi_ms, 200_000);
     }
 }

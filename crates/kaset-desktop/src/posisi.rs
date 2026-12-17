@@ -151,6 +151,14 @@ impl Root {
             return false;
         }
         let Some((id, ms)) = self.posisi.tunggu.clone() else {
+            // Tanpa titik lanjut tapi perangkat hilang (posisi 0): mulai ulang
+            // lagu aktif di perangkat yang tersedia sekarang.
+            if self.audio_snap.perangkat_hilang {
+                if let Some(track) = self.selected_track.clone() {
+                    self.mulai_putar(track, 0, cx);
+                    return true;
+                }
+            }
             return false;
         };
         let Some(track) = self.selected_track.clone().filter(|t| t.video_id == id) else {
@@ -158,6 +166,59 @@ impl Root {
         };
         self.mulai_putar(track, ms, cx);
         true
+    }
+
+    /// Mesin audio menjeda sendiri karena perangkat keluaran hilang. Simpan
+    /// titik lanjut; `Play` berikutnya memuat ulang lagu dari posisi ini di
+    /// perangkat bawaan yang aktif (EQ, Tape Warmth, -14 LUFS, volume ikut
+    /// terpasang karena dek dibuat ulang lewat jalur putar biasa).
+    pub(crate) fn saat_perangkat_hilang(&mut self, posisi_ms: u64, cx: &mut Context<Self>) {
+        // Percobaan ulang yang menunggu jadwal tidak relevan lagi.
+        self.ulang.batal();
+        if let Some(track) = self.selected_track.clone() {
+            let ms = catatan::posisi_aman(posisi_ms, track.duration_ms);
+            self.tulis_posisi(&track.video_id, ms, true);
+            self.posisi.tunggu = (ms > 0).then(|| (track.video_id.clone(), ms));
+        }
+        self.prefetch_siap_pada = None;
+        self.prefetch_gen.fetch_add(1, Ordering::SeqCst);
+        self.show_toast(
+            "Perangkat audio terputus — pemutaran dijeda. Tekan putar untuk lanjut di perangkat yang aktif.",
+            crate::model::ToastKind::Info,
+        );
+        cx.notify();
+    }
+
+    /// Tidak ada perangkat audio saat Play: kembalikan status JEDA di titik
+    /// lanjut supaya posisi tetap terlihat dan Play bisa dicoba lagi.
+    pub(crate) fn kembali_jeda_tanpa_perangkat(&mut self) {
+        let Some(track) = self.selected_track.clone() else {
+            return;
+        };
+        let ms = self
+            .posisi
+            .tunggu
+            .as_ref()
+            .filter(|(id, _)| *id == track.video_id)
+            .map(|(_, ms)| *ms)
+            .unwrap_or(0);
+        self.audio.pulihkan_jeda(ms, track.duration_ms.unwrap_or(0));
+    }
+
+    /// Percobaan ulang putaran otomatis (Repeat) yang gagal: resolve baru,
+    /// URL tersimpan yang mungkin sudah rusak dibuang dulu.
+    pub(crate) fn coba_ulang_putaran(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.audio_snap.status, PlaybackStatus::Error(_)) {
+            return; // pengguna sudah melakukan hal lain
+        }
+        let Some(track) = self.selected_track.clone() else {
+            return;
+        };
+        if let Ok(mut c) = self.prefetch.lock() {
+            let _ = c.ambil(&track.video_id, db::now_ms());
+        }
+        self.ulang.tandai_otomatis();
+        self.start_playback(track, cx);
     }
 
     /// Durasi lagu menurut database (`None` bila kosong/`0`).
