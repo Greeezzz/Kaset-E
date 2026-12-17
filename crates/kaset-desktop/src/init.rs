@@ -20,11 +20,13 @@ use crate::model::{
 };
 use crate::playback::flush_listen;
 use crate::queue_panel::PanelTab;
+use crate::ulang::{self, jam_ms};
 use crate::updater::mulai_cek_rilis;
 use crate::{
     anim, auth_sync, covers, discord_rpc, files, import_dialog, lyrics, offline_manager,
     os_integration, player_bar, scrollbar, settings_view, text_input, theme, Root,
 };
+use kaset_core::models::RepeatMode;
 
 impl Root {
     pub(crate) fn new(
@@ -290,10 +292,45 @@ impl Root {
                 let loudness_changed = next_snap.loudness_db != root.audio_snap.loudness_db;
 
                 if status_changed {
+                    if matches!(next_snap.status, PlaybackStatus::Playing) {
+                        root.ulang.berhasil();
+                    }
                     if let PlaybackStatus::Error(err) = &next_snap.status {
                         tracing::warn!(error = %err, "gagal memutar");
-                        root.show_toast(pesan_gagal_putar(err), ToastKind::Danger);
+                        // Putaran otomatis (repeat) yang gagal dicoba ulang dulu;
+                        // toast baru muncul kalau percobaannya habis.
+                        let jam = jam_ms();
+                        match root.ulang.gagal(err, jam) {
+                            ulang::Keputusan::CobaLagi { ms, ke } => {
+                                tracing::info!(ke, ms, "putaran otomatis gagal; dicoba ulang");
+                            }
+                            ulang::Keputusan::Menyerah => {
+                                root.show_toast(
+                                    "Pemutaran berhenti: lagu gagal diulang beberapa kali. \
+                                     Cek internet, lalu tekan putar.",
+                                    ToastKind::Danger,
+                                );
+                            }
+                            ulang::Keputusan::Tampilkan => {
+                                root.show_toast(pesan_gagal_putar(err), ToastKind::Danger);
+                                if err.contains("Perangkat audio") {
+                                    // Tanpa perangkat: tetap JEDA di posisi lagu
+                                    // (bukan galat yang membuang posisi).
+                                    root.kembali_jeda_tanpa_perangkat();
+                                }
+                            }
+                        }
                     }
+                }
+
+                // Perangkat audio hilang (headset dicabut, Bluetooth putus):
+                // mesin sudah menjeda sendiri; simpan titik lanjutnya supaya
+                // Play memulai ulang di perangkat yang aktif sekarang.
+                if next_snap.perangkat_hilang
+                    && !root.audio_snap.perangkat_hilang
+                    && matches!(next_snap.status, PlaybackStatus::Paused)
+                {
+                    root.saat_perangkat_hilang(next_snap.position_ms, cx);
                 }
 
                 if sec_changed || status_changed || volume_changed || loudness_changed {
@@ -304,6 +341,11 @@ impl Root {
                 root.adopsi_durasi(cx);
                 root.catat_posisi();
 
+                // Percobaan ulang putaran otomatis yang sudah jatuh tempo.
+                if root.ulang.jatuh_tempo(jam_ms()) {
+                    root.coba_ulang_putaran(cx);
+                }
+
                 if finished {
                     root.posisi_lagu_habis();
                     if root.sleep_end_of_track {
@@ -313,6 +355,9 @@ impl Root {
                         root.show_toast("Sleep timer selesai — pemutaran dijeda", ToastKind::Info);
                         cx.notify();
                     } else {
+                        if root.state.with_queue(|q| q.repeat() != RepeatMode::Off) {
+                            root.ulang.tandai_otomatis();
+                        }
                         root.play_next(cx);
                     }
                 }
@@ -609,6 +654,7 @@ impl Root {
             rt,
             state,
             posisi: Default::default(),
+            ulang: Default::default(),
             offline,
             offline_snap: offline_manager::OfflineSnapshot::default(),
             offline_versi: u64::MAX,

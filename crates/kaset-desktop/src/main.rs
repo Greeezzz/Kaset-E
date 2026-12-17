@@ -41,6 +41,7 @@ mod os_integration;
 mod otp_dialog;
 mod overlay;
 mod panel_actions;
+mod perangkat;
 #[cfg(target_os = "windows")]
 mod platform;
 mod playback;
@@ -67,6 +68,7 @@ mod top_bar;
 mod track_list;
 mod transisi;
 mod ui;
+mod ulang;
 mod updater;
 
 use std::cell::RefCell;
@@ -103,6 +105,8 @@ struct Root {
     state: Arc<AppState>,
     /// Lanjut-posisi antar sesi.
     posisi: posisi::StatusPosisi,
+    /// Putar ulang otomatis (Repeat) yang gagal: percobaan ulang berbatas.
+    ulang: ulang::KebijakanUlang,
     /// Unduhan offline (Phase 4B-2B): worker paralel maks 2 di runtime ini.
     offline: offline_manager::OfflineManager,
     /// Snapshot beku untuk render; diperbarui hanya saat versi berubah.

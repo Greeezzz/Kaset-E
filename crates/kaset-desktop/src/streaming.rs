@@ -2,7 +2,7 @@
 //! video, dan helper URL googlevideo.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::Context;
@@ -98,6 +98,9 @@ impl Root {
             track.duration_ms = self.durasi_tersimpan(&track.video_id);
         }
         self.posisi.tunggu = (mulai_ms > 0).then(|| (track.video_id.clone(), mulai_ms));
+        // Putaran otomatis (repeat) boleh dicoba ulang kalau gagal; mulai manual
+        // membersihkan sisa percobaan sebelumnya.
+        self.ulang.mulai();
         let gen = self.play_gen.fetch_add(1, Ordering::SeqCst) + 1;
         self.transisi.lepas();
         // URL lagu ini mungkin sudah disiapkan prefetch — pakai kalau masih valid
@@ -124,6 +127,12 @@ impl Root {
         let title = track.title.clone();
         let artist = track.artist.clone();
         let durasi_asli = track.duration_ms;
+        // Repeat aktif: hasil resolve disimpan supaya putaran berikutnya tidak
+        // memanggil InnerTube lagi (lihat `ulang.rs`).
+        let simpan_ulang = self
+            .state
+            .with_queue(|q| q.repeat() != kaset_core::models::RepeatMode::Off)
+            .then(|| Arc::clone(&self.prefetch));
         self.unduh_dan_putar(
             gen,
             state,
@@ -135,6 +144,7 @@ impl Root {
             artist,
             durasi_asli,
             prefetched,
+            simpan_ulang,
         );
     }
 
@@ -190,6 +200,7 @@ impl Root {
         artist: String,
         durasi_asli: Option<u64>,
         prefetched: Option<kaset_core::models::ResolvedStream>,
+        simpan_ulang: Option<Arc<Mutex<kaset_core::prefetch::PrefetchCache>>>,
     ) {
         self.rt.spawn(async move {
             // Local-first: file unduhan diputar langsung dari disk (0 request
@@ -280,6 +291,18 @@ impl Root {
 
             if play_gen.load(Ordering::SeqCst) != gen {
                 return;
+            }
+
+            // Simpan URL untuk putaran berikutnya selama masih jauh dari
+            // kedaluwarsa. Percobaan ulang setelah gagal membuang entri ini
+            // lebih dulu, jadi URL yang rusak tidak dipakai dua kali.
+            if let Some(cache) = &simpan_ulang {
+                let kini = db::now_ms();
+                if crate::ulang::layak_simpan(&resolved, kini) {
+                    if let Ok(mut c) = cache.lock() {
+                        c.simpan(resolved.clone(), video_id.clone(), kini);
+                    }
+                }
             }
 
             // Metadata tanpa durasi: pakai durasi dari resolver.
