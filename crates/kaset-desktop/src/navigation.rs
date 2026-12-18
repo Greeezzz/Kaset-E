@@ -116,6 +116,8 @@ impl Root {
             }
             ActiveView::Profile => {
                 self.selected_playlist = None;
+                crate::seasonal_ui::sinkron_hadiah_dev(self);
+                self.ensure_anim_loop(cx);
                 cx.notify();
             }
             ActiveView::Kaset => {

@@ -70,6 +70,35 @@ fn avatar_path() -> Option<PathBuf> {
     appdata::data_dir().map(|d| d.join("avatar.img"))
 }
 
+/// Salinan `avatar.img` bernama sesuai isinya; salinan lama dibersihkan. Sinkronisasi
+/// tetap memakai `avatar_path()` (berkas asli).
+fn avatar_berversi() -> Option<PathBuf> {
+    let asli = avatar_path()?;
+    let meta = std::fs::metadata(&asli).ok().filter(|m| m.is_file())?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let dir = asli.parent()?;
+    let nama = format!("avatar-{mtime}-{}.img", meta.len());
+    let tujuan = dir.join(&nama);
+    if !tujuan.is_file() {
+        std::fs::copy(&asli, &tujuan).ok()?;
+        if let Ok(isi) = std::fs::read_dir(dir) {
+            for e in isi.flatten() {
+                let n = e.file_name();
+                let n = n.to_string_lossy();
+                if n.starts_with("avatar-") && n.ends_with(".img") && n != nama {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+    }
+    Some(tujuan)
+}
+
 /// Simpan byte JPEG foto profil kustom langsung ke `data_dir/avatar.img`.
 pub fn simpan_avatar_lokal(bytes: &[u8]) -> Result<(), String> {
     let p = avatar_path().ok_or("folder data tidak tersedia")?;
@@ -114,9 +143,11 @@ impl AuthState {
             .unwrap_or("Pemilik Lokal")
     }
 
+    /// Foto profil untuk ditampilkan. GPUI men-cache gambar berdasarkan path, sedangkan
+    /// foto baru ditulis ke `avatar.img` yang sama; jadi yang dikembalikan salinan
+    /// berversi (`avatar-<mtime>-<ukuran>.img`) supaya foto yang diganti langsung tampil.
     pub fn avatar(&self) -> Option<PathBuf> {
-        let p = avatar_path()?;
-        p.is_file().then_some(p)
+        avatar_berversi()
     }
 
     pub fn masuk(&self) -> bool {
