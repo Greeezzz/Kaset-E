@@ -202,6 +202,162 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             )),
     );
 
+    // ---- SEASONAL EVENTS & HADIAH PROFIL
+    let seasonal_cfg = kaset_core::seasonal_event::load_seasonal_settings(&root.state.db);
+    let rewards = kaset_core::seasonal_event::get_profile_rewards(&root.state.db);
+    let mut border_picker = div().flex().flex_row().flex_wrap().gap_2().px_4().py_2();
+    border_picker = border_picker.child(
+        div()
+            .id("border-none")
+            .px(px(8.0))
+            .py(px(4.0))
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .border_1()
+            .border_color(if rewards.equipped_border.is_none() {
+                theme::accent()
+            } else {
+                theme::line()
+            })
+            .text_xs()
+            .text_color(theme::ink())
+            .on_click(cx.listener(|this, _, _w, cx| {
+                let _ = kaset_core::seasonal_event::set_equipped_border(&this.state.db, None);
+                cx.notify();
+            }))
+            .child("TANPA BORDER"),
+    );
+    for bid in &rewards.unlocked_borders {
+        let bid_click = bid.clone();
+        let active = rewards.equipped_border.as_deref() == Some(bid.as_str());
+        let (kind, year) = crate::seasonal_ui::parse_reward_id(bid);
+        let accent = crate::seasonal_ui::event_accent_hsla(kind);
+        border_picker = border_picker.child(
+            div()
+                .id(SharedString::from(format!("pick-{bid}")))
+                .px(px(8.0))
+                .py(px(4.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .border_1()
+                .border_color(if active { accent } else { theme::line() })
+                .text_xs()
+                .text_color(if active { accent } else { theme::ink() })
+                .on_click(cx.listener(move |this, _, _w, cx| {
+                    let _ = kaset_core::seasonal_event::set_equipped_border(
+                        &this.state.db,
+                        Some(&bid_click),
+                    );
+                    cx.notify();
+                }))
+                .child(format!("{} {year}", kind.to_ascii_uppercase())),
+        );
+    }
+
+    let mut collectible_picker = div().flex().flex_row().flex_wrap().gap_2().px_4().pb_3();
+    for cid in &rewards.unlocked_collectibles {
+        let cid_click = cid.clone();
+        let featured = rewards.featured_collectibles.iter().any(|f| f == cid);
+        collectible_picker = collectible_picker.child(
+            div()
+                .id(SharedString::from(format!("feat-{cid}")))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _w, cx| {
+                    let mut cur = kaset_core::seasonal_event::get_profile_rewards(&this.state.db)
+                        .featured_collectibles;
+                    if let Some(pos) = cur.iter().position(|x| x == &cid_click) {
+                        cur.remove(pos);
+                    } else if cur.len() < kaset_core::seasonal_event::MAX_FEATURED_COLLECTIBLES {
+                        cur.push(cid_click.clone());
+                    }
+                    let _ =
+                        kaset_core::seasonal_event::set_featured_collectibles(&this.state.db, &cur);
+                    cx.notify();
+                }))
+                .child(crate::seasonal_ui::tape_stamp(cid, true))
+                .when(featured, |el| el.border_b_2().border_color(theme::accent())),
+        );
+    }
+
+    let id_mode_label = match seasonal_cfg.include_id_events {
+        kaset_core::seasonal_event::RegionalEventMode::Auto => "AUTO (INDO)",
+        kaset_core::seasonal_event::RegionalEventMode::Always => "SELALU AKTIF",
+        kaset_core::seasonal_event::RegionalEventMode::Off => "NONAKTIF",
+    };
+
+    page = page.child(group_label(
+        "SEASONAL EVENTS & PROFIL",
+        "Daily quest otomatis, collectible bertahun, & profile border",
+    ));
+    page = page.child(
+        ui::surface_card()
+            .gap_0()
+            .p_0()
+            .child(
+                div()
+                    .p_3()
+                    .child(crate::seasonal_ui::profile_rewards_showcase("K", &rewards)),
+            )
+            .child(ui::card_rule())
+            .child(border_picker)
+            .when(!rewards.unlocked_collectibles.is_empty(), |el| {
+                el.child(collectible_picker)
+            })
+            .child(ui::card_rule())
+            .child(pref_row(
+                "AKTIFKAN SEASONAL EVENTS",
+                "Munculkan event musiman & daily quest otomatis sesuai tanggal.",
+                ui::switch("set-seasonal-enabled", seasonal_cfg.enabled).on_click(cx.listener(
+                    |this, _, _w, cx| {
+                        let mut cfg =
+                            kaset_core::seasonal_event::load_seasonal_settings(&this.state.db);
+                        cfg.enabled = !cfg.enabled;
+                        let _ = kaset_core::seasonal_event::save_seasonal_settings(
+                            &this.state.db,
+                            &cfg,
+                        );
+                        cx.notify();
+                    },
+                )),
+            ))
+            .child(ui::card_rule())
+            .child(pref_row(
+                "EVENT RAMADHAN & LEBARAN",
+                "Mode deteksi event regional Indonesia (Auto / Selalu / Mati).",
+                div()
+                    .id("set-seasonal-id-mode")
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(theme::line())
+                    .text_xs()
+                    .text_color(theme::ink())
+                    .on_click(cx.listener(|this, _, _w, cx| {
+                        let mut cfg =
+                            kaset_core::seasonal_event::load_seasonal_settings(&this.state.db);
+                        cfg.include_id_events = match cfg.include_id_events {
+                            kaset_core::seasonal_event::RegionalEventMode::Auto => {
+                                kaset_core::seasonal_event::RegionalEventMode::Always
+                            }
+                            kaset_core::seasonal_event::RegionalEventMode::Always => {
+                                kaset_core::seasonal_event::RegionalEventMode::Off
+                            }
+                            kaset_core::seasonal_event::RegionalEventMode::Off => {
+                                kaset_core::seasonal_event::RegionalEventMode::Auto
+                            }
+                        };
+                        let _ = kaset_core::seasonal_event::save_seasonal_settings(
+                            &this.state.db,
+                            &cfg,
+                        );
+                        cx.notify();
+                    }))
+                    .child(id_mode_label),
+            )),
+    );
+
     // ---- AUDIO ENGINE
     page = page.child(group_label("SUARA", "Volume, EQ, transisi, & suara dek"));
     page = page.child(ui::surface_card().gap_0().p_0().child(pref_row(

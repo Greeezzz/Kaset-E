@@ -230,6 +230,7 @@ impl Root {
             ActiveView::Home
             | ActiveView::Settings
             | ActiveView::Stats
+            | ActiveView::Profile
             | ActiveView::Kaset
             | ActiveView::Standby => Ok(Vec::new()),
         };

@@ -32,6 +32,7 @@ uniffi::setup_scaffolding!();
 pub mod a6;
 pub mod a7;
 pub mod audio;
+pub mod seasonal;
 pub mod v130;
 
 /// Batas panjang kata kunci, sama dengan jalur Tauri (`commands/search.rs`).

@@ -433,6 +433,16 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 ))
                 .into_any_element()
         })
+        .child(baris(
+            "pm-profile",
+            "user",
+            "Profil & Border",
+            cx,
+            |this, cx| {
+                this.profile_menu = false;
+                this.set_view(ActiveView::Profile, cx);
+            },
+        ))
         .child(baris("pm-stats", "stats", "Statistik", cx, |this, cx| {
             this.profile_menu = false;
             this.set_view(ActiveView::Stats, cx);

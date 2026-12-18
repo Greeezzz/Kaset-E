@@ -3,7 +3,7 @@
 use gpui::{div, prelude::*, px, Context, Div, SharedString};
 
 use crate::model::ActiveView;
-use crate::{assets, covers, theme, ui, Root};
+use crate::{assets, covers, seasonal_ui, theme, ui, Root};
 
 fn judul_seksi(kode: &str, judul: &str) -> Div {
     let mut row = div().flex().flex_row().items_baseline().gap_2().child(
@@ -441,6 +441,22 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 ),
         )
         .children(mulai)
+        .children({
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            let tz_min = chrono::Local::now().offset().local_minus_utc() / 60;
+            kaset_core::seasonal_event::evaluate_seasonal_events(
+                &root.state.db,
+                now_ms,
+                tz_min,
+                "id",
+            )
+            .ok()
+            .and_then(|res| res.active_events.into_iter().next())
+            .map(|ev| seasonal_ui::seasonal_event_card(&ev, cx))
+        })
         .when(!baru, |el| {
             el.child(
                 div()

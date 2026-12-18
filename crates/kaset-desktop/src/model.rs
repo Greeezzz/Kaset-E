@@ -93,6 +93,7 @@ pub(crate) enum ActiveView {
     History,
     Settings,
     Stats,
+    Profile,
     Kaset,
     /// Pustaka unduhan offline (Phase 4B-2B).
     Offline,
@@ -124,6 +125,7 @@ impl ActiveView {
             ActiveView::Artist => "artist",
             ActiveView::Settings => "settings",
             ActiveView::Stats => "stats",
+            ActiveView::Profile => "profile",
             ActiveView::Kaset => "kaset",
             ActiveView::Home => "home",
             ActiveView::Standby => "none",
