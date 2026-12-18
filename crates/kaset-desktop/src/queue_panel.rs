@@ -72,7 +72,7 @@ impl Render for DragGhost {
                             .font_family(theme::font_body())
                             .text_color(theme::ink())
                             .overflow_hidden()
-                            .text_ellipsis()
+                            .whitespace_nowrap()
                             .line_clamp(1)
                             .child(SharedString::from(self.title.clone())),
                     )
@@ -82,7 +82,7 @@ impl Render for DragGhost {
                             .font_family(theme::font_body())
                             .text_color(theme::muted())
                             .overflow_hidden()
-                            .text_ellipsis()
+                            .whitespace_nowrap()
                             .line_clamp(1)
                             .child(SharedString::from(self.artist.clone())),
                     ),
@@ -209,7 +209,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme::ink())
                                 .overflow_hidden()
-                                .text_ellipsis()
+                                .whitespace_nowrap()
                                 .line_clamp(1)
                                 .child(SharedString::from(trk.title.clone())),
                         )
@@ -219,7 +219,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .font_family(theme::font_body())
                                 .text_color(theme::muted())
                                 .overflow_hidden()
-                                .text_ellipsis()
+                                .whitespace_nowrap()
                                 .line_clamp(1)
                                 .child(root.artis_dengan_penanda(trk)),
                         ),
@@ -309,7 +309,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(theme::ink())
                                     .overflow_hidden()
-                                    .text_ellipsis()
+                                    .whitespace_nowrap()
                                     .line_clamp(1)
                                     .child(SharedString::from(title)),
                             )
@@ -319,7 +319,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                     .font_family(theme::font_body())
                                     .text_color(theme::muted())
                                     .overflow_hidden()
-                                    .text_ellipsis()
+                                    .whitespace_nowrap()
                                     .line_clamp(1)
                                     .child(artist),
                             ),
@@ -467,7 +467,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                             .font_family(theme::font_body())
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .overflow_hidden()
-                                            .text_ellipsis()
+                                            .whitespace_nowrap()
                                             .line_clamp(1)
                                             .text_color(if is_active {
                                                 theme::accent_text()
@@ -488,7 +488,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                                                     .font_family(theme::font_body())
                                                     .text_color(theme::muted())
                                                     .overflow_hidden()
-                                                    .text_ellipsis()
+                                                    .whitespace_nowrap()
                                                     .line_clamp(1)
                                                     .child(this.artis_dengan_penanda(trk)),
                                             )

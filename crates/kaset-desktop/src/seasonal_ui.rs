@@ -532,14 +532,21 @@ pub fn inisial(nama: &str) -> String {
     }
 }
 
-/// Nama tampil sebuah border, mis. `WINTER '26` atau `VOYAGER · DEV`.
+/// Nama tampil sebuah border, mis. `WINTER '26` atau `VOYAGER` (badge `DEV` terpisah).
 fn nama_border(bid: &str) -> String {
     let (kind, year) = parse_reward_id(bid);
     match kind {
-        "dev" | "dev_voyager" | "dev_plate" => "VOYAGER · DEV".to_string(),
-        "dev_kaori" => "KAORI · DEV".to_string(),
+        "dev" | "dev_voyager" | "dev_plate" => "VOYAGER".to_string(),
+        "dev_kaori" => "KAORI".to_string(),
         _ => format!("{} {}", kind.to_ascii_uppercase(), short_year(year)),
     }
+}
+
+fn is_dev_border(bid: &str) -> bool {
+    matches!(
+        parse_reward_id(bid).0,
+        "dev" | "dev_voyager" | "dev_plate" | "dev_kaori"
+    )
 }
 
 /// Buka hadiah Dev bila akun yang masuk adalah Dev. Dipanggil sekali saat
@@ -569,27 +576,6 @@ fn judul_seksi(nomor: &str, judul: &str, ket: &str) -> Div {
                 .text_color(theme::muted())
                 .child(ket.to_string()),
         )
-}
-
-fn tombol_sekunder(id: &'static str, teks: &'static str) -> gpui::Stateful<Div> {
-    div()
-        .id(id)
-        .cursor_pointer()
-        .flex_none()
-        .h(px(36.0))
-        .px_4()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(3.0))
-        .border_1()
-        .border_color(theme::line_strong())
-        .text_color(theme::ink())
-        .text_size(theme::ts_label())
-        .font_family(theme::font_mono())
-        .font_weight(gpui::FontWeight::BOLD)
-        .hover(|s| s.bg(theme::panel_2()))
-        .child(teks)
 }
 
 /// Kartu ringkas profil untuk Pengaturan: avatar + border bergerak, nama, dan
@@ -660,7 +646,6 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
     let nama = nama_tampil(root);
     let initials = inisial(&nama);
     let foto = root.auth.avatar();
-    let masuk = root.auth.masuk();
     let anim = border_anim(root);
     let equipped = rewards.equipped_border.clone();
 
@@ -679,6 +664,7 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
         }
     }
 
+    let nama_edit = nama.clone();
     let hero = div()
         .w_full()
         .p(px(20.0))
@@ -691,14 +677,40 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
         .flex_wrap()
         .items_center()
         .gap(px(24.0))
-        .child(avatar_with_border(
-            &initials,
-            foto.clone(),
-            equipped.as_deref(),
-            150.0,
-            anim,
-            false,
-        ))
+        .child(
+            div()
+                .id("prof-avatar-edit")
+                .relative()
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _w, cx| {
+                    this.open_profile_photo_menu(cx);
+                }))
+                .child(avatar_with_border(
+                    &initials,
+                    foto.clone(),
+                    equipped.as_deref(),
+                    144.0,
+                    anim,
+                    false,
+                ))
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(0.0))
+                        .bottom(px(0.0))
+                        .w(px(32.0))
+                        .h(px(32.0))
+                        .rounded_full()
+                        .bg(theme::panel_2())
+                        .border_1()
+                        .border_color(theme::accent())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .hover(|s| s.bg(theme::panel_3()))
+                        .child(crate::assets::icon("edit", 14.0, theme::ink())),
+                ),
+        )
         .child(
             div()
                 .flex_1()
@@ -708,11 +720,37 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                 .gap(px(8.0))
                 .child(
                     div()
-                        .text_size(theme::ts_head())
-                        .font_family(theme::font_display())
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(theme::ink())
-                        .child(nama.clone()),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .text_size(theme::ts_head())
+                                .font_family(theme::font_display())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme::ink())
+                                .child(nama.clone()),
+                        )
+                        .child(
+                            div()
+                                .id("prof-edit-name-btn")
+                                .w(px(28.0))
+                                .h(px(28.0))
+                                .rounded(px(5.0))
+                                .cursor_pointer()
+                                .bg(theme::panel_2())
+                                .border_1()
+                                .border_color(theme::line())
+                                .hover(|s| s.border_color(theme::accent()))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_edit_profile_name(nama_edit.clone(), window, cx);
+                                }))
+                                .child(crate::assets::icon("edit", 13.0, theme::muted())),
+                        ),
                 )
                 .when_some(root.auth.email().map(str::to_string), |el, e| {
                     el.child(
@@ -741,46 +779,7 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                 .child(featured_row),
         );
 
-    // 01 // FOTO PROFIL
-    let foto_aksi = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap_3()
-        .child(
-            ui::cta(
-                "prof-foto-ganti",
-                if foto.is_some() { "GANTI FOTO" } else { "PILIH FOTO" },
-            )
-            .on_click(cx.listener(|this, _, _w, cx| {
-                crate::files::pick_avatar(this.pick_queue.clone());
-                cx.notify();
-            })),
-        )
-        .when(masuk, |el| {
-            el.child(
-                tombol_sekunder("prof-foto-google", "PAKAI FOTO GOOGLE").on_click(cx.listener(
-                    |this, _, _w, cx| {
-                        this.reset_avatar_google(cx);
-                    },
-                )),
-            )
-        })
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(200.0))
-                .text_xs()
-                .text_color(theme::muted())
-                .child(if masuk {
-                    "Dipotong persegi otomatis dan ikut tersinkron ke akunmu."
-                } else {
-                    "Dipotong persegi otomatis, disimpan di perangkat ini. Masuk untuk menyinkronkannya."
-                }),
-        );
-
-    // 02 // PROFILE BORDERS — pratinjau di foto sendiri
+    // 01 // PROFILE BORDERS — pratinjau di foto sendiri
     let mut katalog: Vec<(String, String)> = CATALOG_REWARDS
         .iter()
         .map(|&(kind, year, desc)| (format!("border_{kind}_{year}"), desc.to_string()))
@@ -817,6 +816,7 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
             "Cakram polos".into(),
             tanpa_aktif,
             true,
+            false,
             theme::accent(),
         )
         .when(!tanpa_aktif, |el| {
@@ -854,6 +854,7 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
             desc,
             active,
             unlocked,
+            is_dev_border(&bid),
             accent,
         );
         borders_grid = borders_grid.child(if unlocked && !active {
@@ -962,18 +963,6 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                 .gap_3()
                 .child(judul_seksi(
                     "01",
-                    "FOTO PROFIL",
-                    "Foto ini tampil di dalam border-mu, di Home, Pengaturan, dan saat Mabar",
-                ))
-                .child(foto_aksi),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(judul_seksi(
-                    "02",
                     "PROFILE BORDERS",
                     "Pilih border — pratinjaunya langsung memakai fotomu",
                 ))
@@ -985,7 +974,7 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                 .flex_col()
                 .gap_3()
                 .child(judul_seksi(
-                    "03",
+                    "02",
                     "COLLECTIBLE SHOWCASE",
                     "Pajang hingga 3 TapeStamp bertahun di kartu profilmu",
                 ))
@@ -1004,6 +993,7 @@ fn kartu_border(
     ket: String,
     active: bool,
     unlocked: bool,
+    is_dev: bool,
     accent: Hsla,
 ) -> gpui::Stateful<Div> {
     div()
@@ -1025,20 +1015,40 @@ fn kartu_border(
         .child(div().py(px(10.0)).child(avatar))
         .child(
             div()
+                .w_full()
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(2.0))
+                .gap(px(3.0))
                 .child(
                     div()
+                        .w_full()
+                        .text_center()
                         .text_xs()
                         .font_family(theme::font_mono())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::ink())
                         .child(nama),
                 )
+                .when(is_dev, |el| {
+                    el.child(
+                        div()
+                            .px(px(6.0))
+                            .py(px(1.0))
+                            .rounded(px(3.0))
+                            .border_1()
+                            .border_color(accent)
+                            .text_size(px(9.0))
+                            .font_family(theme::font_mono())
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(accent)
+                            .child("DEV"),
+                    )
+                })
                 .child(
                     div()
+                        .w_full()
+                        .text_center()
                         .text_xs()
                         .font_family(theme::font_mono())
                         .text_color(if active || unlocked {
@@ -1084,7 +1094,11 @@ mod tests {
     #[test]
     fn nama_border_dan_inisial() {
         assert_eq!(nama_border("border_winter_2026"), "WINTER '26");
-        assert_eq!(nama_border("border_dev_kaori"), "KAORI · DEV");
+        assert_eq!(nama_border("border_dev_voyager"), "VOYAGER");
+        assert_eq!(nama_border("border_dev_kaori"), "KAORI");
+        assert!(is_dev_border("border_dev_voyager"));
+        assert!(is_dev_border("border_dev_kaori"));
+        assert!(!is_dev_border("border_winter_2026"));
         assert_eq!(inisial("kaset listener"), "KL");
         assert_eq!(inisial("   "), "K");
     }

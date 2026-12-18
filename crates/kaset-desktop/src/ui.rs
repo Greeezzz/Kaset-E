@@ -494,3 +494,49 @@ pub fn tip(
         .into()
     }
 }
+
+/// Pemotongan teks berbasis batas karakter Unicode (aman untuk emoji 4-byte UTF-8).
+///
+/// Dipakai sebagai pengganti `.text_ellipsis()` GPUI 0.2.2 yang memiliki bug
+/// mutasi `runs` lintas pass pengukuran Taffy di Windows DirectWrite.
+#[allow(dead_code)]
+pub fn potong_aman(teks: &str, maks_karakter: usize) -> String {
+    if maks_karakter == 0 {
+        return String::new();
+    }
+    let mut iter = teks.char_indices();
+    if let Some((batas_byte, _)) = iter.nth(maks_karakter) {
+        let mut out = String::with_capacity(batas_byte + 3);
+        out.push_str(&teks[..batas_byte]);
+        out.push('…');
+        out
+    } else {
+        teks.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn potong_aman_emoji_empat_byte_tidak_panic() {
+        assert_eq!(potong_aman("🤓😈", 2), "🤓😈");
+        assert_eq!(potong_aman("🤓😈", 1), "🤓…");
+        assert_eq!(potong_aman("🤓😈", 0), "");
+    }
+
+    #[test]
+    fn potong_aman_campuran_teks_dan_emoji() {
+        assert_eq!(potong_aman("Mix 🤓😈 Malam", 6), "Mix 🤓😈…");
+        assert_eq!(potong_aman("Mix 🤓😈 Malam", 20), "Mix 🤓😈 Malam");
+    }
+
+    #[test]
+    fn potong_aman_string_panjang() {
+        let panjang = "Playlist 🤓😈 ".repeat(20);
+        let hasil = potong_aman(&panjang, 15);
+        assert!(hasil.ends_with('…'));
+        assert_eq!(hasil.chars().count(), 16);
+    }
+}

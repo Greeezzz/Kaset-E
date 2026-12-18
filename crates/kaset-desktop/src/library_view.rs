@@ -147,7 +147,7 @@ impl Root {
                             .font_family(theme::font_display())
                             .text_color(theme::ink())
                             .overflow_hidden()
-                            .text_ellipsis()
+                            .whitespace_nowrap()
                             .line_clamp(2)
                             .child(SharedString::from(title.clone())),
                     )

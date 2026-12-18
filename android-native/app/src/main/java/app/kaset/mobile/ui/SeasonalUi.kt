@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,9 +27,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +54,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -348,7 +355,7 @@ fun SeasonalEventCard(
                 )
             }
 
-            // Daily Quests
+            // Daily Quests — hanging indent rapi supaya teks 2 baris sejajar di bawah huruf pertama
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 event.dailyQuests.forEach { q ->
                     Row(
@@ -356,14 +363,22 @@ fun SeasonalEventCard(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(5.dp))
                             .background(Color(0xFF161B22))
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.Top,
                     ) {
                         Text(
-                            text = if (q.completed) "[✓] ${q.title}" else "[ ] ${q.title}",
+                            text = if (q.completed) "[✓]" else "[ ]",
+                            color = if (q.completed) accent else Color(0xFF6E7681),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.width(26.dp),
+                        )
+                        Text(
+                            text = q.title,
                             color = if (q.completed) Color(0xFFE6EDF3) else Color(0xFF9EA7B3),
                             fontSize = 12.sp,
+                            lineHeight = 16.sp,
                             modifier = Modifier.weight(1f),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -557,6 +572,7 @@ fun ProfileSettingsSheet(
     displayName: String,
     photoUrl: String?,
     rewards: ProfileRewardsUi,
+    onChangeName: (String) -> Unit,
     onPickPhoto: () -> Unit,
     onRemovePhoto: () -> Unit,
     onEquipBorder: (String?) -> Unit,
@@ -570,16 +586,19 @@ fun ProfileSettingsSheet(
         .joinToString("")
         .ifBlank { "K" }
     val hasPhoto = !photoUrl.isNullOrBlank()
+    var showPhotoMenu by remember { mutableStateOf(false) }
+    var showEditName by remember { mutableStateOf(false) }
+    var nameDraft by remember(displayName) { mutableStateOf(displayName) }
 
     val catalogBorders = buildList {
-        if ("border_dev_voyager" in rewards.unlockedBorders) add("border_dev_voyager" to "VOYAGER · DEV")
-        if ("border_dev_kaori" in rewards.unlockedBorders) add("border_dev_kaori" to "KAORI · DEV")
-        add("border_winter_2026" to "WINTER '26")
-        add("border_spring_2026" to "SPRING '26")
-        add("border_summer_2026" to "SUMMER '26")
-        add("border_fall_2026" to "FALL '26")
-        add("border_ramadhan_2026" to "RAMADHAN '26")
-        add("border_lebaran_2026" to "LEBARAN '26")
+        if ("border_dev_voyager" in rewards.unlockedBorders) add(Triple("border_dev_voyager", "VOYAGER", true))
+        if ("border_dev_kaori" in rewards.unlockedBorders) add(Triple("border_dev_kaori", "KAORI", true))
+        add(Triple("border_winter_2026", "WINTER '26", false))
+        add(Triple("border_spring_2026", "SPRING '26", false))
+        add(Triple("border_summer_2026", "SUMMER '26", false))
+        add(Triple("border_fall_2026", "FALL '26", false))
+        add(Triple("border_ramadhan_2026", "RAMADHAN '26", false))
+        add(Triple("border_lebaran_2026", "LEBARAN '26", false))
     }
     val catalogCollectibles = buildList {
         if ("collectible_dev_plate" in rewards.unlockedCollectibles) add("collectible_dev_plate")
@@ -595,6 +614,102 @@ fun ProfileSettingsSheet(
         ?.let { id -> catalogBorders.firstOrNull { it.first == id }?.second ?: id }
         ?: "DEFAULT"
 
+    if (showPhotoMenu) {
+        AlertDialog(
+            onDismissRequest = { showPhotoMenu = false },
+            containerColor = Color(0xFF14171C),
+            title = {
+                Text(
+                    text = "FOTO PROFIL",
+                    color = Color(0xFFE6EDF3),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    KasetButton(
+                        if (hasPhoto) "GANTI FOTO" else "PILIH FOTO",
+                        {
+                            showPhotoMenu = false
+                            onPickPhoto()
+                        },
+                        aksen = true,
+                    )
+                    if (hasPhoto) {
+                        KasetButton(
+                            "HAPUS FOTO",
+                            {
+                                showPhotoMenu = false
+                                onRemovePhoto()
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPhotoMenu = false }) {
+                    Text("TUTUP", color = Color(0xFF8B949E), fontFamily = FontFamily.Monospace)
+                }
+            },
+        )
+    }
+
+    if (showEditName) {
+        val trimmed = nameDraft.trim()
+        val valid = trimmed.isNotEmpty() && trimmed.length <= 60
+        AlertDialog(
+            onDismissRequest = { showEditName = false },
+            containerColor = Color(0xFF14171C),
+            title = {
+                Text(
+                    text = "UBAH NAMA TAMPILAN",
+                    color = Color(0xFFE6EDF3),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = nameDraft,
+                    onValueChange = { if (it.length <= 60) nameDraft = it },
+                    singleLine = true,
+                    label = { Text("Nama tampilan", fontSize = 12.sp) },
+                    supportingText = {
+                        Text(
+                            if (trimmed.isEmpty()) "Nama tidak boleh kosong" else "${trimmed.length}/60",
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = valid,
+                    onClick = {
+                        onChangeName(trimmed)
+                        showEditName = false
+                    },
+                ) {
+                    Text(
+                        "SIMPAN",
+                        color = if (valid) Color(0xFF7DD3FC) else Color(0xFF525B66),
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditName = false }) {
+                    Text("BATAL", color = Color(0xFF8B949E), fontFamily = FontFamily.Monospace)
+                }
+            },
+        )
+    }
+
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -607,29 +722,101 @@ fun ProfileSettingsSheet(
                 .padding(horizontal = 18.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            // Hero: foto di dalam border bergerak
+            // Hero: foto di dalam border bergerak + tombol pensil di tepi luar kanan-bawah
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                AvatarWithBorder(
-                    initials = initials,
-                    equippedBorder = rewards.equippedBorder,
-                    size = 128.dp,
-                    photoUrl = photoUrl,
-                    animated = true,
-                )
+                Box(
+                    modifier = Modifier
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Ubah foto profil",
+                        ) { showPhotoMenu = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AvatarWithBorder(
+                        initials = initials,
+                        equippedBorder = rewards.equippedBorder,
+                        size = 112.dp,
+                        photoUrl = photoUrl,
+                        animated = true,
+                    )
+                    // Area sentuh ≥ 48dp di pojok kanan-bawah sedikit di luar cincin border
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .offset(x = 6.dp, y = 6.dp)
+                            .size(48.dp)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Edit foto profil",
+                            ) { showPhotoMenu = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF14171C))
+                                .border(1.5.dp, Color(0xFF7DD3FC), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = KasetIcons.Edit,
+                                contentDescription = "Edit foto profil",
+                                tint = Color(0xFFE6EDF3),
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                }
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(
-                        text = displayName,
-                        color = Color(0xFFE6EDF3),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = displayName,
+                            color = Color(0xFFE6EDF3),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Ubah nama tampilan",
+                                ) {
+                                    nameDraft = displayName
+                                    showEditName = true
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFF161B22))
+                                    .border(1.dp, Color(0xFF2D333B), RoundedCornerShape(6.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = KasetIcons.Edit,
+                                    contentDescription = "Ubah nama",
+                                    tint = Color(0xFF9EA7B3),
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = "BORDER: $equippedLabel",
                         color = Color(0xFF8B949E),
@@ -655,26 +842,9 @@ fun ProfileSettingsSheet(
                 }
             }
 
-            // 01 // FOTO PROFIL
+            // 01 // PROFILE BORDERS — langsung di atas, pratinjau memakai fotomu
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ProfileSectionTitle("01 // FOTO PROFIL")
-                Text(
-                    text = "Foto ini tampil di dalam border-mu di Beranda, Pengaturan, dan saat Mabar.",
-                    color = Color(0xFF8B949E),
-                    fontSize = 12.sp,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    KasetButton(if (hasPhoto) "GANTI FOTO" else "PILIH FOTO", onPickPhoto, aksen = true)
-                    if (hasPhoto) KasetButton("HAPUS FOTO", onRemovePhoto)
-                }
-            }
-
-            // 02 // PROFILE BORDERS — pratinjau memakai fotomu
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ProfileSectionTitle("02 // PROFILE BORDERS")
+                ProfileSectionTitle("01 // PROFILE BORDERS")
                 Text(
                     text = "Ketuk untuk memasang. Border terkunci tampil abu-abu dengan gembok.",
                     color = Color(0xFF8B949E),
@@ -688,6 +858,7 @@ fun ProfileSettingsSheet(
                     ProfileBorderCard(
                         label = "DEFAULT",
                         status = if (noneActive) "TERPASANG" else "PASANG",
+                        isDev = false,
                         initials = initials,
                         photoUrl = photoUrl,
                         borderId = null,
@@ -696,7 +867,7 @@ fun ProfileSettingsSheet(
                         accent = Color(0xFF7DD3FC),
                         onClick = if (noneActive) null else ({ onEquipBorder(null) }),
                     )
-                    catalogBorders.forEach { (bid, label) ->
+                    catalogBorders.forEach { (bid, label, isDev) ->
                         val unlocked = bid in rewards.unlockedBorders
                         val active = rewards.equippedBorder == bid
                         ProfileBorderCard(
@@ -706,6 +877,7 @@ fun ProfileSettingsSheet(
                                 unlocked -> "PASANG"
                                 else -> "TERKUNCI"
                             },
+                            isDev = isDev,
                             initials = initials,
                             photoUrl = photoUrl,
                             borderId = bid,
@@ -718,9 +890,9 @@ fun ProfileSettingsSheet(
                 }
             }
 
-            // 03 // COLLECTIBLE SHOWCASE (MAKS 3)
+            // 02 // COLLECTIBLE SHOWCASE (MAKS 3)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ProfileSectionTitle("03 // COLLECTIBLE SHOWCASE (MAKS 3)")
+                ProfileSectionTitle("02 // COLLECTIBLE SHOWCASE (MAKS 3)")
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(0.dp),
@@ -771,6 +943,7 @@ private fun ProfileSectionTitle(text: String) {
 private fun ProfileBorderCard(
     label: String,
     status: String,
+    isDev: Boolean,
     initials: String,
     photoUrl: String?,
     borderId: String?,
@@ -781,7 +954,7 @@ private fun ProfileBorderCard(
 ) {
     Surface(
         modifier = Modifier
-            .width(100.dp)
+            .width(104.dp)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(role = Role.RadioButton, onClickLabel = "Pasang border $label", onClick = onClick)
@@ -798,14 +971,16 @@ private fun ProfileBorderCard(
         border = BorderStroke(if (active) 2.dp else 1.dp, if (active) accent else Color(0xFF2D333B)),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             AvatarWithBorder(
                 initials = initials,
                 equippedBorder = borderId,
-                size = 84.dp,
+                size = 80.dp,
                 photoUrl = photoUrl,
                 locked = !unlocked,
             )
@@ -815,22 +990,45 @@ private fun ProfileBorderCard(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
             )
+            if (isDev) {
+                Surface(
+                    shape = RoundedCornerShape(3.dp),
+                    color = accent.copy(alpha = 0.18f),
+                    border = BorderStroke(0.75.dp, accent.copy(alpha = 0.7f)),
+                ) {
+                    Text(
+                        text = "DEV",
+                        color = accent,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
+            }
             Text(
                 text = status,
                 color = if (active || unlocked) accent else Color(0xFF8B949E),
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
 }
 
 /**
- * Pembungkus sheet Pengaturan Profil: pemilih foto (galeri), pemuatan hadiah, dan
- * penyimpanan pilihan. Dipanggil dari Beranda dan Pengaturan supaya keduanya membuka
- * tempat yang SAMA. `onRewardsChanged` mengabari pemanggil (mis. kartu event Beranda).
+ * Pembungkus sheet Pengaturan Profil: pemilih foto (galeri), ubah nama, pemuatan
+ * hadiah, dan penyimpanan pilihan. Dipanggil dari Beranda dan Pengaturan supaya
+ * keduanya membuka tempat yang SAMA.
  */
 @Composable
 fun ProfileSettingsSheetHost(
@@ -853,6 +1051,7 @@ fun ProfileSettingsSheetHost(
         displayName = model.profil?.name?.takeIf { it.isNotBlank() } ?: "Kaset Listener",
         photoUrl = model.profil?.avatarUrl,
         rewards = rewards,
+        onChangeName = { namaBaru -> model.gantiNamaProfil(namaBaru) },
         onPickPhoto = { pilihFoto.launch(arrayOf("image/*")) },
         onRemovePhoto = { model.hapusAvatar() },
         onEquipBorder = { bid ->

@@ -117,7 +117,7 @@ impl Root {
                 div()
                     .min_w(px(0.0))
                     .overflow_hidden()
-                    .text_ellipsis()
+                    .whitespace_nowrap()
                     .line_clamp(1)
                     .child(SharedString::from(trk.artist.clone())),
             )

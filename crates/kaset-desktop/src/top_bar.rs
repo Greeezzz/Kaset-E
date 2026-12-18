@@ -55,20 +55,21 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
         .child(
             div()
                 .id("profile-btn")
+                .flex_none()
+                .h(px(36.0))
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .pl_2()
-                .pr_2p5()
-                .py_1()
+                .pl(px(6.0))
+                .pr(px(10.0))
                 .rounded(theme::r_micro())
-                .bg(theme::panel())
+                .when(root.profile_menu, |el| el.bg(theme::panel_2()))
                 .border_1()
                 .border_color(if root.profile_menu {
                     theme::accent()
                 } else {
-                    theme::line()
+                    gpui::rgba(0x00000000).into()
                 })
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::panel_2()))
@@ -81,12 +82,12 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                     cx.notify();
                 }))
                 .child({
-                    // Footprint tetap 24px (tinggi tombol tidak berubah); kotak avatar 36px
-                    // meluap di tengah supaya cakram 24px dikelilingi border-nya.
+                    // Ukuran luar ring 30px di dalam tombol 36px (napas vertikal 3px atas-bawah)
+                    // supaya ornamen border (Voyager/Kaori) utuh dan tidak menabrak tepi tombol.
                     let terpasang = crate::seasonal_ui::border_terpasang(root);
                     div()
-                        .w(px(24.0))
-                        .h(px(24.0))
+                        .w(px(30.0))
+                        .h(px(30.0))
                         .flex_none()
                         .flex()
                         .items_center()
@@ -95,7 +96,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                             &crate::seasonal_ui::inisial(root.auth.nama()),
                             root.auth.avatar(),
                             terpasang.as_deref(),
-                            36.0,
+                            30.0,
                             crate::seasonal_ui::border_anim(root),
                             false,
                         ))
@@ -106,14 +107,14 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                         .text_xs()
                         .font_family(theme::font_body())
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme::muted())
+                        .text_color(theme::ink())
                         .whitespace_nowrap()
                         .overflow_hidden()
                         .child(SharedString::from(root.auth.nama().to_string())),
                 )
                 .child(assets::icon(
-                    "sort",
-                    11.0,
+                    "chevron-down",
+                    12.0,
                     if root.profile_menu {
                         theme::accent_text()
                     } else {

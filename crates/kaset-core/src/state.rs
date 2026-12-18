@@ -320,7 +320,7 @@ impl AppState {
             fetched.skipped_filtered,
             mode.aktif(),
         )
-        .map_err(|e| crate::import::youtube_liked::YouTubeLikedError::Api(e.to_string()))
+        .map_err(|e| crate::import::youtube_liked::YouTubeLikedError::Storage(e.to_string()))
     }
 }
 

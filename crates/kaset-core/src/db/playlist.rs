@@ -234,6 +234,15 @@ pub fn update_details(
 /// `(playlist_id, position)`. Dua langkah dipakai supaya update posisi tidak
 /// bertabrakan dengan baris hidup lain yang masih memakai posisi lama.
 fn compact_positions(c: &rusqlite::Connection, playlist_id: i64) -> rusqlite::Result<()> {
+    // Pindahkan tombstone (`deleted_at IS NOT NULL`) ke rentang negatif unik
+    // berbasis `rowid` lebih dulu agar tidak pernah membentur `UNIQUE(playlist_id, position)`
+    // saat baris hidup dipadatkan ke `0..n-1` atau saat lagu baru ditambahkan.
+    c.execute(
+        "UPDATE playlist_tracks
+         SET position = -2000000000 - rowid
+         WHERE playlist_id = ?1 AND deleted_at IS NOT NULL AND position >= -1999999999",
+        [playlist_id],
+    )?;
     // Snapshot urutan hidup sebelum posisi diubah. Update berurutan tanpa
     // snapshot bisa memberi dua baris nomor yang sama karena baris yang sudah
     // diubah tidak lagi terhitung oleh subquery baris berikutnya.
@@ -243,16 +252,16 @@ fn compact_positions(c: &rusqlite::Connection, playlist_id: i64) -> rusqlite::Re
     )?;
     c.execute(
         "INSERT INTO _kaset_compact (rid, pos)
-         SELECT rowid, ROW_NUMBER() OVER (ORDER BY position) - 1
+         SELECT rowid, ROW_NUMBER() OVER (ORDER BY position, rowid) - 1
          FROM playlist_tracks
          WHERE playlist_id = ?1 AND deleted_at IS NULL",
         [playlist_id],
     )?;
-    // Pindahkan dulu ke posisi negatif yang unik supaya update ke 0..n-1 tidak
-    // bertabrakan dengan posisi lama.
+    // Pindahkan baris hidup ke posisi negatif unik berbasis `rowid` supaya
+    // update ke `0..n-1` tidak bertabrakan dengan posisi lama atau tombstone.
     c.execute(
         "UPDATE playlist_tracks
-         SET position = -1000000000 + position
+         SET position = -1000000000 - rowid
          WHERE playlist_id = ?1 AND deleted_at IS NULL",
         [playlist_id],
     )?;
@@ -429,9 +438,11 @@ pub fn add_track(db: &crate::db::Db, playlist_id: i64, track: &Track) -> AppResu
             }
             // Hidupkan kembali tombstone di posisi akhir, bukan INSERT yang
             // gagal karena baris lama masih memegang video_id ini.
+            // Hitung MAX(position) lintas seluruh baris (termasuk tombstone) agar
+            // tidak pernah melanggar UNIQUE(playlist_id, position).
             let next: i64 = c.query_row(
-                "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks
-                 WHERE playlist_id = ?1 AND deleted_at IS NULL",
+                "SELECT MAX(0, COALESCE(MAX(position), -1) + 1) FROM playlist_tracks
+                 WHERE playlist_id = ?1",
                 [playlist_id],
                 |r| r.get(0),
             )?;
@@ -443,8 +454,8 @@ pub fn add_track(db: &crate::db::Db, playlist_id: i64, track: &Track) -> AppResu
             )?;
         } else {
             let next: i64 = c.query_row(
-                "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks
-                 WHERE playlist_id = ?1 AND deleted_at IS NULL",
+                "SELECT MAX(0, COALESCE(MAX(position), -1) + 1) FROM playlist_tracks
+                 WHERE playlist_id = ?1",
                 [playlist_id],
                 |r| r.get(0),
             )?;
@@ -958,9 +969,13 @@ pub fn sync_source_playlist_with_prune(
             }
         }
 
+        // Sembuhkan posisi yang terlanjur bolong / tertahan tombstone sebelum
+        // menghitung posisi baru dalam transaksi yang sama.
+        compact_positions(&tx, pid)?;
+
         let mut next_pos: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks
-             WHERE playlist_id = ?1 AND deleted_at IS NULL",
+            "SELECT MAX(0, COALESCE(MAX(position), -1) + 1) FROM playlist_tracks
+             WHERE playlist_id = ?1",
             [pid],
             |r| r.get(0),
         )?;
@@ -1009,6 +1024,9 @@ pub fn sync_source_playlist_with_prune(
                         pruned += 1;
                     }
                 }
+            }
+            if pruned > 0 {
+                compact_positions(&tx, pid)?;
             }
         }
 
@@ -1474,5 +1492,49 @@ mod tests {
 
         let adopted = get(&db, pulled.id).unwrap();
         assert_eq!(adopted.source_id.as_deref(), Some("youtube:LL"));
+    }
+
+    #[test]
+    fn sync_youtube_liked_sembuh_setelah_hapus_di_tengah_dan_sync_ulang() {
+        let db = Db::open_in_memory().unwrap();
+        let awal = vec![
+            track("v1", "Lagu 1"),
+            track("v2", "Lagu 2"),
+            track("v3", "Lagu 3"),
+        ];
+        let r1 =
+            sync_source_playlist_with_prune(&db, "youtube:LL", "YouTube Liked", &awal, 3, 0, true)
+                .unwrap();
+        assert_eq!(r1.added, 3);
+
+        // Simulasikan penghapusan di tengah & akhir (seperti BERSIHKAN NON-MUSIK)
+        // termasuk kondisi tombstone lama yang masih memegang posisi positif.
+        remove_track(&db, r1.playlist_id, "v2").unwrap();
+        db.with(|c| {
+            c.execute(
+                "UPDATE playlist_tracks SET deleted_at = 12345 WHERE playlist_id = ?1 AND video_id = 'v3'",
+                [r1.playlist_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        // Sinkron ulang dengan campuran lagu lama (v1), tombstone (v2/v3), dan lagu baru (v4, v5).
+        let ulang = vec![
+            track("v1", "Lagu 1"),
+            track("v2", "Lagu 2"),
+            track("v4", "Lagu 4"),
+            track("v5", "Lagu 5"),
+        ];
+        let r2 =
+            sync_source_playlist_with_prune(&db, "youtube:LL", "YouTube Liked", &ulang, 4, 0, true)
+                .unwrap();
+        assert_eq!(r2.playlist_id, r1.playlist_id);
+        assert_eq!(r2.added, 2);
+        assert_eq!(r2.already_present, 1);
+
+        let hasil = tracks(&db, r1.playlist_id).unwrap();
+        let ids: Vec<&str> = hasil.iter().map(|t| t.video_id.as_str()).collect();
+        assert_eq!(ids, vec!["v1", "v4", "v5"]);
     }
 }

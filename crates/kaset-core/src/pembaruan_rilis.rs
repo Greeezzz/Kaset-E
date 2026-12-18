@@ -214,17 +214,77 @@ pub async fn cek_rilis_terbaru(
     Ok(info_dari_rilis(versi_sekarang, platform, rilis))
 }
 
+/// Bersihkan body release notes GitHub dari sintaks Markdown mentah (`###`, `**`,
+/// `-`, dsb.) dan lewati judul generik seperti `Unduhan & Instalasi` agar banner
+/// update menampilkan ringkasan perubahan yang bersih.
+pub fn bersihkan_ringkasan_rilis(raw: &str) -> String {
+    let mut baris_bersih = Vec::new();
+    for line in raw.lines() {
+        let mut s = line.trim();
+        if s.is_empty() {
+            continue;
+        }
+        // Lewati garis pemisah markdown (---, ***, ___)
+        if s.len() >= 3 && s.chars().all(|c| matches!(c, '-' | '*' | '_' | '=' | ' ')) {
+            continue;
+        }
+        // Kupas heading (#), blockquote (>), dan bullet (-, *, •)
+        while let Some(rest) = s
+            .strip_prefix('#')
+            .or_else(|| s.strip_prefix('>'))
+            .or_else(|| s.strip_prefix("- "))
+            .or_else(|| s.strip_prefix("* "))
+            .or_else(|| s.strip_prefix("• "))
+        {
+            s = rest.trim_start();
+        }
+        let cleaned = s
+            .replace("**", "")
+            .replace("__", "")
+            .replace('`', "")
+            .trim()
+            .to_string();
+        if cleaned.is_empty() {
+            continue;
+        }
+        let lower = cleaned.to_ascii_lowercase();
+        let generik = lower == "unduhan & instalasi"
+            || lower == "unduhan dan instalasi"
+            || lower == "download & installation"
+            || lower == "downloads"
+            || lower == "instalasi"
+            || lower == "installation"
+            || lower == "verifikasi checksum"
+            || lower == "checksum"
+            || lower == "catatan rilis"
+            || lower == "release notes"
+            || lower == "what's changed"
+            || lower.starts_with("full changelog:");
+        if generik {
+            continue;
+        }
+        baris_bersih.push(cleaned);
+        if baris_bersih.len() >= 3 {
+            break;
+        }
+    }
+    baris_bersih.join(" · ")
+}
+
 /// Petakan data API ke `InfoPembaruan` (tanpa jaringan; dipakai test).
 pub fn info_dari_rilis(versi_sekarang: &str, platform: Platform, r: RilisApi) -> InfoPembaruan {
     let aset = pilih_aset(&r.assets, platform);
     let checksum = aset
         .as_ref()
         .and_then(|a| pilih_checksum(&r.assets, &a.name));
+    let versi_sekarang_bersih = versi_sekarang.trim().trim_start_matches(['v', 'V']);
+    let versi_terbaru_bersih = r.tag_name.trim().trim_start_matches(['v', 'V']);
     InfoPembaruan {
-        versi_sekarang: versi_sekarang.to_string(),
-        versi_terbaru: r.tag_name.trim().trim_start_matches(['v', 'V']).to_string(),
-        tersedia: bandingkan_versi(&r.tag_name, versi_sekarang) == Ordering::Greater,
-        catatan: r.body.unwrap_or_default(),
+        versi_sekarang: versi_sekarang_bersih.to_string(),
+        versi_terbaru: versi_terbaru_bersih.to_string(),
+        tersedia: bandingkan_versi(versi_terbaru_bersih, versi_sekarang_bersih)
+            == Ordering::Greater,
+        catatan: bersihkan_ringkasan_rilis(&r.body.unwrap_or_default()),
         halaman_rilis: if url_rilis_sah(&r.html_url) {
             r.html_url
         } else {
@@ -375,5 +435,26 @@ mod tests {
         assert!(i
             .halaman_rilis
             .starts_with("https://github.com/Greeezzz/Kaset-E/"));
+    }
+
+    #[test]
+    fn versi_sama_atau_lebih_lama_tidak_menampilkan_banner() {
+        let r = RilisApi {
+            tag_name: "v1.4.1".into(),
+            name: None,
+            body: Some(
+                "### Unduhan & Instalasi\n- **Perbaikan** banner update\n- Border profil baru"
+                    .into(),
+            ),
+            html_url: "https://github.com/Greeezzz/Kaset-E/releases/tag/v1.4.1".into(),
+            published_at: None,
+            assets: vec![aset("Kaset-1.4.1-arm64.apk")],
+        };
+        let sama = info_dari_rilis("1.4.1", Platform::Android, r.clone());
+        assert!(!sama.tersedia);
+        assert_eq!(sama.catatan, "Perbaikan banner update · Border profil baru");
+
+        let lebih_baru = info_dari_rilis("v1.4.2", Platform::Android, r);
+        assert!(!lebih_baru.tersedia);
     }
 }

@@ -312,7 +312,7 @@ fn baris_lagu(
                                 .text_sm()
                                 .font_family(theme::font_body())
                                 .overflow_hidden()
-                                .text_ellipsis()
+                                .whitespace_nowrap()
                                 .line_clamp(1)
                                 .text_color(if is_active || is_resolving {
                                     theme::accent_text()
@@ -337,7 +337,7 @@ fn baris_lagu(
                                         .text_xs()
                                         .font_family(theme::font_body())
                                         .overflow_hidden()
-                                        .text_ellipsis()
+                                        .whitespace_nowrap()
                                         .line_clamp(1)
                                         .text_color(theme::muted())
                                         .hover(|s| s.text_color(theme::accent_text()))

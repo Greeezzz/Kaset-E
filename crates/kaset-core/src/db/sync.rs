@@ -225,8 +225,8 @@ pub fn apply_track(db: &Db, baris: &BarisTrackSync<'_>) -> AppResult<bool> {
         db.with(|c| {
             if local_pos < 0 {
                 let next_pos: i64 = c.query_row(
-                    "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks
-                     WHERE playlist_id = ?1 AND deleted_at IS NULL AND position >= 0",
+                    "SELECT MAX(0, COALESCE(MAX(position), -1) + 1) FROM playlist_tracks
+                     WHERE playlist_id = ?1",
                     [pl_id],
                     |r| r.get(0),
                 )?;

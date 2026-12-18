@@ -829,10 +829,22 @@ mod tests {
     }
 
     fn insert_listen(db: &Db, video_id: &str, started_at: i64, delta_ms: i64) {
+        crate::db::ensure_track(
+            db,
+            &crate::models::Track {
+                video_id: video_id.to_string(),
+                title: "Judul".to_string(),
+                artist: "Artis".to_string(),
+                album: None,
+                duration_ms: Some(180_000),
+                cover_key: crate::models::Track::cover_key_for(video_id),
+            },
+        )
+        .expect("ensure track");
         db.with(|conn| {
             conn.execute(
-                "INSERT INTO listen_events (video_id, started_at, delta_ms, title, artist, duration_ms)
-                 VALUES (?1, ?2, ?3, 'Judul', 'Artis', 180000)",
+                "INSERT INTO listen_events (video_id, started_at, delta_ms)
+                 VALUES (?1, ?2, ?3)",
                 rusqlite::params![video_id, started_at, delta_ms],
             )?;
             Ok(())

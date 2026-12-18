@@ -199,7 +199,7 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                         .font_family(theme::font_body())
                         .text_color(theme::ink())
                         .overflow_hidden()
-                        .text_ellipsis()
+                        .whitespace_nowrap()
                         .line_clamp(1)
                         .child(SharedString::from(judul)),
                 )
@@ -245,7 +245,7 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                         .font_family(theme::font_body())
                         .text_color(theme::muted())
                         .overflow_hidden()
-                        .text_ellipsis()
+                        .whitespace_nowrap()
                         .line_clamp(1)
                         .child(SharedString::from(artis))
                         .into_any_element()

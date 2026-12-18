@@ -62,6 +62,14 @@ pub enum Overlay {
         name: String,
     },
     ConfirmClearHistory,
+    /// Menu ringkas ubah/hapus foto profil (dibuka dari tombol pensil di avatar Profil).
+    ProfilePhotoMenu,
+    /// Modal ubah nama tampilan profil (dibuka dari tombol pensil di sebelah nama).
+    EditProfileName {
+        name: String,
+        caret: text_input::Caret,
+        focus: FocusHandle,
+    },
     /// Konfirmasi "Bersihkan Non-Musik" untuk playlist YouTube Liked (v1.3.0).
     /// Berisi hasil pindai (pratinjau) supaya pengguna tahu apa yang dihapus.
     BersihLiked {
@@ -225,7 +233,7 @@ fn context_header(category: &str, target: &str) -> Div {
                 .text_color(theme::muted())
                 .whitespace_nowrap()
                 .overflow_hidden()
-                .text_ellipsis()
+                .whitespace_nowrap()
                 .child(SharedString::from(target.to_string())),
         )
 }
@@ -271,7 +279,7 @@ pub fn menu_item(
                 .min_w(px(0.0))
                 .whitespace_nowrap()
                 .overflow_hidden()
-                .text_ellipsis()
+                .whitespace_nowrap()
                 .child(SharedString::from(label.to_string())),
         )
 }
@@ -361,6 +369,10 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
         ),
         Overlay::ConfirmDelete { id, name } => render_confirm_delete(root, *id, name, cx),
         Overlay::ConfirmClearHistory => render_confirm_history(root, cx),
+        Overlay::ProfilePhotoMenu => render_profile_photo_menu(root, cx),
+        Overlay::EditProfileName { name, caret, focus } => {
+            render_edit_profile_name(root, name, caret, focus, window, cx)
+        }
         Overlay::BersihLiked {
             playlist_id,
             mode,
@@ -762,6 +774,13 @@ fn akses_picker(r: &mut Root) -> Option<(&mut String, &mut text_input::Caret)> {
             new_caret,
             ..
         }) => Some((new_name, new_caret)),
+        _ => None,
+    }
+}
+
+fn akses_edit_profil_nama(r: &mut Root) -> Option<(&mut String, &mut text_input::Caret)> {
+    match r.overlay.as_mut() {
+        Some(Overlay::EditProfileName { name, caret, .. }) => Some((name, caret)),
         _ => None,
     }
 }
@@ -1177,6 +1196,133 @@ fn render_confirm_history(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> 
         )
 }
 
+fn render_profile_photo_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
+    let has_custom = root.auth.avatar().is_some();
+    let masuk = root.auth.masuk();
+    card()
+        .child(header(
+            "FOTO PROFIL",
+            "Pilih foto baru atau hapus foto kustom yang terpasang.",
+        ))
+        .child(ui::divider())
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    ui::cta(
+                        "prof-menu-ganti",
+                        if has_custom {
+                            "GANTI FOTO"
+                        } else {
+                            "PILIH FOTO"
+                        },
+                    )
+                    .on_click(cx.listener(|this, _, _w, cx| {
+                        this.close_overlay(cx);
+                        crate::files::pick_avatar(this.pick_queue.clone());
+                        cx.notify();
+                    })),
+                )
+                .when(has_custom, |el| {
+                    el.child(
+                        ui::ghost(
+                            "prof-menu-hapus",
+                            if masuk {
+                                "HAPUS FOTO (PAKAI FOTO GOOGLE)"
+                            } else {
+                                "HAPUS FOTO"
+                            },
+                        )
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            this.close_overlay(cx);
+                            this.reset_avatar_google(cx);
+                        })),
+                    )
+                }),
+        )
+        .child(div().flex().flex_row().justify_end().child(ui::tombol_kb(
+            ui::ghost("prof-menu-tutup", "TUTUP"),
+            root,
+            ui::Lapisan::Modal,
+            ui::Ukur::GHOST,
+            cx,
+            |this, _w, cx| this.close_overlay(cx),
+        )))
+}
+
+fn render_edit_profile_name(
+    root: &Root,
+    name: &str,
+    caret: &text_input::Caret,
+    focus: &FocusHandle,
+    window: &Window,
+    cx: &mut Context<Root>,
+) -> Stateful<Div> {
+    let focused = focus.is_focused(window);
+    let trimmed = name.trim();
+    let valid = !trimmed.is_empty() && trimmed.len() <= 60;
+    let nf = focus.clone();
+    card()
+        .child(header(
+            "UBAH NAMA TAMPILAN",
+            "Nama ini tampil di Beranda, Profil, Pengaturan, dan saat Mabar.",
+        ))
+        .child(ui::divider())
+        .child(input_box(
+            "prof-name-input",
+            name,
+            caret,
+            "Nama tampilan…",
+            focused,
+            focus.clone(),
+            root.edit_nama_tampil.clone(),
+            akses_edit_profil_nama,
+            cx,
+            move |_this, window, cx| {
+                nf.focus(window);
+                cx.notify();
+            },
+            |this, ev, _window, cx| this.profile_name_key(ev, cx),
+        ))
+        .child(
+            div()
+                .text_xs()
+                .font_family(theme::font_mono())
+                .text_color(if valid {
+                    theme::muted()
+                } else {
+                    theme::danger()
+                })
+                .child(if trimmed.is_empty() {
+                    "Nama tampilan tidak boleh kosong".to_string()
+                } else {
+                    format!("{}/60 karakter", trimmed.chars().count())
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .justify_end()
+                .gap_2()
+                .child(ui::tombol_kb(
+                    ui::ghost("prof-name-cancel", "BATAL"),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::GHOST,
+                    cx,
+                    |this, _w, cx| this.close_overlay(cx),
+                ))
+                .child(ui::cta("prof-name-save", "SIMPAN").on_click(cx.listener(
+                    |this, _, _w, cx| {
+                        this.save_profile_name(cx);
+                    },
+                ))),
+        )
+}
+
 fn render_bersih_liked(
     root: &Root,
     playlist_id: i64,
@@ -1212,7 +1358,7 @@ fn render_bersih_liked(
                         .text_color(theme::ink())
                         .whitespace_nowrap()
                         .overflow_hidden()
-                        .text_ellipsis()
+                        .whitespace_nowrap()
                         .child(SharedString::from(judul.clone())),
                 )
                 .child(

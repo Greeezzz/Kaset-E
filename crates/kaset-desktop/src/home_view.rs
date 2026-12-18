@@ -163,7 +163,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme::ink())
                                         .overflow_hidden()
-                                        .text_ellipsis()
+                                        .whitespace_nowrap()
                                         .line_clamp(1)
                                         .child(SharedString::from(pl.name.clone())),
                                 )
@@ -173,7 +173,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .font_family(theme::font_mono())
                                         .text_color(theme::muted())
                                         .overflow_hidden()
-                                        .text_ellipsis()
+                                        .whitespace_nowrap()
                                         .line_clamp(1)
                                         .child(SharedString::from(format!(
                                             "{} LAGU",
@@ -255,7 +255,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .font_family(theme::font_body())
                                 .text_color(theme::ink())
                                 .overflow_hidden()
-                                .text_ellipsis()
+                                .whitespace_nowrap()
                                 .line_clamp(1)
                                 .child(SharedString::from(trk.title.clone())),
                         )
@@ -265,7 +265,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .font_family(theme::font_body())
                                 .text_color(theme::muted())
                                 .overflow_hidden()
-                                .text_ellipsis()
+                                .whitespace_nowrap()
                                 .line_clamp(1)
                                 .child(root.artis_dengan_penanda(trk)),
                         ),
@@ -320,7 +320,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .font_family(theme::font_body())
                                 .text_color(theme::ink())
                                 .overflow_hidden()
-                                .text_ellipsis()
+                                .whitespace_nowrap()
                                 .line_clamp(1)
                                 .child(SharedString::from(trk.title.clone())),
                         )
@@ -330,7 +330,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .font_family(theme::font_body())
                                 .text_color(theme::muted())
                                 .overflow_hidden()
-                                .text_ellipsis()
+                                .whitespace_nowrap()
                                 .line_clamp(1)
                                 .child(root.artis_dengan_penanda(trk)),
                         ),

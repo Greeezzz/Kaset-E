@@ -750,7 +750,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .font_family(theme::font_body())
                                         .text_color(theme::ink())
                                         .overflow_hidden()
-                                        .text_ellipsis()
+                                        .whitespace_nowrap()
                                         .line_clamp(1)
                                         .child(SharedString::from(judul)),
                                 )
@@ -760,7 +760,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .font_family(theme::font_body())
                                         .text_color(theme::muted())
                                         .overflow_hidden()
-                                        .text_ellipsis()
+                                        .whitespace_nowrap()
                                         .line_clamp(1)
                                         .child(SharedString::from(artis)),
                                 ),
@@ -825,7 +825,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .font_family(theme::font_body())
                                 .text_color(theme::ink())
                                 .overflow_hidden()
-                                .text_ellipsis()
+                                .whitespace_nowrap()
                                 .line_clamp(1)
                                 .child(SharedString::from(a.artis.clone())),
                         ),
@@ -1355,7 +1355,7 @@ fn render_arsip_top_lists(
                                             .font_family(theme::font_body())
                                             .text_color(theme::ink())
                                             .overflow_hidden()
-                                            .text_ellipsis()
+                                            .whitespace_nowrap()
                                             .line_clamp(1)
                                             .child(SharedString::from(l.judul.clone())),
                                     )
@@ -1365,7 +1365,7 @@ fn render_arsip_top_lists(
                                             .font_family(theme::font_body())
                                             .text_color(theme::muted())
                                             .overflow_hidden()
-                                            .text_ellipsis()
+                                            .whitespace_nowrap()
                                             .line_clamp(1)
                                             .child(SharedString::from(l.artis.clone())),
                                     ),
@@ -1435,7 +1435,7 @@ fn render_arsip_top_lists(
                                             .font_family(theme::font_body())
                                             .text_color(theme::ink())
                                             .overflow_hidden()
-                                            .text_ellipsis()
+                                            .whitespace_nowrap()
                                             .line_clamp(1)
                                             .child(SharedString::from(a.artis.clone())),
                                     )
