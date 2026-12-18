@@ -114,6 +114,10 @@ impl Root {
                 stats_view::muat(self);
                 cx.notify();
             }
+            ActiveView::Profile => {
+                self.selected_playlist = None;
+                cx.notify();
+            }
             ActiveView::Kaset => {
                 cx.notify();
             }

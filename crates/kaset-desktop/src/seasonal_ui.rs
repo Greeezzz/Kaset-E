@@ -393,7 +393,7 @@ pub fn seasonal_event_card(event: &ActiveSeasonalEvent, cx: &mut Context<Root>) 
                                 .bg(if q.completed {
                                     accent
                                 } else {
-                                    rgba(0x00000000)
+                                    rgba(0x00000000).into()
                                 })
                                 .flex()
                                 .items_center()
@@ -514,7 +514,7 @@ pub fn profile_rewards_showcase(initials: &str, rewards: &ProfileRewards) -> imp
 /// - Grid Pemilih Profile Border (Terpasang / Terbuka / Terkunci)
 /// - Grid Collectible Showcase (maks 3 badge dipajang).
 pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
-    if let Some(email) = root.auth_session.as_ref().and_then(|s| s.email.as_deref()) {
+    if let Some(email) = root.auth.session.as_ref().and_then(|s| s.email.as_deref()) {
         let _ = kaset_core::seasonal_event::sync_dev_founder_rewards(&root.state.db, Some(email));
     }
     let rewards = kaset_core::seasonal_event::get_profile_rewards(&root.state.db);
@@ -586,7 +586,7 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                 .gap(px(8.0))
                 .child(
                     div()
-                        .text_size(theme::ts_hero())
+                        .text_size(theme::ts_head())
                         .font_family(theme::font_display())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::ink())
