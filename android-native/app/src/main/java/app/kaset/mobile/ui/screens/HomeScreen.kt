@@ -154,7 +154,8 @@ fun HomeScreen(
                 .padding(horizontal = KasetTepi.Layar),
         ) {
             val rilis = model.pembaruan
-            if (rilis != null && rilis.available) {
+            if (rilis != null && rilis.available && app.kaset.mobile.ui.isNewerSemver(rilis.latestVersion, model.versiApp)) {
+                val ringkasan = app.kaset.mobile.ui.cleanReleaseNotes(rilis.notes)
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -163,9 +164,9 @@ fun HomeScreen(
                         .padding(10.dp),
                 ) {
                     Text("UPDATE ${rilis.latestVersion} · ANDROID", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
-                    if (rilis.notes.isNotBlank()) {
+                    if (ringkasan.isNotBlank()) {
                         Text(
-                            rilis.notes.lineSequence().take(2).joinToString(" "),
+                            ringkasan,
                             style = Body12,
                             color = KasetInkMuted,
                             maxLines = 2,

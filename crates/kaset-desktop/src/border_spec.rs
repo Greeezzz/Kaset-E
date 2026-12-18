@@ -10,6 +10,7 @@ pub const KIND_NONE: u8 = 0;
 pub const KIND_SPIN: u8 = 1;
 pub const KIND_PULSE: u8 = 2;
 pub const KIND_SWAY: u8 = 3;
+#[allow(dead_code)]
 pub const KIND_DRIFT: u8 = 4;
 /// Jam animasi berputar tiap 120 detik; semua periode adalah pembagi 120.
 pub const CLOCK_WRAP: f32 = 120.0;
@@ -76,6 +77,7 @@ pub struct Group {
 
 #[derive(Debug)]
 pub struct BorderSpec {
+    #[allow(dead_code)]
     pub id: &'static str,
     pub groups: &'static [Group],
 }

@@ -357,7 +357,7 @@ impl Root {
                     .font_family(theme::font_display())
                     .text_color(theme::ink())
                     .overflow_hidden()
-                    .text_ellipsis()
+                    .whitespace_nowrap()
                     .line_clamp(1)
                     .child(SharedString::from(nama.to_uppercase())),
             )
@@ -571,7 +571,7 @@ impl Root {
                                     .font_family(theme::font_body())
                                     .text_color(theme::ink())
                                     .overflow_hidden()
-                                    .text_ellipsis()
+                                    .whitespace_nowrap()
                                     .line_clamp(1)
                                     .child(SharedString::from(r.judul.clone())),
                             )

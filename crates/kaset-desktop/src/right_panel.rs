@@ -381,7 +381,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::ink())
                         .overflow_hidden()
-                        .text_ellipsis()
+                        .whitespace_nowrap()
                         .line_clamp(1)
                         .child(SharedString::from(judul)),
                 )
@@ -391,7 +391,7 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                         .font_family(theme::font_body())
                         .text_color(theme::muted())
                         .overflow_hidden()
-                        .text_ellipsis()
+                        .whitespace_nowrap()
                         .line_clamp(1)
                         .child(SharedString::from(artis)),
                 ),
@@ -554,7 +554,7 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
                     })
                     .text_color(warna)
                     .overflow_hidden()
-                    .text_ellipsis()
+                    .whitespace_nowrap()
                     .line_clamp(1)
                     .child(SharedString::from(line.text.clone())),
             );
@@ -649,7 +649,7 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme::ink())
                                 .overflow_hidden()
-                                .text_ellipsis()
+                                .whitespace_nowrap()
                                 .line_clamp(1)
                                 .child(SharedString::from(trk.title.clone())),
                         )
@@ -659,7 +659,7 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
                                 .font_family(theme::font_body())
                                 .text_color(theme::muted())
                                 .overflow_hidden()
-                                .text_ellipsis()
+                                .whitespace_nowrap()
                                 .line_clamp(1)
                                 .child(SharedString::from(trk.artist.clone())),
                         ),

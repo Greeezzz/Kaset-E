@@ -24,14 +24,17 @@ impl Root {
                     match *hasil {
                         Ok(info) => {
                             if !info.tersedia {
-                                self.update_status = Some(
-                                    self.t(kaset_core::i18n::Kunci::TidakAdaPembaruan)
-                                        .to_string(),
-                                );
+                                self.update_info = None;
+                                if self.update_manual {
+                                    self.update_status = Some(
+                                        self.t(kaset_core::i18n::Kunci::TidakAdaPembaruan)
+                                            .to_string(),
+                                    );
+                                }
                             } else {
                                 self.update_status = None;
+                                self.update_info = Some(info);
                             }
-                            self.update_info = Some(info);
                         }
                         Err(e) => {
                             if self.update_manual {

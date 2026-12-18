@@ -30,7 +30,7 @@ icons! {
     "shuffle", "repeat", "repeat-one", "lyrics", "queue", "volume", "volume-mute",
     "timer", "heart", "heart-filled", "settings", "stats", "history", "cassette",
     "more", "close", "sun", "moon", "user", "mail", "fullscreen-exit", "download",
-    "offline", "chevron-down", "arrow-up", "arrow-down", "eq", "mini", "expand", "pin"
+    "offline", "chevron-down", "arrow-up", "arrow-down", "eq", "mini", "expand", "pin", "edit"
 }
 
 pub struct KasetAssets;

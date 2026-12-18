@@ -203,6 +203,63 @@ impl Root {
         }
     }
 
+    pub(crate) fn open_profile_photo_menu(&mut self, cx: &mut Context<Self>) {
+        self.overlay = Some(Overlay::ProfilePhotoMenu);
+        cx.notify();
+    }
+
+    pub(crate) fn open_edit_profile_name(
+        &mut self,
+        current_name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focus = cx.focus_handle();
+        let caret = text_input::Caret::di_akhir(&current_name);
+        focus.focus(window);
+        self.overlay = Some(Overlay::EditProfileName {
+            name: current_name,
+            caret,
+            focus,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn profile_name_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        use text_input::Aksi;
+        let aksi = {
+            let Some(Overlay::EditProfileName { name, caret, .. }) = &mut self.overlay else {
+                return;
+            };
+            text_input::kunci(name, caret, &ev.keystroke, 60)
+        };
+        match aksi {
+            Aksi::Batal => self.close_overlay(cx),
+            Aksi::Kirim => self.save_profile_name(cx),
+            _ => cx.notify(),
+        }
+    }
+
+    pub(crate) fn save_profile_name(&mut self, cx: &mut Context<Self>) {
+        let Some(Overlay::EditProfileName { name, .. }) = &self.overlay else {
+            return;
+        };
+        let clean = name.trim().to_string();
+        if clean.is_empty() {
+            self.show_toast("Nama tampilan tidak boleh kosong", ToastKind::Danger);
+            cx.notify();
+            return;
+        }
+        let _ = db::set_setting(&self.state.db, "profile.display_name", &clean);
+        let _ = db::set_setting(&self.state.db, "profil_nama", &clean);
+        if let Some(sesi) = self.auth.session.as_mut() {
+            sesi.name = clean.clone();
+        }
+        self.jadwalkan_auto_sync();
+        self.show_toast("Nama tampilan diperbarui", ToastKind::Ok);
+        self.close_overlay(cx);
+    }
+
     // ===== Edit playlist =====
     pub(crate) fn open_edit_playlist(
         &mut self,

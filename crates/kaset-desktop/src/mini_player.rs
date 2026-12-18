@@ -476,7 +476,7 @@ pub(crate) fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme::ink())
                         .overflow_hidden()
-                        .text_ellipsis()
+                        .whitespace_nowrap()
                         .line_clamp(1)
                         .child(SharedString::from(judul)),
                 )

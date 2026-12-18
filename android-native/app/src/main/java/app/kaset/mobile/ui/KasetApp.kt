@@ -65,9 +65,12 @@ fun KasetApp() {
     DisposableEffect(Unit) { onDispose { playback.release() } }
 
     val versi = remember {
-        runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "0.1.0"
+        app.kaset.mobile.BuildConfig.VERSION_NAME
+            .takeIf { it.isNotBlank() }
+            ?: runCatching {
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: "0.1.0"
     }
     val prefs = remember { KasetPrefs(context) }
     remember {

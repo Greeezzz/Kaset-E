@@ -343,7 +343,7 @@ impl Root {
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::ink())
                                 .overflow_hidden()
-                                .text_ellipsis()
+                                .whitespace_nowrap()
                                 .line_clamp(1)
                                 .child(SharedString::from(format!(
                                     "“{}” · {} lagu",
@@ -405,7 +405,7 @@ impl Root {
                                             .text_sm()
                                             .font_family(theme::font_body())
                                             .overflow_hidden()
-                                            .text_ellipsis()
+                                            .whitespace_nowrap()
                                             .line_clamp(1)
                                             .text_color(if is_resolving {
                                                 theme::accent_text()
@@ -427,7 +427,7 @@ impl Root {
                                                 .text_xs()
                                                 .font_family(theme::font_body())
                                                 .overflow_hidden()
-                                                .text_ellipsis()
+                                                .whitespace_nowrap()
                                                 .line_clamp(1)
                                                 .text_color(theme::muted())
                                                 .hover(|s| s.text_color(theme::accent_text()))

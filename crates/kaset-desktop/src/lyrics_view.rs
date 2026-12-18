@@ -111,7 +111,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                         .font_family(theme::font_body())
                         .text_color(theme::lirik_putih())
                         .overflow_hidden()
-                        .text_ellipsis()
+                        .whitespace_nowrap()
                         .line_clamp(1)
                         .child(SharedString::from(judul)),
                 )

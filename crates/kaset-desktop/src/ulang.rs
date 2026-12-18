@@ -127,6 +127,7 @@ impl KebijakanUlang {
         }
     }
 
+    #[cfg(test)]
     pub fn menunggu(&self) -> bool {
         self.tertunda_ms.is_some()
     }

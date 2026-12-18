@@ -758,7 +758,10 @@ class KasetAppModel(
         galatUpdate = null
         scope.launch {
             repo.checkUpdate(versiApp)
-                .onSuccess { pembaruan = it }
+                .onSuccess { info ->
+                    val newer = info.available && isNewerSemver(info.latestVersion, versiApp)
+                    pembaruan = if (newer) info else null
+                }
                 .onFailure { if (!silent) galatUpdate = pesanError(it) }
             sibukUpdate = false
         }
@@ -1204,4 +1207,68 @@ class KasetAppModel(
     fun bersihkanGalatAksi() {
         galatAksi = null
     }
+}
+
+/**
+ * Bandingkan semver numerik ketat (`latest > current`), menormalisasi awalan `v`/`V`.
+ * Pre-release dianggap lebih rendah daripada rilis stabil dengan nomor sama.
+ */
+fun isNewerSemver(latest: String, current: String): Boolean {
+    fun parse(v: String): Pair<IntArray, Boolean> {
+        val clean = v.trim().trimStart('v', 'V')
+        val isPre = clean.contains('-')
+        val core = clean.substringBefore('-')
+        val nums = IntArray(3)
+        core.split('.').take(3).forEachIndexed { idx, part ->
+            nums[idx] = part.toIntOrNull() ?: 0
+        }
+        return nums to isPre
+    }
+    val (l, lPre) = parse(latest)
+    val (c, cPre) = parse(current)
+    for (i in 0..2) {
+        if (l[i] != c[i]) return l[i] > c[i]
+    }
+    return !lPre && cPre
+}
+
+/**
+ * Bersihkan sintaks Markdown (`###`, `**`, `-`, dsb.) dan lewati judul generik
+ * seperti `Unduhan & Instalasi` untuk ringkasan banner update.
+ */
+fun cleanReleaseNotes(raw: String): String {
+    val lines = mutableListOf<String>()
+    for (line in raw.lineSequence()) {
+        var s = line.trim()
+        if (s.isEmpty()) continue
+        if (s.length >= 3 && s.all { it == '-' || it == '*' || it == '_' || it == '=' || it == ' ' }) continue
+        while (s.startsWith("#") || s.startsWith(">") || s.startsWith("- ") || s.startsWith("* ") || s.startsWith("• ")) {
+            s = when {
+                s.startsWith("#") -> s.removePrefix("#").trimStart()
+                s.startsWith(">") -> s.removePrefix(">").trimStart()
+                s.startsWith("- ") -> s.removePrefix("- ").trimStart()
+                s.startsWith("* ") -> s.removePrefix("* ").trimStart()
+                else -> s.removePrefix("• ").trimStart()
+            }
+        }
+        val cleaned = s.replace("**", "").replace("__", "").replace("`", "").trim()
+        if (cleaned.isEmpty()) continue
+        val lower = cleaned.lowercase()
+        val generic = lower == "unduhan & instalasi" ||
+            lower == "unduhan dan instalasi" ||
+            lower == "download & installation" ||
+            lower == "downloads" ||
+            lower == "instalasi" ||
+            lower == "installation" ||
+            lower == "verifikasi checksum" ||
+            lower == "checksum" ||
+            lower == "catatan rilis" ||
+            lower == "release notes" ||
+            lower == "what's changed" ||
+            lower.startsWith("full changelog:")
+        if (generic) continue
+        lines.add(cleaned)
+        if (lines.size >= 3) break
+    }
+    return lines.joinToString(" · ")
 }

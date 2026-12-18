@@ -31,6 +31,8 @@ pub enum YouTubeLikedError {
     Network(String),
     #[error("YouTube Data API menolak permintaan: {0}")]
     Api(String),
+    #[error("gagal menyimpan playlist lokal: {0}")]
+    Storage(String),
 }
 
 #[derive(Debug, Clone)]
