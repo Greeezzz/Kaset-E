@@ -52,15 +52,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.kaset.mobile.audio.PlaybackUiState
-import app.kaset.mobile.data.bacaBytes
 import app.kaset.mobile.data.bacaTeks
 import app.kaset.mobile.data.bukaOAuth
-import app.kaset.mobile.data.ekstensiBerkas
 import app.kaset.mobile.ui.AccentHairline
 import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.Body13
 import app.kaset.mobile.ui.ChamferShape
-import app.kaset.mobile.ui.CoverArt
 import app.kaset.mobile.ui.Display20
 import app.kaset.mobile.ui.Display26
 import app.kaset.mobile.ui.Divider
@@ -120,11 +117,11 @@ fun SettingsScreen(
     LaunchedEffect(Unit) { model.muatDiagnostik() }
     LaunchedEffect(Unit) { model.muatAudio() }
 
-    val pilihAvatar = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        bacaBytes(context, uri)
-            .onSuccess { bytes -> model.gantiAvatar(bytes, ekstensiBerkas(context, uri)) }
-            .onFailure { model.laporGalat(it.message ?: "gambar tidak bisa dibaca") }
+    // Foto profil, border, dan badge diatur di satu tempat: ProfileSettingsSheetHost.
+    var profilBuka by remember { mutableStateOf(false) }
+    var profilTick by remember { mutableStateOf(0) }
+    val hadiah = remember(profilTick, model.auth?.email) {
+        app.kaset.mobile.ui.loadAndroidProfileRewards(context, model.auth?.email)
     }
 
     // Backup JSON: tulis langsung ke URI yang dipilih pengguna.
@@ -263,38 +260,54 @@ fun SettingsScreen(
         Spacer(Modifier.height(12.dp))
         val profil = model.profil
         PanelBox(Modifier.fillMaxWidth()) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CoverArt(profil?.avatarUrl, profil?.name ?: "KASET", 52.dp, radius = 12.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        profil?.name ?: "Operator Kaset",
-                        style = Body13.copy(fontWeight = FontWeight.SemiBold),
-                        color = KasetInk,
-                        maxLines = 1,
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val inisial = (profil?.name ?: "K")
+                        .split(" ")
+                        .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+                        .take(2)
+                        .joinToString("")
+                        .ifBlank { "K" }
+                    app.kaset.mobile.ui.AvatarWithBorder(
+                        initials = inisial,
+                        equippedBorder = hadiah.equippedBorder,
+                        size = 72.dp,
+                        photoUrl = profil?.avatarUrl,
                     )
-                    Text(
-                        profil?.email ?: "Profil lokal · tidak disinkronkan",
-                        style = Mono10,
-                        color = KasetInkMuted,
-                        maxLines = 1,
-                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            profil?.name ?: "Operator Kaset",
+                            style = Body13.copy(fontWeight = FontWeight.SemiBold),
+                            color = KasetInk,
+                            maxLines = 1,
+                        )
+                        Text(
+                            profil?.email ?: "Profil lokal · tidak disinkronkan",
+                            style = Mono10,
+                            color = KasetInkMuted,
+                            maxLines = 1,
+                        )
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     KasetButton("NAMA", {
                         namaBaru = profil?.name ?: ""
                         namaDialog = true
                     }, kecil = true)
-                    KasetButton("FOTO", { pilihAvatar.launch(arrayOf("image/*")) }, kecil = true)
+                    KasetButton("ATUR PROFIL", { profilBuka = true }, aksen = true, kecil = true)
                 }
             }
         }
-        if (profil?.avatarUrl != null) {
-            Spacer(Modifier.height(4.dp))
-            KasetButton("HAPUS AVATAR", { model.hapusAvatar() }, kecil = true)
+        if (profilBuka) {
+            app.kaset.mobile.ui.ProfileSettingsSheetHost(
+                model = model,
+                onDismiss = { profilBuka = false },
+                onRewardsChanged = { profilTick++ },
+            )
         }
 
         Spacer(Modifier.height(22.dp))
