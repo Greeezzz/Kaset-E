@@ -31,6 +31,15 @@ pub const MILESTONE_BORDER_POINTS: u32 = 100;
 /// Batas maksimum badge collectible yang dipajang di profil.
 pub const MAX_FEATURED_COLLECTIBLES: usize = 3;
 
+/// Border & plate eksklusif Creator / Dev Kaset.
+pub const DEV_FOUNDER_EMAIL: &str = "ychel4508@gmail.com";
+pub const BORDER_DEV_VOYAGER: &str = "border_dev_voyager";
+pub const COLLECTIBLE_DEV_PLATE: &str = "collectible_dev_plate";
+
+pub const DEV_SECOND_EMAIL: &str = "aarimatv@gmail.com";
+pub const BORDER_DEV_KAORI: &str = "border_dev_kaori";
+pub const COLLECTIBLE_DEV_KAORI: &str = "collectible_dev_kaori";
+
 const QUEST_LISTEN_15M_ID: &str = "listen_15m";
 const QUEST_PLAY_3_TRACKS_ID: &str = "play_3_tracks";
 const QUEST_INTERACT_1_ID: &str = "interact_1";
@@ -507,6 +516,38 @@ pub fn set_featured_collectibles(db: &Db, ids: &[String]) -> AppResult<()> {
         }
     }
     save_string_vec(db, SETTINGS_KEY_FEATURED_COLLECTIBLES, &deduped)
+}
+
+/// Buka otomatis border & plate eksklusif Dev jika email akun yang sedang login
+/// cocok dengan daftar dev (`ychel4508@gmail.com` -> Voyager, `aarimatv@gmail.com` -> Kaori).
+pub fn sync_dev_founder_rewards(db: &Db, email: Option<&str>) -> AppResult<bool> {
+    let Some(clean_email) = email.map(str::trim) else {
+        return Ok(false);
+    };
+    let (border_id, collectible_id) = if clean_email.eq_ignore_ascii_case(DEV_FOUNDER_EMAIL) {
+        (BORDER_DEV_VOYAGER, COLLECTIBLE_DEV_PLATE)
+    } else if clean_email.eq_ignore_ascii_case(DEV_SECOND_EMAIL) {
+        (BORDER_DEV_KAORI, COLLECTIBLE_DEV_KAORI)
+    } else {
+        return Ok(false);
+    };
+
+    let mut borders = load_string_vec(db, SETTINGS_KEY_UNLOCKED_BORDERS);
+    let mut changed = false;
+    if !borders.iter().any(|b| b == border_id) {
+        borders.push(border_id.to_string());
+        save_string_vec(db, SETTINGS_KEY_UNLOCKED_BORDERS, &borders)?;
+        changed = true;
+    }
+
+    let mut collectibles = load_string_vec(db, SETTINGS_KEY_UNLOCKED_COLLECTIBLES);
+    if !collectibles.iter().any(|c| c == collectible_id) {
+        collectibles.push(collectible_id.to_string());
+        save_string_vec(db, SETTINGS_KEY_UNLOCKED_COLLECTIBLES, &collectibles)?;
+        changed = true;
+    }
+
+    Ok(changed)
 }
 
 /// Gabungkan hadiah dari cloud sync (union untuk unlocked, LWW untuk equipped/featured).

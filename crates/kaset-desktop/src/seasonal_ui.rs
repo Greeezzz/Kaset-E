@@ -33,6 +33,8 @@ pub fn event_accent_hsla(kind_slug: &str) -> Hsla {
         "fall" => rgb(0xEA580C).into(),
         "ramadhan" => rgb(0x10B981).into(),
         "lebaran" => rgb(0xEAB308).into(),
+        "dev" | "dev_voyager" | "dev_plate" => rgb(0x7C82D6).into(),
+        "dev_kaori" => rgb(0xF0A94F).into(),
         _ => theme::accent(),
     }
 }
@@ -46,6 +48,8 @@ fn event_secondary_hsla(kind_slug: &str) -> Hsla {
         "fall" => rgb(0x9A3412).into(),
         "ramadhan" => rgb(0xFBBF24).into(),
         "lebaran" => rgb(0xFEF08A).into(),
+        "dev" | "dev_voyager" | "dev_plate" => rgb(0xE8B84A).into(),
+        "dev_kaori" => rgb(0xF5C451).into(),
         _ => theme::line(),
     }
 }
@@ -510,6 +514,9 @@ pub fn profile_rewards_showcase(initials: &str, rewards: &ProfileRewards) -> imp
 /// - Grid Pemilih Profile Border (Terpasang / Terbuka / Terkunci)
 /// - Grid Collectible Showcase (maks 3 badge dipajang).
 pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
+    if let Some(email) = root.auth_session.as_ref().and_then(|s| s.email.as_deref()) {
+        let _ = kaset_core::seasonal_event::sync_dev_founder_rewards(&root.state.db, Some(email));
+    }
     let rewards = kaset_core::seasonal_event::get_profile_rewards(&root.state.db);
     let display_name = kaset_core::db::get_setting(&root.state.db, "profile.display_name")
         .ok()

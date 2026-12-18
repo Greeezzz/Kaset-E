@@ -78,6 +78,8 @@ fun eventAccentColor(kind: String): Color = when (kind.lowercase()) {
     "fall" -> Color(0xFFEA580C)
     "ramadhan" -> Color(0xFF10B981)
     "lebaran" -> Color(0xFFEAB308)
+    "dev", "dev_voyager", "dev_plate" -> Color(0xFF7C82D6)
+    "dev_kaori" -> Color(0xFFF0A94F)
     else -> Color(0xFF94A3B8)
 }
 
@@ -88,6 +90,8 @@ fun eventSecondaryColor(kind: String): Color = when (kind.lowercase()) {
     "fall" -> Color(0xFF9A3412)
     "ramadhan" -> Color(0xFFFBBF24)
     "lebaran" -> Color(0xFFFEF08A)
+    "dev", "dev_voyager", "dev_plate" -> Color(0xFFE8B84A)
+    "dev_kaori" -> Color(0xFFF5C451)
     else -> Color(0xFF334155)
 }
 
