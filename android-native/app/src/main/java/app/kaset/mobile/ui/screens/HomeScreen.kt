@@ -91,6 +91,11 @@ fun HomeScreen(
     val context = LocalContext.current
     var menuTrack by remember { mutableStateOf<AndroidTrack?>(null) }
     var pilihUntuk by remember { mutableStateOf<AndroidTrack?>(null) }
+    var showProfileSheet by remember { mutableStateOf(false) }
+    var rewardsTick by remember { mutableStateOf(0) }
+    val profileRewards = remember(rewardsTick, model.auth?.email) {
+        app.kaset.mobile.ui.loadAndroidProfileRewards(context, model.auth?.email)
+    }
 
     val login = model.auth?.loggedIn == true
     val sumber = model.recents
@@ -99,20 +104,18 @@ fun HomeScreen(
         header = {
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val avatar = model.profil?.avatarUrl
-                if (avatar != null) {
-                    CoverArt(avatar, model.profil?.name ?: "K", 36.dp, radius = 9.dp)
-                } else {
-                    Box(
-                        Modifier
-                            .size(36.dp)
-                            .clip(ChamferShape(KasetSudut.Kecil))
-                            .background(KasetAccent),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("K", style = Display20, color = KasetAccentInk)
-                    }
-                }
+                val initials = (model.profil?.name ?: "K")
+                    .split(" ")
+                    .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+                    .take(2)
+                    .joinToString("")
+                    .ifBlank { "K" }
+                app.kaset.mobile.ui.AvatarWithBorder(
+                    initials = initials,
+                    equippedBorder = profileRewards.equippedBorder,
+                    size = 36.dp,
+                    modifier = Modifier.clickable { showProfileSheet = true },
+                )
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text("KASET", style = Display20.copy(fontSize = KasetHuruf.Sub, letterSpacing = 1.sp), color = KasetInk)
@@ -203,8 +206,32 @@ fun HomeScreen(
             )
             Spacer(Modifier.height(14.dp))
 
-            val seasonalEvent = remember { app.kaset.mobile.ui.resolveLocalSeasonalEventUi() }
-            app.kaset.mobile.ui.SeasonalEventCard(event = seasonalEvent)
+            val seasonalEvent = remember(model.recents.size, model.playlists.size, rewardsTick) {
+                app.kaset.mobile.ui.resolveLocalSeasonalEventUi(
+                    context = context,
+                    recentTracksCount = model.recents.size,
+                    hasPlaylistOrLike = model.playlists.isNotEmpty(),
+                )
+            }
+            app.kaset.mobile.ui.SeasonalEventCard(
+                event = seasonalEvent,
+                modifier = Modifier.clickable { showProfileSheet = true },
+            )
+            if (showProfileSheet) {
+                app.kaset.mobile.ui.ProfileCustomizationSheet(
+                    displayName = model.profil?.name?.takeIf { it.isNotBlank() } ?: "Kaset Listener",
+                    rewards = profileRewards,
+                    onEquipBorder = { bid ->
+                        app.kaset.mobile.ui.saveAndroidEquippedBorder(context, bid)
+                        rewardsTick++
+                    },
+                    onToggleCollectible = { cid ->
+                        app.kaset.mobile.ui.toggleAndroidFeaturedCollectible(context, cid)
+                        rewardsTick++
+                    },
+                    onDismiss = { showProfileSheet = false },
+                )
+            }
             Spacer(Modifier.height(14.dp))
 
             // Quick Resume 2x2 Grid (1:1 mockup)

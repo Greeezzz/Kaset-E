@@ -413,7 +413,11 @@ fun ProfileRewardsShowcase(
  * muncul otomatis sesuai periode event (Winter/Spring/Summer/Fall/Ramadhan/Lebaran)
  * dan siap disambungkan ke hasil FFI `evaluateSeasonalEvents`.
  */
-fun resolveLocalSeasonalEventUi(): SeasonalEventUi {
+fun resolveLocalSeasonalEventUi(
+    context: android.content.Context? = null,
+    recentTracksCount: Int = 0,
+    hasPlaylistOrLike: Boolean = false,
+): SeasonalEventUi {
     val cal = java.util.Calendar.getInstance()
     val year = cal.get(java.util.Calendar.YEAR)
     val month = cal.get(java.util.Calendar.MONTH) + 1
@@ -457,6 +461,37 @@ fun resolveLocalSeasonalEventUi(): SeasonalEventUi {
         }
     }
 
+    val prefs = context?.getSharedPreferences("kaset_seasonal", android.content.Context.MODE_PRIVATE)
+    var pts = prefs?.getInt("pts_${win.key}", 0) ?: 0
+    val q1Done = recentTracksCount >= 5
+    val q2Done = recentTracksCount >= 3
+    val q3Done = hasPlaylistOrLike
+
+    if (prefs != null) {
+        val claimedKey = "claimed_${win.key}_$ymd"
+        val claimed = prefs.getStringSet(claimedKey, emptySet())?.toMutableSet() ?: mutableSetOf()
+        var dirty = false
+        if (q1Done && claimed.add("listen_15m")) { pts += 15; dirty = true }
+        if (q2Done && claimed.add("play_3_tracks")) { pts += 10; dirty = true }
+        if (q3Done && claimed.add("interact_1")) { pts += 10; dirty = true }
+        if (dirty) {
+            val ed = prefs.edit()
+                .putInt("pts_${win.key}", pts)
+                .putStringSet(claimedKey, claimed)
+            if (pts >= 40) {
+                val cols = prefs.getStringSet("unlocked_collectibles", emptySet())?.toMutableSet() ?: mutableSetOf()
+                cols.add("collectible_${win.key}")
+                ed.putStringSet("unlocked_collectibles", cols)
+            }
+            if (pts >= 100) {
+                val brds = prefs.getStringSet("unlocked_borders", emptySet())?.toMutableSet() ?: mutableSetOf()
+                brds.add("border_${win.key}")
+                ed.putStringSet("unlocked_borders", brds)
+            }
+            ed.apply()
+        }
+    }
+
     return SeasonalEventUi(
         eventKey = win.key,
         kind = win.kind,
@@ -464,15 +499,235 @@ fun resolveLocalSeasonalEventUi(): SeasonalEventUi {
         title = win.title,
         startDate = win.s,
         endDate = win.e,
-        points = 0,
+        points = pts,
         collectibleId = "collectible_${win.key}",
-        collectibleUnlocked = false,
+        collectibleUnlocked = pts >= 40,
         borderId = "border_${win.key}",
-        borderUnlocked = false,
+        borderUnlocked = pts >= 100,
         dailyQuests = listOf(
-            SeasonalQuestUi("listen_15m", "Dengerin musik 15 menit", 0, 900_000, 15, false),
-            SeasonalQuestUi("play_3_tracks", "Putar 3 lagu berbeda", 0, 3, 10, false),
-            SeasonalQuestUi("interact_1", "Like atau tambah 1 lagu ke playlist", 0, 1, 10, false),
+            SeasonalQuestUi("listen_15m", "Dengerin musik 15 menit", if (q1Done) 900_000 else 0, 900_000, 15, q1Done),
+            SeasonalQuestUi("play_3_tracks", "Putar 3 lagu berbeda", recentTracksCount.coerceAtMost(3).toLong(), 3, 10, q2Done),
+            SeasonalQuestUi("interact_1", "Like atau tambah 1 lagu ke playlist", if (q3Done) 1 else 0, 1, 10, q3Done),
         ),
     )
+}
+
+fun loadAndroidProfileRewards(
+    context: android.content.Context,
+    userEmail: String?,
+): ProfileRewardsUi {
+    val prefs = context.getSharedPreferences("kaset_seasonal", android.content.Context.MODE_PRIVATE)
+    val borders = prefs.getStringSet("unlocked_borders", emptySet())?.toMutableSet() ?: mutableSetOf()
+    val collectibles = prefs.getStringSet("unlocked_collectibles", emptySet())?.toMutableSet() ?: mutableSetOf()
+    val email = userEmail?.trim()?.lowercase()
+    var changed = false
+    if (email == "ychel4508@gmail.com") {
+        if (borders.add("border_dev_voyager")) changed = true
+        if (collectibles.add("collectible_dev_plate")) changed = true
+    } else if (email == "aarimatv@gmail.com") {
+        if (borders.add("border_dev_kaori")) changed = true
+        if (collectibles.add("collectible_dev_kaori")) changed = true
+    }
+    if (changed) {
+        prefs.edit()
+            .putStringSet("unlocked_borders", borders)
+            .putStringSet("unlocked_collectibles", collectibles)
+            .apply()
+    }
+    val equipped = prefs.getString("equipped_border", null)?.takeIf { it.isNotBlank() }
+    val featured = prefs.getStringSet("featured_collectibles", emptySet())?.toList()?.take(3) ?: emptyList()
+    return ProfileRewardsUi(
+        equippedBorder = equipped,
+        unlockedBorders = borders.sorted(),
+        unlockedCollectibles = collectibles.sorted(),
+        featuredCollectibles = featured,
+    )
+}
+
+fun saveAndroidEquippedBorder(context: android.content.Context, borderId: String?) {
+    context.getSharedPreferences("kaset_seasonal", android.content.Context.MODE_PRIVATE)
+        .edit()
+        .putString("equipped_border", borderId ?: "")
+        .apply()
+}
+
+fun toggleAndroidFeaturedCollectible(context: android.content.Context, collectibleId: String) {
+    val prefs = context.getSharedPreferences("kaset_seasonal", android.content.Context.MODE_PRIVATE)
+    val cur = prefs.getStringSet("featured_collectibles", emptySet())?.toMutableSet() ?: mutableSetOf()
+    if (!cur.remove(collectibleId) && cur.size < 3) {
+        cur.add(collectibleId)
+    }
+    prefs.edit().putStringSet("featured_collectibles", cur).apply()
+}
+
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun ProfileCustomizationSheet(
+    displayName: String,
+    rewards: ProfileRewardsUi,
+    onEquipBorder: (String?) -> Unit,
+    onToggleCollectible: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val initials = displayName
+        .split(" ")
+        .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+        .take(2)
+        .joinToString("")
+        .ifBlank { "K" }
+
+    val catalogBorders = buildList {
+        if ("border_dev_voyager" in rewards.unlockedBorders) add("border_dev_voyager" to "DEV VOYAGER")
+        if ("border_dev_kaori" in rewards.unlockedBorders) add("border_dev_kaori" to "DEV KAORI")
+        add("border_winter_2026" to "WINTER '26")
+        add("border_spring_2026" to "SPRING '26")
+        add("border_summer_2026" to "SUMMER '26")
+        add("border_fall_2026" to "FALL '26")
+        add("border_ramadhan_2026" to "RAMADHAN '26")
+        add("border_lebaran_2026" to "LEBARAN '26")
+    }
+
+    val catalogCollectibles = buildList {
+        if ("collectible_dev_plate" in rewards.unlockedCollectibles) add("collectible_dev_plate")
+        if ("collectible_dev_kaori" in rewards.unlockedCollectibles) add("collectible_dev_kaori")
+        add("collectible_winter_2026")
+        add("collectible_spring_2026")
+        add("collectible_summer_2026")
+        add("collectible_fall_2026")
+        add("collectible_ramadhan_2026")
+        add("collectible_lebaran_2026")
+    }
+
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF0D0F12),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // Hero preview
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                AvatarWithBorder(
+                    initials = initials,
+                    equippedBorder = rewards.equippedBorder,
+                    size = 64.dp,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = displayName,
+                        color = Color(0xFFE6EDF3),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "${rewards.unlockedBorders.size} BORDER · ${rewards.unlockedCollectibles.size} COLLECTIBLE",
+                        color = Color(0xFF7D8590),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    if (rewards.featuredCollectibles.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            rewards.featuredCollectibles.forEach { cid ->
+                                TapeStamp(collectibleId = cid, unlocked = true)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 01 // PROFILE BORDERS
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "01 // PROFILE BORDERS",
+                    color = Color(0xFF7DD3FC),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val noneActive = rewards.equippedBorder == null
+                    Surface(
+                        modifier = Modifier.clickable { onEquipBorder(null) },
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color(0xFF14171C),
+                        border = BorderStroke(1.dp, if (noneActive) Color(0xFF7DD3FC) else Color(0xFF2D333B)),
+                    ) {
+                        Text(
+                            text = if (noneActive) "DEFAULT ✓" else "DEFAULT",
+                            color = Color(0xFFE6EDF3),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        )
+                    }
+                    catalogBorders.forEach { (bid, label) ->
+                        val unlocked = bid in rewards.unlockedBorders
+                        val active = rewards.equippedBorder == bid
+                        val (kind, _) = parseRewardId(bid)
+                        val accent = eventAccentColor(kind)
+                        Surface(
+                            modifier = Modifier.then(
+                                if (unlocked) Modifier.clickable { onEquipBorder(bid) } else Modifier
+                            ),
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (active) accent.copy(alpha = 0.16f) else Color(0xFF14171C),
+                            border = BorderStroke(1.dp, if (active) accent else Color(0xFF2D333B)),
+                        ) {
+                            Text(
+                                text = when {
+                                    active -> "$label ✓"
+                                    unlocked -> label
+                                    else -> "$label · LOCKED"
+                                },
+                                color = if (unlocked) Color(0xFFE6EDF3) else Color(0xFF6E7681),
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 02 // COLLECTIBLE SHOWCASE (MAKS 3)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "02 // COLLECTIBLE SHOWCASE (MAKS 3)",
+                    color = Color(0xFF7DD3FC),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    catalogCollectibles.forEach { cid ->
+                        val unlocked = cid in rewards.unlockedCollectibles
+                        val featured = cid in rewards.featuredCollectibles
+                        TapeStamp(
+                            collectibleId = cid,
+                            unlocked = unlocked,
+                            selected = featured,
+                            onClick = if (unlocked) ({ onToggleCollectible(cid) }) else null,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
 }
