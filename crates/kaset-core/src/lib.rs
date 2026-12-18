@@ -52,6 +52,7 @@ pub mod recap_card;
 pub mod rekomendasi;
 pub mod remote_config;
 pub mod resolver;
+pub mod seasonal_event;
 pub mod state;
 pub mod sync_guard;
 pub mod unduh;

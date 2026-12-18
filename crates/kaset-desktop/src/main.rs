@@ -55,6 +55,7 @@ mod right_panel;
 mod scrollbar;
 mod search_dropdown;
 mod search_view;
+mod seasonal_ui;
 mod settings_view;
 mod sidebar;
 mod sleep_timer;
@@ -583,6 +584,9 @@ impl Render for Root {
                                             .into_any_element()
                                     } else if self.view == ActiveView::Stats {
                                         stats_view::render(self, cx).into_any_element()
+                                    } else if self.view == ActiveView::Profile {
+                                        seasonal_ui::render_profile_page(self, cx)
+                                            .into_any_element()
                                     } else if self.view == ActiveView::Settings {
                                         settings_view::render(self, cx).into_any_element()
                                     } else if self.view == ActiveView::Artist

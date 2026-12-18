@@ -26,7 +26,7 @@ impl Root {
         self.lyrics_open = false;
         if matches!(
             self.view,
-            ActiveView::Kaset | ActiveView::Stats | ActiveView::Settings
+            ActiveView::Kaset | ActiveView::Stats | ActiveView::Profile | ActiveView::Settings
         ) {
             self.view = ActiveView::Home;
         }

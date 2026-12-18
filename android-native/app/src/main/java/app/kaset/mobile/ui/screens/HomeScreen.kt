@@ -203,6 +203,10 @@ fun HomeScreen(
             )
             Spacer(Modifier.height(14.dp))
 
+            val seasonalEvent = remember { app.kaset.mobile.ui.resolveLocalSeasonalEventUi() }
+            app.kaset.mobile.ui.SeasonalEventCard(event = seasonalEvent)
+            Spacer(Modifier.height(14.dp))
+
             // Quick Resume 2x2 Grid (1:1 mockup)
             val quickPlaylists = model.playlists.take(3)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

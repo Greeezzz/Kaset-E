@@ -71,6 +71,7 @@ impl Root {
             // Halaman dengan render sendiri; ini hanya jaring aman.
             ActiveView::Settings => ("PENGATURAN".to_string(), "PENGATURAN".to_string(), None),
             ActiveView::Stats => ("STATISTIK".to_string(), "STATISTIK".to_string(), None),
+            ActiveView::Profile => ("PROFIL".to_string(), "PROFIL".to_string(), None),
             ActiveView::Kaset => ("DEK KASET".to_string(), "DEK KASET".to_string(), None),
             ActiveView::Artist => ("ARTIS".to_string(), "ARTIS".to_string(), None),
         };
