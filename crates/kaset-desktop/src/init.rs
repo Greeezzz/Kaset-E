@@ -821,6 +821,7 @@ impl Root {
             pulse_tick: 0,
             animations_enabled: anim_awal,
             anim_phase: 0.0,
+            border_clock: 0.0,
             reel: Default::default(),
             anim_loop_alive: false,
             right_now_playing: true,
@@ -910,6 +911,8 @@ impl Root {
             self.resolving_track_id.is_some(),
             self.auth.syncing,
         ) || (self.animations_enabled && self.dek_terlihat() && self.reel.bergerak())
+            // border profil bergerak di halaman Profil (lagu diputar sudah ditangani di atas)
+            || (self.animations_enabled && self.view == ActiveView::Profile)
     }
 
     /// DEK KASET sedang tampil di jendela utama (bukan tertutup lirik / mode mini).
@@ -934,6 +937,8 @@ impl Root {
                         return false;
                     }
                     root.anim_phase = (root.anim_phase + 0.033).fract();
+                    root.border_clock =
+                        (root.border_clock + 0.033) % crate::border_spec::CLOCK_WRAP;
                     if root.dek_terlihat() {
                         let memutar = matches!(root.audio_snap.status, PlaybackStatus::Playing);
                         root.reel.maju(memutar, anim::FRAME_MS as f32 / 1000.0);

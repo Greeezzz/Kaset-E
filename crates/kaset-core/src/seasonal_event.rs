@@ -32,13 +32,40 @@ pub const MILESTONE_BORDER_POINTS: u32 = 100;
 pub const MAX_FEATURED_COLLECTIBLES: usize = 3;
 
 /// Border & plate eksklusif Creator / Dev Kaset.
-pub const DEV_FOUNDER_EMAIL: &str = "ychel4508@gmail.com";
+///
+/// Akun Dev dikenali lewat **hash SHA-256 bergaram** dari email (huruf kecil), bukan
+/// email mentah: repo ini publik, jadi alamat email tidak boleh tertulis di kode.
+/// Hash hanyalah pengaman sementara (email bisa ditebak lalu dicocokkan); untuk
+/// penguncian yang benar gunakan daftar di server (`remote_config`).
 pub const BORDER_DEV_VOYAGER: &str = "border_dev_voyager";
 pub const COLLECTIBLE_DEV_PLATE: &str = "collectible_dev_plate";
-
-pub const DEV_SECOND_EMAIL: &str = "aarimatv@gmail.com";
 pub const BORDER_DEV_KAORI: &str = "border_dev_kaori";
 pub const COLLECTIBLE_DEV_KAORI: &str = "collectible_dev_kaori";
+
+const DEV_EMAIL_SALT: &str = "kaset-dev-v1:";
+const DEV_FOUNDER_HASH: &str = "67f406f7dfc957f1213abe0f5b1c5c429b535f97df3a7edf20f93c80e035888f";
+const DEV_SECOND_HASH: &str = "abf65a14fdb32596430438807f94d6f84deda6c8adc5f6a0cda49ac9b7714537";
+
+/// SHA-256 hex dari `kaset-dev-v1:` + email (dipangkas & huruf kecil).
+fn hash_email_dev(email: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(DEV_EMAIL_SALT.as_bytes());
+    h.update(email.trim().to_lowercase().as_bytes());
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// (border, collectible) Dev untuk email ini, atau `None` bila bukan akun Dev.
+fn hadiah_dev_untuk(email: &str) -> Option<(&'static str, &'static str)> {
+    let hash = hash_email_dev(email);
+    if hash == DEV_FOUNDER_HASH {
+        Some((BORDER_DEV_VOYAGER, COLLECTIBLE_DEV_PLATE))
+    } else if hash == DEV_SECOND_HASH {
+        Some((BORDER_DEV_KAORI, COLLECTIBLE_DEV_KAORI))
+    } else {
+        None
+    }
+}
 
 const QUEST_LISTEN_15M_ID: &str = "listen_15m";
 const QUEST_PLAY_3_TRACKS_ID: &str = "play_3_tracks";
@@ -519,16 +546,12 @@ pub fn set_featured_collectibles(db: &Db, ids: &[String]) -> AppResult<()> {
 }
 
 /// Buka otomatis border & plate eksklusif Dev jika email akun yang sedang login
-/// cocok dengan daftar dev (`ychel4508@gmail.com` -> Voyager, `aarimatv@gmail.com` -> Kaori).
+/// cocok dengan akun Dev (Voyager / Kaori; dicocokkan lewat hash, lihat atas).
 pub fn sync_dev_founder_rewards(db: &Db, email: Option<&str>) -> AppResult<bool> {
     let Some(clean_email) = email.map(str::trim) else {
         return Ok(false);
     };
-    let (border_id, collectible_id) = if clean_email.eq_ignore_ascii_case(DEV_FOUNDER_EMAIL) {
-        (BORDER_DEV_VOYAGER, COLLECTIBLE_DEV_PLATE)
-    } else if clean_email.eq_ignore_ascii_case(DEV_SECOND_EMAIL) {
-        (BORDER_DEV_KAORI, COLLECTIBLE_DEV_KAORI)
-    } else {
+    let Some((border_id, collectible_id)) = hadiah_dev_untuk(clean_email) else {
         return Ok(false);
     };
 
@@ -920,5 +943,31 @@ mod tests {
             rewards.featured_collectibles,
             vec!["collectible_winter_2026"]
         );
+    }
+    #[test]
+    fn hash_email_dev_tahan_huruf_besar_dan_spasi() {
+        assert_eq!(
+            hash_email_dev("  Foo@Bar.id "),
+            hash_email_dev("foo@bar.id")
+        );
+        assert_ne!(hash_email_dev("foo@bar.id"), hash_email_dev("foo@bar.com"));
+        let h = hash_email_dev("foo@bar.id");
+        assert_eq!(h.len(), 64);
+        assert!(h
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    }
+
+    #[test]
+    fn hash_dev_berbentuk_sha256_hex_dan_email_biasa_tidak_membuka_apa_pun() {
+        for h in [DEV_FOUNDER_HASH, DEV_SECOND_HASH] {
+            assert_eq!(h.len(), 64);
+            assert!(h
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+        }
+        assert_ne!(DEV_FOUNDER_HASH, DEV_SECOND_HASH);
+        assert!(hadiah_dev_untuk("orang.biasa@contoh.id").is_none());
+        assert!(hadiah_dev_untuk("").is_none());
     }
 }

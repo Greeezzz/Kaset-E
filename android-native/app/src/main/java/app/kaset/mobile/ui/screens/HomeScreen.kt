@@ -113,7 +113,9 @@ fun HomeScreen(
                 app.kaset.mobile.ui.AvatarWithBorder(
                     initials = initials,
                     equippedBorder = profileRewards.equippedBorder,
-                    size = 36.dp,
+                    size = 52.dp,
+                    photoUrl = model.profil?.avatarUrl,
+                    animated = true,
                     modifier = Modifier.clickable { showProfileSheet = true },
                 )
                 Spacer(Modifier.width(10.dp))
@@ -218,18 +220,10 @@ fun HomeScreen(
                 modifier = Modifier.clickable { showProfileSheet = true },
             )
             if (showProfileSheet) {
-                app.kaset.mobile.ui.ProfileCustomizationSheet(
-                    displayName = model.profil?.name?.takeIf { it.isNotBlank() } ?: "Kaset Listener",
-                    rewards = profileRewards,
-                    onEquipBorder = { bid ->
-                        app.kaset.mobile.ui.saveAndroidEquippedBorder(context, bid)
-                        rewardsTick++
-                    },
-                    onToggleCollectible = { cid ->
-                        app.kaset.mobile.ui.toggleAndroidFeaturedCollectible(context, cid)
-                        rewardsTick++
-                    },
+                app.kaset.mobile.ui.ProfileSettingsSheetHost(
+                    model = model,
                     onDismiss = { showProfileSheet = false },
+                    onRewardsChanged = { rewardsTick++ },
                 )
             }
             Spacer(Modifier.height(14.dp))

@@ -13,6 +13,9 @@ mod audio;
 mod audio_panel;
 mod auth_sync;
 mod bidang_teks;
+mod border_draw;
+mod border_geom;
+mod border_spec;
 mod covers;
 mod dialogs;
 mod discord_rpc;
@@ -338,6 +341,8 @@ struct Root {
     /// Animasi taktis Endfield (Tahap 7C).
     animations_enabled: bool,
     anim_phase: f32,
+    /// Jam animasi Profile Border (detik, berputar tiap 120 dtk; semua periode gerak membagi 120).
+    border_clock: f32,
     /// Sudut + kecepatan reel DEK KASET.
     reel: kaset_deck::MotorReel,
     anim_loop_alive: bool,

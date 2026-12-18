@@ -59,7 +59,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .pl_1()
+                .pl_2()
                 .pr_2p5()
                 .py_1()
                 .rounded(theme::r_micro())
@@ -80,29 +80,26 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                     }
                     cx.notify();
                 }))
-                .child(
+                .child({
+                    // Footprint tetap 24px (tinggi tombol tidak berubah); kotak avatar 36px
+                    // meluap di tengah supaya cakram 24px dikelilingi border-nya.
+                    let terpasang = crate::seasonal_ui::border_terpasang(root);
                     div()
                         .w(px(24.0))
                         .h(px(24.0))
-                        .flex()
                         .flex_none()
+                        .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(theme::r_micro())
-                        .overflow_hidden()
-                        .bg(theme::panel_2())
-                        .when_some(root.auth.avatar(), |el, path| {
-                            el.child(
-                                gpui::img(path)
-                                    .w_full()
-                                    .h_full()
-                                    .object_fit(gpui::ObjectFit::Cover),
-                            )
-                        })
-                        .when(root.auth.avatar().is_none(), |el| {
-                            el.child(assets::icon("user", 13.0, theme::accent_text()))
-                        }),
-                )
+                        .child(crate::seasonal_ui::avatar_with_border(
+                            &crate::seasonal_ui::inisial(root.auth.nama()),
+                            root.auth.avatar(),
+                            terpasang.as_deref(),
+                            36.0,
+                            crate::seasonal_ui::border_anim(root),
+                            false,
+                        ))
+                })
                 .child(
                     div()
                         .max_w(px(100.0))
@@ -386,27 +383,6 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                         this.sinkron_sekarang(cx);
                     },
                 ))
-                .child(baris(
-                    "pm-avatar-pick",
-                    "user",
-                    "Ganti Foto Profil",
-                    cx,
-                    |this, cx| {
-                        this.profile_menu = false;
-                        crate::files::pick_avatar(this.pick_queue.clone());
-                        cx.notify();
-                    },
-                ))
-                .child(baris(
-                    "pm-avatar-reset",
-                    "refresh",
-                    "Pakai Foto Google",
-                    cx,
-                    |this, cx| {
-                        this.profile_menu = false;
-                        this.reset_avatar_google(cx);
-                    },
-                ))
                 .into_any_element()
         } else {
             div()
@@ -436,7 +412,7 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         .child(baris(
             "pm-profile",
             "user",
-            "Profil & Border",
+            "Pengaturan Profil",
             cx,
             |this, cx| {
                 this.profile_menu = false;

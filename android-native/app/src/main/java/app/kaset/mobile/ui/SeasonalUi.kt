@@ -1,5 +1,7 @@
 package app.kaset.mobile.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -12,17 +14,25 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,11 +40,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.kaset.mobile.data.bacaBytes
+import app.kaset.mobile.data.ekstensiBerkas
+import coil.compose.AsyncImage
 
 /**
  * UI data models mirroring `AndroidSeasonalEvent` & `AndroidProfileRewards` from UniFFI.
@@ -97,6 +116,9 @@ fun eventSecondaryColor(kind: String): Color = when (kind.lowercase()) {
 
 fun parseRewardId(id: String): Pair<String, String> {
     val clean = id.removePrefix("border_").removePrefix("collectible_")
+    // Hadiah Dev tidak bertahun (`dev_voyager`, `dev_kaori`, `dev_plate`): jenisnya utuh.
+    // Dulu dipotong di `_` terakhir sehingga Kaori terbaca sebagai `dev` (= Voyager).
+    if (clean.startsWith("dev_")) return clean to ""
     val idx = clean.lastIndexOf('_')
     return if (idx > 0) {
         clean.substring(0, idx) to clean.substring(idx + 1)
@@ -109,8 +131,12 @@ private fun shortYear(year: String): String =
     if (year.length == 4) "'${year.substring(2)}" else year
 
 /**
- * Avatar lingkaran dengan border prosedural (double-ring + aksen sudut)
- * sesuai `equippedBorder`.
+ * Avatar profil: foto (atau inisial) di dalam cakram, dikelilingi border bergerak
+ * persis rancangan Desktop (`BorderSpec.kt` = `border_spec.rs`).
+ *
+ * `size` = kotak total (cakram = 2/3-nya); dekorasi border meluap ±8% di luar kotak
+ * tanpa mengubah tata letak. `animated` mengikuti Reduced Motion sistem. `locked` =
+ * abu-abu + gembok (pratinjau border yang belum terbuka).
  */
 @Composable
 fun AvatarWithBorder(
@@ -118,62 +144,56 @@ fun AvatarWithBorder(
     equippedBorder: String?,
     modifier: Modifier = Modifier,
     size: Dp = 48.dp,
+    photoUrl: String? = null,
+    animated: Boolean = false,
+    locked: Boolean = false,
 ) {
-    val hasBorder = !equippedBorder.isNullOrBlank()
-    val (kind, _) = if (hasBorder) parseRewardId(equippedBorder!!) else ("" to "")
-    val primary = if (hasBorder) eventAccentColor(kind) else Color(0xFF2D333B)
-    val secondary = if (hasBorder) eventSecondaryColor(kind) else Color(0xFF1F242C)
-    val outerSize = size + if (hasBorder) 10.dp else 2.dp
+    val context = LocalContext.current
+    val spec = remember(equippedBorder) {
+        equippedBorder?.takeIf { it.isNotBlank() }?.let { BorderSpecs.forKind(parseRewardId(it).first) }
+    }
+    val live = animated && spec != null && !rememberReducedMotion()
+    val clock = rememberBorderClock(live)
+    val disc = size * 2f / 3f
+    val side = size * (BORDER_CANVAS_SIDE / 120f)
 
     Box(
-        modifier = modifier.size(outerSize),
+        modifier = modifier.size(size),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.size(outerSize)) {
-            val radius = this.size.minDimension / 2f
-            if (hasBorder) {
-                // Outer gradient ring
-                drawCircle(
-                    brush = Brush.sweepGradient(listOf(primary, secondary, primary)),
-                    radius = radius - 2.dp.toPx(),
-                    style = Stroke(width = 2.5.dp.toPx()),
+        Box(
+            modifier = Modifier
+                .size(disc)
+                .clip(CircleShape)
+                .background(Color(0xFF1A1E25))
+                .border(1.dp, Color(0xFF2B313A), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (!photoUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = coilModel(context, photoUrl, upgrade = false),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
-                // Inner subtle tactical ring
-                drawCircle(
-                    color = primary.copy(alpha = 0.45f),
-                    radius = radius - 5.dp.toPx(),
-                    style = Stroke(width = 1.dp.toPx()),
-                )
-                // 4 cardinal micro-ticks
-                val tickLen = 3.dp.toPx()
-                val c = center
-                drawLine(secondary, Offset(c.x, 0f), Offset(c.x, tickLen), strokeWidth = 1.5.dp.toPx())
-                drawLine(secondary, Offset(c.x, this.size.height - tickLen), Offset(c.x, this.size.height), strokeWidth = 1.5.dp.toPx())
-                drawLine(secondary, Offset(0f, c.y), Offset(tickLen, c.y), strokeWidth = 1.5.dp.toPx())
-                drawLine(secondary, Offset(this.size.width - tickLen, c.y), Offset(this.size.width, c.y), strokeWidth = 1.5.dp.toPx())
             } else {
-                drawCircle(
-                    color = primary,
-                    radius = radius - 1.dp.toPx(),
-                    style = Stroke(width = 1.dp.toPx()),
+                Text(
+                    text = initials.take(2).uppercase(),
+                    color = Color(0xFFE6EDF3),
+                    fontSize = (disc.value * 0.38f).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace,
                 )
             }
         }
-
-        Box(
-            modifier = Modifier
-                .size(size)
-                .clip(CircleShape)
-                .background(Color(0xFF181C23)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = initials.take(2).uppercase(),
-                color = Color(0xFFE6EDF3),
-                fontSize = (size.value * 0.34f).sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = FontFamily.Monospace,
-            )
+        if (spec != null) {
+            Canvas(modifier = Modifier.requiredSize(side)) {
+                val k = this.size.width / BORDER_CANVAS_SIDE
+                val o = BORDER_MARGIN * k
+                // `clock.value` dibaca di sini: hanya menggambar ulang, tanpa recomposition.
+                drawBorderSpec(spec, o, o, k, clock.value, live, locked)
+                if (locked) drawBorderSpec(BorderSpecs.padlock, o, o, k, 0f, false, false)
+            }
         }
     }
 }
@@ -191,7 +211,7 @@ fun TapeStamp(
 ) {
     val (kind, year) = parseRewardId(collectibleId)
     val accent = eventAccentColor(kind)
-    val label = "${kind.uppercase()} ${shortYear(year)}"
+    val label = if (year.isEmpty()) kind.replace('_', ' ').uppercase() else "${kind.uppercase()} ${shortYear(year)}"
 
     Surface(
         modifier = modifier.then(
@@ -361,54 +381,6 @@ fun SeasonalEventCard(
 }
 
 /**
- * Showcase Profil (AvatarWithBorder + maksimal 3 TapeStamp) untuk halaman Profil/Settings Android.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun ProfileRewardsShowcase(
-    initials: String,
-    rewards: ProfileRewardsUi,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
-        color = Color(0xFF111419),
-        border = BorderStroke(1.dp, Color(0xFF21262D)),
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            AvatarWithBorder(
-                initials = initials,
-                equippedBorder = rewards.equippedBorder,
-                size = 48.dp,
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "${rewards.unlockedBorders.size} BORDER · ${rewards.unlockedCollectibles.size} COLLECTIBLE",
-                    color = Color(0xFF8B949E),
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                )
-                if (rewards.featuredCollectibles.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        rewards.featuredCollectibles.forEach { id ->
-                            TapeStamp(collectibleId = id, unlocked = true)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
  * Helper ringan berbasis tanggal lokal perangkat agar `SeasonalEventCard` langsung
  * muncul otomatis sesuai periode event (Winter/Spring/Summer/Fall/Ramadhan/Lebaran)
  * dan siap disambungkan ke hasil FFI `evaluateSeasonalEvents`.
@@ -512,6 +484,17 @@ fun resolveLocalSeasonalEventUi(
     )
 }
 
+private const val DEV_EMAIL_SALT = "kaset-dev-v1:"
+private const val DEV_FOUNDER_HASH = "67f406f7dfc957f1213abe0f5b1c5c429b535f97df3a7edf20f93c80e035888f"
+private const val DEV_SECOND_HASH = "abf65a14fdb32596430438807f94d6f84deda6c8adc5f6a0cda49ac9b7714537"
+
+/** SHA-256 hex dari `kaset-dev-v1:` + email (dipangkas & huruf kecil); sama dengan `seasonal_event.rs`. */
+internal fun hashEmailDev(email: String): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest((DEV_EMAIL_SALT + email.trim().lowercase()).toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
+}
+
 fun loadAndroidProfileRewards(
     context: android.content.Context,
     userEmail: String?,
@@ -519,14 +502,17 @@ fun loadAndroidProfileRewards(
     val prefs = context.getSharedPreferences("kaset_seasonal", android.content.Context.MODE_PRIVATE)
     val borders = prefs.getStringSet("unlocked_borders", emptySet())?.toMutableSet() ?: mutableSetOf()
     val collectibles = prefs.getStringSet("unlocked_collectibles", emptySet())?.toMutableSet() ?: mutableSetOf()
-    val email = userEmail?.trim()?.lowercase()
     var changed = false
-    if (email == "ychel4508@gmail.com") {
-        if (borders.add("border_dev_voyager")) changed = true
-        if (collectibles.add("collectible_dev_plate")) changed = true
-    } else if (email == "aarimatv@gmail.com") {
-        if (borders.add("border_dev_kaori")) changed = true
-        if (collectibles.add("collectible_dev_kaori")) changed = true
+    // Akun Dev dikenali lewat hash SHA-256 bergaram (repo publik: email tidak boleh tertulis di kode).
+    when (userEmail?.let { hashEmailDev(it) }) {
+        DEV_FOUNDER_HASH -> {
+            if (borders.add("border_dev_voyager")) changed = true
+            if (collectibles.add("collectible_dev_plate")) changed = true
+        }
+        DEV_SECOND_HASH -> {
+            if (borders.add("border_dev_kaori")) changed = true
+            if (collectibles.add("collectible_dev_kaori")) changed = true
+        }
     }
     if (changed) {
         prefs.edit()
@@ -560,11 +546,18 @@ fun toggleAndroidFeaturedCollectible(context: android.content.Context, collectib
     prefs.edit().putStringSet("featured_collectibles", cur).apply()
 }
 
+/**
+ * Pengaturan Profil (bottom sheet) — SATU tempat untuk foto profil, border, dan
+ * badge (collectible). Dipakai Beranda & Pengaturan lewat [ProfileSettingsSheetHost].
+ */
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun ProfileCustomizationSheet(
+fun ProfileSettingsSheet(
     displayName: String,
+    photoUrl: String?,
     rewards: ProfileRewardsUi,
+    onPickPhoto: () -> Unit,
+    onRemovePhoto: () -> Unit,
     onEquipBorder: (String?) -> Unit,
     onToggleCollectible: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -575,10 +568,11 @@ fun ProfileCustomizationSheet(
         .take(2)
         .joinToString("")
         .ifBlank { "K" }
+    val hasPhoto = !photoUrl.isNullOrBlank()
 
     val catalogBorders = buildList {
-        if ("border_dev_voyager" in rewards.unlockedBorders) add("border_dev_voyager" to "DEV VOYAGER")
-        if ("border_dev_kaori" in rewards.unlockedBorders) add("border_dev_kaori" to "DEV KAORI")
+        if ("border_dev_voyager" in rewards.unlockedBorders) add("border_dev_voyager" to "VOYAGER · DEV")
+        if ("border_dev_kaori" in rewards.unlockedBorders) add("border_dev_kaori" to "KAORI · DEV")
         add("border_winter_2026" to "WINTER '26")
         add("border_spring_2026" to "SPRING '26")
         add("border_summer_2026" to "SUMMER '26")
@@ -586,7 +580,6 @@ fun ProfileCustomizationSheet(
         add("border_ramadhan_2026" to "RAMADHAN '26")
         add("border_lebaran_2026" to "LEBARAN '26")
     }
-
     val catalogCollectibles = buildList {
         if ("collectible_dev_plate" in rewards.unlockedCollectibles) add("collectible_dev_plate")
         if ("collectible_dev_kaori" in rewards.unlockedCollectibles) add("collectible_dev_kaori")
@@ -597,18 +590,23 @@ fun ProfileCustomizationSheet(
         add("collectible_ramadhan_2026")
         add("collectible_lebaran_2026")
     }
+    val equippedLabel = rewards.equippedBorder
+        ?.let { id -> catalogBorders.firstOrNull { it.first == id }?.second ?: id }
+        ?: "DEFAULT"
 
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Color(0xFF0D0F12),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            // Hero preview
+            // Hero: foto di dalam border bergerak
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -616,18 +614,30 @@ fun ProfileCustomizationSheet(
                 AvatarWithBorder(
                     initials = initials,
                     equippedBorder = rewards.equippedBorder,
-                    size = 64.dp,
+                    size = 128.dp,
+                    photoUrl = photoUrl,
+                    animated = true,
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Text(
                         text = displayName,
                         color = Color(0xFFE6EDF3),
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                    )
+                    Text(
+                        text = "BORDER: $equippedLabel",
+                        color = Color(0xFF8B949E),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
                     )
                     Text(
                         text = "${rewards.unlockedBorders.size} BORDER · ${rewards.unlockedCollectibles.size} COLLECTIBLE",
-                        color = Color(0xFF7D8590),
+                        color = Color(0xFF8B949E),
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                     )
@@ -644,85 +654,97 @@ fun ProfileCustomizationSheet(
                 }
             }
 
-            // 01 // PROFILE BORDERS
+            // 01 // FOTO PROFIL
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ProfileSectionTitle("01 // FOTO PROFIL")
                 Text(
-                    text = "01 // PROFILE BORDERS",
-                    color = Color(0xFF7DD3FC),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
+                    text = "Foto ini tampil di dalam border-mu di Beranda, Pengaturan, dan saat Mabar.",
+                    color = Color(0xFF8B949E),
+                    fontSize = 12.sp,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    KasetButton(if (hasPhoto) "GANTI FOTO" else "PILIH FOTO", onPickPhoto, aksen = true)
+                    if (hasPhoto) KasetButton("HAPUS FOTO", onRemovePhoto)
+                }
+            }
+
+            // 02 // PROFILE BORDERS — pratinjau memakai fotomu
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ProfileSectionTitle("02 // PROFILE BORDERS")
+                Text(
+                    text = "Ketuk untuk memasang. Border terkunci tampil abu-abu dengan gembok.",
+                    color = Color(0xFF8B949E),
+                    fontSize = 12.sp,
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val noneActive = rewards.equippedBorder == null
-                    Surface(
-                        modifier = Modifier.clickable { onEquipBorder(null) },
-                        shape = RoundedCornerShape(6.dp),
-                        color = Color(0xFF14171C),
-                        border = BorderStroke(1.dp, if (noneActive) Color(0xFF7DD3FC) else Color(0xFF2D333B)),
-                    ) {
-                        Text(
-                            text = if (noneActive) "DEFAULT ✓" else "DEFAULT",
-                            color = Color(0xFFE6EDF3),
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        )
-                    }
+                    ProfileBorderCard(
+                        label = "DEFAULT",
+                        status = if (noneActive) "TERPASANG" else "PASANG",
+                        initials = initials,
+                        photoUrl = photoUrl,
+                        borderId = null,
+                        active = noneActive,
+                        unlocked = true,
+                        accent = Color(0xFF7DD3FC),
+                        onClick = if (noneActive) null else ({ onEquipBorder(null) }),
+                    )
                     catalogBorders.forEach { (bid, label) ->
                         val unlocked = bid in rewards.unlockedBorders
                         val active = rewards.equippedBorder == bid
-                        val (kind, _) = parseRewardId(bid)
-                        val accent = eventAccentColor(kind)
-                        Surface(
-                            modifier = Modifier.then(
-                                if (unlocked) Modifier.clickable { onEquipBorder(bid) } else Modifier
-                            ),
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (active) accent.copy(alpha = 0.16f) else Color(0xFF14171C),
-                            border = BorderStroke(1.dp, if (active) accent else Color(0xFF2D333B)),
-                        ) {
-                            Text(
-                                text = when {
-                                    active -> "$label ✓"
-                                    unlocked -> label
-                                    else -> "$label · LOCKED"
-                                },
-                                color = if (unlocked) Color(0xFFE6EDF3) else Color(0xFF6E7681),
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            )
-                        }
+                        ProfileBorderCard(
+                            label = label,
+                            status = when {
+                                active -> "TERPASANG"
+                                unlocked -> "PASANG"
+                                else -> "TERKUNCI"
+                            },
+                            initials = initials,
+                            photoUrl = photoUrl,
+                            borderId = bid,
+                            active = active,
+                            unlocked = unlocked,
+                            accent = eventAccentColor(parseRewardId(bid).first),
+                            onClick = if (unlocked && !active) ({ onEquipBorder(bid) }) else null,
+                        )
                     }
                 }
             }
 
-            // 02 // COLLECTIBLE SHOWCASE (MAKS 3)
+            // 03 // COLLECTIBLE SHOWCASE (MAKS 3)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "02 // COLLECTIBLE SHOWCASE (MAKS 3)",
-                    color = Color(0xFF7DD3FC),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                )
+                ProfileSectionTitle("03 // COLLECTIBLE SHOWCASE (MAKS 3)")
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
                     catalogCollectibles.forEach { cid ->
                         val unlocked = cid in rewards.unlockedCollectibles
                         val featured = cid in rewards.featuredCollectibles
-                        TapeStamp(
-                            collectibleId = cid,
-                            unlocked = unlocked,
-                            selected = featured,
-                            onClick = if (unlocked) ({ onToggleCollectible(cid) }) else null,
-                        )
+                        // Slot sentuh ≥ 48dp; chip tetap kecil di tengahnya.
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .then(
+                                    if (unlocked) {
+                                        Modifier.clickable(
+                                            role = Role.Switch,
+                                            onClickLabel = if (featured) "Lepas dari showcase" else "Pajang di showcase",
+                                        ) { onToggleCollectible(cid) }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TapeStamp(collectibleId = cid, unlocked = unlocked, selected = featured)
+                        }
                     }
                 }
             }
@@ -730,4 +752,118 @@ fun ProfileCustomizationSheet(
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
+}
+
+@Composable
+private fun ProfileSectionTitle(text: String) {
+    Text(
+        text = text,
+        color = Color(0xFF7DD3FC),
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        fontFamily = FontFamily.Monospace,
+    )
+}
+
+/** Kartu pilih border: pratinjau di atas fotomu, nama + status (teks, bukan hanya warna). */
+@Composable
+private fun ProfileBorderCard(
+    label: String,
+    status: String,
+    initials: String,
+    photoUrl: String?,
+    borderId: String?,
+    active: Boolean,
+    unlocked: Boolean,
+    accent: Color,
+    onClick: (() -> Unit)?,
+) {
+    Surface(
+        modifier = Modifier
+            .width(100.dp)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(role = Role.RadioButton, onClickLabel = "Pasang border $label", onClick = onClick)
+                } else {
+                    Modifier
+                },
+            )
+            .semantics(mergeDescendants = true) {
+                selected = active
+                contentDescription = "Border $label, $status"
+            },
+        shape = RoundedCornerShape(8.dp),
+        color = Color(0xFF14171C),
+        border = BorderStroke(if (active) 2.dp else 1.dp, if (active) accent else Color(0xFF2D333B)),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            AvatarWithBorder(
+                initials = initials,
+                equippedBorder = borderId,
+                size = 84.dp,
+                photoUrl = photoUrl,
+                locked = !unlocked,
+            )
+            Text(
+                text = label,
+                color = Color(0xFFE6EDF3),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+            )
+            Text(
+                text = status,
+                color = if (active || unlocked) accent else Color(0xFF8B949E),
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+    }
+}
+
+/**
+ * Pembungkus sheet Pengaturan Profil: pemilih foto (galeri), pemuatan hadiah, dan
+ * penyimpanan pilihan. Dipanggil dari Beranda dan Pengaturan supaya keduanya membuka
+ * tempat yang SAMA. `onRewardsChanged` mengabari pemanggil (mis. kartu event Beranda).
+ */
+@Composable
+fun ProfileSettingsSheetHost(
+    model: KasetAppModel,
+    onDismiss: () -> Unit,
+    onRewardsChanged: () -> Unit = {},
+) {
+    val context = LocalContext.current
+    var tick by remember { mutableStateOf(0) }
+    val rewards = remember(tick, model.auth?.email) {
+        loadAndroidProfileRewards(context, model.auth?.email)
+    }
+    val pilihFoto = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        bacaBytes(context, uri)
+            .onSuccess { bytes -> model.gantiAvatar(bytes, ekstensiBerkas(context, uri)) }
+            .onFailure { model.laporGalat(it.message ?: "gambar tidak bisa dibaca") }
+    }
+    ProfileSettingsSheet(
+        displayName = model.profil?.name?.takeIf { it.isNotBlank() } ?: "Kaset Listener",
+        photoUrl = model.profil?.avatarUrl,
+        rewards = rewards,
+        onPickPhoto = { pilihFoto.launch(arrayOf("image/*")) },
+        onRemovePhoto = { model.hapusAvatar() },
+        onEquipBorder = { bid ->
+            saveAndroidEquippedBorder(context, bid)
+            tick++
+            onRewardsChanged()
+        },
+        onToggleCollectible = { cid ->
+            toggleAndroidFeaturedCollectible(context, cid)
+            tick++
+            onRewardsChanged()
+        },
+        onDismiss = onDismiss,
+    )
 }
