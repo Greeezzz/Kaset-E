@@ -713,24 +713,29 @@ pub fn mulai_fetch_remote_config(db: Arc<Db>) {
         let Ok(client) = http_client() else {
             return;
         };
-        let _ = rt.block_on(kaset_core::remote_config::fetch_dan_simpan_recap_config(
-            &db,
-            &client,
-            SUPABASE_URL,
-            SUPABASE_ANON_KEY,
-        ));
-        // Sinkronkan Trusted Clock dari header HTTP `Date` server (anti-exploit kalender).
-        if let Ok(resp) = rt.block_on(client.head(SUPABASE_URL).send()) {
-            if let Some(date_hdr) = resp
-                .headers()
-                .get(reqwest::header::DATE)
-                .and_then(|v| v.to_str().ok())
-            {
-                if kaset_core::seasonal_event::sync_server_time_from_http_date(&db, date_hdr) {
-                    crate::seasonal_ui::invalidasi_cache_seasonal();
+        rt.block_on(async {
+            let _ = kaset_core::remote_config::fetch_dan_simpan_recap_config(
+                &db,
+                &client,
+                SUPABASE_URL,
+                SUPABASE_ANON_KEY,
+            )
+            .await;
+            // Sinkronkan Trusted Clock dari header HTTP `Date` server (anti-exploit kalender).
+            // WAJIB di dalam blok `async` karena `reqwest::RequestBuilder::send()` mendaftarkan
+            // timeout ke reactor Tokio secara eager saat dipanggil.
+            if let Ok(resp) = client.head(SUPABASE_URL).send().await {
+                if let Some(date_hdr) = resp
+                    .headers()
+                    .get(reqwest::header::DATE)
+                    .and_then(|v| v.to_str().ok())
+                {
+                    if kaset_core::seasonal_event::sync_server_time_from_http_date(&db, date_hdr) {
+                        crate::seasonal_ui::invalidasi_cache_seasonal();
+                    }
                 }
             }
-        }
+        });
     });
 }
 
