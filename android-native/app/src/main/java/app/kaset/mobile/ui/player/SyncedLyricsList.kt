@@ -206,10 +206,11 @@ internal fun SyncedLyricsList(
     }
 }
 
-/** Baris polos (tanpa highlight sinkron) dengan tata letak yang sama. */
+/** Baris polos (tanpa highlight sinkron) dengan tata letak dan romanisasi yang sama. */
 @Composable
 internal fun PlainLyricsView(
     baris: List<AndroidLyricLine>,
+    latin: Boolean,
     ukuran: UkuranLirik,
     layarPenuh: Boolean,
     offset: Long,
@@ -227,6 +228,10 @@ internal fun PlainLyricsView(
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
             itemsIndexed(baris, key = { i, b -> "lyr_${i}_${b.timeMs}" }) { _, b ->
+                val rom = b.romanized
+                val adaRom = !rom.isNullOrBlank()
+                val utama = if (latin && adaRom) rom!! else b.text.ifBlank { "♪" }
+                val kedua = if (latin && adaRom) b.text else rom
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -234,16 +239,25 @@ internal fun PlainLyricsView(
                 ) {
                     Box(Modifier.width(12.dp).height(24.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(
-                        b.text.ifBlank { "♪" },
-                        style = lyricLineStyle(
-                            ukuran = ukuran.utama,
-                            aktif = false,
-                        ).copy(fontWeight = FontWeight.SemiBold),
-                        color = KasetLirikMuted.copy(alpha = 0.72f),
-                        textAlign = TextAlign.Start,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            utama,
+                            style = lyricLineStyle(
+                                ukuran = ukuran.utama,
+                                aktif = false,
+                            ).copy(fontWeight = FontWeight.SemiBold),
+                            color = KasetLirikMuted.copy(alpha = 0.72f),
+                            textAlign = TextAlign.Start,
+                        )
+                        if (!kedua.isNullOrBlank()) {
+                            Text(
+                                kedua,
+                                style = LyricRoman,
+                                color = KasetLirikMuted.copy(alpha = 0.8f),
+                                textAlign = TextAlign.Start,
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -2648,6 +2648,12 @@ impl KasetCoreHandle {
             .block_on(tukar_code(&client, &base, &key, &kode, &verifier))
             .map_err(FfiError::baru)?;
 
+        let switched =
+            kaset_core::seasonal_event::prepare_account_switch(&self.state.db, &sesi.user_id)
+                .unwrap_or(false);
+        if switched {
+            let _ = std::fs::remove_file(self.state.data_dir.join("profil_avatar.jpg"));
+        }
         simpan_sesi(&sesi)?;
         let _ = std::fs::remove_file(folder_data()?.join(BERKAS_PKCE));
         Ok(status_auth(Some(&sesi), &self.state.db))
@@ -2674,9 +2680,16 @@ impl KasetCoreHandle {
         Ok(status_auth(Some(&sesi), &self.state.db))
     }
 
-    /// Hapus sesi lokal. Data pustaka tetap ada (tidak ada telemetri/hapus paksa).
+    /// Hapus sesi lokal serta seluruh identitas/progres per-akun agar akun baru tidak mewarisi state lama.
     pub fn sign_out(&self) -> Result<(), FfiError> {
         hapus_sesi();
+        let _ = std::fs::remove_file(self.state.data_dir.join("profil_avatar.jpg"));
+        let _ = kaset_core::seasonal_event::reset_account_local_state(&self.state.db);
+        let _ = kaset_core::db::set_setting(
+            &self.state.db,
+            kaset_core::seasonal_event::SETTINGS_KEY_LAST_USER_ID,
+            "",
+        );
         Ok(())
     }
 

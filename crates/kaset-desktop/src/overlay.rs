@@ -70,6 +70,19 @@ pub enum Overlay {
         caret: text_input::Caret,
         focus: FocusHandle,
     },
+    /// Modal Crop 1:1 interaktif untuk foto profil (lingkaran) & cover playlist (kotak).
+    CropImage {
+        target: crate::files::CropTarget,
+        preview_path: std::path::PathBuf,
+        raw_bytes: Vec<u8>,
+        img_w: u32,
+        img_h: u32,
+        zoom: f32,
+        pan_x: f32,
+        pan_y: f32,
+        dragging: bool,
+        last_mouse: Option<(f32, f32)>,
+    },
     /// Konfirmasi "Bersihkan Non-Musik" untuk playlist YouTube Liked (v1.3.0).
     /// Berisi hasil pindai (pratinjau) supaya pengguna tahu apa yang dihapus.
     BersihLiked {
@@ -373,6 +386,26 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
         Overlay::EditProfileName { name, caret, focus } => {
             render_edit_profile_name(root, name, caret, focus, window, cx)
         }
+        Overlay::CropImage {
+            target,
+            preview_path,
+            img_w,
+            img_h,
+            zoom,
+            pan_x,
+            pan_y,
+            ..
+        } => render_crop_image(
+            root,
+            *target,
+            preview_path,
+            *img_w,
+            *img_h,
+            *zoom,
+            *pan_x,
+            *pan_y,
+            cx,
+        ),
         Overlay::BersihLiked {
             playlist_id,
             mode,
@@ -1320,6 +1353,288 @@ fn render_edit_profile_name(
                         this.save_profile_name(cx);
                     },
                 ))),
+        )
+}
+
+fn clamp_crop_pan(img_w: u32, img_h: u32, zoom: f32, pan_x: f32, pan_y: f32) -> (f32, f32) {
+    let vp = 260.0_f32;
+    let min_dim = img_w.min(img_h).max(1) as f32;
+    let side = min_dim / zoom.clamp(1.0, 4.0);
+    let scale = vp / side;
+    let disp_w = img_w.max(1) as f32 * scale;
+    let disp_h = img_h.max(1) as f32 * scale;
+    let max_px = ((disp_w - vp) * 0.5).max(0.0);
+    let max_py = ((disp_h - vp) * 0.5).max(0.0);
+    (pan_x.clamp(-max_px, max_px), pan_y.clamp(-max_py, max_py))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_crop_image(
+    root: &Root,
+    target: crate::files::CropTarget,
+    preview_path: &std::path::Path,
+    img_w: u32,
+    img_h: u32,
+    zoom: f32,
+    pan_x: f32,
+    pan_y: f32,
+    cx: &mut Context<Root>,
+) -> Stateful<Div> {
+    let vp = 260.0_f32;
+    let is_avatar = matches!(target, crate::files::CropTarget::Avatar);
+    let min_dim = img_w.min(img_h).max(1) as f32;
+    let z = zoom.clamp(1.0, 4.0);
+    let scale = vp / (min_dim / z);
+    let disp_w = img_w.max(1) as f32 * scale;
+    let disp_h = img_h.max(1) as f32 * scale;
+    let (px_clamped, py_clamped) = clamp_crop_pan(img_w, img_h, z, pan_x, pan_y);
+    let left = (vp - disp_w) * 0.5 + px_clamped;
+    let top = (vp - disp_h) * 0.5 + py_clamped;
+    let zoom_pct = ((z - 1.0) / 3.0).clamp(0.0, 1.0);
+
+    let viewport = div()
+        .id("crop-viewport")
+        .relative()
+        .w(px(vp))
+        .h(px(vp))
+        .overflow_hidden()
+        .bg(gpui::rgb(0x090A0D))
+        .border_1()
+        .border_color(theme::line_strong())
+        .cursor_grab()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, ev: &gpui::MouseDownEvent, _w, cx| {
+                if let Some(Overlay::CropImage {
+                    dragging,
+                    last_mouse,
+                    ..
+                }) = &mut this.overlay
+                {
+                    *dragging = true;
+                    *last_mouse = Some((f32::from(ev.position.x), f32::from(ev.position.y)));
+                    cx.notify();
+                }
+            }),
+        )
+        .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _w, cx| {
+            if let Some(Overlay::CropImage {
+                dragging: true,
+                last_mouse,
+                img_w,
+                img_h,
+                zoom,
+                pan_x,
+                pan_y,
+                ..
+            }) = &mut this.overlay
+            {
+                let cur = (f32::from(ev.position.x), f32::from(ev.position.y));
+                if let Some(prev) = *last_mouse {
+                    let (nx, ny) = clamp_crop_pan(
+                        *img_w,
+                        *img_h,
+                        *zoom,
+                        *pan_x + (cur.0 - prev.0),
+                        *pan_y + (cur.1 - prev.1),
+                    );
+                    *pan_x = nx;
+                    *pan_y = ny;
+                }
+                *last_mouse = Some(cur);
+                cx.notify();
+            }
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _w, cx| {
+                if let Some(Overlay::CropImage {
+                    dragging,
+                    last_mouse,
+                    ..
+                }) = &mut this.overlay
+                {
+                    *dragging = false;
+                    *last_mouse = None;
+                    cx.notify();
+                }
+            }),
+        )
+        .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _w, cx| {
+            if let Some(Overlay::CropImage {
+                img_w,
+                img_h,
+                zoom,
+                pan_x,
+                pan_y,
+                ..
+            }) = &mut this.overlay
+            {
+                let dy = f32::from(ev.delta.pixel_delta(px(16.0)).y);
+                let step = if dy > 0.0 {
+                    0.15
+                } else if dy < 0.0 {
+                    -0.15
+                } else {
+                    0.0
+                };
+                if step != 0.0 {
+                    *zoom = (*zoom + step).clamp(1.0, 4.0);
+                    let (nx, ny) = clamp_crop_pan(*img_w, *img_h, *zoom, *pan_x, *pan_y);
+                    *pan_x = nx;
+                    *pan_y = ny;
+                    cx.notify();
+                }
+            }
+        }))
+        .child(
+            gpui::img(preview_path.to_path_buf())
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .w(px(disp_w))
+                .h(px(disp_h))
+                .object_fit(gpui::ObjectFit::Fill),
+        )
+        // Overlay panduan lingkaran (Foto Profil) atau kotak 1:1 (Cover Playlist)
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .border_2()
+                .border_color(theme::accent())
+                .when(is_avatar, |el| el.rounded_full()),
+        );
+
+    let zoom_controls = div()
+        .w(px(vp))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(
+            ui::ghost("crop-zoom-out", "−").on_click(cx.listener(|this, _, _w, cx| {
+                if let Some(Overlay::CropImage {
+                    img_w,
+                    img_h,
+                    zoom,
+                    pan_x,
+                    pan_y,
+                    ..
+                }) = &mut this.overlay
+                {
+                    *zoom = (*zoom - 0.25).clamp(1.0, 4.0);
+                    let (nx, ny) = clamp_crop_pan(*img_w, *img_h, *zoom, *pan_x, *pan_y);
+                    *pan_x = nx;
+                    *pan_y = ny;
+                    cx.notify();
+                }
+            })),
+        )
+        .child(
+            div()
+                .id("crop-zoom-track")
+                .flex_1()
+                .h(px(6.0))
+                .rounded(px(3.0))
+                .bg(theme::panel_3())
+                .overflow_hidden()
+                .cursor_pointer()
+                .on_click(cx.listener(|this, ev: &gpui::ClickEvent, _w, cx| {
+                    let _ = ev;
+                    if let Some(Overlay::CropImage {
+                        img_w,
+                        img_h,
+                        zoom,
+                        pan_x,
+                        pan_y,
+                        ..
+                    }) = &mut this.overlay
+                    {
+                        *zoom = if *zoom < 3.5 {
+                            (*zoom + 0.5).clamp(1.0, 4.0)
+                        } else {
+                            1.0
+                        };
+                        let (nx, ny) = clamp_crop_pan(*img_w, *img_h, *zoom, *pan_x, *pan_y);
+                        *pan_x = nx;
+                        *pan_y = ny;
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    div()
+                        .h_full()
+                        .w(gpui::relative(zoom_pct))
+                        .bg(theme::accent()),
+                ),
+        )
+        .child(
+            ui::ghost("crop-zoom-in", "+").on_click(cx.listener(|this, _, _w, cx| {
+                if let Some(Overlay::CropImage {
+                    img_w,
+                    img_h,
+                    zoom,
+                    pan_x,
+                    pan_y,
+                    ..
+                }) = &mut this.overlay
+                {
+                    *zoom = (*zoom + 0.25).clamp(1.0, 4.0);
+                    let (nx, ny) = clamp_crop_pan(*img_w, *img_h, *zoom, *pan_x, *pan_y);
+                    *pan_x = nx;
+                    *pan_y = ny;
+                    cx.notify();
+                }
+            })),
+        )
+        .child(
+            div()
+                .w(px(38.0))
+                .text_xs()
+                .font_family(theme::font_mono())
+                .text_color(theme::muted())
+                .child(format!("{z:.1}×")),
+        );
+
+    card()
+        .child(header(
+            if is_avatar {
+                "CROP FOTO PROFIL 1:1"
+            } else {
+                "CROP COVER PLAYLIST 1:1"
+            },
+            "Seret untuk geser posisi · scroll atau tombol −/+ untuk zoom.",
+        ))
+        .child(ui::divider())
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3()
+                .child(viewport)
+                .child(zoom_controls),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .justify_end()
+                .gap_2()
+                .child(ui::tombol_kb(
+                    ui::ghost("crop-cancel", "BATAL"),
+                    root,
+                    ui::Lapisan::Modal,
+                    ui::Ukur::GHOST,
+                    cx,
+                    |this, _w, cx| this.close_overlay(cx),
+                ))
+                .child(
+                    ui::cta("crop-save", "SIMPAN")
+                        .on_click(cx.listener(|this, _, _w, cx| this.terapkan_crop_aktif(cx))),
+                ),
         )
 }
 

@@ -9,6 +9,13 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+/// Target dialog Crop 1:1 interaktif.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CropTarget {
+    Avatar,
+    PlaylistCover(i64),
+}
+
 /// Hasil dialog yang sudah siap dipakai UI.
 pub enum PickResult {
     /// Berkas CSV/JSON untuk impor Spotify.
@@ -16,11 +23,22 @@ pub enum PickResult {
     /// Berkas lirik `.lrc`/`.txt` (belum dibaca; validasi ukuran di pemanggil).
     Lrc(Option<PathBuf>),
     /// Cover playlist: sudah diproses & ditulis ke `playlist_covers/`.
+    #[allow(dead_code)]
     Cover {
         playlist_id: i64,
         name: Option<String>,
         error: Option<String>,
     },
+    /// Sumber gambar tervalidasi siap dibuka di modal Crop 1:1.
+    CropSource {
+        target: CropTarget,
+        path: PathBuf,
+        bytes: Vec<u8>,
+        img_w: u32,
+        img_h: u32,
+    },
+    /// Kegagalan membaca/validasi gambar sebelum crop.
+    CropError(String),
     /// Dialog simpan teks selesai (backup JSON / ekspor CSV).
     SavedText(Result<std::path::PathBuf, String>),
     /// Dialog buka teks untuk impor event statistik.
@@ -31,6 +49,7 @@ pub enum PickResult {
         content: Result<String, String>,
     },
     /// Foto profil kustom: sudah di-crop 1:1, resize 512px, dan encode JPEG.
+    #[allow(dead_code)]
     Avatar(Result<Vec<u8>, String>),
 }
 
@@ -58,21 +77,37 @@ pub fn pick_csv(q: PickQueue) {
     });
 }
 
-/// Dialog pilih foto profil kustom (PNG/JPG/WebP → crop 1:1 + JPEG 512px).
-pub fn pick_avatar(q: PickQueue) {
+fn pick_image_for_crop(q: PickQueue, target: CropTarget, title: &'static str) {
     std::thread::spawn(move || {
         let Some(path) = rfd::FileDialog::new()
-            .set_title("Pilih foto profil")
+            .set_title(title)
             .add_filter("Gambar (PNG/JPG/WebP)", &["png", "jpg", "jpeg", "webp"])
             .pick_file()
         else {
             return;
         };
-        let res = std::fs::read(&path)
-            .map_err(|e| format!("gagal membaca berkas: {e}"))
-            .and_then(|raw| kaset_core::playlist_cover::process(&raw).map_err(|e| e.to_string()));
-        push(&q, PickResult::Avatar(res));
+        let res = (|| -> Result<PickResult, String> {
+            let bytes = std::fs::read(&path).map_err(|e| format!("gagal membaca berkas: {e}"))?;
+            let (img_w, img_h) =
+                kaset_core::playlist_cover::read_dimensions(&bytes).map_err(|e| e.to_string())?;
+            Ok(PickResult::CropSource {
+                target,
+                path,
+                bytes,
+                img_w,
+                img_h,
+            })
+        })();
+        match res {
+            Ok(ok) => push(&q, ok),
+            Err(e) => push(&q, PickResult::CropError(e)),
+        }
     });
+}
+
+/// Dialog pilih foto profil kustom (membuka modal Crop 1:1 lingkaran).
+pub fn pick_avatar(q: PickQueue) {
+    pick_image_for_crop(q, CropTarget::Avatar, "Pilih foto profil");
 }
 
 /// Dialog impor lirik `.lrc`/`.txt`.
@@ -86,48 +121,13 @@ pub fn pick_lrc(q: PickQueue) {
     });
 }
 
-/// Dialog cover playlist: pilih → validasi → crop/resize → simpan sebagai JPEG.
-///
-/// Pemrosesan gambar (bisa puluhan MB) juga dilakukan di thread ini supaya
-/// thread UI tidak tersendat.
+/// Dialog cover playlist: pilih → validasi → buka modal Crop 1:1 kotak.
 pub fn pick_cover(q: PickQueue, playlist_id: i64) {
-    std::thread::spawn(move || {
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("Pilih cover playlist")
-            .add_filter("Gambar", &["png", "jpg", "jpeg", "webp"])
-            .pick_file()
-        else {
-            push(
-                &q,
-                PickResult::Cover {
-                    playlist_id,
-                    name: None,
-                    error: None,
-                },
-            );
-            return;
-        };
-
-        let hasil = (|| -> Result<String, String> {
-            let bytes = std::fs::read(&path).map_err(|e| format!("gagal membaca gambar: {e}"))?;
-            let jpeg = kaset_core::playlist_cover::process(&bytes).map_err(|e| e.to_string())?;
-            let dir = kaset_core::paths::playlist_covers_dir()
-                .ok_or_else(|| "folder data tidak tersedia".to_string())?;
-            let name = kaset_core::playlist_cover::file_name_for(playlist_id);
-            kaset_core::playlist_cover::write(&dir, &name, &jpeg)
-                .map_err(|e| format!("gagal menyimpan cover: {e}"))?;
-            Ok(name)
-        })();
-
-        push(
-            &q,
-            PickResult::Cover {
-                playlist_id,
-                name: hasil.as_ref().ok().cloned(),
-                error: hasil.err(),
-            },
-        );
-    });
+    pick_image_for_crop(
+        q,
+        CropTarget::PlaylistCover(playlist_id),
+        "Pilih cover playlist",
+    );
 }
 
 /// Dialog simpan teks (backup JSON / daftar CSV). Isi ditulis di thread ini

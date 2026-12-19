@@ -70,8 +70,11 @@ fn avatar_path() -> Option<PathBuf> {
     appdata::data_dir().map(|d| d.join("avatar.img"))
 }
 
-/// Salinan `avatar.img` bernama sesuai isinya; salinan lama dibersihkan. Sinkronisasi
-/// tetap memakai `avatar_path()` (berkas asli).
+/// Counter revisi lokal untuk cache-busting instan GPUI `img(PathBuf)`.
+static AVATAR_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Salinan `avatar.img` bernama sesuai revisi & isinya; salinan lama dibersihkan.
+/// Sinkronisasi tetap memakai `avatar_path()` (berkas asli).
 fn avatar_berversi() -> Option<PathBuf> {
     let asli = avatar_path()?;
     let meta = std::fs::metadata(&asli).ok().filter(|m| m.is_file())?;
@@ -81,8 +84,9 @@ fn avatar_berversi() -> Option<PathBuf> {
         .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_millis())
         .unwrap_or(0);
+    let rev = AVATAR_REV.load(std::sync::atomic::Ordering::Relaxed);
     let dir = asli.parent()?;
-    let nama = format!("avatar-{mtime}-{}.img", meta.len());
+    let nama = format!("avatar-{rev}-{mtime}-{}.img", meta.len());
     let tujuan = dir.join(&nama);
     if !tujuan.is_file() {
         std::fs::copy(&asli, &tujuan).ok()?;
@@ -99,13 +103,36 @@ fn avatar_berversi() -> Option<PathBuf> {
     Some(tujuan)
 }
 
-/// Simpan byte JPEG foto profil kustom langsung ke `data_dir/avatar.img`.
+/// Simpan byte JPEG foto profil kustom langsung ke `data_dir/avatar.img`
+/// lalu naikkan revisi agar seluruh titik UI langsung memperbarui gambar.
 pub fn simpan_avatar_lokal(bytes: &[u8]) -> Result<(), String> {
     let p = avatar_path().ok_or("folder data tidak tersedia")?;
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&p, bytes).map_err(|e| e.to_string())
+    std::fs::write(&p, bytes).map_err(|e| e.to_string())?;
+    AVATAR_REV.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    Ok(())
+}
+
+/// Hapus `avatar.img` dan seluruh salinan cache `avatar-*.img` agar avatar
+/// langsung kembali ke inisial/foto Google tanpa menunggu restart.
+pub fn hapus_avatar_lokal() {
+    if let Some(asli) = avatar_path() {
+        let _ = std::fs::remove_file(&asli);
+        if let Some(dir) = asli.parent() {
+            if let Ok(isi) = std::fs::read_dir(dir) {
+                for e in isi.flatten() {
+                    let n = e.file_name();
+                    let n = n.to_string_lossy();
+                    if n.starts_with("avatar-") && n.ends_with(".img") {
+                        let _ = std::fs::remove_file(e.path());
+                    }
+                }
+            }
+        }
+    }
+    AVATAR_REV.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// Satu definisi sesi untuk desktop & Android (`crates/kaset-core/src/auth.rs`).
@@ -229,9 +256,7 @@ pub fn keluar() {
     if let Some(p) = session_path() {
         let _ = std::fs::remove_file(p);
     }
-    if let Some(p) = avatar_path() {
-        let _ = std::fs::remove_file(p);
-    }
+    hapus_avatar_lokal();
 }
 
 fn b64url(bytes: &[u8]) -> String {
@@ -694,6 +719,18 @@ pub fn mulai_fetch_remote_config(db: Arc<Db>) {
             SUPABASE_URL,
             SUPABASE_ANON_KEY,
         ));
+        // Sinkronkan Trusted Clock dari header HTTP `Date` server (anti-exploit kalender).
+        if let Ok(resp) = rt.block_on(client.head(SUPABASE_URL).send()) {
+            if let Some(date_hdr) = resp
+                .headers()
+                .get(reqwest::header::DATE)
+                .and_then(|v| v.to_str().ok())
+            {
+                if kaset_core::seasonal_event::sync_server_time_from_http_date(&db, date_hdr) {
+                    crate::seasonal_ui::invalidasi_cache_seasonal();
+                }
+            }
+        }
     });
 }
 
@@ -1881,6 +1918,13 @@ impl Root {
     pub fn keluar_akun(&mut self, cx: &mut gpui::Context<Self>) {
         AUTH_GEN.fetch_add(1, Ordering::SeqCst);
         keluar();
+        let _ = kaset_core::seasonal_event::reset_account_local_state(&self.state.db);
+        let _ = kaset_core::db::set_setting(
+            &self.state.db,
+            kaset_core::seasonal_event::SETTINGS_KEY_LAST_USER_ID,
+            "",
+        );
+        crate::seasonal_ui::invalidasi_cache_seasonal();
         self.sync_sched.batal();
         self.auth = AuthState::default();
         self.auth_rx = None;
@@ -1956,8 +2000,18 @@ impl Root {
             berubah = true;
             match ev {
                 AuthEvent::LoginYoutube(s) => {
+                    let switched = kaset_core::seasonal_event::prepare_account_switch(
+                        &self.state.db,
+                        &s.user_id,
+                    )
+                    .unwrap_or(false);
+                    if switched {
+                        hapus_avatar_lokal();
+                    }
                     let tok = s.valid_provider_token().map(str::to_string);
                     self.auth.session = Some(*s);
+                    crate::seasonal_ui::sinkron_hadiah_dev(self);
+                    crate::seasonal_ui::invalidasi_cache_seasonal();
                     self.auth.error = None;
                     self.otp = None;
                     self.profile_menu = false;
@@ -2054,7 +2108,17 @@ impl Root {
             berubah = true;
             match ev {
                 AuthEvent::Login(s) => {
+                    let switched = kaset_core::seasonal_event::prepare_account_switch(
+                        &self.state.db,
+                        &s.user_id,
+                    )
+                    .unwrap_or(false);
+                    if switched {
+                        hapus_avatar_lokal();
+                    }
                     self.auth.session = Some(*s);
+                    crate::seasonal_ui::sinkron_hadiah_dev(self);
+                    crate::seasonal_ui::invalidasi_cache_seasonal();
                     self.auth.notice = Some("Login berhasil. Menyinkronkan…".into());
                     self.auth.error = None;
                     self.otp = None;

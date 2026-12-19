@@ -233,12 +233,29 @@ pub fn kunci(text: &mut String, caret: &mut Caret, ks: &Keystroke, maks: usize) 
                 return Aksi::Diam;
             }
             let masuk = match ks.key_char.as_deref() {
-                Some(c) if !c.is_empty() => Some(c.to_string()),
+                Some(c) if !c.is_empty() => {
+                    #[cfg(target_os = "windows")]
+                    {
+                        Some(terapkan_case_alfabet(
+                            c,
+                            ks.modifiers.shift,
+                            caps_lock_aktif(),
+                        ))
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        Some(c.to_string())
+                    }
+                }
                 _ if ks.key == "space" => Some(" ".to_string()),
                 _ if ks.key.chars().count() == 1
                     && ks.key.chars().all(|c| c.is_ascii_graphic()) =>
                 {
-                    Some(ks.key.clone())
+                    Some(terapkan_case_alfabet(
+                        &ks.key,
+                        ks.modifiers.shift,
+                        caps_lock_aktif(),
+                    ))
                 }
                 _ => None,
             };
@@ -250,5 +267,68 @@ pub fn kunci(text: &mut String, caret: &mut Caret, ks: &Keystroke, maks: usize) 
                 None => Aksi::Diam,
             }
         }
+    }
+}
+
+/// Baca status toggle Caps Lock langsung dari Win32 (`VK_CAPITAL`) karena
+/// `gpui-0.2.2` di Windows tidak selalu meneruskan Caps Lock ke `Keystroke::key_char`.
+#[cfg(target_os = "windows")]
+fn caps_lock_aktif() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL};
+    // Bit terendah (0x0001) menandakan status toggle Caps Lock sedang ON.
+    unsafe { (GetKeyState(VK_CAPITAL as i32) & 1) != 0 }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn caps_lock_aktif() -> bool {
+    false
+}
+
+/// Terapkan aturan kapitalisasi standar OS (`shift XOR caps_lock`) khusus untuk
+/// huruf alfabet ASCII, sambil membiarkan angka, simbol, spasi, dan karakter lain utuh.
+fn terapkan_case_alfabet(s: &str, shift: bool, caps_lock: bool) -> String {
+    let kapital = shift ^ caps_lock;
+    s.chars()
+        .map(|c| {
+            if c.is_ascii_alphabetic() {
+                if kapital {
+                    c.to_ascii_uppercase()
+                } else {
+                    c.to_ascii_lowercase()
+                }
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::terapkan_case_alfabet;
+
+    #[test]
+    fn kombinasi_shift_dan_caps_lock_pada_huruf() {
+        // Shift OFF, Caps OFF -> huruf kecil
+        assert_eq!(terapkan_case_alfabet("a", false, false), "a");
+        assert_eq!(terapkan_case_alfabet("A", false, false), "a");
+        // Shift ON, Caps OFF -> huruf kapital
+        assert_eq!(terapkan_case_alfabet("a", true, false), "A");
+        assert_eq!(terapkan_case_alfabet("A", true, false), "A");
+        // Shift OFF, Caps ON -> huruf kapital
+        assert_eq!(terapkan_case_alfabet("a", false, true), "A");
+        assert_eq!(terapkan_case_alfabet("z", false, true), "Z");
+        // Shift ON, Caps ON -> kembali huruf kecil
+        assert_eq!(terapkan_case_alfabet("A", true, true), "a");
+        assert_eq!(terapkan_case_alfabet("a", true, true), "a");
+    }
+
+    #[test]
+    fn angka_dan_simbol_tidak_diubah_caps_lock() {
+        assert_eq!(terapkan_case_alfabet("1", false, true), "1");
+        assert_eq!(terapkan_case_alfabet("!", true, true), "!");
+        assert_eq!(terapkan_case_alfabet("!", true, false), "!");
+        assert_eq!(terapkan_case_alfabet("@#_-", false, true), "@#_-");
+        assert_eq!(terapkan_case_alfabet(" ", false, true), " ");
     }
 }

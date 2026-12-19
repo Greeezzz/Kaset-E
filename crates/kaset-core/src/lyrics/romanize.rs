@@ -1856,4 +1856,32 @@ mod tests {
         // (None), bukan menyisakan aksara asli di keluaran romaji.
         assert_eq!(romanize_line("\u{2A6D6}野家", CjkScript::Japanese), None);
     }
+
+    #[test]
+    fn test_lirik_jp_cn_tradisional_dan_kr() {
+        // Jepang: campuran Kanji + Hiragana + Katakana
+        let jp = romanize_line("夜空のムコウへ走っていく", CjkScript::Japanese);
+        assert!(jp.as_deref().is_some_and(|s| !s.is_empty()), "JP: {jp:?}");
+        assert!(ada_sisa_cjk(jp.as_deref().unwrap()).is_none());
+
+        // Mandarin Traditional (termasuk 會, 記) & Simplified
+        let cn_trad = romanize_line("月光會不會記得今夜", CjkScript::Mandarin);
+        assert!(
+            cn_trad.as_deref().is_some_and(|s| !s.is_empty()),
+            "CN Traditional: {cn_trad:?}"
+        );
+        assert!(ada_sisa_cjk(cn_trad.as_deref().unwrap()).is_none());
+
+        let cn_simp = romanize_line("月光会不会记得今夜", CjkScript::Mandarin);
+        assert!(
+            cn_simp.as_deref().is_some_and(|s| !s.is_empty()),
+            "CN Simplified: {cn_simp:?}"
+        );
+        assert!(ada_sisa_cjk(cn_simp.as_deref().unwrap()).is_none());
+
+        // Korea: Hangul suku kata modern
+        let kr = romanize_line("너를 사랑해 오늘도 기억해", CjkScript::Korean);
+        assert!(kr.as_deref().is_some_and(|s| !s.is_empty()), "KR: {kr:?}");
+        assert!(ada_sisa_cjk(kr.as_deref().unwrap()).is_none());
+    }
 }

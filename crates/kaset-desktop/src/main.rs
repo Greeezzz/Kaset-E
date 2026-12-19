@@ -102,7 +102,7 @@ use crate::overlay::Overlay;
 use crate::queue_panel::PanelTab;
 
 #[cfg(target_os = "windows")]
-use crate::platform::{pasang_hook_titlebar, pasang_icon_jendela};
+use crate::platform::pasang_hook_titlebar;
 
 struct Root {
     rt: Arc<tokio::runtime::Runtime>,
@@ -1034,7 +1034,10 @@ fn main() {
                     // alat otomasi (window gpui default-nya tanpa judul).
                     window.set_window_title("Kaset");
                     #[cfg(target_os = "windows")]
-                    pasang_icon_jendela(window);
+                    {
+                        let slug = seasonal_ui::aktif_season_slug(&state.db);
+                        platform::pasang_icon_musiman(window, slug.as_deref());
+                    }
                     #[cfg(target_os = "windows")]
                     pasang_hook_titlebar(window);
                     let root = cx.new(|cx| {

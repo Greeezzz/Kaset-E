@@ -45,6 +45,31 @@ impl Root {
                     cx.notify();
                 }
             },
+            files::PickResult::CropSource {
+                target,
+                path,
+                bytes,
+                img_w,
+                img_h,
+            } => {
+                self.overlay = Some(crate::overlay::Overlay::CropImage {
+                    target,
+                    preview_path: path,
+                    raw_bytes: bytes,
+                    img_w,
+                    img_h,
+                    zoom: 1.0,
+                    pan_x: 0.0,
+                    pan_y: 0.0,
+                    dragging: false,
+                    last_mouse: None,
+                });
+                cx.notify();
+            }
+            files::PickResult::CropError(err) => {
+                self.show_toast(format!("Gambar gagal dibuka: {err}"), ToastKind::Danger);
+                cx.notify();
+            }
             files::PickResult::Cover {
                 playlist_id,
                 name,
@@ -66,7 +91,7 @@ impl Root {
                             db::set_setting(&self.state.db, "profil_avatar_pending_upload", "1");
                         let _ = db::set_setting(&self.state.db, "profil_avatar_reset_google", "0");
                         self.jadwalkan_auto_sync();
-                        self.show_toast("Foto profil diperbarui", ToastKind::Ok);
+                        self.show_toast("Foto profil berhasil diperbarui", ToastKind::Ok);
                     }
                     cx.notify();
                 }
@@ -80,13 +105,76 @@ impl Root {
         }
     }
 
-    /// Kembalikan foto profil ke foto bawaan akun Google.
+    /// Terapkan hasil Crop 1:1 dari modal `Overlay::CropImage`.
+    pub(crate) fn terapkan_crop_aktif(&mut self, cx: &mut Context<Self>) {
+        let Some(crate::overlay::Overlay::CropImage {
+            target,
+            raw_bytes,
+            img_w,
+            img_h,
+            zoom,
+            pan_x,
+            pan_y,
+            ..
+        }) = self.overlay.take()
+        else {
+            return;
+        };
+
+        let side = img_w.min(img_h).max(1) as f32 / zoom.clamp(1.0, 4.0);
+        let disp_scale = 260.0 / side;
+        let center_x = (0.5 - (pan_x / disp_scale) / (img_w.max(1) as f32)).clamp(0.0, 1.0);
+        let center_y = (0.5 - (pan_y / disp_scale) / (img_h.max(1) as f32)).clamp(0.0, 1.0);
+
+        match kaset_core::playlist_cover::crop_and_encode(&raw_bytes, center_x, center_y, zoom) {
+            Ok(jpeg_bytes) => match target {
+                files::CropTarget::Avatar => {
+                    if let Err(e) = auth_sync::simpan_avatar_lokal(&jpeg_bytes) {
+                        self.show_toast(format!("Gagal simpan avatar: {e}"), ToastKind::Danger);
+                    } else {
+                        let _ =
+                            db::set_setting(&self.state.db, "profil_avatar_pending_upload", "1");
+                        let _ = db::set_setting(&self.state.db, "profil_avatar_reset_google", "0");
+                        self.jadwalkan_auto_sync();
+                        self.show_toast("Foto profil berhasil diperbarui", ToastKind::Ok);
+                    }
+                }
+                files::CropTarget::PlaylistCover(playlist_id) => {
+                    let saved = (|| -> Result<String, String> {
+                        let dir = kaset_core::paths::playlist_covers_dir()
+                            .ok_or_else(|| "folder data tidak tersedia".to_string())?;
+                        let name = kaset_core::playlist_cover::file_name_for(playlist_id);
+                        kaset_core::playlist_cover::write(&dir, &name, &jpeg_bytes)
+                            .map_err(|e| format!("gagal menyimpan cover: {e}"))?;
+                        Ok(name)
+                    })();
+                    match saved {
+                        Ok(name) => self.terapkan_cover_playlist(playlist_id, name, cx),
+                        Err(e) => self.show_toast(e, ToastKind::Danger),
+                    }
+                }
+            },
+            Err(e) => self.show_toast(format!("Crop gagal: {e}"), ToastKind::Danger),
+        }
+        self.tahan_klik();
+        cx.notify();
+    }
+
+    /// Kembalikan foto profil ke foto bawaan akun Google / inisial lokal.
     pub(crate) fn reset_avatar_google(&mut self, cx: &mut Context<Self>) {
+        auth_sync::hapus_avatar_lokal();
         let _ = db::set_setting(&self.state.db, "profil_avatar_pending_upload", "0");
         let _ = db::set_setting(&self.state.db, "profil_avatar_reset_google", "1");
         let _ = db::set_setting(&self.state.db, "profil_avatar_cached_url", "");
         self.jadwalkan_auto_sync();
-        self.show_toast("Foto profil direset ke Google", ToastKind::Info);
+        self.show_toast(
+            if self.auth.masuk() {
+                "Foto profil direset ke Google"
+            } else {
+                "Foto profil dihapus"
+            },
+            ToastKind::Info,
+        );
         cx.notify();
     }
 
@@ -120,7 +208,7 @@ impl Root {
         }
         self.selesaikan_cover(id, cx);
         self.jadwalkan_auto_sync();
-        self.show_toast("Cover playlist diperbarui", ToastKind::Ok);
+        self.show_toast("Cover playlist berhasil diperbarui", ToastKind::Ok);
     }
 
     /// Tombol `PILIH COVER` di modal edit: dialog gambar native.
@@ -149,7 +237,7 @@ impl Root {
         }
         self.selesaikan_cover(id, cx);
         self.jadwalkan_auto_sync();
-        self.show_toast("Cover dihapus", ToastKind::Info);
+        self.show_toast("Cover playlist dihapus", ToastKind::Info);
     }
 
     fn selesaikan_cover(&mut self, id: i64, cx: &mut Context<Self>) {

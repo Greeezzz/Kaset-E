@@ -34,8 +34,8 @@ pub(crate) fn ticks_on() -> bool {
 }
 
 const MAX_INFLIGHT: usize = 4;
-/// Batas entri cache cover/ambient agar sesi berjam-jam tidak tumbuh tanpa batas.
-const MAX_ENTRI_NAMA: usize = 512;
+/// Batas entri cache cover/ambient di memori agar RAM tetap hemat (cover tetap di disk).
+const MAX_ENTRI_NAMA: usize = 64;
 const MAX_BYTES: usize = 5 * 1024 * 1024;
 const TANGGA: &[&str] = &["maxresdefault", "sddefault", "hqdefault", "mqdefault"];
 

@@ -647,6 +647,11 @@ impl Root {
             .unwrap_or_default();
         let home_recent = muat_recent(&state, 6);
         let yt_liked_mode = kaset_core::import::bersihkan::mode_tersimpan(&state.db);
+        let lyrics_roman_awal = db::get_setting(&state.db, "lyrics.romanized")
+            .ok()
+            .flatten()
+            .map(|v| v != "false" && v != "0")
+            .unwrap_or(true);
 
         auth_sync::mulai_fetch_remote_config(state.db.clone());
 
@@ -720,7 +725,7 @@ impl Root {
             pick_queue: files::queue(),
             lyrics_offset: 0,
             lyrics_tools: false,
-            lyrics_roman: false,
+            lyrics_roman: lyrics_roman_awal,
             lyrics_trans: false,
             lyrics_trans_loading: false,
             lyrics_roman_lines: Vec::new(),
@@ -936,12 +941,12 @@ impl Root {
                         cx.notify();
                         return false;
                     }
-                    root.anim_phase = (root.anim_phase + 0.033).fract();
-                    root.border_clock =
-                        (root.border_clock + 0.033) % crate::border_spec::CLOCK_WRAP;
+                    let dt = anim::FRAME_MS as f32 / 1000.0;
+                    root.anim_phase = (root.anim_phase + dt).fract();
+                    root.border_clock = (root.border_clock + dt) % crate::border_spec::CLOCK_WRAP;
                     if root.dek_terlihat() {
                         let memutar = matches!(root.audio_snap.status, PlaybackStatus::Playing);
-                        root.reel.maju(memutar, anim::FRAME_MS as f32 / 1000.0);
+                        root.reel.maju(memutar, dt);
                     } else {
                         root.reel.rem();
                     }

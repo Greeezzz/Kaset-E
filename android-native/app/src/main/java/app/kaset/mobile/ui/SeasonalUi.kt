@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -89,6 +91,7 @@ data class SeasonalEventUi(
     val borderId: String,
     val borderUnlocked: Boolean,
     val dailyQuests: List<SeasonalQuestUi>,
+    val clockUnverified: Boolean = false,
 )
 
 data class ProfileRewardsUi(
@@ -179,7 +182,7 @@ fun AvatarWithBorder(
         ) {
             if (!photoUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = coilModel(context, photoUrl, upgrade = false),
+                    model = coilModel(context, photoUrl, upgrade = false, cacheRev = ImageCacheRev.avatar),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -304,8 +307,12 @@ fun SeasonalEventCard(
                             fontFamily = FontFamily.Monospace,
                         )
                         Text(
-                            text = "${event.startDate} — ${event.endDate}",
-                            color = Color(0xFF7D8590),
+                            text = if (event.clockUnverified) {
+                                "${event.startDate} — ${event.endDate} · WAKTU PERLU SINKRON"
+                            } else {
+                                "${event.startDate} — ${event.endDate}"
+                            },
+                            color = if (event.clockUnverified) Color(0xFFF59E0B) else Color(0xFF7D8590),
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                         )
@@ -397,16 +404,150 @@ fun SeasonalEventCard(
 }
 
 /**
- * Helper ringan berbasis tanggal lokal perangkat agar `SeasonalEventCard` langsung
- * muncul otomatis sesuai periode event (Winter/Spring/Summer/Fall/Ramadhan/Lebaran)
- * dan siap disambungkan ke hasil FFI `evaluateSeasonalEvents`.
+ * Trusted Clock Android anti-time-travel: menggabungkan waktu HTTP `Date` server,
+ * `SystemClock.elapsedRealtime()` (monotonik, kebal ubah tanggal OS), dan high-water mark
+ * persisten di `kaset_seasonal` SharedPreferences.
  */
+object AndroidTrustedClock {
+    private const val DRIFT_TOLERANCE_MS = 10L * 60_000L
+    private const val BACKWARD_TOLERANCE_MS = 5L * 60_000L
+    private const val FORWARD_UNVERIFIED_MAX_MS = 18L * 3_600_000L
+    private const val KEY_HIGH_WATER = "clock_high_water_ms"
+    private const val KEY_SERVER_SYNC = "clock_server_sync_ms"
+
+    @Volatile
+    private var anchorServerMs: Long = 0L
+
+    @Volatile
+    private var anchorElapsedMs: Long = 0L
+
+    /** Tarik header HTTP `Date` dari server di thread IO untuk mengkalibrasi Trusted Clock. */
+    fun syncFromServer(context: android.content.Context) {
+        val srvMs = runCatching {
+            val conn = (java.net.URL("https://www.gstatic.com/generate_204").openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                connectTimeout = 5_000
+                readTimeout = 5_000
+                useCaches = false
+            }
+            try {
+                conn.connect()
+                conn.date
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault(0L)
+        if (srvMs > 1_700_000_000_000L) {
+            anchorServerMs = srvMs
+            anchorElapsedMs = android.os.SystemClock.elapsedRealtime()
+            val prefs = context.getSharedPreferences("kaset_seasonal", android.content.Context.MODE_PRIVATE)
+            val hw = prefs.getLong(KEY_HIGH_WATER, 0L)
+            prefs.edit()
+                .putLong(KEY_SERVER_SYNC, srvMs)
+                .putLong(KEY_HIGH_WATER, maxOf(hw, srvMs))
+                .apply()
+        }
+    }
+
+    /** Kembalikan `(effectiveUtcMs, clockTrusted)`. */
+    fun now(context: android.content.Context?): Pair<Long, Boolean> {
+        val osNow = System.currentTimeMillis()
+        val prefs = context?.getSharedPreferences("kaset_seasonal", android.content.Context.MODE_PRIVATE)
+        val highWater = prefs?.getLong(KEY_HIGH_WATER, 0L) ?: 0L
+
+        val srv = anchorServerMs
+        if (srv > 0L) {
+            val elapsed = (android.os.SystemClock.elapsedRealtime() - anchorElapsedMs).coerceAtLeast(0L)
+            val trustedNow = srv + elapsed
+            if (prefs != null && trustedNow > highWater) {
+                prefs.edit().putLong(KEY_HIGH_WATER, trustedNow).apply()
+            }
+            if (kotlin.math.abs(osNow - trustedNow) > DRIFT_TOLERANCE_MS) {
+                return trustedNow to false
+            }
+            return trustedNow to true
+        }
+
+        if (highWater > 0L) {
+            if (osNow + BACKWARD_TOLERANCE_MS < highWater) {
+                return highWater to false
+            }
+            if (osNow > highWater + FORWARD_UNVERIFIED_MAX_MS) {
+                return highWater to false
+            }
+        }
+
+        if (prefs != null && osNow > highWater) {
+            prefs.edit().putLong(KEY_HIGH_WATER, osNow).apply()
+        }
+        return osNow to true
+    }
+}
+
+/**
+ * Bersihkan seluruh state seasonal per-akun di SharedPreferences saat logout atau ganti akun,
+ * sambil mempertahankan high-water mark Trusted Clock agar logout tidak membypass anti-exploit.
+ */
+fun clearAndroidSeasonalAccountPrefs(context: android.content.Context) {
+    val prefs = context.getSharedPreferences("kaset_seasonal", android.content.Context.MODE_PRIVATE)
+    val ed = prefs.edit()
+    for (k in prefs.all.keys) {
+        if (k == "clock_high_water_ms" || k == "clock_server_sync_ms") continue
+        ed.remove(k)
+    }
+    ed.apply()
+}
+
+/** Kunci tanggal lokal `YYYY-MM-DD` berdasarkan zona waktu perangkat (bukan UTC). */
+fun localTodayYmd(nowMs: Long = System.currentTimeMillis()): String {
+    val cal = java.util.Calendar.getInstance()
+    cal.timeInMillis = nowMs
+    val year = cal.get(java.util.Calendar.YEAR)
+    val month = cal.get(java.util.Calendar.MONTH) + 1
+    val day = cal.get(java.util.Calendar.DAY_OF_MONTH)
+    return String.format(java.util.Locale.US, "%04d-%02d-%02d", year, month, day)
+}
+
+/** Catat aktivitas dengar harian (durasi ms + videoId) ketat untuk tanggal lokal hari ini (Trusted Clock). */
+fun recordAndroidSeasonalListen(
+    context: android.content.Context,
+    videoId: String,
+    deltaMs: Long,
+) {
+    if (deltaMs <= 0L && videoId.isBlank()) return
+    val (effMs, trusted) = AndroidTrustedClock.now(context)
+    if (!trusted) return
+    val ymd = localTodayYmd(effMs)
+    val prefs = context.getSharedPreferences("kaset_seasonal", android.content.Context.MODE_PRIVATE)
+    val listenKey = "today_listen_ms_$ymd"
+    val tracksKey = "today_tracks_$ymd"
+    val curMs = prefs.getLong(listenKey, 0L) + deltaMs.coerceAtLeast(0L)
+    val tracks = prefs.getStringSet(tracksKey, emptySet())?.toMutableSet() ?: mutableSetOf()
+    if (videoId.isNotBlank()) tracks.add(videoId)
+    prefs.edit()
+        .putLong(listenKey, curMs)
+        .putStringSet(tracksKey, tracks)
+        .apply()
+}
+
+/** Catat interaksi harian (like / tambah lagu ke playlist) ketat untuk tanggal lokal hari ini (Trusted Clock). */
+fun recordAndroidSeasonalInteraction(context: android.content.Context) {
+    val (effMs, trusted) = AndroidTrustedClock.now(context)
+    if (!trusted) return
+    val ymd = localTodayYmd(effMs)
+    val prefs = context.getSharedPreferences("kaset_seasonal", android.content.Context.MODE_PRIVATE)
+    val key = "today_interact_$ymd"
+    prefs.edit().putInt(key, prefs.getInt(key, 0) + 1).apply()
+}
+
 fun resolveLocalSeasonalEventUi(
     context: android.content.Context? = null,
-    recentTracksCount: Int = 0,
-    hasPlaylistOrLike: Boolean = false,
-): SeasonalEventUi {
+    @Suppress("UNUSED_PARAMETER") recentTracksCount: Int = 0,
+    @Suppress("UNUSED_PARAMETER") hasPlaylistOrLike: Boolean = false,
+): SeasonalEventUi? {
+    val (effMs, clockTrusted) = AndroidTrustedClock.now(context)
     val cal = java.util.Calendar.getInstance()
+    cal.timeInMillis = effMs
     val year = cal.get(java.util.Calendar.YEAR)
     val month = cal.get(java.util.Calendar.MONTH) + 1
     val day = cal.get(java.util.Calendar.DAY_OF_MONTH)
@@ -418,11 +559,19 @@ fun resolveLocalSeasonalEventUi(
 
     data class Window(val key: String, val kind: String, val yr: Int, val title: String, val s: String, val e: String)
 
+    // Jendela 14 hari (2 minggu) per event, sinkron dengan `kaset-core/src/seasonal_event.rs`.
     val hijri = listOf(
-        Triple(2025, "2025-03-01" to "2025-03-30", "2025-03-31" to "2025-04-06"),
-        Triple(2026, "2026-02-18" to "2026-03-19", "2026-03-20" to "2026-03-26"),
-        Triple(2027, "2027-02-08" to "2027-03-09", "2027-03-10" to "2027-03-16"),
-        Triple(2028, "2028-01-28" to "2028-02-26", "2028-02-27" to "2028-03-04"),
+        Triple(2025, "2025-03-17" to "2025-03-30", "2025-03-31" to "2025-04-13"),
+        Triple(2026, "2026-03-06" to "2026-03-19", "2026-03-20" to "2026-04-02"),
+        Triple(2027, "2027-02-24" to "2027-03-09", "2027-03-10" to "2027-03-23"),
+        Triple(2028, "2028-02-13" to "2028-02-26", "2028-02-27" to "2028-03-11"),
+        Triple(2029, "2029-02-01" to "2029-02-14", "2029-02-15" to "2029-02-28"),
+        Triple(2030, "2030-01-21" to "2030-02-03", "2030-02-04" to "2030-02-17"),
+        Triple(2031, "2031-01-11" to "2031-01-24", "2031-01-25" to "2031-02-07"),
+        Triple(2032, "2031-12-31" to "2032-01-13", "2032-01-14" to "2032-01-27"),
+        Triple(2033, "2032-12-19" to "2033-01-01", "2033-01-02" to "2033-01-15"),
+        Triple(2034, "2033-12-09" to "2033-12-22", "2033-12-23" to "2034-01-05"),
+        Triple(2035, "2034-11-28" to "2034-12-11", "2034-12-12" to "2034-12-25"),
     )
 
     var win: Window? = null
@@ -440,22 +589,29 @@ fun resolveLocalSeasonalEventUi(
     }
 
     if (win == null) {
-        win = when (month) {
-            12 -> Window("winter_$year", "winter", year, "Winter $year", "$year-12-01", "${year + 1}-02-28")
-            1, 2 -> Window("winter_${year - 1}", "winter", year - 1, "Winter ${year - 1}", "${year - 1}-12-01", "$year-02-28")
-            3, 4, 5 -> Window("spring_$year", "spring", year, "Spring $year", "$year-03-01", "$year-05-31")
-            6, 7, 8 -> Window("summer_$year", "summer", year, "Summer $year", "$year-06-01", "$year-08-31")
-            else -> Window("fall_$year", "fall", year, "Fall $year", "$year-09-01", "$year-11-30")
-        }
+        val globals = listOf(
+            Window("winter_$year", "winter", year, "Winter $year", "$year-12-18", "$year-12-31"),
+            Window("spring_$year", "spring", year, "Spring $year", "$year-03-20", "$year-04-02"),
+            Window("summer_$year", "summer", year, "Summer $year", "$year-06-21", "$year-07-04"),
+            Window("fall_$year", "fall", year, "Fall $year", "$year-10-18", "$year-10-31"),
+        )
+        win = globals.firstOrNull { ymd >= it.s && ymd <= it.e }
     }
+
+    if (win == null) return null
 
     val prefs = context?.getSharedPreferences("kaset_seasonal", android.content.Context.MODE_PRIVATE)
     var pts = prefs?.getInt("pts_${win.key}", 0) ?: 0
-    val q1Done = recentTracksCount >= 5
-    val q2Done = recentTracksCount >= 3
-    val q3Done = hasPlaylistOrLike
+    // Progres dihitung ketat untuk rentang 00:00:00..23:59:59 hari lokal `ymd` (bukan total riwayat).
+    val todayListenMs = prefs?.getLong("today_listen_ms_$ymd", 0L) ?: 0L
+    val todayTracksCount = prefs?.getStringSet("today_tracks_$ymd", emptySet())?.size ?: 0
+    val todayInteractCount = prefs?.getInt("today_interact_$ymd", 0) ?: 0
 
-    if (prefs != null) {
+    val q1Done = clockTrusted && todayListenMs >= 900_000L
+    val q2Done = clockTrusted && todayTracksCount >= 3
+    val q3Done = clockTrusted && todayInteractCount >= 1
+
+    if (prefs != null && clockTrusted) {
         val claimedKey = "claimed_${win.key}_$ymd"
         val claimed = prefs.getStringSet(claimedKey, emptySet())?.toMutableSet() ?: mutableSetOf()
         var dirty = false
@@ -493,10 +649,11 @@ fun resolveLocalSeasonalEventUi(
         borderId = "border_${win.key}",
         borderUnlocked = pts >= 100,
         dailyQuests = listOf(
-            SeasonalQuestUi("listen_15m", "Dengerin musik 15 menit", if (q1Done) 900_000 else 0, 900_000, 15, q1Done),
-            SeasonalQuestUi("play_3_tracks", "Putar 3 lagu berbeda", recentTracksCount.coerceAtMost(3).toLong(), 3, 10, q2Done),
-            SeasonalQuestUi("interact_1", "Like atau tambah 1 lagu ke playlist", if (q3Done) 1 else 0, 1, 10, q3Done),
+            SeasonalQuestUi("listen_15m", "Dengerin musik 15 menit", todayListenMs.coerceAtMost(900_000L), 900_000L, 15, q1Done),
+            SeasonalQuestUi("play_3_tracks", "Putar 3 lagu berbeda", todayTracksCount.coerceAtMost(3).toLong(), 3L, 10, q2Done),
+            SeasonalQuestUi("interact_1", "Like atau tambah 1 lagu ke playlist", todayInteractCount.coerceAtMost(1).toLong(), 1L, 10, q3Done),
         ),
+        clockUnverified = !clockTrusted,
     )
 }
 
@@ -842,7 +999,7 @@ fun ProfileSettingsSheet(
                 }
             }
 
-            // 01 // PROFILE BORDERS — langsung di atas, pratinjau memakai fotomu
+            // 01 // PROFILE BORDERS — grid 3 kolom penuh rata lebar & tinggi seragam
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ProfileSectionTitle("01 // PROFILE BORDERS")
                 Text(
@@ -850,42 +1007,52 @@ fun ProfileSettingsSheet(
                     color = Color(0xFF8B949E),
                     fontSize = 12.sp,
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val noneActive = rewards.equippedBorder == null
-                    ProfileBorderCard(
-                        label = "DEFAULT",
-                        status = if (noneActive) "TERPASANG" else "PASANG",
-                        isDev = false,
-                        initials = initials,
-                        photoUrl = photoUrl,
-                        borderId = null,
-                        active = noneActive,
-                        unlocked = true,
-                        accent = Color(0xFF7DD3FC),
-                        onClick = if (noneActive) null else ({ onEquipBorder(null) }),
-                    )
+                val allBorderItems = buildList<Triple<String?, String, Boolean>> {
+                    add(Triple(null, "DEFAULT", false))
                     catalogBorders.forEach { (bid, label, isDev) ->
-                        val unlocked = bid in rewards.unlockedBorders
-                        val active = rewards.equippedBorder == bid
-                        ProfileBorderCard(
-                            label = label,
-                            status = when {
-                                active -> "TERPASANG"
-                                unlocked -> "PASANG"
-                                else -> "TERKUNCI"
-                            },
-                            isDev = isDev,
-                            initials = initials,
-                            photoUrl = photoUrl,
-                            borderId = bid,
-                            active = active,
-                            unlocked = unlocked,
-                            accent = eventAccentColor(parseRewardId(bid).first),
-                            onClick = if (unlocked && !active) ({ onEquipBorder(bid) }) else null,
-                        )
+                        add(Triple(bid, label, isDev))
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    allBorderItems.chunked(3).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Max),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowItems.forEach { (bid, label, isDev) ->
+                                val unlocked = bid == null || bid in rewards.unlockedBorders
+                                val active = rewards.equippedBorder == bid
+                                val accent = if (bid == null) {
+                                    Color(0xFF7DD3FC)
+                                } else {
+                                    eventAccentColor(parseRewardId(bid).first)
+                                }
+                                ProfileBorderCard(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                    label = label,
+                                    status = when {
+                                        active -> "TERPASANG"
+                                        unlocked -> "PASANG"
+                                        else -> "TERKUNCI"
+                                    },
+                                    isDev = isDev,
+                                    initials = initials,
+                                    photoUrl = photoUrl,
+                                    borderId = bid,
+                                    active = active,
+                                    unlocked = unlocked,
+                                    accent = accent,
+                                    onClick = if (unlocked && !active) ({ onEquipBorder(bid) }) else null,
+                                )
+                            }
+                            repeat(3 - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }
@@ -951,10 +1118,10 @@ private fun ProfileBorderCard(
     unlocked: Boolean,
     accent: Color,
     onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = Modifier
-            .width(104.dp)
+        modifier = modifier
             .then(
                 if (onClick != null) {
                     Modifier.clickable(role = Role.RadioButton, onClickLabel = "Pasang border $label", onClick = onClick)
@@ -970,65 +1137,69 @@ private fun ProfileBorderCard(
         color = Color(0xFF14171C),
         border = BorderStroke(if (active) 2.dp else 1.dp, if (active) accent else Color(0xFF2D333B)),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            AvatarWithBorder(
-                initials = initials,
-                equippedBorder = borderId,
-                size = 80.dp,
-                photoUrl = photoUrl,
-                locked = !unlocked,
-            )
-            Text(
-                text = label,
-                color = Color(0xFFE6EDF3),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-            )
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                AvatarWithBorder(
+                    initials = initials,
+                    equippedBorder = borderId,
+                    size = 76.dp,
+                    photoUrl = photoUrl,
+                    locked = !unlocked,
+                )
+                Text(
+                    text = label,
+                    color = Color(0xFFE6EDF3),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = status,
+                    color = if (active || unlocked) accent else Color(0xFF8B949E),
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             if (isDev) {
                 Surface(
                     shape = RoundedCornerShape(3.dp),
-                    color = accent.copy(alpha = 0.18f),
-                    border = BorderStroke(0.75.dp, accent.copy(alpha = 0.7f)),
+                    color = accent.copy(alpha = 0.2f),
+                    border = BorderStroke(0.75.dp, accent.copy(alpha = 0.8f)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 6.dp, end = 6.dp),
                 ) {
                     Text(
                         text = "DEV",
                         color = accent,
-                        fontSize = 9.sp,
+                        fontSize = 8.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                     )
                 }
             }
-            Text(
-                text = status,
-                color = if (active || unlocked) accent else Color(0xFF8B949E),
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
     }
 }
 
 /**
- * Pembungkus sheet Pengaturan Profil: pemilih foto (galeri), ubah nama, pemuatan
- * hadiah, dan penyimpanan pilihan. Dipanggil dari Beranda dan Pengaturan supaya
- * keduanya membuka tempat yang SAMA.
+ * Pembungkus sheet Pengaturan Profil: pemilih foto (galeri + crop 1:1 lingkaran),
+ * ubah nama, pemuatan hadiah, dan penyimpanan pilihan.
  */
 @Composable
 fun ProfileSettingsSheetHost(
@@ -1038,14 +1209,28 @@ fun ProfileSettingsSheetHost(
 ) {
     val context = LocalContext.current
     var tick by remember { mutableStateOf(0) }
+    var pendingCropBytes by remember { mutableStateOf<ByteArray?>(null) }
     val rewards = remember(tick, model.auth?.email) {
         loadAndroidProfileRewards(context, model.auth?.email)
     }
     val pilihFoto = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         bacaBytes(context, uri)
-            .onSuccess { bytes -> model.gantiAvatar(bytes, ekstensiBerkas(context, uri)) }
+            .onSuccess { bytes -> pendingCropBytes = bytes }
             .onFailure { model.laporGalat(it.message ?: "gambar tidak bisa dibaca") }
+    }
+    val cropSrc = pendingCropBytes
+    if (cropSrc != null) {
+        ImageCropDialog(
+            imageBytes = cropSrc,
+            title = "CROP FOTO PROFIL 1:1",
+            isCircular = true,
+            onConfirm = { cropped ->
+                pendingCropBytes = null
+                model.gantiAvatar(cropped, "jpg")
+            },
+            onDismiss = { pendingCropBytes = null },
+        )
     }
     ProfileSettingsSheet(
         displayName = model.profil?.name?.takeIf { it.isNotBlank() } ?: "Kaset Listener",

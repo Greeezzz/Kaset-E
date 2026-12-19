@@ -5,6 +5,10 @@
 //! `remote_config` Supabase (misalnya koreksi ±1 hari hasil sidang isbat).
 
 use std::collections::{BTreeSet, HashMap};
+#[cfg(not(test))]
+use std::sync::{Mutex, OnceLock};
+#[cfg(not(test))]
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +27,23 @@ pub const SETTINGS_KEY_EQUIPPED_BORDER: &str = "profile.equipped_border";
 pub const SETTINGS_KEY_UNLOCKED_BORDERS: &str = "profile.unlocked_borders";
 pub const SETTINGS_KEY_UNLOCKED_COLLECTIBLES: &str = "profile.unlocked_collectibles";
 pub const SETTINGS_KEY_FEATURED_COLLECTIBLES: &str = "profile.featured_collectibles";
+
+/// Kunci Trusted Clock anti-time-travel (high-water mark & sinkronisasi server).
+pub const SETTINGS_KEY_CLOCK_HIGH_WATER: &str = "seasonal.clock_high_water_ms";
+pub const SETTINGS_KEY_CLOCK_SERVER_SYNC: &str = "seasonal.clock_server_sync_ms";
+/// Kunci identifikasi akun terakhir agar pergantian akun membersihkan state lokal.
+pub const SETTINGS_KEY_LAST_USER_ID: &str = "auth.last_user_id";
+
+/// Toleransi selisih jam OS vs waktu terpercaya (10 menit).
+const CLOCK_DRIFT_TOLERANCE_MS: i64 = 10 * 60_000;
+/// Toleransi mundur minor (mis. NTP jitter 5 menit).
+const CLOCK_BACKWARD_TOLERANCE_MS: i64 = 5 * 60_000;
+/// Batas lompatan maju tanpa konfirmasi server (18 jam) — mencegah exploit maju +1 hari / +30 hari offline.
+const CLOCK_FORWARD_UNVERIFIED_MAX_MS: i64 = 18 * 3_600_000;
+
+/// Jangkar waktu server berbasis jam monotonik proses (kebal ubah tanggal OS).
+#[cfg(not(test))]
+static SERVER_CLOCK_ANCHOR: OnceLock<Mutex<Option<(Instant, i64)>>> = OnceLock::new();
 
 /// Target poin untuk membuka Collectible bertahun (mis. `Winter 2026`).
 pub const MILESTONE_COLLECTIBLE_POINTS: u32 = 40;
@@ -216,6 +237,9 @@ pub struct ActiveSeasonalEvent {
     pub border_id: String,
     pub border_unlocked: bool,
     pub daily_quests: Vec<DailyQuestStatus>,
+    /// `true` jika jam perangkat terdeteksi melompat/belum terverifikasi server sehingga klaim quest dibekukan.
+    #[serde(default)]
+    pub clock_unverified: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -233,6 +257,9 @@ pub struct SeasonalEvaluationResult {
     pub active_events: Vec<ActiveSeasonalEvent>,
     pub newly_unlocked_collectibles: Vec<String>,
     pub newly_unlocked_borders: Vec<String>,
+    /// `true` jika klaim quest & hadiah dibekukan karena anomali jam perangkat.
+    #[serde(default)]
+    pub clock_unverified: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -244,21 +271,22 @@ struct StoredEventProgress {
     claimed_quests: HashMap<String, Vec<String>>,
 }
 
-// ── Tabel Tanggal Hijriah (Ramadhan & Lebaran 2025–2035) ─────────────────────
+// ── Tabel Tanggal Hijriah (Ramadhan & Lebaran 2025–2035, masing-masing 14 hari) ──
 // Format: (tahun_masehi, mulai_ramadhan, akhir_ramadhan, mulai_lebaran, akhir_lebaran)
+// Ramadhan = 14 hari menuju akhir bulan; Lebaran = 14 hari mulai 1 Syawal (tanpa tumpang tindih).
 // Tanggal estimasi astronomis (hisab); dapat dioverride ±1 hari lewat `SeasonalRemoteOverride`.
 const HIJRI_EVENTS: &[(i32, &str, &str, &str, &str)] = &[
-    (2025, "2025-03-01", "2025-03-30", "2025-03-31", "2025-04-06"),
-    (2026, "2026-02-18", "2026-03-19", "2026-03-20", "2026-03-26"),
-    (2027, "2027-02-08", "2027-03-09", "2027-03-10", "2027-03-16"),
-    (2028, "2028-01-28", "2028-02-26", "2028-02-27", "2028-03-04"),
-    (2029, "2029-01-16", "2029-02-14", "2029-02-15", "2029-02-21"),
-    (2030, "2030-01-05", "2030-02-03", "2030-02-04", "2030-02-10"),
-    (2031, "2030-12-26", "2031-01-24", "2031-01-25", "2031-01-31"),
-    (2032, "2031-12-15", "2032-01-13", "2032-01-14", "2032-01-20"),
-    (2033, "2032-12-03", "2033-01-01", "2033-01-02", "2033-01-08"),
-    (2034, "2033-11-23", "2033-12-22", "2033-12-23", "2033-12-29"),
-    (2035, "2034-11-12", "2034-12-11", "2034-12-12", "2034-12-18"),
+    (2025, "2025-03-17", "2025-03-30", "2025-03-31", "2025-04-13"),
+    (2026, "2026-03-06", "2026-03-19", "2026-03-20", "2026-04-02"),
+    (2027, "2027-02-24", "2027-03-09", "2027-03-10", "2027-03-23"),
+    (2028, "2028-02-13", "2028-02-26", "2028-02-27", "2028-03-11"),
+    (2029, "2029-02-01", "2029-02-14", "2029-02-15", "2029-02-28"),
+    (2030, "2030-01-21", "2030-02-03", "2030-02-04", "2030-02-17"),
+    (2031, "2031-01-11", "2031-01-24", "2031-01-25", "2031-02-07"),
+    (2032, "2031-12-31", "2032-01-13", "2032-01-14", "2032-01-27"),
+    (2033, "2032-12-19", "2033-01-01", "2033-01-02", "2033-01-15"),
+    (2034, "2033-12-09", "2033-12-22", "2033-12-23", "2034-01-05"),
+    (2035, "2034-11-28", "2034-12-11", "2034-12-12", "2034-12-25"),
 ];
 
 // ── Helper Tanggal & Wilayah ─────────────────────────────────────────────────
@@ -267,70 +295,55 @@ fn format_ymd(y: i32, m: u32, d: u32) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn is_leap_year(y: i32) -> bool {
-    (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)
-}
-
-fn is_indonesia_context(lang: &str, tz_offset_min: i32) -> bool {
-    let lang_lower = lang.trim().to_ascii_lowercase();
-    if lang_lower == "id" || lang_lower.starts_with("id-") || lang_lower.starts_with("id_") {
-        return true;
-    }
-    // WIB (+7 = 420), WITA (+8 = 480), WIT (+9 = 540)
-    matches!(tz_offset_min, 420 | 480 | 540)
+/// Deteksi apakah perangkat berada dalam konteks Indonesia (locale `id*` atau zona waktu WIB/WITA/WIT).
+pub fn is_indonesia_context(lang: &str, tz_offset_min: i32) -> bool {
+    let lower = lang.trim().to_ascii_lowercase();
+    lower.starts_with("id")
+        || lower.ends_with("-id")
+        || lower.ends_with("_id")
+        || matches!(tz_offset_min, 420 | 480 | 540)
 }
 
 fn should_include_id_events(mode: RegionalEventMode, lang: &str, tz_offset_min: i32) -> bool {
     match mode {
+        RegionalEventMode::Auto => is_indonesia_context(lang, tz_offset_min),
         RegionalEventMode::Always => true,
         RegionalEventMode::Off => false,
-        RegionalEventMode::Auto => is_indonesia_context(lang, tz_offset_min),
     }
 }
 
-/// Menentukan musim global berdasarkan tanggal lokal `(y, m, d)`.
-/// Winter mencakup Des tahun `y` sampai Feb tahun `y + 1`, dan memakai tahun awal (`y`)
-/// agar satu periode musim dingin memiliki satu `event_key` konsisten (mis. `winter_2026`).
-fn resolve_global_season(y: i32, m: u32) -> (SeasonalEventKind, i32, String, String) {
-    match m {
-        12 => {
-            let feb_end = if is_leap_year(y + 1) { 29 } else { 28 };
-            (
-                SeasonalEventKind::Winter,
-                y,
-                format_ymd(y, 12, 1),
-                format_ymd(y + 1, 2, feb_end),
-            )
-        }
-        1 | 2 => {
-            let start_y = y - 1;
-            let feb_end = if is_leap_year(y) { 29 } else { 28 };
-            (
-                SeasonalEventKind::Winter,
-                start_y,
-                format_ymd(start_y, 12, 1),
-                format_ymd(y, 2, feb_end),
-            )
-        }
-        3..=5 => (
+/// Daftar 4 jendela event musiman global berdurasi 14 hari (2 minggu) pada tahun `y`:
+/// - Winter: `18 Des – 31 Des`
+/// - Spring: `20 Mar – 2 Apr`
+/// - Summer: `21 Jun – 4 Jul`
+/// - Fall:   `18 Okt – 31 Okt`
+fn global_season_windows(y: i32) -> [(SeasonalEventKind, i32, String, String); 4] {
+    [
+        (
+            SeasonalEventKind::Winter,
+            y,
+            format_ymd(y, 12, 18),
+            format_ymd(y, 12, 31),
+        ),
+        (
             SeasonalEventKind::Spring,
             y,
-            format_ymd(y, 3, 1),
-            format_ymd(y, 5, 31),
+            format_ymd(y, 3, 20),
+            format_ymd(y, 4, 2),
         ),
-        6..=8 => (
+        (
             SeasonalEventKind::Summer,
             y,
-            format_ymd(y, 6, 1),
-            format_ymd(y, 8, 31),
+            format_ymd(y, 6, 21),
+            format_ymd(y, 7, 4),
         ),
-        _ => (
+        (
             SeasonalEventKind::Fall,
             y,
-            format_ymd(y, 9, 1),
-            format_ymd(y, 11, 30),
+            format_ymd(y, 10, 18),
+            format_ymd(y, 10, 31),
         ),
-    }
+    ]
 }
 
 #[derive(Debug, Clone)]
@@ -345,7 +358,7 @@ struct ResolvedEventWindow {
 fn resolve_event_windows(
     today_ymd: &str,
     y: i32,
-    m: u32,
+    _m: u32,
     include_id: bool,
     remote: &SeasonalRemoteOverride,
 ) -> Vec<ResolvedEventWindow> {
@@ -392,23 +405,24 @@ fn resolve_event_windows(
         }
     }
 
-    // 2. Event 4 musim global.
-    let (kind, season_year, def_start, def_end) = resolve_global_season(y, m);
-    let season_key = format!("{}_{season_year}", kind.slug());
-    if !remote.disabled_events.contains(&season_key) {
-        let (s, e) = remote
-            .date_overrides
-            .get(&season_key)
-            .cloned()
-            .unwrap_or((def_start, def_end));
-        if today_ymd >= s.as_str() && today_ymd <= e.as_str() {
-            out.push(ResolvedEventWindow {
-                event_key: season_key,
-                kind,
-                year: season_year,
-                start_date: s,
-                end_date: e,
-            });
+    // 2. Event 4 musim global (jendela 14 hari).
+    for (kind, season_year, def_start, def_end) in global_season_windows(y) {
+        let season_key = format!("{}_{season_year}", kind.slug());
+        if !remote.disabled_events.contains(&season_key) {
+            let (s, e) = remote
+                .date_overrides
+                .get(&season_key)
+                .cloned()
+                .unwrap_or((def_start, def_end));
+            if today_ymd >= s.as_str() && today_ymd <= e.as_str() {
+                out.push(ResolvedEventWindow {
+                    event_key: season_key,
+                    kind,
+                    year: season_year,
+                    start_date: s,
+                    end_date: e,
+                });
+            }
         }
     }
 
@@ -605,6 +619,205 @@ pub fn merge_cloud_rewards(
     Ok(get_profile_rewards(db))
 }
 
+// ── Trusted Clock (Anti-Exploit Kalender) & Reset Per-Akun ──────────────────
+
+fn load_i64_setting(db: &Db, key: &str) -> i64 {
+    get_setting(db, key)
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0)
+}
+
+/// Sinkronkan waktu terpercaya dari stempel UTC server (ms).
+/// Memperbarui `high_water_ms` dan jangkar monotonik proses (kebal manipulasi kalender OS).
+pub fn sync_server_time_ms(db: &Db, server_utc_ms: i64) {
+    if server_utc_ms <= 0 {
+        return;
+    }
+    let hw = load_i64_setting(db, SETTINGS_KEY_CLOCK_HIGH_WATER);
+    let next_hw = hw.max(server_utc_ms);
+    let _ = set_setting(
+        db,
+        SETTINGS_KEY_CLOCK_SERVER_SYNC,
+        &server_utc_ms.to_string(),
+    );
+    let _ = set_setting(db, SETTINGS_KEY_CLOCK_HIGH_WATER, &next_hw.to_string());
+    #[cfg(not(test))]
+    if let Ok(mut g) = SERVER_CLOCK_ANCHOR.get_or_init(|| Mutex::new(None)).lock() {
+        *g = Some((Instant::now(), server_utc_ms));
+    }
+}
+
+/// Konversi tanggal sipil UTC `(y, m, d)` ke hari sejak Unix epoch (algoritma Howard Hinnant).
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = y - i64::from(m <= 2);
+    let era = y.div_euclid(400);
+    let yoe = (y - era * 400) as u64;
+    let m64 = u64::from(m);
+    let d64 = u64::from(d);
+    let doy = (153 * (if m64 > 2 { m64 - 3 } else { m64 + 9 }) + 2) / 5 + d64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+/// Parse header HTTP `Date` format IMF-fixdate / RFC 2822
+/// (mis. `"Sat, 19 Dec 2026 04:15:00 GMT"`) menjadi Unix epoch ms tanpa dependensi tambahan.
+pub fn parse_http_date_ms(http_date: &str) -> Option<i64> {
+    let parts: Vec<&str> = http_date.split_whitespace().collect();
+    // Format standar: ["Sat,", "19", "Dec", "2026", "04:15:00", "GMT"]
+    let (day_s, mon_s, year_s, time_s) = if parts.len() >= 5 && parts[0].ends_with(',') {
+        (parts[1], parts[2], parts[3], parts[4])
+    } else if parts.len() >= 4 {
+        (parts[0], parts[1], parts[2], parts[3])
+    } else {
+        return None;
+    };
+    let day: u32 = day_s.parse().ok()?;
+    let year: i64 = year_s.parse().ok()?;
+    let month: u32 = match mon_s {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let mut t = time_s.split(':');
+    let hh: i64 = t.next()?.parse().ok()?;
+    let mm: i64 = t.next()?.parse().ok()?;
+    let ss: i64 = t.next()?.parse().ok()?;
+    if !(1..=31).contains(&day)
+        || !(0..24).contains(&hh)
+        || !(0..60).contains(&mm)
+        || !(0..=60).contains(&ss)
+    {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    let secs = days * 86_400 + hh * 3_600 + mm * 60 + ss;
+    Some(secs * 1_000)
+}
+
+/// Parse header HTTP `Date` (RFC 2822, mis. `Sat, 19 Dec 2026 04:15:00 GMT`) dan sinkronkan Trusted Clock.
+pub fn sync_server_time_from_http_date(db: &Db, http_date: &str) -> bool {
+    let Some(ms) = parse_http_date_ms(http_date.trim()) else {
+        return false;
+    };
+    sync_server_time_ms(db, ms);
+    true
+}
+
+/// Resolusi waktu efektif `(effective_utc_ms, clock_trusted)` dengan anti-time-travel:
+/// 1. Jika jangkar monotonik server aktif dan jam OS menyimpang > 10 menit, pakai waktu server
+///    dan bekukan klaim (`clock_trusted = false`).
+/// 2. Jika jam OS mundur melewati `high_water_ms - 5m` atau meloncat maju > 18 jam tanpa
+///    konfirmasi server, kunci ke `high_water_ms` dan bekukan klaim (`clock_trusted = false`).
+pub fn resolve_trusted_now_ms(db: &Db, os_now_ms: i64) -> (i64, bool) {
+    let live_anchor = {
+        #[cfg(not(test))]
+        {
+            SERVER_CLOCK_ANCHOR
+                .get_or_init(|| Mutex::new(None))
+                .lock()
+                .ok()
+                .and_then(|g| g.map(|(inst, srv)| (srv, inst.elapsed().as_millis() as i64)))
+        }
+        #[cfg(test)]
+        {
+            None::<(i64, i64)>
+        }
+    };
+    resolve_trusted_now_with_mono(db, os_now_ms, live_anchor)
+}
+
+fn resolve_trusted_now_with_mono(
+    db: &Db,
+    os_now_ms: i64,
+    mono_anchor: Option<(i64, i64)>,
+) -> (i64, bool) {
+    let high_water = load_i64_setting(db, SETTINGS_KEY_CLOCK_HIGH_WATER);
+
+    if let Some((anchor_server_ms, elapsed_ms)) = mono_anchor {
+        let trusted_now = anchor_server_ms.saturating_add(elapsed_ms.max(0));
+        let next_hw = high_water.max(trusted_now);
+        if next_hw > high_water {
+            let _ = set_setting(db, SETTINGS_KEY_CLOCK_HIGH_WATER, &next_hw.to_string());
+        }
+        if (os_now_ms - trusted_now).abs() > CLOCK_DRIFT_TOLERANCE_MS {
+            return (trusted_now, false);
+        }
+        return (trusted_now, true);
+    }
+
+    if high_water > 0 {
+        // Mundur > 5 menit dari high-water mark -> manipulasi kalender mundur.
+        if os_now_ms + CLOCK_BACKWARD_TOLERANCE_MS < high_water {
+            return (high_water, false);
+        }
+        // Maju > 18 jam tanpa konfirmasi waktu server -> bekukan sampai sinkron server.
+        if os_now_ms > high_water + CLOCK_FORWARD_UNVERIFIED_MAX_MS {
+            return (high_water, false);
+        }
+    }
+
+    let next_hw = high_water.max(os_now_ms);
+    if next_hw > high_water {
+        let _ = set_setting(db, SETTINGS_KEY_CLOCK_HIGH_WATER, &next_hw.to_string());
+    }
+    (os_now_ms, true)
+}
+
+/// Bersihkan seluruh state lokal per-akun (nama profil, cache avatar Android, border/DEV,
+/// collectible, progres & interaksi seasonal) saat logout atau pindah akun.
+/// Sengaja TIDAK menghapus `seasonal.clock_high_water_ms` agar logout tidak bisa dipakai
+/// untuk mengakali proteksi anti-time-travel.
+pub fn reset_account_local_state(db: &Db) -> AppResult<()> {
+    db.with(|conn| {
+        conn.execute_batch(
+            "DELETE FROM settings WHERE key IN (
+                'profile.display_name',
+                'profil_nama',
+                'profil_avatar_pending_upload',
+                'profil_avatar_reset_google',
+                'profil_avatar_cached_url',
+                'profile.equipped_border',
+                'profile.unlocked_borders',
+                'profile.unlocked_collectibles',
+                'profile.featured_collectibles'
+             );
+             DELETE FROM settings WHERE key LIKE 'seasonal.progress.%'
+                OR key LIKE 'seasonal.interaction.%';",
+        )?;
+        Ok(())
+    })
+}
+
+/// Dipanggil saat login berhasil dengan `new_user_id`. Jika berbeda dengan `auth.last_user_id`
+/// sebelumnya, bersihkan total state lokal akun lama terlebih dulu lalu simpan `new_user_id`.
+/// Mengembalikan `true` bila terjadi pergantian akun yang memicu reset.
+pub fn prepare_account_switch(db: &Db, new_user_id: &str) -> AppResult<bool> {
+    let prev = get_setting(db, SETTINGS_KEY_LAST_USER_ID)?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let next = new_user_id.trim();
+    let switched = prev.as_deref().is_some_and(|p| p != next);
+    if switched {
+        reset_account_local_state(db)?;
+    }
+    if !next.is_empty() {
+        set_setting(db, SETTINGS_KEY_LAST_USER_ID, next)?;
+    }
+    Ok(switched)
+}
+
 // ── Evaluasi Daily Quest & Unlock ────────────────────────────────────────────
 
 fn interaction_key(today_ymd: &str) -> String {
@@ -612,9 +825,14 @@ fn interaction_key(today_ymd: &str) -> String {
 }
 
 /// Catat interaksi harian (mis. user menekan Like atau menambahkan lagu ke playlist).
+/// Menggunakan Trusted Clock; jika jam perangkat tidak terverifikasi, interaksi tidak dicatat.
 pub fn record_daily_interaction(db: &Db, now_ms: i64, tz_offset_min: i32) -> AppResult<()> {
+    let (eff_ms, trusted) = resolve_trusted_now_ms(db, now_ms);
+    if !trusted {
+        return Ok(());
+    }
     let tz_offset_ms = i64::from(tz_offset_min) * 60_000;
-    let (y, m, d) = sipil_dari_hari(hari_lokal_ms(now_ms, tz_offset_ms));
+    let (y, m, d) = sipil_dari_hari(hari_lokal_ms(eff_ms, tz_offset_ms));
     let today_ymd = format_ymd(y as i32, m, d);
     let key = interaction_key(&today_ymd);
     let count: i64 = get_setting(db, &key)?
@@ -674,13 +892,24 @@ pub fn evaluate_seasonal_events(
     tz_offset_min: i32,
     lang: &str,
 ) -> AppResult<SeasonalEvaluationResult> {
+    let (eff_ms, trusted) = resolve_trusted_now_ms(db, now_ms);
+    evaluate_seasonal_events_internal(db, eff_ms, trusted, tz_offset_min, lang)
+}
+
+fn evaluate_seasonal_events_internal(
+    db: &Db,
+    eff_ms: i64,
+    clock_trusted: bool,
+    tz_offset_min: i32,
+    lang: &str,
+) -> AppResult<SeasonalEvaluationResult> {
     let settings = load_seasonal_settings(db);
     if !settings.enabled {
         return Ok(SeasonalEvaluationResult::default());
     }
 
     let tz_offset_ms = i64::from(tz_offset_min) * 60_000;
-    let (y, m, d) = sipil_dari_hari(hari_lokal_ms(now_ms, tz_offset_ms));
+    let (y, m, d) = sipil_dari_hari(hari_lokal_ms(eff_ms, tz_offset_ms));
     let today_ymd = format_ymd(y as i32, m, d);
 
     let include_id = should_include_id_events(settings.include_id_events, lang, tz_offset_min);
@@ -688,10 +917,13 @@ pub fn evaluate_seasonal_events(
     let windows = resolve_event_windows(&today_ymd, y as i32, m, include_id, &remote);
 
     if windows.is_empty() {
-        return Ok(SeasonalEvaluationResult::default());
+        return Ok(SeasonalEvaluationResult {
+            clock_unverified: !clock_trusted,
+            ..SeasonalEvaluationResult::default()
+        });
     }
 
-    let (today_listen_ms, today_tracks) = query_today_listen_summary(db, now_ms, tz_offset_min)?;
+    let (today_listen_ms, today_tracks) = query_today_listen_summary(db, eff_ms, tz_offset_min)?;
     let today_interactions = load_daily_interactions(db, &today_ymd);
 
     let mut unlocked_borders = load_string_vec(db, SETTINGS_KEY_UNLOCKED_BORDERS);
@@ -735,7 +967,8 @@ pub fn evaluate_seasonal_events(
         let mut daily_quests = Vec::with_capacity(quests_spec.len());
         for (qid, title, current, target, pts, met) in quests_spec {
             let already_claimed = claimed_today.iter().any(|c| c == qid);
-            if met && !already_claimed {
+            // Klaim poin hanya boleh berjalan jika Trusted Clock valid (tidak ada manipulasi tanggal).
+            if clock_trusted && met && !already_claimed {
                 claimed_today.push(qid.to_string());
                 prog.points = prog.points.saturating_add(pts);
                 dirty = true;
@@ -746,7 +979,7 @@ pub fn evaluate_seasonal_events(
                 current,
                 target,
                 points: pts,
-                completed: met || already_claimed,
+                completed: (clock_trusted && met) || already_claimed,
             });
         }
 
@@ -757,14 +990,16 @@ pub fn evaluate_seasonal_events(
         let collectible_id = format!("collectible_{}", win.event_key);
         let border_id = format!("border_{}", win.event_key);
 
-        if prog.points >= MILESTONE_COLLECTIBLE_POINTS
+        if clock_trusted
+            && prog.points >= MILESTONE_COLLECTIBLE_POINTS
             && !unlocked_collectibles.iter().any(|c| c == &collectible_id)
         {
             unlocked_collectibles.push(collectible_id.clone());
             newly_unlocked_collectibles.push(collectible_id.clone());
         }
 
-        if prog.points >= MILESTONE_BORDER_POINTS
+        if clock_trusted
+            && prog.points >= MILESTONE_BORDER_POINTS
             && !unlocked_borders.iter().any(|b| b == &border_id)
         {
             unlocked_borders.push(border_id.clone());
@@ -788,6 +1023,7 @@ pub fn evaluate_seasonal_events(
             border_id,
             border_unlocked,
             daily_quests,
+            clock_unverified: !clock_trusted,
         });
     }
 
@@ -806,6 +1042,7 @@ pub fn evaluate_seasonal_events(
         active_events,
         newly_unlocked_collectibles,
         newly_unlocked_borders,
+        clock_unverified: !clock_trusted,
     })
 }
 
@@ -853,29 +1090,38 @@ mod tests {
     }
 
     #[test]
-    fn musim_winter_konsisten_lintas_tahun() {
-        let dec = resolve_event_windows("2026-12-18", 2026, 12, false, &Default::default());
-        let jan = resolve_event_windows("2027-01-15", 2027, 1, false, &Default::default());
-        assert_eq!(dec.len(), 1);
-        assert_eq!(jan.len(), 1);
-        assert_eq!(dec[0].event_key, "winter_2026");
-        assert_eq!(jan[0].event_key, "winter_2026");
+    fn event_musiman_berdurasi_14_hari() {
+        let w = resolve_event_windows("2026-12-19", 2026, 12, false, &Default::default());
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].event_key, "winter_2026");
+        assert_eq!(w[0].start_date, "2026-12-18");
+        assert_eq!(w[0].end_date, "2026-12-31");
+
+        // Di luar jendela 14 hari (mis. 15 Jan) tidak ada event aktif.
+        let off = resolve_event_windows("2027-01-15", 2027, 1, false, &Default::default());
+        assert!(off.is_empty());
+
+        let sp = resolve_event_windows("2026-03-25", 2026, 3, false, &Default::default());
+        assert_eq!(sp[0].event_key, "spring_2026");
+        let su = resolve_event_windows("2026-06-25", 2026, 6, false, &Default::default());
+        assert_eq!(su[0].event_key, "summer_2026");
+        let fa = resolve_event_windows("2026-10-20", 2026, 10, false, &Default::default());
+        assert_eq!(fa[0].event_key, "fall_2026");
     }
 
     #[test]
     fn ramadhan_dan_lebaran_aktif_otomatis_di_indo() {
-        // 2026-03-01 berada di dalam Ramadhan 2026 & Spring 2026
-        let id_events = resolve_event_windows("2026-03-01", 2026, 3, true, &Default::default());
-        assert_eq!(id_events.len(), 2);
+        // 2026-03-10 berada di jendela 14 hari Ramadhan 2026 (6–19 Mar)
+        let id_events = resolve_event_windows("2026-03-10", 2026, 3, true, &Default::default());
+        assert_eq!(id_events.len(), 1);
         assert_eq!(id_events[0].event_key, "ramadhan_2026");
-        assert_eq!(id_events[1].event_key, "spring_2026");
 
-        // 2026-03-21 berada di dalam Lebaran 2026
+        // 2026-03-21 berada di jendela 14 hari Lebaran 2026 (20 Mar–2 Apr) & Spring 2026
         let leb = resolve_event_windows("2026-03-21", 2026, 3, true, &Default::default());
         assert_eq!(leb[0].event_key, "lebaran_2026");
 
-        // Non-Indo (include_id = false) hanya mendapat Spring 2026
-        let global = resolve_event_windows("2026-03-01", 2026, 3, false, &Default::default());
+        // Non-Indo (include_id = false) pada 2026-03-21 hanya mendapat Spring 2026
+        let global = resolve_event_windows("2026-03-21", 2026, 3, false, &Default::default());
         assert_eq!(global.len(), 1);
         assert_eq!(global[0].event_key, "spring_2026");
     }
@@ -885,10 +1131,10 @@ mod tests {
         let mut ov = SeasonalRemoteOverride::default();
         ov.date_overrides.insert(
             "ramadhan_2026".to_string(),
-            ("2026-02-19".to_string(), "2026-03-20".to_string()),
+            ("2026-03-07".to_string(), "2026-03-20".to_string()),
         );
-        // 2026-02-18 tidak lagi masuk Ramadhan setelah digeser ke 19 Feb
-        let ev = resolve_event_windows("2026-02-18", 2026, 2, true, &ov);
+        // 2026-03-06 tidak lagi masuk Ramadhan setelah digeser ke 7 Mar
+        let ev = resolve_event_windows("2026-03-06", 2026, 3, true, &ov);
         assert!(!ev.iter().any(|e| e.event_key == "ramadhan_2026"));
     }
 
@@ -914,8 +1160,9 @@ mod tests {
             evaluate_seasonal_events(&db, day1 + 5000, tz_wib, "id").expect("eval again");
         assert_eq!(r1_again.active_events[0].points, 35);
 
-        // Hari 2 (2026-12-19): +35 pts -> total 70 pts (>= 40 pts -> Collectible terbuka!)
+        // Hari 2 (2026-12-19): konfirmasi waktu server hari 2, +35 pts -> total 70 pts (>= 40 pts -> Collectible terbuka!)
         let day2 = ymd_to_ms(2026, 12, 19);
+        sync_server_time_ms(&db, day2);
         insert_listen(&db, "v1", day2, 15 * 60_000);
         insert_listen(&db, "v2", day2 + 1000, 1000);
         insert_listen(&db, "v3", day2 + 2000, 1000);
@@ -929,8 +1176,9 @@ mod tests {
         );
         assert!(r2.newly_unlocked_borders.is_empty());
 
-        // Hari 3 (2026-12-20): +35 pts -> total 105 pts (>= 100 pts -> Border terbuka!)
+        // Hari 3 (2026-12-20): konfirmasi waktu server hari 3, +35 pts -> total 105 pts (>= 100 pts -> Border terbuka!)
         let day3 = ymd_to_ms(2026, 12, 20);
+        sync_server_time_ms(&db, day3);
         insert_listen(&db, "v1", day3, 15 * 60_000);
         insert_listen(&db, "v2", day3 + 1000, 1000);
         insert_listen(&db, "v3", day3 + 2000, 1000);
@@ -956,6 +1204,45 @@ mod tests {
             vec!["collectible_winter_2026"]
         );
     }
+
+    #[test]
+    fn daily_quest_wib_tidak_auto_selesai_lewat_tengah_malam() {
+        let db = Db::open_in_memory().expect("db in-memory");
+        let tz_wib = 420; // UTC+7
+
+        // Hari H = 2026-12-18 pukul 22:28 WIB (= 15:28 UTC)
+        let day_h_2228_wib = ymd_to_ms(2026, 12, 18) + (3 * 3_600_000) + (28 * 60_000);
+        insert_listen(&db, "v1", day_h_2228_wib - 10 * 60_000, 6 * 60_000);
+        insert_listen(&db, "v2", day_h_2228_wib - 5 * 60_000, 5 * 60_000);
+        insert_listen(&db, "v3", day_h_2228_wib - 1 * 60_000, 5 * 60_000);
+        record_daily_interaction(&db, day_h_2228_wib, tz_wib).expect("record interaction hari H");
+
+        let r_hari_h = evaluate_seasonal_events(&db, day_h_2228_wib, tz_wib, "id").expect("eval H");
+        assert_eq!(r_hari_h.active_events[0].points, 35);
+        assert!(r_hari_h.active_events[0]
+            .daily_quests
+            .iter()
+            .all(|q| q.completed));
+
+        // Hari H+1 = 2026-12-19 pukul 00:17 WIB (= 2026-12-18 17:17 UTC — masih hari H di UTC!)
+        let day_h1_0017_wib = day_h_2228_wib + (109 * 60_000);
+        let r_hari_h1 =
+            evaluate_seasonal_events(&db, day_h1_0017_wib, tz_wib, "id").expect("eval H+1");
+        let ev = &r_hari_h1.active_events[0];
+        assert_eq!(
+            ev.points, 35,
+            "poin tidak boleh melonjak ke 70 saat lewat 00:00 WIB tanpa aktivitas baru"
+        );
+        for q in &ev.daily_quests {
+            assert_eq!(q.current, 0, "progres quest {} harus 0 di hari H+1", q.id);
+            assert!(
+                !q.completed,
+                "quest {} tidak boleh auto-selesai di hari H+1",
+                q.id
+            );
+        }
+    }
+
     #[test]
     fn hash_email_dev_tahan_huruf_besar_dan_spasi() {
         assert_eq!(
@@ -981,5 +1268,100 @@ mod tests {
         assert_ne!(DEV_FOUNDER_HASH, DEV_SECOND_HASH);
         assert!(hadiah_dev_untuk("orang.biasa@contoh.id").is_none());
         assert!(hadiah_dev_untuk("").is_none());
+    }
+
+    #[test]
+    fn anti_exploit_kalender_maju_dan_mundur_dibekukan() {
+        let db = Db::open_in_memory().expect("db in-memory");
+        let tz_wib = 420;
+        let day1 = ymd_to_ms(2026, 12, 19);
+        sync_server_time_ms(&db, day1);
+
+        // Selesaikan seluruh quest pada Hari 1 secara sah (+35 pts)
+        insert_listen(&db, "v1", day1, 15 * 60_000);
+        insert_listen(&db, "v2", day1 + 1000, 1000);
+        insert_listen(&db, "v3", day1 + 2000, 1000);
+        record_daily_interaction(&db, day1, tz_wib).expect("interaksi hari 1");
+        let r1 = evaluate_seasonal_events(&db, day1, tz_wib, "id").expect("eval hari 1");
+        assert!(!r1.clock_unverified);
+        assert_eq!(r1.active_events[0].points, 35);
+
+        // 1) Manipulasi kalender OS maju +1 hari tanpa konfirmasi server/monotonik
+        let spoof_plus_1d = day1 + 86_400_000;
+        insert_listen(&db, "v4", spoof_plus_1d, 15 * 60_000);
+        insert_listen(&db, "v5", spoof_plus_1d + 1000, 1000);
+        insert_listen(&db, "v6", spoof_plus_1d + 2000, 1000);
+        record_daily_interaction(&db, spoof_plus_1d, tz_wib).expect("interaksi palsu +1d");
+        let r_plus_1d =
+            evaluate_seasonal_events(&db, spoof_plus_1d, tz_wib, "id").expect("eval +1d");
+        assert!(
+            r_plus_1d.clock_unverified,
+            "loncatan +1 hari tanpa server harus membekukan klaim"
+        );
+        assert_eq!(r_plus_1d.active_events[0].points, 35);
+        assert!(r_plus_1d.newly_unlocked_collectibles.is_empty());
+
+        // 2) Manipulasi kalender OS maju +95 hari ke musim Spring 2027
+        let spoof_spring = ymd_to_ms(2027, 3, 24);
+        let r_spring =
+            evaluate_seasonal_events(&db, spoof_spring, tz_wib, "id").expect("eval +95d");
+        assert!(r_spring.clock_unverified);
+        assert_eq!(
+            r_spring.active_events[0].event_key, "winter_2026",
+            "event palsu musim lain tidak boleh terbuka lewat ubah tanggal"
+        );
+        assert_eq!(r_spring.active_events[0].points, 35);
+
+        // 3) Manipulasi kalender OS mundur -2 hari
+        let spoof_minus_2d = day1 - 2 * 86_400_000;
+        let r_minus =
+            evaluate_seasonal_events(&db, spoof_minus_2d, tz_wib, "id").expect("eval -2d");
+        assert!(r_minus.clock_unverified);
+        assert_eq!(r_minus.active_events[0].points, 35);
+
+        // 4) Uji jangkar monotonik langsung: server = day1, elapsed = 60 dtk, OS diubah +1 hari
+        let (eff_ms, trusted) =
+            resolve_trusted_now_with_mono(&db, spoof_plus_1d, Some((day1, 60_000)));
+        assert!(!trusted);
+        assert_eq!(eff_ms, day1 + 60_000);
+    }
+
+    #[test]
+    fn ganti_akun_google_membersihkan_profil_dev_dan_progres_event() {
+        let db = Db::open_in_memory().expect("db in-memory");
+        let tz_wib = 420;
+        let day1 = ymd_to_ms(2026, 12, 19);
+        sync_server_time_ms(&db, day1);
+
+        // Login Akun A: punya nama profil, border/collectible, dan poin event
+        assert!(!prepare_account_switch(&db, "uid-akun-a").expect("login A"));
+        set_setting(&db, "profile.display_name", "Chelo A").expect("set name desktop");
+        set_setting(&db, "profil_nama", "Chelo A").expect("set name android");
+        save_string_vec(
+            &db,
+            SETTINGS_KEY_UNLOCKED_BORDERS,
+            &[BORDER_DEV_VOYAGER.to_string()],
+        )
+        .expect("unlock dev border");
+        set_equipped_border(&db, Some(BORDER_DEV_VOYAGER)).expect("equip dev border");
+        insert_listen(&db, "v1", day1, 15 * 60_000);
+        insert_listen(&db, "v2", day1 + 1000, 1000);
+        insert_listen(&db, "v3", day1 + 2000, 1000);
+        record_daily_interaction(&db, day1, tz_wib).expect("interaksi A");
+        let ra = evaluate_seasonal_events(&db, day1, tz_wib, "id").expect("eval A");
+        assert_eq!(ra.active_events[0].points, 35);
+
+        // Pindah ke Akun B -> seluruh identitas, status DEV, border, dan poin akun A dibersihkan
+        assert!(prepare_account_switch(&db, "uid-akun-b").expect("switch to B"));
+        assert_eq!(get_setting(&db, "profile.display_name").unwrap(), None);
+        assert_eq!(get_setting(&db, "profil_nama").unwrap(), None);
+        let rewards_b = get_profile_rewards(&db);
+        assert_eq!(rewards_b.equipped_border, None);
+        assert!(rewards_b.unlocked_borders.is_empty());
+        assert!(rewards_b.unlocked_collectibles.is_empty());
+        // High-water mark clock tetap terjaga agar logout/switch tidak membypass anti-exploit
+        assert!(load_i64_setting(&db, SETTINGS_KEY_CLOCK_HIGH_WATER) >= day1);
+        // Progres poin winter_2026 akun A tidak bocor ke akun B
+        assert_eq!(load_event_progress(&db, "winter_2026").points, 0);
     }
 }

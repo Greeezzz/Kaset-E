@@ -113,9 +113,14 @@ pub fn build_google_oauth_url(
     if let Some(sc) = scopes.map(str::trim).filter(|s| !s.is_empty()) {
         params.push(("scopes", sc));
     }
-    if prompt_consent {
-        params.push(("prompt", "consent"));
-    }
+    // Selalu paksa pemilih akun Google (`select_account`) agar browser tidak diam-diam
+    // login ulang ke akun lama setelah pengguna logout atau ingin ganti akun.
+    let prompt = if prompt_consent {
+        "select_account consent"
+    } else {
+        "select_account"
+    };
+    params.push(("prompt", prompt));
     reqwest::Url::parse_with_params(&base, &params)
         .map(|u| u.to_string())
         .unwrap_or(base)
@@ -486,7 +491,8 @@ mod tests {
         assert!(plain.contains("provider=google"));
         assert!(plain.contains("code_challenge=chal123"));
         assert!(!plain.contains("scopes="));
-        assert!(!plain.contains("prompt=consent"));
+        assert!(plain.contains("prompt=select_account"));
+        assert!(!plain.contains("consent"));
 
         let yt = build_google_oauth_url(
             "https://example.supabase.co",
@@ -496,7 +502,10 @@ mod tests {
             true,
         );
         assert!(yt.contains("scopes=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fyoutube.readonly"));
-        assert!(yt.contains("prompt=consent"));
+        assert!(
+            yt.contains("prompt=select_account+consent")
+                || yt.contains("prompt=select_account%20consent")
+        );
     }
 
     /// Server HTTP mini: baca header request, catat, balas `status`, tutup.
@@ -577,6 +586,33 @@ mod tests {
             rekaman.lock().expect("rekaman").len(),
             1,
             "tabel kedua tidak boleh dikirim setelah error"
+        );
+    }
+
+    #[test]
+    fn oauth_google_selalu_memaksa_select_account() {
+        let u1 = build_google_oauth_url(
+            "https://contoh.supabase.co",
+            "kaset://auth/callback",
+            "chal123",
+            None,
+            false,
+        );
+        assert!(
+            u1.contains("prompt=select_account"),
+            "OAuth Google wajib menyertakan prompt=select_account: {u1}"
+        );
+        let u2 = build_google_oauth_url(
+            "https://contoh.supabase.co",
+            "kaset://auth/callback",
+            "chal123",
+            Some("https://www.googleapis.com/auth/youtube.readonly"),
+            true,
+        );
+        assert!(
+            u2.contains("prompt=select_account+consent")
+                || u2.contains("prompt=select_account%20consent"),
+            "OAuth Google dengan consent wajib menyertakan select_account consent: {u2}"
         );
     }
 }

@@ -213,6 +213,7 @@ fun LyricsPanel(
                     )
                     else -> PlainLyricsView(
                         baris = c.baris,
+                        latin = c.latin,
                         ukuran = c.ukuranTeks,
                         layarPenuh = c.layarPenuh,
                         offset = c.offset,

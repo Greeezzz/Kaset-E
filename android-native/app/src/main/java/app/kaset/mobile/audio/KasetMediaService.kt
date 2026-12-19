@@ -35,6 +35,7 @@ import app.kaset.mobile.kasetcore.AndroidStream
 import app.kaset.mobile.kasetcore.FfiException
 import app.kaset.mobile.kasetcore.KasetCoreHandle
 import app.kaset.mobile.kasetcore.OfflineTrackInfo
+import app.kaset.mobile.ui.recordAndroidSeasonalListen
 import coil.ImageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
@@ -2052,6 +2053,11 @@ class KasetMediaService : MediaSessionService() {
                 ?: return@launch
             runCatching {
                 handle.recordListenDelta(track.toAndroidTrack(), delta, started)
+                recordAndroidSeasonalListen(
+                    applicationContext,
+                    track.videoId,
+                    delta,
+                )
             }.onSuccess { PlaybackStateHolder.listenTercatat() }
         }
     }

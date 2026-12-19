@@ -537,15 +537,22 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
             if idx < 0 || idx as usize >= p.lines.len() {
                 continue;
             }
-            let line = &p.lines[idx as usize];
+            let i = idx as usize;
+            let line = &p.lines[i];
+            let roman = if root.lyrics_roman {
+                root.lyrics_roman_lines.get(i).and_then(|r| r.as_ref())
+            } else {
+                None
+            };
             let (warna, ukuran, tebal) = match offset {
                 -1 => (theme::muted().opacity(0.55), 11.5, false),
                 0 => (theme::ink(), 13.5, true),
                 _ => (theme::muted().opacity(0.8), 11.5, false),
             };
-            kartu = kartu.child(
+            let mut baris_el = div().flex().flex_col().gap(px(2.0)).child(
                 div()
                     .text_size(px(ukuran))
+                    .line_height(px(ukuran * 1.35))
                     .font_family(theme::font_body())
                     .font_weight(if tebal {
                         gpui::FontWeight::SEMIBOLD
@@ -553,11 +560,24 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
                         gpui::FontWeight::NORMAL
                     })
                     .text_color(warna)
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .line_clamp(1)
                     .child(SharedString::from(line.text.clone())),
             );
+            if let Some(rom) = roman {
+                let rom_size = (ukuran - 1.5).max(10.0);
+                baris_el = baris_el.child(
+                    div()
+                        .text_size(px(rom_size))
+                        .line_height(px(rom_size * 1.3))
+                        .font_family(theme::font_mono())
+                        .text_color(if offset == 0 {
+                            theme::muted()
+                        } else {
+                            theme::muted().opacity(0.55)
+                        })
+                        .child(SharedString::from(rom.clone())),
+                );
+            }
+            kartu = kartu.child(baris_el);
         }
         return kartu;
     }

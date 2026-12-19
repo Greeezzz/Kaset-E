@@ -413,6 +413,7 @@ class KasetAppModel(
     fun toggleSuka(track: AndroidTrack) {
         scope.launch {
             val baru = repo.toggleLike(track) ?: return@launch
+            if (baru) repo.recordSeasonalInteraction()
             likedIds = if (baru) likedIds + track.videoId else likedIds - track.videoId
             val suka = repo.liked()
             likedTracks = suka
@@ -450,6 +451,7 @@ class KasetAppModel(
     fun tambahLaguKePlaylist(id: String, track: AndroidTrack) {
         scope.launch {
             repo.addToPlaylist(id, track)
+            repo.recordSeasonalInteraction()
             playlists = repo.playlists()
             jadwalkanAutoSync()
         }
@@ -517,7 +519,11 @@ class KasetAppModel(
     fun gantiModeCover(id: String, mode: String, selesai: (Result<AndroidPlaylist>) -> Unit = {}) {
         scope.launch {
             val hasil = repo.setPlaylistCoverMode(id, mode)
-            hasil.onSuccess { playlists = repo.playlists() }
+            hasil.onSuccess {
+                ImageCacheRev.cover++
+                playlists = repo.playlists()
+                pesanAksi = if (mode == "custom") "Cover playlist berhasil diperbarui" else "Cover playlist diperbarui"
+            }
             if (hasil.isSuccess) jadwalkanAutoSync()
             selesai(hasil)
         }
@@ -532,7 +538,9 @@ class KasetAppModel(
         scope.launch {
             val hasil = repo.setPlaylistCustomCover(id, bytes, ext)
             if (hasil.isSuccess) {
+                ImageCacheRev.cover++
                 playlists = repo.playlists()
+                pesanAksi = "Cover playlist berhasil diperbarui"
                 jadwalkanAutoSync()
             } else {
                 galatAksi = pesanError(hasil.exceptionOrNull()!!)
@@ -625,7 +633,9 @@ class KasetAppModel(
         scope.launch {
             repo.setProfileAvatar(bytes, ext)
                 .onSuccess {
+                    ImageCacheRev.avatar++
                     muatProfil()
+                    pesanAksi = "Foto profil berhasil diperbarui"
                     jadwalkanSync()
                 }
                 .onFailure { galatAksi = pesanError(it) }
@@ -636,7 +646,9 @@ class KasetAppModel(
         scope.launch {
             repo.clearProfileAvatar()
                 .onSuccess {
+                    ImageCacheRev.avatar++
                     muatProfil()
+                    pesanAksi = "Foto profil dihapus"
                     jadwalkanSync()
                 }
                 .onFailure { galatAksi = pesanError(it) }
@@ -806,9 +818,15 @@ class KasetAppModel(
                 youtubeLikedStatus = "Menyelesaikan izin Google…"
             }
             galatAksi = null
+            val prevUid = auth?.userId
             repo.handleOauthCallback(url)
                 .onSuccess { status ->
+                    if (prevUid != null && prevUid != status.userId) {
+                        repo.clearSeasonalAccountPrefs()
+                    }
                     auth = status
+                    profil = repo.profileInfo()
+                    ImageCacheRev.avatar++
                     pesanAksi = "Masuk sebagai ${status.email ?: status.name ?: "akun Google"}"
                     muatPustaka()
                     if (lanjutSyncYt) {
@@ -1140,6 +1158,8 @@ class KasetAppModel(
         scope.launch {
             repo.signOut()
             auth = repo.authStatus().getOrNull()
+            profil = repo.profileInfo()
+            ImageCacheRev.avatar++
             pendingYouTubeLikedSync = false
             isSyncingYouTubeLiked = false
             youtubeLikedStatus = null

@@ -228,7 +228,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 "AKTIFKAN SEASONAL EVENTS",
                 "Munculkan event musiman & daily quest otomatis sesuai tanggal.",
                 ui::switch("set-seasonal-enabled", seasonal_cfg.enabled).on_click(cx.listener(
-                    |this, _, _w, cx| {
+                    |this, _, w, cx| {
                         let mut cfg =
                             kaset_core::seasonal_event::load_seasonal_settings(&this.state.db);
                         cfg.enabled = !cfg.enabled;
@@ -236,6 +236,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                             &this.state.db,
                             &cfg,
                         );
+                        crate::seasonal_ui::invalidasi_cache_seasonal();
+                        this.aktifkan_icon_musiman_window(w);
                         cx.notify();
                     },
                 )),
@@ -254,7 +256,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     .border_color(theme::line())
                     .text_xs()
                     .text_color(theme::ink())
-                    .on_click(cx.listener(|this, _, _w, cx| {
+                    .on_click(cx.listener(|this, _, w, cx| {
                         let mut cfg =
                             kaset_core::seasonal_event::load_seasonal_settings(&this.state.db);
                         cfg.include_id_events = match cfg.include_id_events {
@@ -272,6 +274,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                             &this.state.db,
                             &cfg,
                         );
+                        crate::seasonal_ui::invalidasi_cache_seasonal();
+                        this.aktifkan_icon_musiman_window(w);
                         cx.notify();
                     }))
                     .child(id_mode_label),

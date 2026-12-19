@@ -39,12 +39,76 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Resolve Android SDK paths
+        id: android-paths
+        run: echo "ndk_path=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Android NDK 27
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.android-paths.outputs.ndk_path }}
+          key: ${{ runner.os }}-android-ndk-27.0.12077973
+
       - name: Install NDK 27, platform 35, build-tools
         run: |
+          set -euo pipefail
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          # Hindari kegagalan Broken pipe dari `yes |` saat pipefail aktif.
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+
+          install_with_retry() {
+            local pkg="$1"
+            local cleanup_dir="$2"
+            local attempt=1
+            while [ "$attempt" -le 3 ]; do
+              echo "Installing $pkg (attempt $attempt/3)..."
+              if "$SDKMANAGER" --install "$pkg"; then
+                return 0
+              fi
+              echo "::warning::sdkmanager failed for $pkg (attempt $attempt/3), cleaning partial downloads..."
+              rm -rf "$ANDROID_HOME/.downloadIntermediates" "$ANDROID_HOME/.temp"
+              if [ -n "$cleanup_dir" ]; then
+                rm -rf "$cleanup_dir"
+              fi
+              attempt=$((attempt + 1))
+              sleep 5
+            done
+            echo "::error::Failed to install $pkg after 3 attempts"
+            return 1
+          }
+
+          if [ ! -d "$ANDROID_HOME/platforms/android-35" ]; then
+            install_with_retry "platforms;android-35" "$ANDROID_HOME/platforms/android-35"
+          fi
+          if [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
+            install_with_retry "build-tools;35.0.0" "$ANDROID_HOME/build-tools/35.0.0"
+          fi
+
+          # Gunakan NDK 27 yang sudah ada di runner atau cache sebelum mengunduh ulang.
+          NDK_DIR=""
+          if [ -f "$ANDROID_HOME/ndk/27.0.12077973/source.properties" ]; then
+            NDK_DIR="$ANDROID_HOME/ndk/27.0.12077973"
+          elif [ -n "${ANDROID_NDK_LATEST_HOME:-}" ] && [ -f "$ANDROID_NDK_LATEST_HOME/source.properties" ] && [[ "$(basename "$ANDROID_NDK_LATEST_HOME")" == 27.* ]]; then
+            NDK_DIR="$ANDROID_NDK_LATEST_HOME"
+          else
+            for candidate in "$ANDROID_HOME"/ndk/27.*; do
+              if [ -f "$candidate/source.properties" ]; then
+                NDK_DIR="$candidate"
+                break
+              fi
+            done
+          fi
+
+          if [ -z "$NDK_DIR" ]; then
+            install_with_retry "ndk;27.0.12077973" "$ANDROID_HOME/ndk/27.0.12077973"
+            NDK_DIR="$ANDROID_HOME/ndk/27.0.12077973"
+          else
+            echo "Using existing Android NDK 27 at $NDK_DIR"
+          fi
+
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
 
       - name: Setup Rust (target Android)
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca

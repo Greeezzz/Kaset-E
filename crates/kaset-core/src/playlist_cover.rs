@@ -148,6 +148,68 @@ pub fn process(bytes: &[u8]) -> AppResult<Vec<u8>> {
     Ok(out)
 }
 
+/// Pipeline crop interaktif 1:1: validasi → decode (dengan batas) →
+/// crop persegi dengan posisi pusat `(center_x, center_y)` (ternormalisasi `0.0..=1.0`)
+/// dan `zoom` (`1.0..=4.0`) → resize `COVER_SIZE×COVER_SIZE` → encode JPEG.
+pub fn crop_and_encode(
+    bytes: &[u8],
+    center_x: f32,
+    center_y: f32,
+    zoom: f32,
+) -> AppResult<Vec<u8>> {
+    let format = validate(bytes)?;
+
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_DIMENSION);
+    limits.max_image_height = Some(MAX_DIMENSION);
+    reader.limits(limits);
+
+    let img = reader
+        .decode()
+        .map_err(|e| AppError::invalid(format!("gambar rusak atau tidak didukung: {e}")))?;
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 {
+        return Err(AppError::invalid("dimensi gambar tidak valid"));
+    }
+
+    let z = zoom.clamp(1.0, 4.0);
+    let side = ((w.min(h) as f32) / z)
+        .round()
+        .max(1.0)
+        .min(w.min(h) as f32) as u32;
+    let cx = center_x.clamp(0.0, 1.0) * (w as f32);
+    let cy = center_y.clamp(0.0, 1.0) * (h as f32);
+    let max_x = w.saturating_sub(side) as f32;
+    let max_y = h.saturating_sub(side) as f32;
+    let x = (cx - side as f32 / 2.0).clamp(0.0, max_x).round() as u32;
+    let y = (cy - side as f32 / 2.0).clamp(0.0, max_y).round() as u32;
+
+    let square = img
+        .crop_imm(x, y, side, side)
+        .resize_exact(COVER_SIZE, COVER_SIZE, FilterType::Lanczos3)
+        .to_rgb8();
+
+    let mut out = Vec::new();
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY);
+    enc.encode_image(&square)
+        .map_err(|e| AppError::invalid(format!("gagal menyimpan gambar: {e}")))?;
+    Ok(out)
+}
+
+/// Baca dimensi `(width, height)` gambar valid tanpa meng-encode ulang.
+pub fn read_dimensions(bytes: &[u8]) -> AppResult<(u32, u32)> {
+    let format = validate(bytes)?;
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_DIMENSION);
+    limits.max_image_height = Some(MAX_DIMENSION);
+    reader.limits(limits);
+    reader
+        .into_dimensions()
+        .map_err(|e| AppError::invalid(format!("gagal membaca dimensi gambar: {e}")))
+}
+
 /// Nama file unik untuk cover playlist. UUID di nama file juga berfungsi
 /// sebagai cache-buster: ganti cover → URL baru → webview tidak menampilkan
 /// gambar lama dari cache.
@@ -381,5 +443,45 @@ mod tests {
         assert!(!p.exists());
         // Hapus file yang tidak ada tidak boleh panik.
         remove(dir.path(), &name);
+    }
+
+    #[test]
+    fn crop_and_encode_menghasilkan_512_persegi_di_berbagai_zoom_dan_pan() {
+        let img = image::RgbaImage::from_fn(400, 200, |x, _| {
+            if x < 200 {
+                image::Rgba([255, 0, 0, 255])
+            } else {
+                image::Rgba([0, 0, 255, 255])
+            }
+        });
+        let mut png = Vec::new();
+        DynamicImage::ImageRgba8(img)
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .expect("encode png");
+
+        let (w, h) = read_dimensions(&png).expect("dims");
+        assert_eq!((w, h), (400, 200));
+
+        for (cx, cy, zoom) in [(0.0, 0.5, 1.0), (1.0, 0.5, 2.5), (0.5, 0.2, 4.0)] {
+            let out = crop_and_encode(&png, cx, cy, zoom).expect("crop_and_encode");
+            let decoded = image::load_from_memory(&out).expect("decode jpeg");
+            assert_eq!(
+                (decoded.width(), decoded.height()),
+                (COVER_SIZE, COVER_SIZE)
+            );
+        }
+
+        // Pan ke sisi kiri harus dominan merah, sisi kanan dominan biru.
+        let kiri = image::load_from_memory(&crop_and_encode(&png, 0.1, 0.5, 2.0).unwrap())
+            .unwrap()
+            .to_rgb8();
+        let pk = kiri.get_pixel(256, 256);
+        assert!(pk[0] > pk[2], "sisi kiri harus merah: {pk:?}");
+
+        let kanan = image::load_from_memory(&crop_and_encode(&png, 0.9, 0.5, 2.0).unwrap())
+            .unwrap()
+            .to_rgb8();
+        let pr = kanan.get_pixel(256, 256);
+        assert!(pr[2] > pr[0], "sisi kanan harus biru: {pr:?}");
     }
 }

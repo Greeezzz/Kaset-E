@@ -1,6 +1,6 @@
 [package]
 name = "kaset-desktop"
-version = "1.4.2"
+version = "1.4.3"
 description = "Aplikasi desktop native Kaset (Rust + GPUI)"
 authors = ["Kaset"]
 edition = "2021"
@@ -48,6 +48,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_System_LibraryLoader",
     "Win32_Graphics_Gdi",
 ] }
