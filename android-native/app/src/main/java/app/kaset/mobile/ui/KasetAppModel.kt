@@ -825,7 +825,7 @@ class KasetAppModel(
                         repo.clearSeasonalAccountPrefs()
                     }
                     auth = status
-                    profil = repo.profile().getOrNull()
+                    profil = repo.profileInfo()
                     ImageCacheRev.avatar++
                     pesanAksi = "Masuk sebagai ${status.email ?: status.name ?: "akun Google"}"
                     muatPustaka()
@@ -1158,7 +1158,7 @@ class KasetAppModel(
         scope.launch {
             repo.signOut()
             auth = repo.authStatus().getOrNull()
-            profil = repo.profile().getOrNull()
+            profil = repo.profileInfo()
             ImageCacheRev.avatar++
             pendingYouTubeLikedSync = false
             isSyncingYouTubeLiked = false

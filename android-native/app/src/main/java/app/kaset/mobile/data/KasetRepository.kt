@@ -311,12 +311,12 @@ class KasetRepository(context: Context) {
         io { it.refreshSessionIfNeeded() }
 
     suspend fun signOut(): Result<Unit> = io {
-        clearAndroidSeasonalAccountPrefs(context)
+        clearAndroidSeasonalAccountPrefs(appContext)
         it.signOut()
     }
 
     fun clearSeasonalAccountPrefs() {
-        clearAndroidSeasonalAccountPrefs(context)
+        clearAndroidSeasonalAccountPrefs(appContext)
     }
 
     suspend fun syncNow(): Result<AndroidSyncResult> = io { it.syncNow() }
