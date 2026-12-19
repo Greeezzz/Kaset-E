@@ -35,6 +35,7 @@ import androidx.core.graphics.drawable.toBitmap
 import app.kaset.mobile.audio.coverUrlAman
 import app.kaset.mobile.audio.coverUrlHd
 import app.kaset.mobile.audio.coverUrlHq
+import app.kaset.mobile.ui.clearAndroidSeasonalAccountPrefs
 import app.kaset.mobile.ui.recordAndroidSeasonalInteraction
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -309,7 +310,14 @@ class KasetRepository(context: Context) {
     suspend fun refreshSession(): Result<AndroidAuthStatus> =
         io { it.refreshSessionIfNeeded() }
 
-    suspend fun signOut(): Result<Unit> = io { it.signOut() }
+    suspend fun signOut(): Result<Unit> = io {
+        clearAndroidSeasonalAccountPrefs(context)
+        it.signOut()
+    }
+
+    fun clearSeasonalAccountPrefs() {
+        clearAndroidSeasonalAccountPrefs(context)
+    }
 
     suspend fun syncNow(): Result<AndroidSyncResult> = io { it.syncNow() }
 

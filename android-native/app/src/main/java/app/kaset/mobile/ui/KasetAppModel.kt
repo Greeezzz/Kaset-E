@@ -818,9 +818,15 @@ class KasetAppModel(
                 youtubeLikedStatus = "Menyelesaikan izin Google…"
             }
             galatAksi = null
+            val prevUid = auth?.userId
             repo.handleOauthCallback(url)
                 .onSuccess { status ->
+                    if (prevUid != null && prevUid != status.userId) {
+                        repo.clearSeasonalAccountPrefs()
+                    }
                     auth = status
+                    profil = repo.profile().getOrNull()
+                    ImageCacheRev.avatar++
                     pesanAksi = "Masuk sebagai ${status.email ?: status.name ?: "akun Google"}"
                     muatPustaka()
                     if (lanjutSyncYt) {
@@ -1152,6 +1158,8 @@ class KasetAppModel(
         scope.launch {
             repo.signOut()
             auth = repo.authStatus().getOrNull()
+            profil = repo.profile().getOrNull()
+            ImageCacheRev.avatar++
             pendingYouTubeLikedSync = false
             isSyncingYouTubeLiked = false
             youtubeLikedStatus = null

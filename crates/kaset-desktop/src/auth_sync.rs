@@ -256,9 +256,7 @@ pub fn keluar() {
     if let Some(p) = session_path() {
         let _ = std::fs::remove_file(p);
     }
-    if let Some(p) = avatar_path() {
-        let _ = std::fs::remove_file(p);
-    }
+    hapus_avatar_lokal();
 }
 
 fn b64url(bytes: &[u8]) -> String {
@@ -721,6 +719,18 @@ pub fn mulai_fetch_remote_config(db: Arc<Db>) {
             SUPABASE_URL,
             SUPABASE_ANON_KEY,
         ));
+        // Sinkronkan Trusted Clock dari header HTTP `Date` server (anti-exploit kalender).
+        if let Ok(resp) = rt.block_on(client.head(SUPABASE_URL).send()) {
+            if let Some(date_hdr) = resp
+                .headers()
+                .get(reqwest::header::DATE)
+                .and_then(|v| v.to_str().ok())
+            {
+                if kaset_core::seasonal_event::sync_server_time_from_http_date(&db, date_hdr) {
+                    crate::seasonal_ui::invalidasi_cache_seasonal();
+                }
+            }
+        }
     });
 }
 
@@ -1908,6 +1918,13 @@ impl Root {
     pub fn keluar_akun(&mut self, cx: &mut gpui::Context<Self>) {
         AUTH_GEN.fetch_add(1, Ordering::SeqCst);
         keluar();
+        let _ = kaset_core::seasonal_event::reset_account_local_state(&self.state.db);
+        let _ = kaset_core::db::set_setting(
+            &self.state.db,
+            kaset_core::seasonal_event::SETTINGS_KEY_LAST_USER_ID,
+            "",
+        );
+        crate::seasonal_ui::invalidasi_cache_seasonal();
         self.sync_sched.batal();
         self.auth = AuthState::default();
         self.auth_rx = None;
@@ -1983,8 +2000,18 @@ impl Root {
             berubah = true;
             match ev {
                 AuthEvent::LoginYoutube(s) => {
+                    let switched = kaset_core::seasonal_event::prepare_account_switch(
+                        &self.state.db,
+                        &s.user_id,
+                    )
+                    .unwrap_or(false);
+                    if switched {
+                        hapus_avatar_lokal();
+                    }
                     let tok = s.valid_provider_token().map(str::to_string);
                     self.auth.session = Some(*s);
+                    crate::seasonal_ui::sinkron_hadiah_dev(self);
+                    crate::seasonal_ui::invalidasi_cache_seasonal();
                     self.auth.error = None;
                     self.otp = None;
                     self.profile_menu = false;
@@ -2081,7 +2108,17 @@ impl Root {
             berubah = true;
             match ev {
                 AuthEvent::Login(s) => {
+                    let switched = kaset_core::seasonal_event::prepare_account_switch(
+                        &self.state.db,
+                        &s.user_id,
+                    )
+                    .unwrap_or(false);
+                    if switched {
+                        hapus_avatar_lokal();
+                    }
                     self.auth.session = Some(*s);
+                    crate::seasonal_ui::sinkron_hadiah_dev(self);
+                    crate::seasonal_ui::invalidasi_cache_seasonal();
                     self.auth.notice = Some("Login berhasil. Menyinkronkan…".into());
                     self.auth.error = None;
                     self.otp = None;

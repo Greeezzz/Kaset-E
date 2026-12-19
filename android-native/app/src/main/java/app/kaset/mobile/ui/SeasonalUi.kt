@@ -91,6 +91,7 @@ data class SeasonalEventUi(
     val borderId: String,
     val borderUnlocked: Boolean,
     val dailyQuests: List<SeasonalQuestUi>,
+    val clockUnverified: Boolean = false,
 )
 
 data class ProfileRewardsUi(
@@ -306,8 +307,12 @@ fun SeasonalEventCard(
                             fontFamily = FontFamily.Monospace,
                         )
                         Text(
-                            text = "${event.startDate} — ${event.endDate}",
-                            color = Color(0xFF7D8590),
+                            text = if (event.clockUnverified) {
+                                "${event.startDate} — ${event.endDate} · WAKTU PERLU SINKRON"
+                            } else {
+                                "${event.startDate} — ${event.endDate}"
+                            },
+                            color = if (event.clockUnverified) Color(0xFFF59E0B) else Color(0xFF7D8590),
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                         )
@@ -399,10 +404,100 @@ fun SeasonalEventCard(
 }
 
 /**
- * Helper ringan berbasis tanggal lokal perangkat agar `SeasonalEventCard` langsung
- * muncul otomatis sesuai periode event (Winter/Spring/Summer/Fall/Ramadhan/Lebaran)
- * dan siap disambungkan ke hasil FFI `evaluateSeasonalEvents`.
+ * Trusted Clock Android anti-time-travel: menggabungkan waktu HTTP `Date` server,
+ * `SystemClock.elapsedRealtime()` (monotonik, kebal ubah tanggal OS), dan high-water mark
+ * persisten di `kaset_seasonal` SharedPreferences.
  */
+object AndroidTrustedClock {
+    private const val DRIFT_TOLERANCE_MS = 10L * 60_000L
+    private const val BACKWARD_TOLERANCE_MS = 5L * 60_000L
+    private const val FORWARD_UNVERIFIED_MAX_MS = 18L * 3_600_000L
+    private const val KEY_HIGH_WATER = "clock_high_water_ms"
+    private const val KEY_SERVER_SYNC = "clock_server_sync_ms"
+
+    @Volatile
+    private var anchorServerMs: Long = 0L
+
+    @Volatile
+    private var anchorElapsedMs: Long = 0L
+
+    /** Tarik header HTTP `Date` dari server di thread IO untuk mengkalibrasi Trusted Clock. */
+    fun syncFromServer(context: android.content.Context) {
+        val srvMs = runCatching {
+            val conn = (java.net.URL("https://www.gstatic.com/generate_204").openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                connectTimeout = 5_000
+                readTimeout = 5_000
+                useCaches = false
+            }
+            try {
+                conn.connect()
+                conn.date
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault(0L)
+        if (srvMs > 1_700_000_000_000L) {
+            anchorServerMs = srvMs
+            anchorElapsedMs = android.os.SystemClock.elapsedRealtime()
+            val prefs = context.getSharedPreferences("kaset_seasonal", android.content.Context.MODE_PRIVATE)
+            val hw = prefs.getLong(KEY_HIGH_WATER, 0L)
+            prefs.edit()
+                .putLong(KEY_SERVER_SYNC, srvMs)
+                .putLong(KEY_HIGH_WATER, maxOf(hw, srvMs))
+                .apply()
+        }
+    }
+
+    /** Kembalikan `(effectiveUtcMs, clockTrusted)`. */
+    fun now(context: android.content.Context?): Pair<Long, Boolean> {
+        val osNow = System.currentTimeMillis()
+        val prefs = context?.getSharedPreferences("kaset_seasonal", android.content.Context.MODE_PRIVATE)
+        val highWater = prefs?.getLong(KEY_HIGH_WATER, 0L) ?: 0L
+
+        val srv = anchorServerMs
+        if (srv > 0L) {
+            val elapsed = (android.os.SystemClock.elapsedRealtime() - anchorElapsedMs).coerceAtLeast(0L)
+            val trustedNow = srv + elapsed
+            if (prefs != null && trustedNow > highWater) {
+                prefs.edit().putLong(KEY_HIGH_WATER, trustedNow).apply()
+            }
+            if (kotlin.math.abs(osNow - trustedNow) > DRIFT_TOLERANCE_MS) {
+                return trustedNow to false
+            }
+            return trustedNow to true
+        }
+
+        if (highWater > 0L) {
+            if (osNow + BACKWARD_TOLERANCE_MS < highWater) {
+                return highWater to false
+            }
+            if (osNow > highWater + FORWARD_UNVERIFIED_MAX_MS) {
+                return highWater to false
+            }
+        }
+
+        if (prefs != null && osNow > highWater) {
+            prefs.edit().putLong(KEY_HIGH_WATER, osNow).apply()
+        }
+        return osNow to true
+    }
+}
+
+/**
+ * Bersihkan seluruh state seasonal per-akun di SharedPreferences saat logout atau ganti akun,
+ * sambil mempertahankan high-water mark Trusted Clock agar logout tidak membypass anti-exploit.
+ */
+fun clearAndroidSeasonalAccountPrefs(context: android.content.Context) {
+    val prefs = context.getSharedPreferences("kaset_seasonal", android.content.Context.MODE_PRIVATE)
+    val ed = prefs.edit()
+    for (k in prefs.all.keys) {
+        if (k == "clock_high_water_ms" || k == "clock_server_sync_ms") continue
+        ed.remove(k)
+    }
+    ed.apply()
+}
+
 /** Kunci tanggal lokal `YYYY-MM-DD` berdasarkan zona waktu perangkat (bukan UTC). */
 fun localTodayYmd(nowMs: Long = System.currentTimeMillis()): String {
     val cal = java.util.Calendar.getInstance()
@@ -413,14 +508,16 @@ fun localTodayYmd(nowMs: Long = System.currentTimeMillis()): String {
     return String.format(java.util.Locale.US, "%04d-%02d-%02d", year, month, day)
 }
 
-/** Catat aktivitas dengar harian (durasi ms + videoId) ketat untuk tanggal lokal hari ini. */
+/** Catat aktivitas dengar harian (durasi ms + videoId) ketat untuk tanggal lokal hari ini (Trusted Clock). */
 fun recordAndroidSeasonalListen(
     context: android.content.Context,
     videoId: String,
     deltaMs: Long,
 ) {
     if (deltaMs <= 0L && videoId.isBlank()) return
-    val ymd = localTodayYmd()
+    val (effMs, trusted) = AndroidTrustedClock.now(context)
+    if (!trusted) return
+    val ymd = localTodayYmd(effMs)
     val prefs = context.getSharedPreferences("kaset_seasonal", android.content.Context.MODE_PRIVATE)
     val listenKey = "today_listen_ms_$ymd"
     val tracksKey = "today_tracks_$ymd"
@@ -433,9 +530,11 @@ fun recordAndroidSeasonalListen(
         .apply()
 }
 
-/** Catat interaksi harian (like / tambah lagu ke playlist) ketat untuk tanggal lokal hari ini. */
+/** Catat interaksi harian (like / tambah lagu ke playlist) ketat untuk tanggal lokal hari ini (Trusted Clock). */
 fun recordAndroidSeasonalInteraction(context: android.content.Context) {
-    val ymd = localTodayYmd()
+    val (effMs, trusted) = AndroidTrustedClock.now(context)
+    if (!trusted) return
+    val ymd = localTodayYmd(effMs)
     val prefs = context.getSharedPreferences("kaset_seasonal", android.content.Context.MODE_PRIVATE)
     val key = "today_interact_$ymd"
     prefs.edit().putInt(key, prefs.getInt(key, 0) + 1).apply()
@@ -446,7 +545,9 @@ fun resolveLocalSeasonalEventUi(
     @Suppress("UNUSED_PARAMETER") recentTracksCount: Int = 0,
     @Suppress("UNUSED_PARAMETER") hasPlaylistOrLike: Boolean = false,
 ): SeasonalEventUi? {
+    val (effMs, clockTrusted) = AndroidTrustedClock.now(context)
     val cal = java.util.Calendar.getInstance()
+    cal.timeInMillis = effMs
     val year = cal.get(java.util.Calendar.YEAR)
     val month = cal.get(java.util.Calendar.MONTH) + 1
     val day = cal.get(java.util.Calendar.DAY_OF_MONTH)
@@ -506,11 +607,11 @@ fun resolveLocalSeasonalEventUi(
     val todayTracksCount = prefs?.getStringSet("today_tracks_$ymd", emptySet())?.size ?: 0
     val todayInteractCount = prefs?.getInt("today_interact_$ymd", 0) ?: 0
 
-    val q1Done = todayListenMs >= 900_000L
-    val q2Done = todayTracksCount >= 3
-    val q3Done = todayInteractCount >= 1
+    val q1Done = clockTrusted && todayListenMs >= 900_000L
+    val q2Done = clockTrusted && todayTracksCount >= 3
+    val q3Done = clockTrusted && todayInteractCount >= 1
 
-    if (prefs != null) {
+    if (prefs != null && clockTrusted) {
         val claimedKey = "claimed_${win.key}_$ymd"
         val claimed = prefs.getStringSet(claimedKey, emptySet())?.toMutableSet() ?: mutableSetOf()
         var dirty = false
@@ -552,6 +653,7 @@ fun resolveLocalSeasonalEventUi(
             SeasonalQuestUi("play_3_tracks", "Putar 3 lagu berbeda", todayTracksCount.coerceAtMost(3).toLong(), 3L, 10, q2Done),
             SeasonalQuestUi("interact_1", "Like atau tambah 1 lagu ke playlist", todayInteractCount.coerceAtMost(1).toLong(), 1L, 10, q3Done),
         ),
+        clockUnverified = !clockTrusted,
     )
 }
 

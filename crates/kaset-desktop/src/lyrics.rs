@@ -858,6 +858,11 @@ impl Root {
 
     pub(crate) fn toggle_roman(&mut self, cx: &mut Context<Self>) {
         self.lyrics_roman = !self.lyrics_roman;
+        let _ = kaset_core::db::set_setting(
+            &self.state.db,
+            "lyrics.romanized",
+            if self.lyrics_roman { "true" } else { "false" },
+        );
         if self.lyrics_roman && self.lyrics_roman_lines.is_empty() {
             if let LyricsState::Ready(p) = &self.lyrics_state {
                 self.lyrics_roman_lines = hitung_roman(p);

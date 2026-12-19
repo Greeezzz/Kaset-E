@@ -236,6 +236,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                             &this.state.db,
                             &cfg,
                         );
+                        crate::seasonal_ui::invalidasi_cache_seasonal();
                         this.aktifkan_icon_musiman_window(w);
                         cx.notify();
                     },
@@ -273,6 +274,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                             &this.state.db,
                             &cfg,
                         );
+                        crate::seasonal_ui::invalidasi_cache_seasonal();
                         this.aktifkan_icon_musiman_window(w);
                         cx.notify();
                     }))

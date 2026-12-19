@@ -368,7 +368,6 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
         );
     }
 
-    let saran = root.saran_ids.clone();
     let handle = root.queue_scroll.clone();
     let atas = root.queue_window.0.saturating_sub(start);
     root.queue_scroll_model.atur_total(sisa, atas);
@@ -385,7 +384,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                         continue;
                     };
                     let is_active = active == Some(pos);
-                    let is_saran = saran.contains(&trk.video_id);
+                    let is_saran = this.saran_ids.contains(&trk.video_id);
                     let trk_del = trk.clone();
                     let trk_menu = trk.clone();
                     let drag = QueueDrag {

@@ -85,6 +85,9 @@ fun KasetApp() {
     LaunchedEffect(Unit) {
         model.muatAwal()
         model.muatAudio()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            AndroidTrustedClock.syncFromServer(context)
+        }
         val ev = resolveLocalSeasonalEventUi(context = context)
         syncSeasonalLauncherIcon(context, ev?.kind)
     }

@@ -5,6 +5,8 @@
 //! data `kaset_core::seasonal_event`.
 
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{div, px, rgb, rgba, Context, Div, Hsla, IntoElement, SharedString};
@@ -243,7 +245,20 @@ pub fn seasonal_event_card(event: &ActiveSeasonalEvent, cx: &mut Context<Root>) 
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(accent)
                                 .child("EVENT AKTIF // SEASONAL"),
-                        ),
+                        )
+                        .when(event.clock_unverified, |el| {
+                            el.child(
+                                div()
+                                    .px(px(6.0))
+                                    .py(px(1.0))
+                                    .rounded(px(3.0))
+                                    .bg(theme::panel_3())
+                                    .text_xs()
+                                    .font_family(theme::font_mono())
+                                    .text_color(theme::muted())
+                                    .child("WAKTU PERLU SINKRON"),
+                            )
+                        }),
                 )
                 .child(
                     div()
@@ -509,15 +524,64 @@ fn nama_tampil(root: &Root) -> String {
         .unwrap_or_else(|| "KASET LISTENER".to_string())
 }
 
-/// Border yang sedang dipasang (satu baca setelan; aman dipanggil tiap frame).
+static CACHE_BORDER: OnceLock<Mutex<Option<Option<String>>>> = OnceLock::new();
+static CACHE_EVENT: OnceLock<Mutex<Option<(Instant, Option<ActiveSeasonalEvent>)>>> =
+    OnceLock::new();
+
+/// Bersihkan cache in-memory border & event aktif (dipanggil saat border/setelan/quest berubah).
+pub fn invalidasi_cache_seasonal() {
+    if let Ok(mut g) = CACHE_BORDER.get_or_init(|| Mutex::new(None)).lock() {
+        *g = None;
+    }
+    if let Ok(mut g) = CACHE_EVENT.get_or_init(|| Mutex::new(None)).lock() {
+        *g = None;
+    }
+}
+
+/// Border yang sedang dipasang (di-cache di memori agar tidak query SQLite di setiap frame).
 pub fn border_terpasang(root: &Root) -> Option<String> {
-    kaset_core::db::get_setting(
+    let slot = CACHE_BORDER.get_or_init(|| Mutex::new(None));
+    if let Ok(g) = slot.lock() {
+        if let Some(cached) = g.as_ref() {
+            return cached.clone();
+        }
+    }
+    let val = kaset_core::db::get_setting(
         &root.state.db,
         kaset_core::seasonal_event::SETTINGS_KEY_EQUIPPED_BORDER,
     )
     .ok()
     .flatten()
-    .filter(|s| !s.trim().is_empty())
+    .filter(|s| !s.trim().is_empty());
+    if let Ok(mut g) = slot.lock() {
+        *g = Some(val.clone());
+    }
+    val
+}
+
+/// Evaluasi event musiman aktif dengan TTL cache 5 detik agar render Beranda 20fps tidak
+/// menembak SQLite ratusan kali per detik.
+pub fn event_aktif_cached(db: &kaset_core::db::Db) -> Option<ActiveSeasonalEvent> {
+    let slot = CACHE_EVENT.get_or_init(|| Mutex::new(None));
+    if let Ok(g) = slot.lock() {
+        if let Some((ts, ev)) = g.as_ref() {
+            if ts.elapsed() < Duration::from_secs(5) {
+                return ev.clone();
+            }
+        }
+    }
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let tz_min = chrono::Local::now().offset().local_minus_utc() / 60;
+    let ev = kaset_core::seasonal_event::evaluate_seasonal_events(db, now_ms, tz_min, "id")
+        .ok()
+        .and_then(|res| res.active_events.into_iter().next());
+    if let Ok(mut g) = slot.lock() {
+        *g = Some((Instant::now(), ev.clone()));
+    }
+    ev
 }
 
 pub fn inisial(nama: &str) -> String {
@@ -824,6 +888,7 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
         .when(!tanpa_aktif, |el| {
             el.on_click(cx.listener(|this, _, _w, cx| {
                 let _ = kaset_core::seasonal_event::set_equipped_border(&this.state.db, None);
+                invalidasi_cache_seasonal();
                 cx.notify();
             }))
         }),
@@ -866,6 +931,7 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                         &this.state.db,
                         Some(&bid_click),
                     );
+                    invalidasi_cache_seasonal();
                     cx.notify();
                 }))
                 .into_any_element()
@@ -1089,6 +1155,7 @@ pub fn catat_interaksi_harian(db: &kaset_core::db::Db) {
         .unwrap_or(0);
     let tz_min = chrono::Local::now().offset().local_minus_utc() / 60;
     let _ = kaset_core::seasonal_event::record_daily_interaction(db, now_ms, tz_min);
+    invalidasi_cache_seasonal();
 }
 
 /// Ambil slug musim aktif untuk ikon/tema jendela (`None` bila nonaktif).

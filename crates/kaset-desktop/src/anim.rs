@@ -13,8 +13,8 @@ pub const SNAP_MS: u64 = 130;
 pub const TRANSITION_MS: u64 = 180;
 /// Durasi overlay/modal.
 pub const MODAL_MS: u64 = 150;
-/// Satu frame animasi kontinu (~30 fps).
-pub const FRAME_MS: u64 = 33;
+/// Satu frame animasi kontinu (~20 fps — ringan untuk CPU/RAM namun tetap halus).
+pub const FRAME_MS: u64 = 50;
 /// Durasi gulir halus ke baris lirik aktif (cubic-out).
 pub const LYRIC_SCROLL_MS: u64 = 320;
 
