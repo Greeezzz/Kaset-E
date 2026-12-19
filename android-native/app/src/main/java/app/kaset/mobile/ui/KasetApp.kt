@@ -85,6 +85,8 @@ fun KasetApp() {
     LaunchedEffect(Unit) {
         model.muatAwal()
         model.muatAudio()
+        val ev = resolveLocalSeasonalEventUi(context = context)
+        syncSeasonalLauncherIcon(context, ev?.kind)
     }
 
     // Auto-pull saat aplikasi kembali ke foreground (cooldown 60 dtk).

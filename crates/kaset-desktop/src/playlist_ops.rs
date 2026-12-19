@@ -53,6 +53,9 @@ impl Root {
                         masuk += 1;
                     }
                 }
+                if masuk > 0 {
+                    crate::seasonal_ui::catat_interaksi_harian(&self.state.db);
+                }
                 self.load = muat_playlist(&self.state);
                 self.saved_dirty = true;
                 self.jadwalkan_auto_sync();
@@ -104,6 +107,7 @@ impl Root {
             Ok(now_fav) => {
                 self.jadwalkan_auto_sync();
                 if now_fav {
+                    crate::seasonal_ui::catat_interaksi_harian(&self.state.db);
                     self.fav_ids.insert(trk.video_id.clone());
                     self.show_toast("Ditambahkan ke favorit", ToastKind::Ok);
                 } else {

@@ -70,8 +70,11 @@ fn avatar_path() -> Option<PathBuf> {
     appdata::data_dir().map(|d| d.join("avatar.img"))
 }
 
-/// Salinan `avatar.img` bernama sesuai isinya; salinan lama dibersihkan. Sinkronisasi
-/// tetap memakai `avatar_path()` (berkas asli).
+/// Counter revisi lokal untuk cache-busting instan GPUI `img(PathBuf)`.
+static AVATAR_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Salinan `avatar.img` bernama sesuai revisi & isinya; salinan lama dibersihkan.
+/// Sinkronisasi tetap memakai `avatar_path()` (berkas asli).
 fn avatar_berversi() -> Option<PathBuf> {
     let asli = avatar_path()?;
     let meta = std::fs::metadata(&asli).ok().filter(|m| m.is_file())?;
@@ -81,8 +84,9 @@ fn avatar_berversi() -> Option<PathBuf> {
         .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_millis())
         .unwrap_or(0);
+    let rev = AVATAR_REV.load(std::sync::atomic::Ordering::Relaxed);
     let dir = asli.parent()?;
-    let nama = format!("avatar-{mtime}-{}.img", meta.len());
+    let nama = format!("avatar-{rev}-{mtime}-{}.img", meta.len());
     let tujuan = dir.join(&nama);
     if !tujuan.is_file() {
         std::fs::copy(&asli, &tujuan).ok()?;
@@ -99,13 +103,36 @@ fn avatar_berversi() -> Option<PathBuf> {
     Some(tujuan)
 }
 
-/// Simpan byte JPEG foto profil kustom langsung ke `data_dir/avatar.img`.
+/// Simpan byte JPEG foto profil kustom langsung ke `data_dir/avatar.img`
+/// lalu naikkan revisi agar seluruh titik UI langsung memperbarui gambar.
 pub fn simpan_avatar_lokal(bytes: &[u8]) -> Result<(), String> {
     let p = avatar_path().ok_or("folder data tidak tersedia")?;
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&p, bytes).map_err(|e| e.to_string())
+    std::fs::write(&p, bytes).map_err(|e| e.to_string())?;
+    AVATAR_REV.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    Ok(())
+}
+
+/// Hapus `avatar.img` dan seluruh salinan cache `avatar-*.img` agar avatar
+/// langsung kembali ke inisial/foto Google tanpa menunggu restart.
+pub fn hapus_avatar_lokal() {
+    if let Some(asli) = avatar_path() {
+        let _ = std::fs::remove_file(&asli);
+        if let Some(dir) = asli.parent() {
+            if let Ok(isi) = std::fs::read_dir(dir) {
+                for e in isi.flatten() {
+                    let n = e.file_name();
+                    let n = n.to_string_lossy();
+                    if n.starts_with("avatar-") && n.ends_with(".img") {
+                        let _ = std::fs::remove_file(e.path());
+                    }
+                }
+            }
+        }
+    }
+    AVATAR_REV.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// Satu definisi sesi untuk desktop & Android (`crates/kaset-core/src/auth.rs`).

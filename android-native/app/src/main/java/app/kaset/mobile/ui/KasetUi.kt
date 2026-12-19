@@ -387,19 +387,37 @@ fun SysHead(
  * URL jaringan di-upgrade dulu ([coverUrlAman]): thumbnail kecil
  * `=w60-h60` / `default.jpg` itulah penyebab cover tampak burik.
  */
+/** Counter revisi global agar Coil langsung bust cache saat foto profil / cover diganti. */
+object ImageCacheRev {
+    var avatar by mutableStateOf(0)
+    var cover by mutableStateOf(0)
+}
+
 fun coilModel(
     context: android.content.Context,
     url: String,
     upgrade: Boolean = true,
+    cacheRev: Int = 0,
 ): Any {
     val sumber = if (upgrade) coverUrlAman(url) ?: url else url
     val pathLokal = when {
         sumber.startsWith("file://") -> sumber.removePrefix("file://")
         sumber.startsWith("/") -> sumber
         else -> null
-    } ?: return sumber
+    }
+    if (pathLokal == null) {
+        return if (cacheRev == 0) {
+            sumber
+        } else {
+            ImageRequest.Builder(context)
+                .data(sumber)
+                .memoryCacheKey("$sumber#rev=$cacheRev")
+                .diskCacheKey("$sumber#rev=$cacheRev")
+                .build()
+        }
+    }
     val berkas = java.io.File(pathLokal)
-    val sig = "${berkas.lastModified()}_${berkas.length()}"
+    val sig = "${berkas.lastModified()}_${berkas.length()}_$cacheRev"
     return ImageRequest.Builder(context)
         .data(berkas)
         .memoryCacheKey("$sumber#$sig")
@@ -450,7 +468,7 @@ fun CoverArt(
     ) {
         if (sumber != null) {
             AsyncImage(
-                model = coilModel(context, sumber, upgrade = false),
+                model = coilModel(context, sumber, upgrade = false, cacheRev = ImageCacheRev.cover),
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
                 onError = { if (hd) hd = false },

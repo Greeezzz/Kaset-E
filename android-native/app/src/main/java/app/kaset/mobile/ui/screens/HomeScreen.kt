@@ -216,10 +216,13 @@ fun HomeScreen(
                     hasPlaylistOrLike = model.playlists.isNotEmpty(),
                 )
             }
-            app.kaset.mobile.ui.SeasonalEventCard(
-                event = seasonalEvent,
-                modifier = Modifier.clickable { showProfileSheet = true },
-            )
+            if (seasonalEvent != null) {
+                app.kaset.mobile.ui.SeasonalEventCard(
+                    event = seasonalEvent,
+                    modifier = Modifier.clickable { showProfileSheet = true },
+                )
+                Spacer(Modifier.height(14.dp))
+            }
             if (showProfileSheet) {
                 app.kaset.mobile.ui.ProfileSettingsSheetHost(
                     model = model,
@@ -227,7 +230,6 @@ fun HomeScreen(
                     onRewardsChanged = { rewardsTick++ },
                 )
             }
-            Spacer(Modifier.height(14.dp))
 
             // Quick Resume 2x2 Grid (1:1 mockup)
             val quickPlaylists = model.playlists.take(3)

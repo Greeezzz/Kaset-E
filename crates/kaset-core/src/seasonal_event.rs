@@ -244,21 +244,22 @@ struct StoredEventProgress {
     claimed_quests: HashMap<String, Vec<String>>,
 }
 
-// ── Tabel Tanggal Hijriah (Ramadhan & Lebaran 2025–2035) ─────────────────────
+// ── Tabel Tanggal Hijriah (Ramadhan & Lebaran 2025–2035, masing-masing 14 hari) ──
 // Format: (tahun_masehi, mulai_ramadhan, akhir_ramadhan, mulai_lebaran, akhir_lebaran)
+// Ramadhan = 14 hari menuju akhir bulan; Lebaran = 14 hari mulai 1 Syawal (tanpa tumpang tindih).
 // Tanggal estimasi astronomis (hisab); dapat dioverride ±1 hari lewat `SeasonalRemoteOverride`.
 const HIJRI_EVENTS: &[(i32, &str, &str, &str, &str)] = &[
-    (2025, "2025-03-01", "2025-03-30", "2025-03-31", "2025-04-06"),
-    (2026, "2026-02-18", "2026-03-19", "2026-03-20", "2026-03-26"),
-    (2027, "2027-02-08", "2027-03-09", "2027-03-10", "2027-03-16"),
-    (2028, "2028-01-28", "2028-02-26", "2028-02-27", "2028-03-04"),
-    (2029, "2029-01-16", "2029-02-14", "2029-02-15", "2029-02-21"),
-    (2030, "2030-01-05", "2030-02-03", "2030-02-04", "2030-02-10"),
-    (2031, "2030-12-26", "2031-01-24", "2031-01-25", "2031-01-31"),
-    (2032, "2031-12-15", "2032-01-13", "2032-01-14", "2032-01-20"),
-    (2033, "2032-12-03", "2033-01-01", "2033-01-02", "2033-01-08"),
-    (2034, "2033-11-23", "2033-12-22", "2033-12-23", "2033-12-29"),
-    (2035, "2034-11-12", "2034-12-11", "2034-12-12", "2034-12-18"),
+    (2025, "2025-03-17", "2025-03-30", "2025-03-31", "2025-04-13"),
+    (2026, "2026-03-06", "2026-03-19", "2026-03-20", "2026-04-02"),
+    (2027, "2027-02-24", "2027-03-09", "2027-03-10", "2027-03-23"),
+    (2028, "2028-02-13", "2028-02-26", "2028-02-27", "2028-03-11"),
+    (2029, "2029-02-01", "2029-02-14", "2029-02-15", "2029-02-28"),
+    (2030, "2030-01-21", "2030-02-03", "2030-02-04", "2030-02-17"),
+    (2031, "2031-01-11", "2031-01-24", "2031-01-25", "2031-02-07"),
+    (2032, "2031-12-31", "2032-01-13", "2032-01-14", "2032-01-27"),
+    (2033, "2032-12-19", "2033-01-01", "2033-01-02", "2033-01-15"),
+    (2034, "2033-12-09", "2033-12-22", "2033-12-23", "2034-01-05"),
+    (2035, "2034-11-28", "2034-12-11", "2034-12-12", "2034-12-25"),
 ];
 
 // ── Helper Tanggal & Wilayah ─────────────────────────────────────────────────
@@ -267,70 +268,55 @@ fn format_ymd(y: i32, m: u32, d: u32) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn is_leap_year(y: i32) -> bool {
-    (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)
-}
-
-fn is_indonesia_context(lang: &str, tz_offset_min: i32) -> bool {
-    let lang_lower = lang.trim().to_ascii_lowercase();
-    if lang_lower == "id" || lang_lower.starts_with("id-") || lang_lower.starts_with("id_") {
-        return true;
-    }
-    // WIB (+7 = 420), WITA (+8 = 480), WIT (+9 = 540)
-    matches!(tz_offset_min, 420 | 480 | 540)
+/// Deteksi apakah perangkat berada dalam konteks Indonesia (locale `id*` atau zona waktu WIB/WITA/WIT).
+pub fn is_indonesia_context(lang: &str, tz_offset_min: i32) -> bool {
+    let lower = lang.trim().to_ascii_lowercase();
+    lower.starts_with("id")
+        || lower.ends_with("-id")
+        || lower.ends_with("_id")
+        || matches!(tz_offset_min, 420 | 480 | 540)
 }
 
 fn should_include_id_events(mode: RegionalEventMode, lang: &str, tz_offset_min: i32) -> bool {
     match mode {
+        RegionalEventMode::Auto => is_indonesia_context(lang, tz_offset_min),
         RegionalEventMode::Always => true,
         RegionalEventMode::Off => false,
-        RegionalEventMode::Auto => is_indonesia_context(lang, tz_offset_min),
     }
 }
 
-/// Menentukan musim global berdasarkan tanggal lokal `(y, m, d)`.
-/// Winter mencakup Des tahun `y` sampai Feb tahun `y + 1`, dan memakai tahun awal (`y`)
-/// agar satu periode musim dingin memiliki satu `event_key` konsisten (mis. `winter_2026`).
-fn resolve_global_season(y: i32, m: u32) -> (SeasonalEventKind, i32, String, String) {
-    match m {
-        12 => {
-            let feb_end = if is_leap_year(y + 1) { 29 } else { 28 };
-            (
-                SeasonalEventKind::Winter,
-                y,
-                format_ymd(y, 12, 1),
-                format_ymd(y + 1, 2, feb_end),
-            )
-        }
-        1 | 2 => {
-            let start_y = y - 1;
-            let feb_end = if is_leap_year(y) { 29 } else { 28 };
-            (
-                SeasonalEventKind::Winter,
-                start_y,
-                format_ymd(start_y, 12, 1),
-                format_ymd(y, 2, feb_end),
-            )
-        }
-        3..=5 => (
+/// Daftar 4 jendela event musiman global berdurasi 14 hari (2 minggu) pada tahun `y`:
+/// - Winter: `18 Des – 31 Des`
+/// - Spring: `20 Mar – 2 Apr`
+/// - Summer: `21 Jun – 4 Jul`
+/// - Fall:   `18 Okt – 31 Okt`
+fn global_season_windows(y: i32) -> [(SeasonalEventKind, i32, String, String); 4] {
+    [
+        (
+            SeasonalEventKind::Winter,
+            y,
+            format_ymd(y, 12, 18),
+            format_ymd(y, 12, 31),
+        ),
+        (
             SeasonalEventKind::Spring,
             y,
-            format_ymd(y, 3, 1),
-            format_ymd(y, 5, 31),
+            format_ymd(y, 3, 20),
+            format_ymd(y, 4, 2),
         ),
-        6..=8 => (
+        (
             SeasonalEventKind::Summer,
             y,
-            format_ymd(y, 6, 1),
-            format_ymd(y, 8, 31),
+            format_ymd(y, 6, 21),
+            format_ymd(y, 7, 4),
         ),
-        _ => (
+        (
             SeasonalEventKind::Fall,
             y,
-            format_ymd(y, 9, 1),
-            format_ymd(y, 11, 30),
+            format_ymd(y, 10, 18),
+            format_ymd(y, 10, 31),
         ),
-    }
+    ]
 }
 
 #[derive(Debug, Clone)]
@@ -345,7 +331,7 @@ struct ResolvedEventWindow {
 fn resolve_event_windows(
     today_ymd: &str,
     y: i32,
-    m: u32,
+    _m: u32,
     include_id: bool,
     remote: &SeasonalRemoteOverride,
 ) -> Vec<ResolvedEventWindow> {
@@ -392,23 +378,24 @@ fn resolve_event_windows(
         }
     }
 
-    // 2. Event 4 musim global.
-    let (kind, season_year, def_start, def_end) = resolve_global_season(y, m);
-    let season_key = format!("{}_{season_year}", kind.slug());
-    if !remote.disabled_events.contains(&season_key) {
-        let (s, e) = remote
-            .date_overrides
-            .get(&season_key)
-            .cloned()
-            .unwrap_or((def_start, def_end));
-        if today_ymd >= s.as_str() && today_ymd <= e.as_str() {
-            out.push(ResolvedEventWindow {
-                event_key: season_key,
-                kind,
-                year: season_year,
-                start_date: s,
-                end_date: e,
-            });
+    // 2. Event 4 musim global (jendela 14 hari).
+    for (kind, season_year, def_start, def_end) in global_season_windows(y) {
+        let season_key = format!("{}_{season_year}", kind.slug());
+        if !remote.disabled_events.contains(&season_key) {
+            let (s, e) = remote
+                .date_overrides
+                .get(&season_key)
+                .cloned()
+                .unwrap_or((def_start, def_end));
+            if today_ymd >= s.as_str() && today_ymd <= e.as_str() {
+                out.push(ResolvedEventWindow {
+                    event_key: season_key,
+                    kind,
+                    year: season_year,
+                    start_date: s,
+                    end_date: e,
+                });
+            }
         }
     }
 
@@ -853,29 +840,38 @@ mod tests {
     }
 
     #[test]
-    fn musim_winter_konsisten_lintas_tahun() {
-        let dec = resolve_event_windows("2026-12-18", 2026, 12, false, &Default::default());
-        let jan = resolve_event_windows("2027-01-15", 2027, 1, false, &Default::default());
-        assert_eq!(dec.len(), 1);
-        assert_eq!(jan.len(), 1);
-        assert_eq!(dec[0].event_key, "winter_2026");
-        assert_eq!(jan[0].event_key, "winter_2026");
+    fn event_musiman_berdurasi_14_hari() {
+        let w = resolve_event_windows("2026-12-19", 2026, 12, false, &Default::default());
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].event_key, "winter_2026");
+        assert_eq!(w[0].start_date, "2026-12-18");
+        assert_eq!(w[0].end_date, "2026-12-31");
+
+        // Di luar jendela 14 hari (mis. 15 Jan) tidak ada event aktif.
+        let off = resolve_event_windows("2027-01-15", 2027, 1, false, &Default::default());
+        assert!(off.is_empty());
+
+        let sp = resolve_event_windows("2026-03-25", 2026, 3, false, &Default::default());
+        assert_eq!(sp[0].event_key, "spring_2026");
+        let su = resolve_event_windows("2026-06-25", 2026, 6, false, &Default::default());
+        assert_eq!(su[0].event_key, "summer_2026");
+        let fa = resolve_event_windows("2026-10-20", 2026, 10, false, &Default::default());
+        assert_eq!(fa[0].event_key, "fall_2026");
     }
 
     #[test]
     fn ramadhan_dan_lebaran_aktif_otomatis_di_indo() {
-        // 2026-03-01 berada di dalam Ramadhan 2026 & Spring 2026
-        let id_events = resolve_event_windows("2026-03-01", 2026, 3, true, &Default::default());
-        assert_eq!(id_events.len(), 2);
+        // 2026-03-10 berada di jendela 14 hari Ramadhan 2026 (6–19 Mar)
+        let id_events = resolve_event_windows("2026-03-10", 2026, 3, true, &Default::default());
+        assert_eq!(id_events.len(), 1);
         assert_eq!(id_events[0].event_key, "ramadhan_2026");
-        assert_eq!(id_events[1].event_key, "spring_2026");
 
-        // 2026-03-21 berada di dalam Lebaran 2026
+        // 2026-03-21 berada di jendela 14 hari Lebaran 2026 (20 Mar–2 Apr) & Spring 2026
         let leb = resolve_event_windows("2026-03-21", 2026, 3, true, &Default::default());
         assert_eq!(leb[0].event_key, "lebaran_2026");
 
-        // Non-Indo (include_id = false) hanya mendapat Spring 2026
-        let global = resolve_event_windows("2026-03-01", 2026, 3, false, &Default::default());
+        // Non-Indo (include_id = false) pada 2026-03-21 hanya mendapat Spring 2026
+        let global = resolve_event_windows("2026-03-21", 2026, 3, false, &Default::default());
         assert_eq!(global.len(), 1);
         assert_eq!(global[0].event_key, "spring_2026");
     }
@@ -885,10 +881,10 @@ mod tests {
         let mut ov = SeasonalRemoteOverride::default();
         ov.date_overrides.insert(
             "ramadhan_2026".to_string(),
-            ("2026-02-19".to_string(), "2026-03-20".to_string()),
+            ("2026-03-07".to_string(), "2026-03-20".to_string()),
         );
-        // 2026-02-18 tidak lagi masuk Ramadhan setelah digeser ke 19 Feb
-        let ev = resolve_event_windows("2026-02-18", 2026, 2, true, &ov);
+        // 2026-03-06 tidak lagi masuk Ramadhan setelah digeser ke 7 Mar
+        let ev = resolve_event_windows("2026-03-06", 2026, 3, true, &ov);
         assert!(!ev.iter().any(|e| e.event_key == "ramadhan_2026"));
     }
 
@@ -956,6 +952,45 @@ mod tests {
             vec!["collectible_winter_2026"]
         );
     }
+
+    #[test]
+    fn daily_quest_wib_tidak_auto_selesai_lewat_tengah_malam() {
+        let db = Db::open_in_memory().expect("db in-memory");
+        let tz_wib = 420; // UTC+7
+
+        // Hari H = 2026-12-18 pukul 22:28 WIB (= 15:28 UTC)
+        let day_h_2228_wib = ymd_to_ms(2026, 12, 18) + (3 * 3_600_000) + (28 * 60_000);
+        insert_listen(&db, "v1", day_h_2228_wib - 10 * 60_000, 6 * 60_000);
+        insert_listen(&db, "v2", day_h_2228_wib - 5 * 60_000, 5 * 60_000);
+        insert_listen(&db, "v3", day_h_2228_wib - 1 * 60_000, 5 * 60_000);
+        record_daily_interaction(&db, day_h_2228_wib, tz_wib).expect("record interaction hari H");
+
+        let r_hari_h = evaluate_seasonal_events(&db, day_h_2228_wib, tz_wib, "id").expect("eval H");
+        assert_eq!(r_hari_h.active_events[0].points, 35);
+        assert!(r_hari_h.active_events[0]
+            .daily_quests
+            .iter()
+            .all(|q| q.completed));
+
+        // Hari H+1 = 2026-12-19 pukul 00:17 WIB (= 2026-12-18 17:17 UTC — masih hari H di UTC!)
+        let day_h1_0017_wib = day_h_2228_wib + (109 * 60_000);
+        let r_hari_h1 =
+            evaluate_seasonal_events(&db, day_h1_0017_wib, tz_wib, "id").expect("eval H+1");
+        let ev = &r_hari_h1.active_events[0];
+        assert_eq!(
+            ev.points, 35,
+            "poin tidak boleh melonjak ke 70 saat lewat 00:00 WIB tanpa aktivitas baru"
+        );
+        for q in &ev.daily_quests {
+            assert_eq!(q.current, 0, "progres quest {} harus 0 di hari H+1", q.id);
+            assert!(
+                !q.completed,
+                "quest {} tidak boleh auto-selesai di hari H+1",
+                q.id
+            );
+        }
+    }
+
     #[test]
     fn hash_email_dev_tahan_huruf_besar_dan_spasi() {
         assert_eq!(

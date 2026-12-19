@@ -57,22 +57,34 @@ fun PlaylistEditDialog(model: KasetAppModel, playlist: AndroidPlaylist, onDismis
     var mode by remember { mutableStateOf(playlist.coverMode) }
     var galat by remember { mutableStateOf<String?>(null) }
     var sibuk by remember { mutableStateOf(false) }
+    var pendingCropBytes by remember { mutableStateOf<ByteArray?>(null) }
 
     val pemilihGambar = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val ext = ekstensiBerkas(context, uri)
         bacaBytes(context, uri)
-            .onSuccess { bytes ->
+            .onSuccess { bytes -> pendingCropBytes = bytes }
+            .onFailure { galat = it.message ?: "gambar tidak bisa dibaca" }
+    }
+
+    val cropSrc = pendingCropBytes
+    if (cropSrc != null) {
+        ImageCropDialog(
+            imageBytes = cropSrc,
+            title = "CROP COVER PLAYLIST 1:1",
+            isCircular = false,
+            onConfirm = { cropped ->
+                pendingCropBytes = null
                 sibuk = true
-                model.gantiCoverKustom(playlist.id, bytes, ext) { hasil ->
+                model.gantiCoverKustom(playlist.id, cropped, "jpg") { hasil ->
                     sibuk = false
                     hasil.onSuccess {
                         mode = "custom"
-                        model.laporPesan("Cover kustom disimpan")
+                        model.laporPesan("Cover playlist berhasil diperbarui")
                     }.onFailure { galat = model.pesanError(it) }
                 }
-            }
-            .onFailure { galat = it.message ?: "gambar tidak bisa dibaca" }
+            },
+            onDismiss = { pendingCropBytes = null },
+        )
     }
 
     Dialog(onDismissRequest = { if (!sibuk) onDismiss() }) {

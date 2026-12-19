@@ -154,6 +154,7 @@ impl Root {
         let track = trk.to_track();
         match db::playlist::add_track(&self.state.db, pid, &track) {
             Ok(()) => {
+                crate::seasonal_ui::catat_interaksi_harian(&self.state.db);
                 self.load = muat_playlist(&self.state);
                 self.saved_dirty = true;
                 self.jadwalkan_auto_sync();
@@ -189,6 +190,7 @@ impl Root {
                 if let Err(e) = db::playlist::add_track(&self.state.db, pl.id, &t) {
                     self.show_toast(format!("Gagal: {e}"), ToastKind::Danger);
                 } else {
+                    crate::seasonal_ui::catat_interaksi_harian(&self.state.db);
                     self.show_toast(format!("Dibuat & ditambahkan ke {name}"), ToastKind::Ok);
                 }
                 self.load = muat_playlist(&self.state);

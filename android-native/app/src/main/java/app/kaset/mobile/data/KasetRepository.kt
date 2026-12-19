@@ -35,6 +35,7 @@ import androidx.core.graphics.drawable.toBitmap
 import app.kaset.mobile.audio.coverUrlAman
 import app.kaset.mobile.audio.coverUrlHd
 import app.kaset.mobile.audio.coverUrlHq
+import app.kaset.mobile.ui.recordAndroidSeasonalInteraction
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
@@ -55,6 +56,10 @@ class KasetRepository(context: Context) {
 
     private fun handle(): KasetCoreHandle =
         CoreProvider.get(appContext.filesDir.absolutePath)
+
+    fun recordSeasonalInteraction() {
+        recordAndroidSeasonalInteraction(appContext)
+    }
 
     private suspend fun <T> io(blok: (KasetCoreHandle) -> T): Result<T> =
         withContext(Dispatchers.IO) { runCatching { blok(handle()) } }
