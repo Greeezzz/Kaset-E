@@ -64,7 +64,12 @@ fn parse_video_renderer(vr: &Value) -> Option<Track> {
     })
 }
 
-fn collect_video_renderers(val: &Value, out: &mut Vec<Track>) {
+const MAX_JSON_DEPTH: usize = 64;
+
+fn collect_video_renderers(val: &Value, depth: usize, out: &mut Vec<Track>) {
+    if depth >= MAX_JSON_DEPTH {
+        return;
+    }
     match val {
         Value::Object(map) => {
             if let Some(vr) = map.get("videoRenderer") {
@@ -74,13 +79,13 @@ fn collect_video_renderers(val: &Value, out: &mut Vec<Track>) {
             }
             for (k, v) in map {
                 if k != "videoRenderer" {
-                    collect_video_renderers(v, out);
+                    collect_video_renderers(v, depth + 1, out);
                 }
             }
         }
         Value::Array(arr) => {
             for item in arr {
-                collect_video_renderers(item, out);
+                collect_video_renderers(item, depth + 1, out);
             }
         }
         _ => {}
@@ -90,7 +95,7 @@ fn collect_video_renderers(val: &Value, out: &mut Vec<Track>) {
 /// Ekstrak daftar `Track` dari payload JSON `/youtubei/v1/search`.
 pub fn parse_youtube_search_json(val: &Value) -> Vec<Track> {
     let mut out = Vec::new();
-    collect_video_renderers(val, &mut out);
+    collect_video_renderers(val, 0, &mut out);
     out
 }
 
@@ -205,5 +210,24 @@ mod tests {
         assert_eq!(tracks[1].video_id, "epic15");
         assert_eq!(tracks[1].artist, "Indie Band");
         assert_eq!(tracks[1].duration_ms, Some(930_000));
+    }
+
+    #[test]
+    fn parse_youtube_search_field_kosong_dan_aneh_tidak_panic() {
+        let payload = json!({
+            "items": [
+                { "videoRenderer": {} },
+                { "videoRenderer": { "videoId": "   ", "title": { "simpleText": "Kosong" } } },
+                { "videoRenderer": { "videoId": "ok1", "title": { "runs": [] }, "lengthText": { "simpleText": "3:00" } } },
+                { "videoRenderer": { "videoId": "ok2", "title": { "simpleText": "🎵 日本語 مرحبا 🔥" }, "lengthText": { "simpleText": "999999999999999999:99" } } },
+                { "videoRenderer": { "videoId": "ok3", "title": { "simpleText": "🎵 日本語 مرحبا 🔥" }, "lengthText": { "simpleText": "3:15" } } },
+            ]
+        });
+        let tracks = parse_youtube_search_json(&payload);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].video_id, "ok3");
+        assert_eq!(tracks[0].title, "🎵 日本語 مرحبا 🔥");
+        assert_eq!(tracks[0].artist, "YouTube");
+        assert_eq!(tracks[0].duration_ms, Some(195_000));
     }
 }

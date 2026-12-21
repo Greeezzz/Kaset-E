@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -155,7 +155,8 @@ impl CoverCache {
                     let id_thumb = id.clone();
                     let slot = Arc::clone(&self.done);
                     rt.spawn(async move {
-                        kecilkan(&existing, &thumb);
+                        let base = existing.clone();
+                        let _ = tokio::task::spawn_blocking(move || kecilkan(&base, &thumb)).await;
                         if let Ok(mut g) = slot.lock() {
                             g.push((id_thumb, Some(existing)));
                         }
@@ -234,16 +235,26 @@ fn thumb_file_name(video_id: &str) -> String {
     file_name(video_id).replace(".jpg", ".thumb.jpg")
 }
 
-/// Simpan `DynamicImage` sebagai JPEG kualitas 82 lewat file temporer, lalu
-/// rename atomik supaya UI tidak pernah membaca file setengah jadi.
+/// Simpan `DynamicImage` sebagai JPEG kualitas 82 lewat file temporer unik, lalu
+/// rename atomik supaya UI tidak pernah membaca file setengah jadi dan tidak
+/// bentrok antar worker di Windows.
 fn simpan_jpeg(img: &image::DynamicImage, target: &Path) -> bool {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    if img.width() == 0 || img.height() == 0 {
+        return false;
+    }
     let Some(parent) = target.parent() else {
         return false;
     };
     if std::fs::create_dir_all(parent).is_err() {
         return false;
     }
-    let tmp = target.with_extension("tmp");
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let stem = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("cover");
+    let tmp = parent.join(format!("{stem}.{}.{n}.tmp", std::process::id()));
     let Ok(file) = std::fs::File::create(&tmp) else {
         return false;
     };
@@ -254,7 +265,11 @@ fn simpan_jpeg(img: &image::DynamicImage, target: &Path) -> bool {
         return false;
     }
     drop(writer);
-    std::fs::rename(&tmp, target).is_ok()
+    if std::fs::rename(&tmp, target).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    true
 }
 
 /// Potong bar hitam letterbox: ambil area tengah 16:9. Thumbnail YouTube
@@ -267,7 +282,7 @@ fn potong_letterbox(img: image::DynamicImage) -> image::DynamicImage {
         return img;
     }
     let target_h = ((w as u64 * 9) / 16) as u32;
-    if h <= target_h + 2 {
+    if target_h == 0 || h <= target_h.saturating_add(2) {
         return img;
     }
     let y = (h - target_h) / 2;
@@ -277,7 +292,13 @@ fn potong_letterbox(img: image::DynamicImage) -> image::DynamicImage {
 /// Cover besar maksimal 480 px + thumbnail 96 px. Cover asli YouTube bisa
 /// 1280×720; menyimpannya mentah membuat decode GPUI memakan ratusan MB.
 fn tulis_varian(dir: &Path, video_id: &str, bytes: &[u8]) -> Option<PathBuf> {
+    if bytes.is_empty() {
+        return None;
+    }
     let img = image::load_from_memory(bytes).ok()?;
+    if img.width() == 0 || img.height() == 0 {
+        return None;
+    }
     let img = potong_letterbox(img);
     let besar = if img.width() > 480 || img.height() > 480 {
         img.resize(480, 480, image::imageops::FilterType::Triangle)
@@ -357,7 +378,15 @@ async fn unduh(dir: &Path, video_id: &str) -> Option<PathBuf> {
         if std::fs::create_dir_all(dir).is_err() {
             return None;
         }
-        if let Some(target) = tulis_varian(dir, video_id, &bytes) {
+        let dir_owned = dir.to_path_buf();
+        let vid_owned = video_id.to_string();
+        let bytes_owned = bytes.to_vec();
+        let ditulis =
+            tokio::task::spawn_blocking(move || tulis_varian(&dir_owned, &vid_owned, &bytes_owned))
+                .await
+                .ok()
+                .flatten();
+        if let Some(target) = ditulis {
             tracing::info!(video_id, url = %url, "cover tersimpan (480px + thumb 96px)");
             return Some(target);
         }
@@ -756,4 +785,27 @@ pub async fn pastikan_cover(video_id: &str) -> bool {
         return true;
     }
     unduh(&dir, video_id).await.is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tulis_varian_aman_untuk_kosong_korup_dan_lebar_1px() {
+        let dir = std::env::temp_dir().join(format!("kaset-covers-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+
+        // Respons kosong & bytes korup harus mengembalikan None tanpa panic.
+        assert!(tulis_varian(&dir, "empty", &[]).is_none());
+        assert!(tulis_varian(&dir, "corrupt", &[0xFF, 0xD8, 0xFF, 0x00, 0x01]).is_none());
+
+        // Gambar ekstrem lebar 1px tinggi 10px tidak boleh memicu crop 0-height.
+        let tiny = image::DynamicImage::new_rgb8(1, 10);
+        let cropped = potong_letterbox(tiny);
+        assert_eq!(cropped.width(), 1);
+        assert_eq!(cropped.height(), 10);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

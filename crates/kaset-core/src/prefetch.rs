@@ -125,6 +125,14 @@ impl PrefetchCache {
         }
     }
 
+    /// Hapus entri untuk `video_id` tertentu (invalidasi saat URL mengembalikan
+    /// HTTP 403/410 atau EOF awal). Mengembalikan `true` jika ada yang dihapus.
+    pub fn buang(&mut self, video_id: &str) -> bool {
+        let sebelum = self.entri.len();
+        self.entri.retain(|e| e.video_id != video_id);
+        self.entri.len() != sebelum
+    }
+
     pub fn kosongkan(&mut self) {
         self.entri.clear();
     }
@@ -217,5 +225,16 @@ mod tests {
         assert!(!boleh_prefetch(true, true), "cooldown bot-check: skip diam");
         assert!(!boleh_prefetch(true, false));
         assert_eq!(JEDA_PREFETCH.as_secs(), 8);
+    }
+
+    #[test]
+    fn buang_menginvalidasi_entri_cache_url_saat_403() {
+        let mut c = PrefetchCache::new();
+        c.simpan(stream("a", SEKARANG + 60_000), "a", SEKARANG);
+        c.simpan(stream("b", SEKARANG + 60_000), "b", SEKARANG);
+        assert!(c.buang("a"));
+        assert!(!c.ada("a", SEKARANG));
+        assert!(c.ada("b", SEKARANG));
+        assert!(!c.buang("a"), "buang kedua harus false");
     }
 }

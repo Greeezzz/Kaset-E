@@ -236,6 +236,26 @@ impl StreamResolver for ResilientResolver {
     }
 
     async fn resolve(&self, video_id: &str, quality: Quality) -> AppResult<ResolvedStream> {
+        self.resolve_inner(video_id, quality, None).await
+    }
+
+    async fn resolve_with_client(
+        &self,
+        video_id: &str,
+        quality: Quality,
+        client: &str,
+    ) -> AppResult<ResolvedStream> {
+        self.resolve_inner(video_id, quality, Some(client)).await
+    }
+}
+
+impl ResilientResolver {
+    async fn resolve_inner(
+        &self,
+        video_id: &str,
+        quality: Quality,
+        client: Option<&str>,
+    ) -> AppResult<ResolvedStream> {
         self.gate()?;
 
         let mulai = Instant::now();
@@ -244,7 +264,11 @@ impl StreamResolver for ResilientResolver {
             attempt += 1;
             self.throttle().await;
 
-            match self.inner.resolve(video_id, quality).await {
+            let hasil = match client {
+                Some(c) => self.inner.resolve_with_client(video_id, quality, c).await,
+                None => self.inner.resolve(video_id, quality).await,
+            };
+            match hasil {
                 Ok(stream) => {
                     self.on_success();
                     return Ok(stream);

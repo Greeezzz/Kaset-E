@@ -163,6 +163,7 @@ pub fn buka(root: &mut Root, path: PathBuf, cx: &mut Context<Root>) {
     });
     root.search_state = crate::model::SearchState::Idle;
     root.search_query.clear();
+    root.search_caret = crate::text_input::Caret::default();
     cx.notify();
 }
 

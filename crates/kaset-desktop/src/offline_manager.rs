@@ -311,33 +311,26 @@ impl OfflineManager {
     }
 
     async fn proses(&self, item: &UnduhPermintaan, flag: &AtomicBool) -> Result<(), String> {
-        let stream = self
-            .state
-            .resolver()
-            .resolve(&item.video_id, Quality::High)
-            .await
-            .map_err(|e| format!("resolve gagal: {e}"))?;
-        // Disimpan agar normalisasi tetap bekerja saat diputar offline.
-        kaset_core::db::loudness::selesaikan(&self.state.db, &item.video_id, stream.loudness_db);
+        if !self.state.resolver_is_live() {
+            self.state.upgrade_resolver_prefer_aac().await;
+        }
         if flag.load(Ordering::SeqCst) {
             return Err("dibatalkan".into());
         }
-        let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(120));
-        if let Some(ref ua) = stream.user_agent {
-            builder = builder.user_agent(ua.clone());
-        }
-        let client = builder.build().map_err(|e| format!("client: {e}"))?;
+        let resolver = self.state.resolver();
         let progres = |_: u64, _: Option<u64>| {};
-        let (nama, ukuran) = core_offline::unduh_lagu_offline(
-            &client,
-            &stream,
+        let (nama, ukuran, stream) = core_offline::unduh_lagu_offline_dengan_fallback(
+            resolver.as_ref(),
             &item.video_id,
+            Quality::High,
             &self.dir,
             flag,
             &progres,
         )
         .await
         .map_err(|e| e.to_string())?;
+        // Disimpan agar normalisasi tetap bekerja saat diputar offline.
+        kaset_core::db::loudness::selesaikan(&self.state.db, &item.video_id, stream.loudness_db);
         if flag.load(Ordering::SeqCst) {
             let _ = std::fs::remove_file(self.dir.join(&nama));
             return Err("dibatalkan".into());

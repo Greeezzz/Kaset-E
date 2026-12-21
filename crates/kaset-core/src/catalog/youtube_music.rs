@@ -45,14 +45,14 @@ pub(crate) fn parse_duration_ms(raw: &str) -> Option<u64> {
     let mut parts = 0;
     for part in raw.split(':') {
         let n: u64 = part.trim().parse().ok()?;
-        total = total * 60 + n;
+        total = total.checked_mul(60)?.checked_add(n)?;
         parts += 1;
     }
     // Lebih dari 3 bagian berarti formatnya tidak seperti yang kita duga.
     if parts == 0 || parts > 3 {
         return None;
     }
-    Some(total * 1000)
+    total.checked_mul(1000)
 }
 
 /// `ytmapi-rs` mengembalikan error-nya sendiri. Kita petakan ke AppError sambil
@@ -327,7 +327,12 @@ impl MusicCatalog for YouTubeMusicCatalog {
             ))
             .with_permanent(true));
         };
-        let pilihan = &hasil[idx];
+        let Some(pilihan) = hasil.get(idx) else {
+            return Err(AppError::catalog(format!(
+                "artis \"{nama}\" tidak ditemukan di YouTube Music"
+            ))
+            .with_permanent(true));
+        };
 
         let query = ytmapi_rs::query::GetArtistQuery::new(pilihan.browse_id.clone());
         let json = self

@@ -73,6 +73,11 @@ pub fn db_path() -> Option<PathBuf> {
     data_dir().map(|d| d.join(DB_FILE))
 }
 
+/// Path lengkap berkas log crash persisten (`<data_dir>/crash.log`).
+pub fn crash_log_path() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("crash.log"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

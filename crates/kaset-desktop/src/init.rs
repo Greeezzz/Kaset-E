@@ -465,10 +465,15 @@ impl Root {
                     | ActiveView::Artist
                     | ActiveView::Offline => {
                         let tampil = root.track_indices();
-                        let lo = root.cover_window.0.min(tampil.len());
-                        let hi = (root.cover_window.1 + 8).min(tampil.len());
+                        let (lo, hi) = crate::search_view::rentang_jendela_aman(
+                            root.cover_window,
+                            8,
+                            tampil.len(),
+                        );
                         ids.extend(
-                            tampil[lo..hi]
+                            tampil
+                                .get(lo..hi)
+                                .unwrap_or(&[])
                                 .iter()
                                 .filter_map(|&i| root.tracks.get(i).map(|t| t.video_id.clone())),
                         );
@@ -490,10 +495,18 @@ impl Root {
                     _ => {}
                 }
                 if root.panel_open && root.panel_tab == PanelTab::Queue {
-                    let (lo, hi) = root.queue_window;
-                    let lo = lo.min(root.queue_items.len());
-                    let hi = (hi + 4).min(root.queue_items.len());
-                    ids.extend(root.queue_items[lo..hi].iter().map(|t| t.video_id.clone()));
+                    let (lo, hi) = crate::search_view::rentang_jendela_aman(
+                        root.queue_window,
+                        4,
+                        root.queue_items.len(),
+                    );
+                    ids.extend(
+                        root.queue_items
+                            .get(lo..hi)
+                            .unwrap_or(&[])
+                            .iter()
+                            .map(|t| t.video_id.clone()),
+                    );
                 }
                 if let Some(t) = &root.selected_track {
                     ids.push(t.video_id.clone());

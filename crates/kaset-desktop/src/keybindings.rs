@@ -318,6 +318,7 @@ impl Root {
                 self.form_input.clear();
             } else if !self.search_query.is_empty() {
                 self.search_query.clear();
+                self.search_caret = text_input::Caret::default();
                 self.search_state = SearchState::Idle;
                 self.search_note = None;
             } else if window.is_fullscreen() {
@@ -325,6 +326,7 @@ impl Root {
                 return;
             } else {
                 self.search_query.clear();
+                self.search_caret = text_input::Caret::default();
                 self.search_state = SearchState::Idle;
                 self.search_note = None;
             }

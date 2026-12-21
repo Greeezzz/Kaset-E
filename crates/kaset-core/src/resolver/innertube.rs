@@ -14,6 +14,18 @@ use crate::catalog::StreamResolver;
 use crate::error::{AppError, AppResult};
 use crate::models::{Quality, ResolvedStream};
 
+/// Penyedia token OAuth opsional untuk request `/player` InnerTube.
+///
+/// Jika dipasang dan request ber-`Authorization` ditolak (`LOGIN_REQUIRED`,
+/// `UNPLAYABLE`, `401`, `403`), resolver mencoba `refresh_token` sekali lalu
+/// otomatis jatuh ke mode anonim (tanpa header auth) agar pemutaran dan
+/// unduhan tidak pernah terblokir oleh token OAuth yang kedaluwarsa/bermasalah.
+#[async_trait]
+pub trait InnerTubeAuthProvider: Send + Sync {
+    async fn current_token(&self) -> Option<String>;
+    async fn refresh_token(&self) -> Option<String>;
+}
+
 /// Resolver audio stream murni Rust memakai YouTube InnerTube API.
 ///
 /// Bekerja tanpa runtime Python atau binary eksternal yt-dlp, sehingga jalan
@@ -28,6 +40,8 @@ pub struct InnerTubeResolver {
     /// Endpoint InnerTube; tes mengarahkannya ke server lokal.
     endpoints: Endpoints,
     error_sink: Option<Arc<RwLock<Option<String>>>>,
+    /// Penyedia token OAuth opsional (default `None` = anonim).
+    auth_provider: Option<Arc<dyn InnerTubeAuthProvider>>,
     /// Cache `visitorData` per client ID (`X-YouTube-Client-Name`), dengan TTL.
     visitor_data: RwLock<CacheVisitor>,
     /// Cooldown bot-check PER CLIENT (label), bukan satu gerbang global:
@@ -97,6 +111,7 @@ struct ClientProfil {
     header_nama: &'static str,
     client_version: &'static str,
     user_agent: &'static str,
+    origin: Option<&'static str>,
     pakai_visitor_data: bool,
     #[cfg_attr(not(test), allow(dead_code))]
     context_client_name: &'static str,
@@ -131,6 +146,7 @@ fn profil_client() -> Vec<ClientProfil> {
             header_nama: "101",
             client_version: "1.02",
             user_agent: "com.google.visionos.youtube/1.02 (iPad; U; CPU visionOS 1_0 like Mac OS X)",
+            origin: None,
             pakai_visitor_data: true,
             context_client_name: "VISIONOS",
             context: serde_json::json!({
@@ -148,6 +164,7 @@ fn profil_client() -> Vec<ClientProfil> {
             header_nama: "92",
             client_version: "0.147.945",
             user_agent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            origin: None,
             pakai_visitor_data: true,
             context_client_name: "IOS_PRODUCER",
             context: serde_json::json!({
@@ -165,6 +182,7 @@ fn profil_client() -> Vec<ClientProfil> {
             header_nama: "101",
             client_version: "1.02",
             user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            origin: None,
             pakai_visitor_data: true,
             context_client_name: "VISIONOS",
             context: serde_json::json!({
@@ -182,6 +200,7 @@ fn profil_client() -> Vec<ClientProfil> {
             header_nama: "5",
             client_version: "20.10.4",
             user_agent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            origin: None,
             pakai_visitor_data: false,
             context_client_name: "IOS",
             context: serde_json::json!({
@@ -199,6 +218,7 @@ fn profil_client() -> Vec<ClientProfil> {
             header_nama: "3",
             client_version: "20.10.38",
             user_agent: "com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip",
+            origin: None,
             pakai_visitor_data: true,
             context_client_name: "ANDROID",
             context: serde_json::json!({
@@ -215,6 +235,7 @@ fn profil_client() -> Vec<ClientProfil> {
             header_nama: "28",
             client_version: "1.65.10",
             user_agent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            origin: None,
             pakai_visitor_data: true,
             context_client_name: "ANDROID_VR",
             context: serde_json::json!({
@@ -226,6 +247,21 @@ fn profil_client() -> Vec<ClientProfil> {
                 "osVersion": "12L",
                 "androidSdkVersion": 32,
                 "hl": "en"
+            }),
+        },
+        ClientProfil {
+            label: "WEB_REMIX",
+            header_nama: "67",
+            client_version: "1.20250301.01.00",
+            user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
+            origin: Some("https://music.youtube.com"),
+            pakai_visitor_data: true,
+            context_client_name: "WEB_REMIX",
+            context: serde_json::json!({
+                "clientName": "WEB_REMIX",
+                "clientVersion": "1.20250301.01.00",
+                "hl": "en",
+                "gl": "US"
             }),
         },
     ]
@@ -340,12 +376,21 @@ impl InnerTubeResolver {
             generasi_client: AtomicU64::new(0),
             endpoints: Endpoints::resmi(),
             error_sink,
+            auth_provider: None,
             visitor_data: RwLock::new(CacheVisitor::new(VISITOR_TTL)),
             cooldown: RwLock::new(HashMap::new()),
             last_failure_reason: RwLock::new(None),
             aktivitas_terakhir: Mutex::new(None),
             gagal_sejak: Mutex::new(None),
         })
+    }
+
+    /// Pasang penyedia token OAuth opsional. Jika request ber-auth gagal
+    /// (`LOGIN_REQUIRED`/`UNPLAYABLE`/`401`/`403`), resolver refresh sekali
+    /// lalu otomatis fallback ke mode anonim.
+    pub fn with_auth_provider(mut self, provider: Arc<dyn InnerTubeAuthProvider>) -> Self {
+        self.auth_provider = Some(provider);
+        self
     }
 
     /// Client HTTP saat ini (clone murah).
@@ -542,16 +587,73 @@ impl InnerTubeResolver {
         }
     }
 
-    /// Satu client, dengan satu retry bila token sesi ditolak (`LOGIN_REQUIRED`
-    /// atau HTTP 400/401/403/412 dari `/player`): visitorData lama dibuang,
-    /// visitor baru diambil, lalu request diulang sekali.
+    /// Satu client, dengan:
+    /// 1) Jika `auth_provider` terpasang dan request ber-`Authorization` ditolak
+    ///    (`LOGIN_REQUIRED`, `UNPLAYABLE`, `401`, `403`), coba refresh token
+    ///    sekali; jika tetap gagal, otomatis fallback anonim (tanpa header auth).
+    /// 2) Jika token sesi ditolak (`LOGIN_REQUIRED` atau HTTP 400/401/403/412
+    ///    dari `/player`), `visitorData` lama dibuang, visitor baru diambil,
+    ///    lalu request diulang sekali.
     async fn coba_client(
         &self,
         profil: &ClientProfil,
         video_id: &str,
         quality: Quality,
     ) -> Result<ResolvedStream, String> {
-        let hasil = self.coba_client_sekali(profil, video_id, quality).await;
+        let token_awal = match &self.auth_provider {
+            Some(p) => p.current_token().await.filter(|t| !t.trim().is_empty()),
+            None => None,
+        };
+
+        if let Some(tok) = token_awal {
+            let hasil_auth = self
+                .coba_client_sekali(profil, video_id, quality, Some(&tok))
+                .await;
+            match hasil_auth {
+                Ok(stream) => return Ok(stream),
+                Err(err) if galat_auth_harus_fallback(&err) => {
+                    tracing::warn!(
+                        video_id,
+                        client = profil.label,
+                        error = %err,
+                        "request /player ber-OAuth ditolak; mencoba refresh token sekali"
+                    );
+                    if let Some(p) = &self.auth_provider {
+                        if let Some(baru) = p
+                            .refresh_token()
+                            .await
+                            .filter(|t| !t.trim().is_empty() && t != &tok)
+                        {
+                            match self
+                                .coba_client_sekali(profil, video_id, quality, Some(&baru))
+                                .await
+                            {
+                                Ok(stream) => return Ok(stream),
+                                Err(err_refresh) => {
+                                    tracing::warn!(
+                                        video_id,
+                                        client = profil.label,
+                                        error = %err_refresh,
+                                        "request /player setelah refresh OAuth tetap gagal; fallback anonim"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    tracing::info!(
+                        video_id,
+                        client = profil.label,
+                        "fallback resolve InnerTube tanpa header Authorization (anonim)"
+                    );
+                    // Jatuh ke jalur anonim di bawah.
+                }
+                Err(err) => return Err(err),
+            }
+        }
+
+        let hasil = self
+            .coba_client_sekali(profil, video_id, quality, None)
+            .await;
         if let Err(e) = &hasil {
             // Side effect segarkan hanya boleh jalan kalau dua kondisi awal
             // benar; jangan gabungkan panggilan async ke dalam kondisi.
@@ -560,10 +662,13 @@ impl InnerTubeResolver {
                 && self.segarkan_visitor_data(profil).await.is_some()
             {
                 tracing::info!(
+                    video_id,
                     client = profil.label,
                     "token sesi ditolak: visitorData disegarkan, retry sekali"
                 );
-                return self.coba_client_sekali(profil, video_id, quality).await;
+                return self
+                    .coba_client_sekali(profil, video_id, quality, None)
+                    .await;
             }
         }
         hasil
@@ -574,6 +679,7 @@ impl InnerTubeResolver {
         profil: &ClientProfil,
         video_id: &str,
         quality: Quality,
+        bearer_token: Option<&str>,
     ) -> Result<ResolvedStream, String> {
         let mut client_ctx = profil.context.clone();
         let vd = if profil.pakai_visitor_data {
@@ -604,8 +710,16 @@ impl InnerTubeResolver {
             .header("X-YouTube-Client-Version", profil.client_version)
             .header("User-Agent", profil.user_agent)
             .header("Accept-Language", "en-US,en;q=0.9");
+        if let Some(origin) = profil.origin {
+            req = req
+                .header("Origin", origin)
+                .header("Referer", format!("{origin}/"));
+        }
         if let Some(v) = vd.as_deref() {
             req = req.header("X-Goog-Visitor-Id", v);
+        }
+        if let Some(tok) = bearer_token {
+            req = req.header(reqwest::header::AUTHORIZATION, format!("Bearer {tok}"));
         }
 
         let resp = req
@@ -617,11 +731,17 @@ impl InnerTubeResolver {
         let status = resp.status();
         if !status.is_success() {
             let body_teks = resp.text().await.unwrap_or_default();
-            return Err(format!(
-                "{}: HTTP {status} — {}",
-                profil.label,
-                ringkas_body(&body_teks)
-            ));
+            let ringkas = ringkas_body(&body_teks);
+            tracing::warn!(
+                video_id,
+                client = profil.label,
+                client_version = profil.client_version,
+                http_status = status.as_u16(),
+                auth = bearer_token.is_some(),
+                body = %ringkas,
+                "InnerTube /player menolak HTTP"
+            );
+            return Err(format!("{}: HTTP {status} — {ringkas}", profil.label));
         }
 
         let player_res: PlayerResponse = resp
@@ -635,6 +755,15 @@ impl InnerTubeResolver {
                     let reason = status
                         .reason
                         .unwrap_or_else(|| "Video tidak dapat diputar".to_string());
+                    tracing::warn!(
+                        video_id,
+                        client = profil.label,
+                        client_version = profil.client_version,
+                        playability_status = %s,
+                        reason = %reason,
+                        auth = bearer_token.is_some(),
+                        "InnerTube /player playabilityStatus bukan OK"
+                    );
                     return Err(format!("{}: status {s} — {reason}", profil.label));
                 }
             }
@@ -687,9 +816,11 @@ impl InnerTubeResolver {
             match self.probe_stream_url(url, profil.user_agent, clen).await {
                 Ok(probe_code) => {
                     tracing::info!(
+                        video_id,
                         client = profil.label,
+                        client_version = profil.client_version,
                         itag,
-                        probe = probe_code,
+                        googlevideo_http = probe_code,
                         "InnerTube resolve & probe >1MB berhasil"
                     );
 
@@ -720,10 +851,11 @@ impl InnerTubeResolver {
                 }
                 Err(err) => {
                     tracing::warn!(
+                        video_id,
                         client = profil.label,
                         itag,
                         error = %err,
-                        "probe format audio gagal, mencoba format berikutnya"
+                        "probe googlevideo gagal, mencoba format berikutnya"
                     );
                     let info_params = ekstrak_parameter_kunci(url);
                     probe_errors.push(format!("itag={itag}({err}{info_params})"));
@@ -737,6 +869,16 @@ impl InnerTubeResolver {
             probe_errors.join(", ")
         ))
     }
+}
+
+/// Apakah kegagalan request `/player` yang membawa OAuth `Authorization` harus
+/// memicu refresh token sekali lalu fallback anonim.
+fn galat_auth_harus_fallback(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    err.contains("LOGIN_REQUIRED")
+        || err.contains("UNPLAYABLE")
+        || lower.contains(": http 401")
+        || lower.contains(": http 403")
 }
 
 /// Client playback nonce 16 karakter. Tidak wajib valid secara kriptografis;
@@ -1007,6 +1149,74 @@ impl StreamResolver for InnerTubeResolver {
     }
 
     async fn resolve(&self, video_id: &str, quality: Quality) -> AppResult<ResolvedStream> {
+        self.resolve_filtered(video_id, quality, None).await
+    }
+
+    async fn resolve_with_client(
+        &self,
+        video_id: &str,
+        quality: Quality,
+        client: &str,
+    ) -> AppResult<ResolvedStream> {
+        self.resolve_filtered(video_id, quality, Some(client)).await
+    }
+
+    fn is_live(&self) -> bool {
+        true
+    }
+}
+
+/// Filter urutan profil berdasarkan argumen `resolve_with_client`:
+/// - `None` → seluruh rantai standar.
+/// - `"exclude:VISIONOS,IOS_PRODUCER"` → lewati client yang disebut (dipakai
+///   saat URL dari client tersebut mengembalikan 403/410 saat streaming/unduh).
+/// - `"ios_producer,ios"` → coba client yang cocok dulu, lalu sisanya sebagai
+///   cadangan bila tetap gagal.
+fn pilih_profil(filter: Option<&str>) -> Vec<ClientProfil> {
+    let semua = profil_client();
+    let Some(raw) = filter.map(str::trim).filter(|s| !s.is_empty()) else {
+        return semua;
+    };
+    if let Some(rest) = raw.strip_prefix("exclude:") {
+        let excluded: Vec<String> = rest
+            .split(',')
+            .map(|s| s.trim().to_ascii_uppercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let sisa: Vec<ClientProfil> = semua
+            .into_iter()
+            .filter(|p| !excluded.iter().any(|ex| ex == p.label))
+            .collect();
+        if sisa.is_empty() {
+            return profil_client();
+        }
+        return sisa;
+    }
+    let diminta: Vec<String> = raw
+        .split(',')
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut prioritas = Vec::new();
+    let mut cadangan = Vec::new();
+    for p in semua {
+        if diminta.iter().any(|d| d == p.label) {
+            prioritas.push(p);
+        } else {
+            cadangan.push(p);
+        }
+    }
+    prioritas.extend(cadangan);
+    prioritas
+}
+
+impl InnerTubeResolver {
+    async fn resolve_filtered(
+        &self,
+        video_id: &str,
+        quality: Quality,
+        client_filter: Option<&str>,
+    ) -> AppResult<ResolvedStream> {
         let mulai = Instant::now();
         let sekarang = Waktu::sekarang();
         self.segarkan_bila_menganggur(&sekarang);
@@ -1028,7 +1238,10 @@ impl StreamResolver for InnerTubeResolver {
             ));
         }
 
-        let mut alasan = match self.jalankan_rantai(video_id, quality, mulai).await {
+        let mut alasan = match self
+            .jalankan_rantai(video_id, quality, mulai, client_filter)
+            .await
+        {
             Ok(stream) => {
                 self.catat_sukses();
                 return Ok(stream);
@@ -1047,7 +1260,10 @@ impl StreamResolver for InnerTubeResolver {
                 "semua client gagal; sesi dibuang dan rantai diulang sekali"
             );
             self.buang_sesi();
-            match self.jalankan_rantai(video_id, quality, mulai).await {
+            match self
+                .jalankan_rantai(video_id, quality, mulai, client_filter)
+                .await
+            {
                 Ok(stream) => {
                     self.catat_sukses();
                     return Ok(stream);
@@ -1076,12 +1292,6 @@ impl StreamResolver for InnerTubeResolver {
         Err(AppError::stream(semua_gagal, permanen))
     }
 
-    fn is_live(&self) -> bool {
-        true
-    }
-}
-
-impl InnerTubeResolver {
     /// Coba tiap client berurutan sampai ada yang berhasil. `Err` membawa
     /// alasan gagal tiap client yang benar-benar dicoba.
     ///
@@ -1094,16 +1304,21 @@ impl InnerTubeResolver {
         video_id: &str,
         quality: Quality,
         mulai: Instant,
+        client_filter: Option<&str>,
     ) -> Result<ResolvedStream, Vec<String>> {
         let mut alasan: Vec<String> = Vec::new();
         let mut sudah_segarkan = false;
 
-        for profil in profil_client() {
+        for profil in pilih_profil(client_filter) {
             if self
                 .client_cooldown(profil.label, &Waktu::sekarang())
                 .is_some()
             {
-                tracing::info!(client = profil.label, "client masih cooldown, dilewati");
+                tracing::info!(
+                    video_id,
+                    client = profil.label,
+                    "client masih cooldown, dilewati"
+                );
                 continue;
             }
             let Some(batas) = sisa_anggaran(mulai.elapsed()) else {
@@ -1118,6 +1333,7 @@ impl InnerTubeResolver {
                 if !sudah_segarkan && klasifikasi(e) == KelasGalat::Jaringan {
                     sudah_segarkan = true;
                     tracing::warn!(
+                        video_id,
                         client = profil.label,
                         error = %e,
                         "galat jaringan: bangun ulang client HTTP lalu ulangi client ini"
@@ -1140,7 +1356,11 @@ impl InnerTubeResolver {
                     }
                     if !alasan.is_empty() {
                         let catatan = format!("fallback {}: {}", profil.label, alasan.join(" | "));
-                        tracing::info!(catatan = %catatan, "InnerTube resolve berhasil via fallback");
+                        tracing::info!(
+                            video_id,
+                            catatan = %catatan,
+                            "InnerTube resolve berhasil via fallback"
+                        );
                         if let Some(sink) = &self.error_sink {
                             *sink.write() = Some(catatan);
                         }
@@ -1150,7 +1370,12 @@ impl InnerTubeResolver {
                     return Ok(stream);
                 }
                 Err(e) => {
-                    tracing::warn!(client = profil.label, error = %e, "InnerTube client gagal");
+                    tracing::warn!(
+                        video_id,
+                        client = profil.label,
+                        error = %e,
+                        "InnerTube client gagal"
+                    );
                     // Cooldown hanya untuk client yang benar-benar kena bot-check;
                     // client lain tetap boleh dipakai request berikutnya.
                     if ada_bot_check(std::slice::from_ref(&e)) {
@@ -1244,7 +1469,8 @@ mod tests {
                 "VISIONOS_26",
                 "IOS",
                 "ANDROID",
-                "ANDROID_VR"
+                "ANDROID_VR",
+                "WEB_REMIX",
             ]
         );
         assert!(
@@ -1268,6 +1494,7 @@ mod tests {
                 ("IOS", "20.10.4"),
                 ("ANDROID", "20.10.38"),
                 ("ANDROID_VR", "1.65.10"),
+                ("WEB_REMIX", "1.20250301.01.00"),
             ]
         );
     }
@@ -1277,7 +1504,7 @@ mod tests {
     #[test]
     fn cooldown_per_client_bukan_global() {
         let r = InnerTubeResolver::new().unwrap();
-        assert_eq!(profil_client().len(), 6, "6 client berurutan");
+        assert_eq!(profil_client().len(), 7, "7 client berurutan");
         let now = Waktu::sekarang();
         r.cooldown
             .write()
@@ -1693,6 +1920,8 @@ mod tests {
         jawaban: Mutex<HashMap<&'static str, String>>,
         /// Tolak probe media dengan 403 (meniru pagar PO Token).
         probe_403: AtomicBool,
+        /// Tolak semua request `/player` yang membawa header `Authorization` dengan 401.
+        tolak_auth_401: AtomicBool,
     }
 
     /// Body `/player` yang menolak video dengan status + alasan tertentu.
@@ -1766,7 +1995,12 @@ mod tests {
                             })
                             .unwrap_or_default();
                         let khusus = palsu.jawaban.lock().get(nama_client.as_str()).cloned();
-                        if let Some(body) = khusus {
+                        let ada_auth = kepala
+                            .lines()
+                            .any(|l| l.to_ascii_lowercase().starts_with("authorization:"));
+                        if ada_auth && palsu.tolak_auth_401.load(Ordering::SeqCst) {
+                            ("401 Unauthorized", r#"{"error":{"code":401}}"#.to_string())
+                        } else if let Some(body) = khusus {
                             ("200 OK", body)
                         } else if palsu.bot_check.load(Ordering::SeqCst) {
                             (
@@ -2066,5 +2300,85 @@ mod tests {
         let nol = serde_json::json!({ "lengthSeconds": "0" });
         assert_eq!(baca_durasi_ms(None, Some(&nol)), None);
         assert_eq!(baca_durasi_ms(None, None), None);
+    }
+
+    #[test]
+    fn pilih_profil_rotasi_exclude_dan_prioritas() {
+        let ex: Vec<&str> = pilih_profil(Some("exclude:VISIONOS,IOS_PRODUCER"))
+            .into_iter()
+            .map(|p| p.label)
+            .collect();
+        assert!(!ex.contains(&"VISIONOS"));
+        assert!(!ex.contains(&"IOS_PRODUCER"));
+        assert_eq!(ex.first().copied(), Some("VISIONOS_26"));
+
+        let prio: Vec<&str> = pilih_profil(Some("android,ios"))
+            .into_iter()
+            .map(|p| p.label)
+            .collect();
+        assert_eq!(prio[0], "IOS");
+        assert_eq!(prio[1], "ANDROID");
+    }
+
+    #[tokio::test]
+    async fn fallback_client_saat_utama_unplayable_dan_exclude_client() {
+        let palsu = Arc::new(Palsu::default());
+        palsu
+            .jawaban
+            .lock()
+            .insert("101", tolak("UNPLAYABLE", "Video unavailable"));
+        let base = jalankan_palsu(palsu.clone()).await;
+        let r = InnerTubeResolver::untuk_uji(&base);
+
+        // VISIONOS (101) UNPLAYABLE -> otomatis jatuh ke IOS_PRODUCER (92).
+        let stream = r.resolve("vid-fb", Quality::High).await.unwrap();
+        assert_eq!(stream.client.as_deref(), Some("IOS_PRODUCER"));
+
+        // Simulasikan googlevideo 403 untuk IOS_PRODUCER -> exclude keduanya.
+        let stream2 = r
+            .resolve_with_client(
+                "vid-fb",
+                Quality::High,
+                "exclude:VISIONOS,IOS_PRODUCER,VISIONOS_26",
+            )
+            .await
+            .unwrap();
+        assert_eq!(stream2.client.as_deref(), Some("IOS"));
+    }
+
+    struct MockAuthProvider {
+        refresh_calls: AtomicU32,
+    }
+
+    #[async_trait]
+    impl InnerTubeAuthProvider for MockAuthProvider {
+        async fn current_token(&self) -> Option<String> {
+            Some("expired-token".to_string())
+        }
+        async fn refresh_token(&self) -> Option<String> {
+            self.refresh_calls.fetch_add(1, Ordering::SeqCst);
+            Some("still-bad-token".to_string())
+        }
+    }
+
+    #[tokio::test]
+    async fn oauth_ditolak_refresh_sekali_lalu_fallback_anonim() {
+        let palsu = Arc::new(Palsu::default());
+        palsu.tolak_auth_401.store(true, Ordering::SeqCst);
+        let base = jalankan_palsu(palsu.clone()).await;
+        let auth = Arc::new(MockAuthProvider {
+            refresh_calls: AtomicU32::new(0),
+        });
+        let r = InnerTubeResolver::untuk_uji(&base).with_auth_provider(auth.clone());
+
+        let stream = r.resolve("vid-oauth", Quality::High).await.unwrap();
+        assert_eq!(stream.client.as_deref(), Some("VISIONOS"));
+        assert_eq!(
+            auth.refresh_calls.load(Ordering::SeqCst),
+            1,
+            "refresh token dicoba tepat sekali sebelum fallback anonim"
+        );
+        // 1 (token awal 401) + 1 (token refresh 401) + 1 (anonim 200) = 3 hit.
+        assert_eq!(palsu.hit_player.load(Ordering::SeqCst), 3);
     }
 }

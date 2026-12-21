@@ -437,14 +437,18 @@ impl StreamResolver for DesktopHybridResolver {
         }
         let yd = self.fallback.read().clone();
         if let Some(yd) = yd {
-            return yd
-                .resolve_with_client(video_id, quality, client)
-                .await
-                .map(|mut s| {
-                    s.loudness_db = s.loudness_db.or(loudness);
-                    s.duration_ms = s.duration_ms.or(durasi);
-                    s
-                });
+            // Jangan teruskan sintaks `exclude:...` milik InnerTube ke yt-dlp;
+            // biarkan yt-dlp memakai rantai fallback sehatnya sendiri.
+            let hasil = if client.trim().starts_with("exclude:") {
+                yd.resolve(video_id, quality).await
+            } else {
+                yd.resolve_with_client(video_id, quality, client).await
+            };
+            return hasil.map(|mut s| {
+                s.loudness_db = s.loudness_db.or(loudness);
+                s.duration_ms = s.duration_ms.or(durasi);
+                s
+            });
         }
         Err(last_err.unwrap_or_else(|| {
             crate::error::AppError::invalid("InnerTube cooldown dan yt-dlp belum tersedia")

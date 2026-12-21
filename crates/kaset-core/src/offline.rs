@@ -91,7 +91,8 @@ async fn unduh_ke_part(
     let minta = |start: u64, end: u64| {
         let mut req = client
             .get(url)
-            .header(reqwest::header::RANGE, format!("bytes={start}-{end}"));
+            .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
+            .header(reqwest::header::ACCEPT, "*/*");
         if let Some(ua) = user_agent {
             req = req.header(reqwest::header::USER_AGENT, ua);
         }
@@ -103,8 +104,13 @@ async fn unduh_ke_part(
         .await
         .map_err(|e| AppError::stream(format!("permintaan unduhan gagal: {e}"), false))?;
     if !resp.status().is_success() {
+        let status = resp.status();
+        tracing::warn!(
+            http_status = status.as_u16(),
+            "googlevideo menolak unduhan awal"
+        );
         return Err(AppError::stream(
-            format!("server menolak unduhan: HTTP {}", resp.status()),
+            format!("server menolak unduhan: HTTP {status}"),
             false,
         ));
     }
@@ -198,7 +204,8 @@ async fn unduh_ke_part(
             handles.push(tokio::spawn(async move {
                 let mut req = c
                     .get(&u)
-                    .header(reqwest::header::RANGE, format!("bytes={start}-{end}"));
+                    .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
+                    .header(reqwest::header::ACCEPT, "*/*");
                 if let Some(ua) = ua {
                     req = req.header(reqwest::header::USER_AGENT, ua);
                 }
@@ -207,8 +214,15 @@ async fn unduh_ke_part(
                     .await
                     .map_err(|e| AppError::stream(format!("chunk gagal: {e}"), false))?;
                 if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+                    let status = resp.status();
+                    tracing::warn!(
+                        http_status = status.as_u16(),
+                        start,
+                        end,
+                        "googlevideo menolak chunk unduhan"
+                    );
                     return Err(AppError::stream(
-                        format!("chunk ditolak: HTTP {}", resp.status()),
+                        format!("chunk ditolak: HTTP {status}"),
                         false,
                     ));
                 }
@@ -325,6 +339,88 @@ pub async fn unduh_lagu_offline(
         return Err(AppError::stream(format!("rename atomik gagal: {e}"), false));
     }
     Ok((nama, ukuran))
+}
+
+/// Apakah kegagalan unduhan berasal dari URL googlevideo yang kedaluwarsa/ditolak
+/// (`403`/`410`) atau EOF awal sehingga layak melakukan *fresh resolve* ke client
+/// fallback berikutnya.
+pub fn perlu_resolve_ulang_unduh(err: &AppError) -> bool {
+    let msg = err.to_string().to_ascii_lowercase();
+    msg.contains("http 403")
+        || msg.contains("http 410")
+        || msg.contains("file kosong")
+        || msg.contains("chunk tidak lengkap")
+        || msg.contains("unexpected eof")
+}
+
+/// Jalur unduhan terpadu untuk Desktop & Android:
+/// 1. Memakai `build_streaming_client` (IPv4-bound, konsisten dengan `/player`
+///    InnerTube sehingga URL terikat-IP tidak kena 403 di jaringan dual-stack).
+/// 2. Memakai `User-Agent` & header yang cocok persis dengan client penghasil URL.
+/// 3. Jika `googlevideo.com` membalas `403`, `410`, atau EOF awal, melakukan
+///    *fresh resolve* dengan mengecualikan client yang gagal (rotasi fallback)
+///    hingga 2 kali sebelum menyerah.
+pub async fn unduh_lagu_offline_dengan_fallback(
+    resolver: &dyn crate::catalog::StreamResolver,
+    video_id: &str,
+    quality: crate::models::Quality,
+    downloads_dir: &Path,
+    batal: &AtomicBool,
+    progres: Progres<'_>,
+) -> AppResult<(String, u64, ResolvedStream)> {
+    const MAKS_RETRY_RESOLVE: usize = 2;
+    let client = crate::http_client::build_streaming_client(
+        Some(std::time::Duration::from_secs(120)),
+        Some(std::time::Duration::from_secs(15)),
+    )
+    .map_err(|e| AppError::stream(format!("gagal membuat HTTP client unduhan: {e}"), false))?;
+
+    let mut excluded_clients: Vec<String> = Vec::new();
+    let mut attempt: usize = 0;
+
+    loop {
+        if batal.load(Ordering::Relaxed) {
+            return Err(batal_err());
+        }
+
+        let stream = if excluded_clients.is_empty() {
+            resolver.resolve(video_id, quality).await?
+        } else {
+            let filter = format!("exclude:{}", excluded_clients.join(","));
+            resolver
+                .resolve_with_client(video_id, quality, &filter)
+                .await?
+        };
+
+        if batal.load(Ordering::Relaxed) {
+            return Err(batal_err());
+        }
+
+        match unduh_lagu_offline(&client, &stream, video_id, downloads_dir, batal, progres).await {
+            Ok((nama, ukuran)) => return Ok((nama, ukuran, stream)),
+            Err(err)
+                if !batal.load(Ordering::Relaxed)
+                    && attempt < MAKS_RETRY_RESOLVE
+                    && perlu_resolve_ulang_unduh(&err) =>
+            {
+                attempt += 1;
+                if let Some(c) = stream.client.as_deref() {
+                    if !excluded_clients.iter().any(|x| x.eq_ignore_ascii_case(c)) {
+                        excluded_clients.push(c.to_string());
+                    }
+                }
+                tracing::warn!(
+                    video_id,
+                    client = stream.client.as_deref().unwrap_or("?"),
+                    attempt,
+                    excluded = %excluded_clients.join(","),
+                    error = %err,
+                    "unduhan ditolak (403/410/EOF); fresh resolve ke client fallback berikutnya"
+                );
+            }
+            Err(err) => return Err(err),
+        }
+    }
 }
 
 /// Simpan baris DB setelah file final ada di disk.
@@ -698,6 +794,111 @@ mod tests {
         assert!(hasil.is_err());
         assert!(!dir.join("Lur-rvf6A1c.m4a.part").exists());
         assert!(!dir.join("Lur-rvf6A1c.m4a").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn unduh_dengan_fallback_rotasi_client_saat_403_dan_410() {
+        use std::sync::atomic::AtomicUsize;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            for i in 0..3 {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let resp = match i {
+                    0 => "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string(),
+                    1 => "HTTP/1.1 410 Gone\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string(),
+                    _ => "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123456789"
+                        .to_string(),
+                };
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            }
+        });
+
+        struct MockRotasiResolver {
+            url: String,
+            calls: AtomicUsize,
+            filters: parking_lot::Mutex<Vec<Option<String>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl crate::catalog::StreamResolver for MockRotasiResolver {
+            async fn resolve(
+                &self,
+                _video_id: &str,
+                _quality: crate::models::Quality,
+            ) -> AppResult<ResolvedStream> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                self.filters.lock().push(None);
+                Ok(ResolvedStream {
+                    url: self.url.clone(),
+                    mime: "audio/mp4".into(),
+                    bitrate_kbps: Some(128),
+                    expires_at_ms: i64::MAX,
+                    user_agent: Some("UA-1".into()),
+                    client: Some("VISIONOS".into()),
+                    loudness_db: None,
+                    duration_ms: None,
+                })
+            }
+
+            async fn resolve_with_client(
+                &self,
+                _video_id: &str,
+                _quality: crate::models::Quality,
+                client: &str,
+            ) -> AppResult<ResolvedStream> {
+                let n = self.calls.fetch_add(1, Ordering::SeqCst);
+                self.filters.lock().push(Some(client.to_string()));
+                let next_client = if n == 1 { "IOS_PRODUCER" } else { "IOS" };
+                Ok(ResolvedStream {
+                    url: self.url.clone(),
+                    mime: "audio/mp4".into(),
+                    bitrate_kbps: Some(128),
+                    expires_at_ms: i64::MAX,
+                    user_agent: Some("UA-2".into()),
+                    client: Some(next_client.into()),
+                    loudness_db: None,
+                    duration_ms: None,
+                })
+            }
+        }
+
+        let dir = dir_sementara("fallback-403");
+        let resolver = MockRotasiResolver {
+            url: format!("http://{addr}/audio"),
+            calls: AtomicUsize::new(0),
+            filters: parking_lot::Mutex::new(Vec::new()),
+        };
+        let batal = AtomicBool::new(false);
+        let (nama, ukuran, stream) = unduh_lagu_offline_dengan_fallback(
+            &resolver,
+            "Lur-rvf6A1c",
+            crate::models::Quality::High,
+            &dir,
+            &batal,
+            &|_, _| {},
+        )
+        .await
+        .expect("harus sukses setelah rotasi 403 -> 410 -> 200");
+
+        assert_eq!(nama, "Lur-rvf6A1c.m4a");
+        assert_eq!(ukuran, 10);
+        assert_eq!(stream.client.as_deref(), Some("IOS"));
+        assert_eq!(resolver.calls.load(Ordering::SeqCst), 3);
+        let filters = resolver.filters.lock().clone();
+        assert_eq!(filters[0], None);
+        assert_eq!(filters[1].as_deref(), Some("exclude:VISIONOS"));
+        assert_eq!(filters[2].as_deref(), Some("exclude:VISIONOS,IOS_PRODUCER"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -25,7 +25,9 @@ pub(crate) async fn ambil_rentang(
 ) -> Result<(reqwest::StatusCode, Option<u64>, Vec<u8>, bool), String> {
     if is_googlevideo_url(url) {
         let ranged_url = with_range_query(url, start, end);
-        let mut req = client.get(&ranged_url);
+        let mut req = client
+            .get(&ranged_url)
+            .header(reqwest::header::ACCEPT, "*/*");
         if let Some(ua) = ua {
             req = req.header(reqwest::header::USER_AGENT, ua);
         }
@@ -50,7 +52,8 @@ pub(crate) async fn ambil_rentang(
 
     let mut req = client
         .get(url)
-        .header(reqwest::header::RANGE, format!("bytes={start}-{end}"));
+        .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
+        .header(reqwest::header::ACCEPT, "*/*");
     if let Some(ua) = ua {
         req = req.header(reqwest::header::USER_AGENT, ua);
     }
@@ -293,17 +296,28 @@ impl Root {
                 return;
             }
 
-            // Simpan URL untuk putaran berikutnya selama masih jauh dari
-            // kedaluwarsa. Percobaan ulang setelah gagal membuang entri ini
-            // lebih dulu, jadi URL yang rusak tidak dipakai dua kali.
-            if let Some(cache) = &simpan_ulang {
-                let kini = db::now_ms();
-                if crate::ulang::layak_simpan(&resolved, kini) {
-                    if let Ok(mut c) = cache.lock() {
-                        c.simpan(resolved.clone(), video_id.clone(), kini);
+            // Helper invalidasi cache URL bila stream mengembalikan 403/410/EOF awal.
+            let invalidasi_cache = |cache: &Option<Arc<Mutex<kaset_core::prefetch::PrefetchCache>>>,
+                                    vid: &str| {
+                if let Some(c) = cache {
+                    if let Ok(mut g) = c.lock() {
+                        g.buang(vid);
                     }
                 }
-            }
+            };
+            let simpan_cache_jika_layak =
+                |cache: &Option<Arc<Mutex<kaset_core::prefetch::PrefetchCache>>>,
+                 vid: &str,
+                 stream: &kaset_core::models::ResolvedStream| {
+                    if let Some(c) = cache {
+                        let kini = db::now_ms();
+                        if crate::ulang::layak_simpan(stream, kini) {
+                            if let Ok(mut g) = c.lock() {
+                                g.simpan(stream.clone(), vid.to_string(), kini);
+                            }
+                        }
+                    }
+                };
 
             // Metadata tanpa durasi: pakai durasi dari resolver.
             let durasi_asli = durasi_asli
@@ -367,7 +381,12 @@ impl Root {
                             }
                             return PageFetchOutcome::Complete(acc);
                         }
-                        Ok((reqwest::StatusCode::FORBIDDEN, _, _, _)) => {
+                        Ok((
+                            reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::GONE,
+                            _,
+                            _,
+                            _,
+                        )) => {
                             return PageFetchOutcome::Forbidden;
                         }
                         Ok((s, _, bytes, _)) if s.is_success() => {
@@ -429,6 +448,7 @@ impl Root {
                     .await
                     {
                         PageFetchOutcome::Complete(b0) => {
+                            simpan_cache_jika_layak(&simpan_ulang, &video_id, &resolved);
                             let sb = audio::PagedSparseBuffer::new(Some(total_len), durasi_asli);
                             sb.insert_page(0, b0);
                             if total_len <= page_u64 {
@@ -438,6 +458,7 @@ impl Root {
                             }
                             tracing::info!(
                                 video_id = %video_id,
+                                client = resolved.client.as_deref().unwrap_or("?"),
                                 total_kb = total_len / 1024,
                                 "mulai streaming audio progresif (startup cepat halaman 0)"
                             );
@@ -446,21 +467,32 @@ impl Root {
                         }
                         PageFetchOutcome::Forbidden if !retry_403_awal => {
                             retry_403_awal = true;
+                            invalidasi_cache(&simpan_ulang, &video_id);
+                            let gagal_client = resolved.client.clone().unwrap_or_default();
                             tracing::warn!(
                                 video_id = %video_id,
-                                "startup halaman 0 403; resolve ulang dengan android_vr,ios"
+                                client = %gagal_client,
+                                "startup halaman 0 ditolak (403/410); invalidasi cache & fresh resolve ke fallback"
                             );
-                            match state
-                                .resolver()
-                                .resolve_with_client(&video_id, Quality::High, "android_vr,ios")
-                                .await
-                            {
+                            let res = if gagal_client.is_empty() {
+                                state.resolver().resolve(&video_id, Quality::High).await
+                            } else {
+                                state
+                                    .resolver()
+                                    .resolve_with_client(
+                                        &video_id,
+                                        Quality::High,
+                                        &format!("exclude:{gagal_client}"),
+                                    )
+                                    .await
+                            };
+                            match res {
                                 Ok(r) => {
                                     resolved = r;
                                     continue;
                                 }
                                 Err(e) => {
-                                    audio.set_error(gen, format!("Stream HTTP 403 (retry gagal: {e})"));
+                                    audio.set_error(gen, format!("Stream HTTP 403/410 (retry gagal: {e})"));
                                     return;
                                 }
                             }
@@ -506,24 +538,43 @@ impl Root {
                             return;
                         }
                     };
-                    if status == reqwest::StatusCode::FORBIDDEN && !retry_403_awal {
+                    if (status == reqwest::StatusCode::FORBIDDEN
+                        || status == reqwest::StatusCode::GONE
+                        || (status.is_success() && bytes.is_empty()))
+                        && !retry_403_awal
+                    {
                         retry_403_awal = true;
+                        invalidasi_cache(&simpan_ulang, &video_id);
+                        let gagal_client = resolved.client.clone().unwrap_or_default();
                         tracing::warn!(
                             video_id = %video_id,
-                            "unduh pertama 403; resolve ulang dengan android_vr,ios"
+                            client = %gagal_client,
+                            http_status = status.as_u16(),
+                            "unduh pertama 403/410/EOF; invalidasi cache & fresh resolve ke fallback"
                         );
-                        match state
-                            .resolver()
-                            .resolve_with_client(&video_id, Quality::High, "android_vr,ios")
-                            .await
-                        {
+                        let res = if gagal_client.is_empty() {
+                            state.resolver().resolve(&video_id, Quality::High).await
+                        } else {
+                            state
+                                .resolver()
+                                .resolve_with_client(
+                                    &video_id,
+                                    Quality::High,
+                                    &format!("exclude:{gagal_client}"),
+                                )
+                                .await
+                        };
+                        match res {
                             Ok(r) => {
                                 resolved = r;
                                 continue;
                             }
                             Err(e) => {
-                                tracing::warn!(video_id = %video_id, error = %e, "retry 403 gagal");
-                                audio.set_error(gen, format!("Stream HTTP 403 (retry gagal: {e})"));
+                                tracing::warn!(video_id = %video_id, error = %e, "retry 403/410 gagal");
+                                audio.set_error(
+                                    gen,
+                                    format!("Stream HTTP {status} (retry gagal: {e})"),
+                                );
                                 return;
                             }
                         }
@@ -540,6 +591,7 @@ impl Root {
                     audio.set_error(gen, "Stream kosong (tidak ada byte diterima)".into());
                     return;
                 }
+                simpan_cache_jika_layak(&simpan_ulang, &video_id, &resolved);
                 if play_gen.load(Ordering::SeqCst) != gen {
                     return;
                 }
@@ -818,17 +870,33 @@ impl Root {
                 if need_reresolve {
                     if !retried_403_mid {
                         retried_403_mid = true;
+                        invalidasi_cache(&simpan_ulang, &video_id);
+                        let gagal_client = resolved.client.clone().unwrap_or_default();
                         tracing::warn!(
                             video_id = %video_id,
-                            "halaman lanjutan 403 (URL mungkin kedaluwarsa); resolve ulang"
+                            client = %gagal_client,
+                            "halaman lanjutan 403/410 (URL mungkin kedaluwarsa); invalidasi cache & resolve ulang"
                         );
-                        match state.resolver().resolve(&video_id, Quality::High).await {
+                        let res = if gagal_client.is_empty() {
+                            state.resolver().resolve(&video_id, Quality::High).await
+                        } else {
+                            state
+                                .resolver()
+                                .resolve_with_client(
+                                    &video_id,
+                                    Quality::High,
+                                    &format!("exclude:{gagal_client}"),
+                                )
+                                .await
+                        };
+                        match res {
                             Ok(r) => {
+                                simpan_cache_jika_layak(&simpan_ulang, &video_id, &r);
                                 resolved = r;
                                 continue;
                             }
                             Err(e) => {
-                                let msg = format!("Stream HTTP 403 (re-resolve gagal: {e})");
+                                let msg = format!("Stream HTTP 403/410 (re-resolve gagal: {e})");
                                 sb.set_error(msg.clone());
                                 audio.set_error(gen, msg);
                                 return;

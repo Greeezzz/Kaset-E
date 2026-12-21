@@ -203,40 +203,25 @@ fn jalankan_unduhan(
     token: &Arc<AtomicBool>,
 ) -> Result<OfflineTrackInfo, FfiError> {
     let resolver = Arc::clone(resolver_dyn);
-    let id_resolve = id.to_string();
-    let stream = runtime
+    let id_owned = id.to_string();
+    let dir_owned = dir.to_path_buf();
+    let token_owned = Arc::clone(token);
+    let (nama, ukuran, stream) = runtime
         .block_on(async move {
-            match tokio::time::timeout(
-                Duration::from_secs(25),
-                resolver.resolve(&id_resolve, Quality::High),
+            kaset_core::offline::unduh_lagu_offline_dengan_fallback(
+                resolver.as_ref(),
+                &id_owned,
+                Quality::High,
+                &dir_owned,
+                token_owned.as_ref(),
+                &|_, _| {},
             )
             .await
-            {
-                Ok(hasil) => hasil,
-                Err(_) => Err(AppError::stream("resolve stream timeout (25 dtk)", true)),
-            }
         })
         .map_err(FfiError::from)?;
 
     // Disimpan agar normalisasi tetap bekerja saat diputar offline.
     kaset_core::db::loudness::selesaikan(&state.db, id, stream.loudness_db);
-
-    if token.load(Ordering::Relaxed) {
-        return Err(FfiError::baru("unduhan dibatalkan"));
-    }
-
-    let client = kaset_core::http_client::new_client()
-        .map_err(|e| FfiError::baru(format!("gagal membuat HTTP client: {e}")))?;
-    let (nama, ukuran) = runtime
-        .block_on(kaset_core::offline::unduh_lagu_offline(
-            &client,
-            &stream,
-            id,
-            dir,
-            token.as_ref(),
-            &|_, _| {},
-        ))
-        .map_err(FfiError::from)?;
 
     if token.load(Ordering::Relaxed) {
         let _ = std::fs::remove_file(dir.join(&nama));
@@ -1571,6 +1556,7 @@ async fn tukar_code(
 
 /// Profil dari access token — dipakai jalur implicit (`#access_token=`) yang
 /// tidak membawa objek `user` seperti respons PKCE.
+#[allow(dead_code)]
 async fn profil(
     client: &reqwest::Client,
     base: &str,

@@ -75,18 +75,23 @@ fn kata_di(teks: &str, pos: usize) -> (usize, usize) {
             2
         }
     }
+    let pos = pos.min(teks.len());
     // Di ujung teks, ambil karakter terakhir.
     let Some((awal, ch)) = teks.char_indices().take_while(|(i, _)| *i <= pos).last() else {
         return (0, 0);
     };
     let j = jenis(ch);
-    let mulai = teks[..awal]
+    let mulai = teks
+        .get(..awal)
+        .unwrap_or("")
         .char_indices()
         .rev()
         .take_while(|(_, c)| jenis(*c) == j)
         .last()
         .map_or(awal, |(i, _)| i);
-    let selesai = teks[awal..]
+    let selesai = teks
+        .get(awal..)
+        .unwrap_or("")
         .char_indices()
         .find(|(_, c)| jenis(*c) != j)
         .map_or(teks.len(), |(i, _)| awal + i);
@@ -95,6 +100,10 @@ fn kata_di(teks: &str, pos: usize) -> (usize, usize) {
 
 /// Geseran baru supaya kursor tetap terlihat di field selebar `lebar`.
 fn geser_baru(geser: f32, x_kursor: f32, lebar_teks: f32, lebar: f32) -> f32 {
+    if !geser.is_finite() || !x_kursor.is_finite() || !lebar_teks.is_finite() || !lebar.is_finite()
+    {
+        return 0.0;
+    }
     let mut g = geser;
     if x_kursor - g > lebar {
         g = x_kursor - lebar;
@@ -102,7 +111,8 @@ fn geser_baru(geser: f32, x_kursor: f32, lebar_teks: f32, lebar: f32) -> f32 {
     if x_kursor < g {
         g = x_kursor;
     }
-    g.clamp(0.0, (lebar_teks - lebar).max(0.0))
+    let maks = (lebar_teks - lebar).max(0.0);
+    g.clamp(0.0, maks)
 }
 
 /// Elemen isi field. Font dan ukuran mengikuti gaya teks induknya. `aktif` =
@@ -156,7 +166,7 @@ pub fn isi(
             let hitbox = window.insert_hitbox(zona, HitboxBehavior::Normal);
             (teks, baris, hitbox)
         },
-        move |batas, (teks, baris, hitbox), window, cx| {
+        move |batas, (_teks, baris, hitbox), window, cx| {
             let x_dari = |i: usize| {
                 if ada_teks {
                     f32::from(baris.x_for_index(i))
@@ -219,12 +229,7 @@ pub fn isi(
             };
 
             window.on_mouse_event({
-                let (indeks, entity, keadaan, teks) = (
-                    indeks.clone(),
-                    entity.clone(),
-                    keadaan.clone(),
-                    teks.clone(),
-                );
+                let (indeks, entity, keadaan) = (indeks.clone(), entity.clone(), keadaan.clone());
                 move |ev: &MouseDownEvent, fase, window, cx| {
                     if fase != DispatchPhase::Bubble
                         || ev.button != MouseButton::Left
@@ -241,7 +246,7 @@ pub fn isi(
                                 0 | 1 if shift => caret.head = pos,
                                 0 | 1 => caret.pindah(pos),
                                 2 => {
-                                    let (a, b) = kata_di(&teks, pos);
+                                    let (a, b) = kata_di(isi, pos.min(isi.len()));
                                     caret.anchor = a;
                                     caret.head = b;
                                 }

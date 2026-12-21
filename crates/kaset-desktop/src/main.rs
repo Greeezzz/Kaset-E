@@ -914,7 +914,66 @@ fn latar_grid(aktif: bool) -> Div {
     )
 }
 
+/// Pasang panic hook persisten di awal `main()` agar panic pada build rilis
+/// (yang memakai `windows_subsystem = "windows"` tanpa console) tetap tercatat
+/// lengkap dengan timestamp, versi, lokasi, pesan, dan backtrace ke `crash.log`.
+fn pasang_panic_hook() {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(path) = appdata::crash_log_path() {
+            let _ = tulis_crash_log(&path, info);
+        }
+        prev(info);
+    }));
+}
+
+fn tulis_crash_log(
+    path: &std::path::Path,
+    info: &std::panic::PanicHookInfo<'_>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let timestamp = chrono::Local::now().to_rfc3339();
+    let versi = env!("CARGO_PKG_VERSION");
+    let os = std::env::consts::OS;
+    let arch = std::env::consts::ARCH;
+    let thread = std::thread::current()
+        .name()
+        .unwrap_or("<unnamed>")
+        .to_string();
+    let pesan = if let Some(s) = info.payload().downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = info.payload().downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "<payload bukan string>".to_string()
+    };
+    let lokasi = info
+        .location()
+        .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+        .unwrap_or_else(|| "<lokasi tidak diketahui>".to_string());
+    let bt = std::backtrace::Backtrace::force_capture();
+
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    writeln!(
+        file,
+        "============================================================\n\
+         [CRASH] {timestamp} | Kaset v{versi} ({os}/{arch}) | thread={thread}\n\
+         Location: {lokasi}\n\
+         Message : {pesan}\n\
+         Backtrace:\n{bt}\n"
+    )?;
+    file.flush()
+}
+
 fn main() {
+    pasang_panic_hook();
+
     // WAJIB paling awal: dua provider rustls (ring + aws-lc-rs) terkompilasi di
     // workspace ini, jadi rustls tak bisa menebak default dan panic di worker
     // tokio ("Could not automatically determine the process-level

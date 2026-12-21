@@ -137,8 +137,9 @@ impl Root {
                 ) {
                     Aksi::Berubah => {
                         if this.search_query != prev_query {
+                            // Biarkan debounce 280 ms di `init.rs` memicu saran
+                            // agar ketikan cepat tidak mengirim request ganda.
                             this.suggest_items.clear();
-                            this.mulai_saran_cari();
                         }
                         cx.notify();
                     }
@@ -171,7 +172,6 @@ impl Root {
                                 160,
                             );
                             this.suggest_items.clear();
-                            this.mulai_saran_cari();
                         }
                         cx.notify();
                     }
@@ -352,7 +352,7 @@ impl Root {
                                 ))),
                         ),
                 );
-                for trk in items {
+                for (idx, trk) in items.iter().enumerate() {
                     let play_row = trk.clone();
                     let pick_row = trk.clone();
                     let menu_row = trk.clone();
@@ -364,7 +364,7 @@ impl Root {
 
                     list = list.child(
                         div()
-                            .id(SharedString::from(format!("res-{}", trk.video_id)))
+                            .id(SharedString::from(format!("res-{idx}-{}", trk.video_id)))
                             .w_full()
                             .flex()
                             .flex_row()
@@ -389,7 +389,10 @@ impl Root {
                             .child(covers::art(36.0, &trk.video_id, &trk.title, &self.covers))
                             .child(
                                 div()
-                                    .id(SharedString::from(format!("res-body-{}", trk.video_id)))
+                                    .id(SharedString::from(format!(
+                                        "res-body-{idx}-{}",
+                                        trk.video_id
+                                    )))
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .flex()
@@ -420,7 +423,7 @@ impl Root {
                                         div().flex().flex_row().child(
                                             div()
                                                 .id(SharedString::from(format!(
-                                                    "res-artis-{}",
+                                                    "res-artis-{idx}-{}",
                                                     trk.video_id
                                                 )))
                                                 .cursor_pointer()
@@ -458,7 +461,10 @@ impl Root {
                             )
                             .child(
                                 div()
-                                    .id(SharedString::from(format!("res-fav-{}", trk.video_id)))
+                                    .id(SharedString::from(format!(
+                                        "res-fav-{idx}-{}",
+                                        trk.video_id
+                                    )))
                                     .cursor_pointer()
                                     .flex_none()
                                     .w(px(28.0))
@@ -483,7 +489,7 @@ impl Root {
                             )
                             .child(
                                 div()
-                                    .id(SharedString::from(format!("add-{}", trk.video_id)))
+                                    .id(SharedString::from(format!("add-{idx}-{}", trk.video_id)))
                                     .cursor_pointer()
                                     .px_2()
                                     .py_1()
@@ -502,7 +508,10 @@ impl Root {
                             )
                             .child(
                                 div()
-                                    .id(SharedString::from(format!("res-more-{}", trk.video_id)))
+                                    .id(SharedString::from(format!(
+                                        "res-more-{idx}-{}",
+                                        trk.video_id
+                                    )))
                                     .cursor_pointer()
                                     .flex_none()
                                     .w(px(28.0))
@@ -564,5 +573,34 @@ impl Root {
                 *g = Some((gen, res));
             }
         });
+    }
+}
+
+/// Hitung rentang jendela slice `(lo, hi)` yang selalu valid (`lo <= hi <= len`)
+/// saat daftar hasil berubah ukuran drastis atau jendela terbalik.
+pub(crate) fn rentang_jendela_aman(
+    window: (usize, usize),
+    pad: usize,
+    len: usize,
+) -> (usize, usize) {
+    let lo = window.0.min(len);
+    let hi = window.1.saturating_add(pad).min(len).max(lo);
+    (lo, hi)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rentang_jendela_aman;
+
+    #[test]
+    fn rentang_jendela_aman_saat_hasil_menyusut_drastis_atau_kosong() {
+        // Daftar menyusut dari 100 ke 3 saat scroll masih di 50..80.
+        assert_eq!(rentang_jendela_aman((50, 80), 8, 3), (3, 3));
+        // Daftar menjadi kosong sama sekali.
+        assert_eq!(rentang_jendela_aman((10, 40), 8, 0), (0, 0));
+        // Jendela terbalik (lo > hi) tidak boleh membuat slice panic.
+        assert_eq!(rentang_jendela_aman((40, 5), 8, 100), (40, 40));
+        // Normal dengan overflow padding usize::MAX.
+        assert_eq!(rentang_jendela_aman((2, usize::MAX), 8, 25), (2, 25));
     }
 }

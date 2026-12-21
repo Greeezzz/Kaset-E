@@ -822,13 +822,18 @@ class KasetMediaService : MediaSessionService() {
                     runCatching { buatSumberMediaLokal(track, lokal) }.getOrNull()
                 } else {
                     val stream = withContext(Dispatchers.IO) {
-                        ambilPrefetch(track.videoId)
-                            ?: runCatching {
-                                if (pulihkan) handle?.pulihkanResolver()
-                                handle?.resolveStream(track.videoId)
-                            }
-                                .onFailure { galat = pesanError(it) }
-                                .getOrNull()
+                        // Saat retry (setelah 403/410/EOF), selalu buang entri prefetch
+                        // agar tidak memakai ulang URL lama yang sudah ditolak googlevideo.
+                        if (isRetry) {
+                            prefetch.remove(track.videoId)
+                        }
+                        val cached = if (isRetry) null else ambilPrefetch(track.videoId)
+                        cached ?: runCatching {
+                            if (pulihkan) handle?.pulihkanResolver()
+                            handle?.resolveStream(track.videoId)
+                        }
+                            .onFailure { galat = pesanError(it) }
+                            .getOrNull()
                     }
                     if (reqId != playRequestSeq.get() || queue.getOrNull(currentIndex)?.videoId != track.videoId) {
                         return@launch
@@ -952,9 +957,16 @@ class KasetMediaService : MediaSessionService() {
 
     /** Bangun MediaSource terisolasi + metadata lengkap (termasuk fallback art). */
     private fun buatSumberMedia(track: QueueTrack, stream: AndroidStream): MediaSource {
+        val headers = LinkedHashMap<String, String>(stream.headers)
+        if (!headers.keys.any { it.equals("Accept", ignoreCase = true) }) {
+            headers["Accept"] = "*/*"
+        }
         val dataSourceFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setDefaultRequestProperties(stream.headers)
+            .apply {
+                stream.userAgent?.takeIf { it.isNotBlank() }?.let { setUserAgent(it) }
+            }
+            .setDefaultRequestProperties(headers)
         catatLoudness(track.videoId, stream.loudnessDb)
         val item = MediaItem.Builder()
             .setMediaId(track.videoId)
@@ -1797,17 +1809,26 @@ class KasetMediaService : MediaSessionService() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            // URL InnerTube bisa kadaluarsa (403). Resolve ulang sekali, lalu menyerah.
+            // URL InnerTube bisa kadaluarsa (403/410) atau EOF awal.
+            // Invalidasi cache prefetch lalu resolve ulang sekali sebelum menyerah.
+            val gagalId = player.currentMediaItem?.mediaId ?: queue.getOrNull(currentIndex)?.videoId
+            if (gagalId != null) {
+                prefetch.remove(gagalId)
+            }
+            Log.w(
+                "KasetService",
+                "onPlayerError videoId=$gagalId code=${error.errorCodeName} cause=${error.cause?.message}",
+            )
             if (!retried && queue.isNotEmpty()) {
                 retried = true
                 // Transisi sudah pindah item walau prepare-nya gagal: ikuti
                 // mediaId yang gagal supaya retry tidak mengulang lagu lama.
-                val gagalId = player.currentMediaItem?.mediaId
                 val idxGagal = queue.indexOfFirst { it.videoId == gagalId }
                 if (idxGagal >= 0 && idxGagal != currentIndex) {
                     currentIndex = idxGagal
                     syncQueueState()
                 }
+                bersihkanAntreanTerjadwal()
                 val pos = player.currentPosition.coerceAtLeast(0L)
                 // Hanya lanjut bersuara bila tadinya memang sedang/akan memutar;
                 // URL yang mati saat dijeda tidak boleh membangunkan musik.

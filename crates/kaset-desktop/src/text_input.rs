@@ -53,14 +53,20 @@ impl Caret {
 
     /// Pertahankan caret valid setelah teks diganti dari luar (mis. muat ulang).
     pub fn koreksi(&mut self, text: &str) {
-        let n = text.len();
-        if self.head > n || !text.is_char_boundary(self.head) {
-            self.head = sebelum(text, n.min(text.len()));
-        }
-        if self.anchor > n || !text.is_char_boundary(self.anchor) {
-            self.anchor = self.head;
-        }
+        self.head = clamp_char_boundary(text, self.head);
+        self.anchor = clamp_char_boundary(text, self.anchor);
     }
+}
+
+/// Jepit offset byte ke `0..=text.len()` dan mundurkan hingga tepat di batas
+/// karakter UTF-8 yang valid. Tidak pernah panic untuk string kosong, emoji
+/// 4-byte, CJK, atau offset stale.
+pub(crate) fn clamp_char_boundary(text: &str, pos: usize) -> usize {
+    let mut i = pos.min(text.len());
+    while i > 0 && !text.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
 }
 
 /// Hasil satu penekanan tombol. Pemanggil yang menyentuh clipboard (karena
@@ -103,23 +109,27 @@ fn sesudah(text: &str, pos: usize) -> usize {
 }
 
 fn hapus_seleksi(text: &mut String, caret: &mut Caret) -> bool {
+    caret.koreksi(text);
     if !caret.seleksi() {
         return false;
     }
     let (a, b) = caret.range();
-    text.replace_range(a..b, "");
-    caret.pindah(a);
+    if a < b && b <= text.len() && text.is_char_boundary(a) && text.is_char_boundary(b) {
+        text.replace_range(a..b, "");
+    }
+    caret.pindah(clamp_char_boundary(text, a));
     true
 }
 
 /// Sisipkan teks di caret, menimpa seleksi lebih dulu.
 pub fn sisip(text: &mut String, caret: &mut Caret, masuk: &str, maks: usize) {
+    caret.koreksi(text);
     hapus_seleksi(text, caret);
     for ch in masuk.chars().filter(|c| !c.is_control()) {
         if text.chars().count() >= maks {
             break;
         }
-        let pos = caret.head.min(text.len());
+        let pos = clamp_char_boundary(text, caret.head);
         text.insert(pos, ch);
         caret.pindah(pos + ch.len_utf8());
     }
@@ -139,16 +149,20 @@ pub fn kunci(text: &mut String, caret: &mut Caret, ks: &Keystroke, maks: usize) 
             "c" => {
                 if caret.seleksi() {
                     let (a, b) = caret.range();
-                    return Aksi::Salin(text[a..b].to_string());
+                    if let Some(slice) = text.get(a..b) {
+                        return Aksi::Salin(slice.to_string());
+                    }
                 }
                 return Aksi::Diam;
             }
             "x" => {
                 if caret.seleksi() {
                     let (a, b) = caret.range();
-                    let isi = text[a..b].to_string();
-                    hapus_seleksi(text, caret);
-                    return Aksi::Potong(isi);
+                    if let Some(slice) = text.get(a..b) {
+                        let isi = slice.to_string();
+                        hapus_seleksi(text, caret);
+                        return Aksi::Potong(isi);
+                    }
                 }
                 return Aksi::Diam;
             }
@@ -165,9 +179,12 @@ pub fn kunci(text: &mut String, caret: &mut Caret, ks: &Keystroke, maks: usize) 
             if hapus_seleksi(text, caret) {
                 Aksi::Berubah
             } else if caret.head > 0 {
-                let a = sebelum(text, caret.head);
-                text.replace_range(a..caret.head, "");
-                caret.pindah(a);
+                let head = clamp_char_boundary(text, caret.head);
+                let a = sebelum(text, head);
+                if a < head && text.is_char_boundary(a) && text.is_char_boundary(head) {
+                    text.replace_range(a..head, "");
+                }
+                caret.pindah(clamp_char_boundary(text, a));
                 Aksi::Berubah
             } else {
                 Aksi::Diam
@@ -177,8 +194,16 @@ pub fn kunci(text: &mut String, caret: &mut Caret, ks: &Keystroke, maks: usize) 
             if hapus_seleksi(text, caret) {
                 Aksi::Berubah
             } else if caret.head < text.len() {
-                let b = sesudah(text, caret.head);
-                text.replace_range(caret.head..b, "");
+                let head = clamp_char_boundary(text, caret.head);
+                let b = sesudah(text, head);
+                if head < b
+                    && b <= text.len()
+                    && text.is_char_boundary(head)
+                    && text.is_char_boundary(b)
+                {
+                    text.replace_range(head..b, "");
+                }
+                caret.koreksi(text);
                 Aksi::Berubah
             } else {
                 Aksi::Diam
@@ -330,5 +355,58 @@ mod tests {
         assert_eq!(terapkan_case_alfabet("!", true, false), "!");
         assert_eq!(terapkan_case_alfabet("@#_-", false, true), "@#_-");
         assert_eq!(terapkan_case_alfabet(" ", false, true), " ");
+    }
+
+    #[test]
+    fn input_cepat_multibyte_emoji_cjk_arab_dan_caret_stale_tidak_panic() {
+        use super::{clamp_char_boundary, kunci, sisip, Aksi, Caret};
+
+        let mut text = String::from("🎵夜に駆ける مرحبا 🤓");
+        // Caret stale di tengah byte emoji 4-byte & melewati panjang string.
+        let mut caret = Caret {
+            head: 2,
+            anchor: 999,
+        };
+        caret.koreksi(&text);
+        assert!(text.is_char_boundary(caret.head));
+        assert!(text.is_char_boundary(caret.anchor));
+
+        // Paste dengan caret stale tidak boleh panic.
+        caret = Caret { head: 3, anchor: 1 };
+        sisip(&mut text, &mut caret, "🔥✨", 160);
+        assert!(text.is_char_boundary(caret.head));
+        assert!(text.contains("🔥✨"));
+
+        // Clear teks dari luar tanpa mereset caret, lalu sisip / backspace / delete / Ctrl+C.
+        text.clear();
+        sisip(&mut text, &mut caret, "Halo 😈", 160);
+        assert_eq!(text, "Halo 😈");
+
+        let ks_bs = gpui::Keystroke {
+            key: "backspace".into(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            kunci(&mut text, &mut caret, &ks_bs, 160),
+            Aksi::Berubah
+        ));
+        assert_eq!(text, "Halo ");
+
+        let ks_copy = gpui::Keystroke {
+            modifiers: gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            key: "c".into(),
+            ..Default::default()
+        };
+        caret = Caret {
+            head: 99,
+            anchor: 1,
+        };
+        let aksi = kunci(&mut text, &mut caret, &ks_copy, 160);
+        assert!(matches!(aksi, Aksi::Salin(s) if s == "alo "));
+        assert_eq!(clamp_char_boundary("🎵", 2), 0);
+        assert_eq!(clamp_char_boundary("🎵", 4), 4);
     }
 }
