@@ -22,7 +22,9 @@ impl Root {
         if self.search_focus.is_focused(window) {
             let bar = self.search_bounds.get();
             let drop = self.search_drop_bounds.get();
-            if !bar.contains(&ev.position) && !drop.contains(&ev.position) {
+            let di_bar = bar.size.width > gpui::px(0.0) && bar.contains(&ev.position);
+            let di_drop = drop.size.width > gpui::px(0.0) && drop.contains(&ev.position);
+            if !di_bar && !di_drop {
                 self.search_force_closed = true;
                 self.root_focus.focus(window);
                 cx.notify();

@@ -26,6 +26,8 @@ pub const KANAL_DEK: u16 = 2;
 const FADE_TERPENDEK_MS: u64 = 250;
 /// Seberapa sering (dalam frame) versi parameter diperiksa (~6 ms).
 const CEK_TIAP_FRAME: u32 = 256;
+/// Durasi micro-fade jeda/lanjut (~12 ms) untuk mencegah bunyi klik/pop.
+const FADE_JEDA_MS: u64 = 12;
 
 #[derive(Debug, Clone, Copy)]
 struct Param {
@@ -46,6 +48,7 @@ impl Param {
 /// Parameter audio engine yang dibagi antara UI dan thread output.
 pub struct KontrolDsp {
     versi: AtomicU64,
+    jeda: AtomicBool,
     param: Mutex<Param>,
 }
 
@@ -54,6 +57,7 @@ impl Default for KontrolDsp {
         let awal = AudioSettings::default();
         Self {
             versi: AtomicU64::new(1),
+            jeda: AtomicBool::new(false),
             param: Mutex::new(Param {
                 normalisasi: awal.normalisasi,
                 gain_eq: awal.eq.gain_efektif(),
@@ -69,6 +73,16 @@ impl KontrolDsp {
             p.gain_eq = s.eq.gain_efektif();
         }
         self.versi.fetch_add(1, Ordering::Release);
+    }
+
+    /// Ubah status jeda langsung (lock-free) agar callback audio bereaksi instan.
+    pub fn atur_jeda(&self, jeda: bool) {
+        self.jeda.store(jeda, Ordering::Release);
+    }
+
+    /// Apakah keluaran dek sedang dijeda secara real-time.
+    pub fn dijeda(&self) -> bool {
+        self.jeda.load(Ordering::Acquire)
     }
 
     fn baca(&self) -> Option<Param> {
@@ -233,6 +247,12 @@ pub struct SumberDek {
     gain_lama: f32,
     /// Gain lagu lama relatif terhadap lagu baru (acuan [`Prosesor`]).
     rasio_ekor: f32,
+    /// Pengali micro-fade jeda/lanjut (1.0 = bunyi penuh, 0.0 = hening).
+    fade_jeda: f32,
+    /// Besar langkah micro-fade per frame (~12 ms).
+    langkah_jeda: f32,
+    /// Frame saat ini hening penuh karena dijeda (kanal 1 ikut hening tanpa maju).
+    sedang_hening_jeda: bool,
 }
 
 impl SumberDek {
@@ -248,6 +268,8 @@ impl SumberDek {
                 0,
             ),
         };
+        let fade_awal = if kontrol.dijeda() { 0.0 } else { 1.0 };
+        let frame_fade = ms_ke_frame(FADE_JEDA_MS, laju).max(1) as f32;
         let mut dek_baru = Self {
             kini,
             ekor: None,
@@ -265,6 +287,9 @@ impl SumberDek {
             gain_baru: 1.0,
             gain_lama: 0.0,
             rasio_ekor: 1.0,
+            fade_jeda: fade_awal,
+            langkah_jeda: 1.0 / frame_fade,
+            sedang_hening_jeda: fade_awal <= 0.0,
         };
         // Lagu baru mulai tepat di target; ramp hanya untuk perubahan live.
         dek_baru.terapkan(true);
@@ -382,7 +407,22 @@ impl Iterator for SumberDek {
 
     fn next(&mut self) -> Option<f32> {
         if self.channel == 0 {
+            let jeda = self.kontrol.dijeda();
+            if jeda && self.fade_jeda <= 0.0 {
+                self.sedang_hening_jeda = true;
+                self.channel = (self.channel + 1) % KANAL_DEK;
+                return Some(0.0);
+            }
+            self.sedang_hening_jeda = false;
+            if jeda {
+                self.fade_jeda = (self.fade_jeda - self.langkah_jeda).max(0.0);
+            } else if self.fade_jeda < 1.0 {
+                self.fade_jeda = (self.fade_jeda + self.langkah_jeda).min(1.0);
+            }
             self.awal_frame();
+        } else if self.sedang_hening_jeda {
+            self.channel = (self.channel + 1) % KANAL_DEK;
+            return Some(0.0);
         }
         let mut x = match self.kini.sumber.next() {
             Some(x) => x,
@@ -399,7 +439,7 @@ impl Iterator for SumberDek {
         if let Some(ekor) = self.ekor.as_mut() {
             x = x * self.gain_baru + ekor.sumber.next().unwrap_or(0.0) * self.gain_lama;
         }
-        let y = self.prosesor.proses_sampel(usize::from(self.channel), x);
+        let y = self.prosesor.proses_sampel(usize::from(self.channel), x) * self.fade_jeda;
         self.channel = (self.channel + 1) % KANAL_DEK;
         Some(y)
     }
@@ -591,5 +631,55 @@ mod tests {
         );
         let n = dek(&k, mono).0.count() as i64;
         assert!((n - 9_600).abs() < 16, "{n}");
+    }
+
+    #[test]
+    fn jeda_instan_micro_fade_hening_tanpa_melompat_posisi() {
+        let kontrol = Arc::new(KontrolDsp::default());
+        kontrol.atur(&AudioSettings {
+            normalisasi: false,
+            ..Default::default()
+        });
+        // 2 detik sinyal DC 0.5 stereo @ 48 kHz.
+        let total_frames = LAJU as usize * 2;
+        let data = vec![0.5_f32; total_frames * 2];
+        let (mut s, k) = dek(&kontrol, trek(data, None, 1));
+
+        // Putar 100 ms pertama.
+        let awal_sampel = (LAJU as usize / 10) * 2;
+        let mut putar = Vec::with_capacity(awal_sampel);
+        for _ in 0..awal_sampel {
+            putar.push(s.next().unwrap());
+        }
+        assert!(putar.last().copied().unwrap_or(0.0).abs() > 0.1);
+
+        // Tekan jeda: harus turun halus ke 0.0 dalam ~12 ms (576 frame = 1152 sampel).
+        kontrol.atur_jeda(true);
+        let fade_sampel = ((LAJU as usize * FADE_JEDA_MS as usize / 1000) + 4) * 2;
+        let mut ekor = Vec::with_capacity(fade_sampel);
+        for _ in 0..fade_sampel {
+            ekor.push(s.next().unwrap());
+        }
+        assert_eq!(ekor.last().copied(), Some(0.0));
+        let pos_saat_jeda = k.posisi_ms(LAJU);
+
+        // Selama dijeda 1 detik penuh, keluaran mutlak 0.0 dan posisi TIDAK maju.
+        for _ in 0..(LAJU as usize * 2) {
+            assert_eq!(s.next(), Some(0.0));
+        }
+        assert_eq!(k.posisi_ms(LAJU), pos_saat_jeda);
+
+        // Resume: langsung kembali berbunyi halus dari posisi yang sama (tidak loncat).
+        kontrol.atur_jeda(false);
+        let mut lanjut = Vec::with_capacity(fade_sampel);
+        for _ in 0..fade_sampel {
+            lanjut.push(s.next().unwrap());
+        }
+        assert!(lanjut.last().copied().unwrap_or(0.0).abs() > 0.1);
+        let pos_setelah_lanjut = k.posisi_ms(LAJU);
+        assert!(
+            pos_setelah_lanjut.saturating_sub(pos_saat_jeda) <= FADE_JEDA_MS + 5,
+            "posisi meloncat saat resume: sebelum={pos_saat_jeda}ms sesudah={pos_setelah_lanjut}ms"
+        );
     }
 }

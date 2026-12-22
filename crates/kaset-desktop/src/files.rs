@@ -10,9 +10,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 /// Target dialog Crop 1:1 interaktif.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CropTarget {
-    Avatar,
+    Avatar {
+        auth_gen: u64,
+        user_id: Option<String>,
+    },
     PlaylistCover(i64),
 }
 
@@ -105,9 +108,14 @@ fn pick_image_for_crop(q: PickQueue, target: CropTarget, title: &'static str) {
     });
 }
 
-/// Dialog pilih foto profil kustom (membuka modal Crop 1:1 lingkaran).
-pub fn pick_avatar(q: PickQueue) {
-    pick_image_for_crop(q, CropTarget::Avatar, "Pilih foto profil");
+/// Dialog pilih foto profil kustom (membuka modal Crop 1:1 lingkaran),
+/// terikat pada `(auth_gen, user_id)` akun aktif saat dialog dibuka.
+pub fn pick_avatar(q: PickQueue, auth_gen: u64, user_id: Option<String>) {
+    pick_image_for_crop(
+        q,
+        CropTarget::Avatar { auth_gen, user_id },
+        "Pilih foto profil",
+    );
 }
 
 /// Dialog impor lirik `.lrc`/`.txt`.

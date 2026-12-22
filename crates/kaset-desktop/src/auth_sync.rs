@@ -12,7 +12,7 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -28,15 +28,36 @@ const CALLBACK_URL: &str = "http://127.0.0.1:3000/callback";
 const UMUR_TOMBSTONE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Generasi sesi untuk membatalkan task login/OTP/sync lama saat logout.
+/// Generasi sesi untuk membatalkan task login/OTP/sync lama saat logout atau ganti akun.
 static AUTH_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Kunci serialisasi I/O `auth.json` + avatar agar thread sync lama tidak pernah
+/// menimpa berkas sesi akun baru sesudah `AUTH_GEN` naik.
+static SESSION_IO_LOCK: Mutex<()> = Mutex::new(());
 
 pub(crate) fn auth_gen_sekarang() -> u64 {
     AUTH_GEN.load(Ordering::SeqCst)
 }
 
+pub(crate) fn auth_gen_naik() -> u64 {
+    AUTH_GEN.fetch_add(1, Ordering::SeqCst) + 1
+}
+
 pub(crate) fn auth_gen_aktif(gen: u64) -> bool {
     AUTH_GEN.load(Ordering::SeqCst) == gen
+}
+
+/// Validasi bahwa hasil sync latar belakang masih milik sesi & akun yang aktif sekarang.
+fn terima_synced_event(
+    aktif: Option<&Session>,
+    event_gen: u64,
+    current_gen: u64,
+    incoming: &Session,
+) -> bool {
+    if event_gen != current_gen {
+        return false;
+    }
+    aktif.is_some_and(|cur| !cur.user_id.is_empty() && cur.user_id == incoming.user_id)
 }
 
 fn http_client() -> Result<reqwest::Client, String> {
@@ -184,20 +205,44 @@ impl AuthState {
 
 #[derive(Debug)]
 pub enum AuthEvent {
-    Login(Box<Session>),
-    LoginYoutube(Box<Session>),
+    Login {
+        gen: u64,
+        session: Box<Session>,
+    },
+    LoginYoutube {
+        gen: u64,
+        session: Box<Session>,
+    },
     Synced {
+        gen: u64,
         session: Box<Session>,
         laporan: Laporan,
     },
-    YoutubeLikedSynced(kaset_core::db::playlist::YouTubeLikedSyncReport),
-    YoutubeLikedNeedsReauth(String),
-    YoutubeLikedGagal(String),
-    Gagal(String),
+    YoutubeLikedSynced {
+        gen: u64,
+        report: kaset_core::db::playlist::YouTubeLikedSyncReport,
+    },
+    YoutubeLikedNeedsReauth {
+        gen: u64,
+        msg: String,
+    },
+    YoutubeLikedGagal {
+        gen: u64,
+        msg: String,
+    },
+    Gagal {
+        gen: u64,
+        msg: String,
+    },
     /// Kode OTP berhasil diminta; UI pindah ke langkah verifikasi.
-    OtpTerkirim,
+    OtpTerkirim {
+        gen: u64,
+    },
     /// Kirim/verifikasi OTP gagal; pesan sudah ramah pengguna.
-    OtpGagal(String),
+    OtpGagal {
+        gen: u64,
+        msg: String,
+    },
 }
 
 #[derive(Debug, Default, Clone)]
@@ -243,7 +288,11 @@ fn tulis_privat(p: &std::path::Path, isi: &[u8]) -> std::io::Result<()> {
     }
 }
 
-pub(crate) fn simpan_session(s: &Session) -> Result<(), String> {
+pub(crate) fn simpan_session_untuk_gen(s: &Session, gen: u64) -> Result<(), String> {
+    let _guard = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !auth_gen_aktif(gen) {
+        return Err("sesi sudah berubah".into());
+    }
     let p = session_path().ok_or("folder data tidak tersedia")?;
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -253,6 +302,7 @@ pub(crate) fn simpan_session(s: &Session) -> Result<(), String> {
 }
 
 pub fn keluar() {
+    let _guard = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(p) = session_path() {
         let _ = std::fs::remove_file(p);
     }
@@ -310,16 +360,16 @@ pub fn mulai_login_opsi(
         prompt_consent,
     );
 
+    let gen = auth_gen_naik();
     let kirim_gagal = move |tx: &Sender<AuthEvent>, msg: String| {
         let ev = if untuk_yt_liked {
-            AuthEvent::YoutubeLikedGagal(msg)
+            AuthEvent::YoutubeLikedGagal { gen, msg }
         } else {
-            AuthEvent::Gagal(msg)
+            AuthEvent::Gagal { gen, msg }
         };
         let _ = tx.send(ev);
     };
 
-    let gen = auth_gen_sekarang();
     std::thread::spawn(move || {
         if let Err(e) = buka_browser(&auth_url) {
             if auth_gen_aktif(gen) {
@@ -356,20 +406,27 @@ pub fn mulai_login_opsi(
         }
         match hasil {
             Ok(session) => {
-                if !auth_gen_aktif(gen) {
+                if simpan_session_untuk_gen(&session, gen).is_err() {
                     return;
                 }
-                let _ = simpan_session(&session);
                 if let Some(url) = session.avatar_url.clone() {
-                    let _ = rt.block_on(unduh_avatar(&url));
+                    if auth_gen_aktif(gen) {
+                        let _ = rt.block_on(unduh_avatar_untuk_gen(&url, gen));
+                    }
                 }
                 if !auth_gen_aktif(gen) {
                     return;
                 }
                 let ev = if untuk_yt_liked {
-                    AuthEvent::LoginYoutube(Box::new(session))
+                    AuthEvent::LoginYoutube {
+                        gen,
+                        session: Box::new(session),
+                    }
                 } else {
-                    AuthEvent::Login(Box::new(session))
+                    AuthEvent::Login {
+                        gen,
+                        session: Box::new(session),
+                    }
                 };
                 let _ = tx.send(ev);
             }
@@ -560,10 +617,7 @@ async fn segarkan(session: &mut Session, gen: u64) -> Result<(), String> {
     let mut baru = parse_session(&text)?;
     baru.merge_provider_token_from(session);
     *session = baru;
-    if !auth_gen_aktif(gen) {
-        return Err("sesi sudah keluar".into());
-    }
-    simpan_session(session)?;
+    simpan_session_untuk_gen(session, gen)?;
     Ok(())
 }
 
@@ -635,13 +689,13 @@ async fn ambil_avatar_dari(client: &reqwest::Client, url: &str) -> Result<Vec<u8
     Ok(isi)
 }
 
-async fn unduh_avatar(url: &str) -> Result<(), String> {
+async fn unduh_avatar_untuk_gen(url: &str, gen: u64) -> Result<(), String> {
     let bytes = unduh_avatar_bytes(url).await?;
-    let p = avatar_path().ok_or("folder data tidak tersedia")?;
-    if let Some(dir) = p.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let _guard = SESSION_IO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !auth_gen_aktif(gen) {
+        return Err("sesi sudah berubah".into());
     }
-    std::fs::write(p, bytes).map_err(|e| e.to_string())
+    simpan_avatar_lokal(&bytes)
 }
 
 async fn panggil(
@@ -749,7 +803,10 @@ pub fn mulai_sync(db: Arc<Db>, session: Session, tx: Sender<AuthEvent>) {
             Ok(rt) => rt,
             Err(e) => {
                 if auth_gen_aktif(gen) {
-                    let _ = tx.send(AuthEvent::Gagal(e.to_string()));
+                    let _ = tx.send(AuthEvent::Gagal {
+                        gen,
+                        msg: e.to_string(),
+                    });
                 }
                 return;
             }
@@ -766,6 +823,7 @@ pub fn mulai_sync(db: Arc<Db>, session: Session, tx: Sender<AuthEvent>) {
             Ok((session, laporan)) => {
                 if auth_gen_aktif(gen) {
                     let _ = tx.send(AuthEvent::Synced {
+                        gen,
                         session: Box::new(session),
                         laporan,
                     });
@@ -773,7 +831,7 @@ pub fn mulai_sync(db: Arc<Db>, session: Session, tx: Sender<AuthEvent>) {
             }
             Err(e) => {
                 if auth_gen_aktif(gen) {
-                    let _ = tx.send(AuthEvent::Gagal(e));
+                    let _ = tx.send(AuthEvent::Gagal { gen, msg: e });
                 }
             }
         }
@@ -796,7 +854,10 @@ pub fn mulai_sync_yt_liked_task(
             Ok(rt) => rt,
             Err(e) => {
                 if auth_gen_aktif(gen) {
-                    let _ = tx.send(AuthEvent::YoutubeLikedGagal(e.to_string()));
+                    let _ = tx.send(AuthEvent::YoutubeLikedGagal {
+                        gen,
+                        msg: e.to_string(),
+                    });
                 }
                 return;
             }
@@ -807,13 +868,16 @@ pub fn mulai_sync_yt_liked_task(
         }
         match hasil {
             Ok(report) => {
-                let _ = tx.send(AuthEvent::YoutubeLikedSynced(report));
+                let _ = tx.send(AuthEvent::YoutubeLikedSynced { gen, report });
             }
             Err(kaset_core::import::youtube_liked::YouTubeLikedError::NeedsReauth(msg)) => {
-                let _ = tx.send(AuthEvent::YoutubeLikedNeedsReauth(msg));
+                let _ = tx.send(AuthEvent::YoutubeLikedNeedsReauth { gen, msg });
             }
             Err(e) => {
-                let _ = tx.send(AuthEvent::YoutubeLikedGagal(e.to_string()));
+                let _ = tx.send(AuthEvent::YoutubeLikedGagal {
+                    gen,
+                    msg: e.to_string(),
+                });
             }
         }
     });
@@ -1338,8 +1402,12 @@ async fn sinkron_profil_dan_preferensi(
     uid: &str,
     token: &str,
     sesi: &Session,
+    gen: u64,
     lap: &mut Laporan,
 ) {
+    if !auth_gen_aktif(gen) {
+        return;
+    }
     let lokal = PreferensiLokal {
         theme: db::get_setting(db, "theme").ok().flatten(),
         accent: db::get_setting(db, "accent").ok().flatten(),
@@ -1448,9 +1516,15 @@ async fn sinkron_profil_dan_preferensi(
 
     let mut target_avatar_push: Option<String> = None;
 
+    if !auth_gen_aktif(gen) {
+        return;
+    }
     if pending_upload {
         if let Some(p) = avatar_path().filter(|p| p.is_file()) {
             if let Ok(bytes) = std::fs::read(&p) {
+                if !auth_gen_aktif(gen) {
+                    return;
+                }
                 let obj = format!("{uid}/avatar.jpg");
                 match kaset_core::playlist_cover::upload_user_media(
                     client,
@@ -1464,6 +1538,9 @@ async fn sinkron_profil_dan_preferensi(
                 .await
                 {
                     Ok(url) => {
+                        if !auth_gen_aktif(gen) {
+                            return;
+                        }
                         let _ = db::set_setting(db, "profil_avatar_pending_upload", "0");
                         let _ = db::set_setting(db, "profil_avatar_cached_url", &url);
                         target_avatar_push = Some(url);
@@ -1473,17 +1550,21 @@ async fn sinkron_profil_dan_preferensi(
             }
         }
     } else if reset_google {
+        if !auth_gen_aktif(gen) {
+            return;
+        }
         let _ = db::set_setting(db, "profil_avatar_reset_google", "0");
         if let Some(google_url) = sesi.avatar_url.clone() {
-            let _ = unduh_avatar(&google_url).await;
-            let _ = db::set_setting(db, "profil_avatar_cached_url", &google_url);
-            target_avatar_push = Some(google_url);
+            if unduh_avatar_untuk_gen(&google_url, gen).await.is_ok() && auth_gen_aktif(gen) {
+                let _ = db::set_setting(db, "profil_avatar_cached_url", &google_url);
+                target_avatar_push = Some(google_url);
+            }
         }
     } else if let Some(ref c_url) = cloud_avatar {
         let perlu_unduh = cached_url.as_deref() != Some(c_url.as_str())
             || !avatar_path().is_some_and(|p| p.is_file());
-        if perlu_unduh {
-            if unduh_avatar(c_url).await.is_ok() {
+        if perlu_unduh && auth_gen_aktif(gen) {
+            if unduh_avatar_untuk_gen(c_url, gen).await.is_ok() && auth_gen_aktif(gen) {
                 let _ = db::set_setting(db, "profil_avatar_cached_url", c_url);
                 let _ = db::set_setting(db, "profil_avatar_terkirim", c_url);
             }
@@ -1491,6 +1572,10 @@ async fn sinkron_profil_dan_preferensi(
     } else if let Some(google_url) = sesi.avatar_url.clone() {
         // Cloud belum punya avatar_url: kirim foto Google bawaan sekali.
         target_avatar_push = Some(google_url);
+    }
+
+    if !auth_gen_aktif(gen) {
+        return;
     }
 
     let nama_terkirim = db::get_setting(db, "profil_nama_terkirim").ok().flatten();
@@ -1808,7 +1893,10 @@ async fn sync_penuh(db: &Db, mut session: Session, gen: u64) -> Result<(Session,
     }
 
     // 6. Preferensi profil (last-write-wins) + statistik mendengar.
-    sinkron_profil_dan_preferensi(db, &client, &uid, &token, &session, &mut lap).await;
+    sinkron_profil_dan_preferensi(db, &client, &uid, &token, &session, gen, &mut lap).await;
+    if !auth_gen_aktif(gen) {
+        return Err("sesi sudah berubah".into());
+    }
 
     if let Ok(events) = db::listen::ekspor_event(db, 0) {
         let rows: Vec<_> = events
@@ -1921,7 +2009,7 @@ impl Root {
     }
 
     pub fn keluar_akun(&mut self, cx: &mut gpui::Context<Self>) {
-        AUTH_GEN.fetch_add(1, Ordering::SeqCst);
+        auth_gen_naik();
         keluar();
         let _ = kaset_core::seasonal_event::reset_account_local_state(&self.state.db);
         let _ = kaset_core::db::set_setting(
@@ -1930,10 +2018,34 @@ impl Root {
             "",
         );
         crate::seasonal_ui::invalidasi_cache_seasonal();
+        // Batalkan modal/antrean pilih foto profil yang mungkin tersisa dari akun lama.
+        if matches!(
+            self.overlay,
+            Some(crate::overlay::Overlay::ProfilePhotoMenu)
+                | Some(crate::overlay::Overlay::CropImage {
+                    target: crate::files::CropTarget::Avatar { .. },
+                    ..
+                })
+        ) {
+            self.overlay = None;
+        }
+        if let Ok(mut q) = self.pick_queue.lock() {
+            q.retain(|item| {
+                !matches!(
+                    item,
+                    crate::files::PickResult::Avatar(_)
+                        | crate::files::PickResult::CropSource {
+                            target: crate::files::CropTarget::Avatar { .. },
+                            ..
+                        }
+                )
+            });
+        }
         self.sync_sched.batal();
         self.auth = AuthState::default();
         self.auth_rx = None;
         self.yt_liked_rx = None;
+        self.hapus_riwayat_rx = None;
         self.yt_liked_syncing = false;
         self.yt_liked_status = None;
         self.yt_liked_error = None;
@@ -2002,9 +2114,12 @@ impl Root {
         let mut berubah = false;
         let mut lagi = true;
         while let Ok(ev) = rx.try_recv() {
-            berubah = true;
             match ev {
-                AuthEvent::LoginYoutube(s) => {
+                AuthEvent::LoginYoutube { gen, session: s } => {
+                    if !auth_gen_aktif(gen) {
+                        continue;
+                    }
+                    berubah = true;
                     let switched = kaset_core::seasonal_event::prepare_account_switch(
                         &self.state.db,
                         &s.user_id,
@@ -2032,7 +2147,11 @@ impl Root {
                         lagi = false;
                     }
                 }
-                AuthEvent::YoutubeLikedSynced(report) => {
+                AuthEvent::YoutubeLikedSynced { gen, report } => {
+                    if !auth_gen_aktif(gen) {
+                        continue;
+                    }
+                    berubah = true;
                     self.yt_liked_syncing = false;
                     self.yt_liked_error = None;
                     let ringkasan = format!(
@@ -2060,7 +2179,11 @@ impl Root {
                     }
                     lagi = false;
                 }
-                AuthEvent::YoutubeLikedNeedsReauth(msg) => {
+                AuthEvent::YoutubeLikedNeedsReauth { gen, msg } => {
+                    if !auth_gen_aktif(gen) {
+                        continue;
+                    }
+                    berubah = true;
                     if !self.yt_liked_reauth_attempted {
                         self.yt_liked_reauth_attempted = true;
                         self.mulai_oauth_youtube_liked(cx);
@@ -2074,7 +2197,11 @@ impl Root {
                         lagi = false;
                     }
                 }
-                AuthEvent::YoutubeLikedGagal(e) => {
+                AuthEvent::YoutubeLikedGagal { gen, msg: e } => {
+                    if !auth_gen_aktif(gen) {
+                        continue;
+                    }
+                    berubah = true;
                     self.yt_liked_syncing = false;
                     self.yt_liked_status = None;
                     self.yt_liked_error = Some(e.clone());
@@ -2110,9 +2237,12 @@ impl Root {
         let mut berubah = false;
         let mut lagi = true;
         while let Ok(ev) = rx.try_recv() {
-            berubah = true;
             match ev {
-                AuthEvent::Login(s) => {
+                AuthEvent::Login { gen, session: s } => {
+                    if !auth_gen_aktif(gen) {
+                        continue;
+                    }
+                    berubah = true;
                     let switched = kaset_core::seasonal_event::prepare_account_switch(
                         &self.state.db,
                         &s.user_id,
@@ -2131,7 +2261,11 @@ impl Root {
                     self.sinkron_sekarang(cx);
                     lagi = false;
                 }
-                AuthEvent::OtpTerkirim => {
+                AuthEvent::OtpTerkirim { gen } => {
+                    if !auth_gen_aktif(gen) {
+                        continue;
+                    }
+                    berubah = true;
                     if let Some(st) = self.otp.as_mut() {
                         st.busy = false;
                         st.tahap = crate::otp_dialog::Tahap::Kode;
@@ -2140,7 +2274,11 @@ impl Root {
                         st.kirim_pada = Some(std::time::Instant::now());
                     }
                 }
-                AuthEvent::OtpGagal(e) => {
+                AuthEvent::OtpGagal { gen, msg: e } => {
+                    if !auth_gen_aktif(gen) {
+                        continue;
+                    }
+                    berubah = true;
                     if let Some(st) = self.otp.as_mut() {
                         st.busy = false;
                         st.notice = None;
@@ -2151,9 +2289,24 @@ impl Root {
                     lagi = false;
                 }
                 AuthEvent::Synced {
+                    gen,
                     mut session,
                     laporan,
                 } => {
+                    if !terima_synced_event(
+                        self.auth.session.as_ref(),
+                        gen,
+                        auth_gen_sekarang(),
+                        &session,
+                    ) {
+                        tracing::warn!(
+                            event_gen = gen,
+                            incoming_uid = %session.user_id,
+                            "mengabaikan hasil sync stale dari sesi akun sebelumnya"
+                        );
+                        continue;
+                    }
+                    berubah = true;
                     if let Some(lama) = self.auth.session.as_ref() {
                         session.merge_provider_token_from(lama);
                     }
@@ -2175,7 +2328,11 @@ impl Root {
                     }
                     lagi = false;
                 }
-                AuthEvent::Gagal(e) => {
+                AuthEvent::Gagal { gen, msg: e } => {
+                    if !auth_gen_aktif(gen) {
+                        continue;
+                    }
+                    berubah = true;
                     self.auth.syncing = false;
                     self.sync_sched.selesai(std::time::Instant::now());
                     self.auth.error = Some(e);
@@ -2602,5 +2759,80 @@ mod tests {
             .await
             .expect_err("2 MB + 1 harus ditolak");
         assert!(err.contains("terlalu besar"), "{err}");
+    }
+
+    fn sesi_uji(uid: &str, email: &str, nama: &str) -> Session {
+        Session {
+            access_token: format!("tok-{uid}"),
+            refresh_token: format!("ref-{uid}"),
+            expires_at: sekarang_ms() / 1000 + 3600,
+            user_id: uid.to_string(),
+            email: Some(email.to_string()),
+            name: nama.to_string(),
+            avatar_url: Some(format!("https://example.com/{uid}.jpg")),
+            provider_token: None,
+            provider_token_expires_at: None,
+        }
+    }
+
+    #[test]
+    fn regresi_ganti_akun_dan_upload_avatar_identik_tidak_kembali_ke_akun_lama() {
+        let db = Db::open_in_memory().expect("db");
+
+        // 1. Login Akun A & unggah avatar X
+        let gen_a = auth_gen_naik();
+        let sesi_a = sesi_uji("uid-akun-a", "a@example.com", "Akun A");
+        let _ = kaset_core::seasonal_event::prepare_account_switch(&db, &sesi_a.user_id);
+        let _ = db::set_setting(&db, "profil_nama", "Akun A Custom");
+        let _ = db::set_setting(&db, "profil_nama_terkirim", "Akun A Custom");
+        let _ = db::set_setting(
+            &db,
+            "profil_avatar_cached_url",
+            "https://cdn.example/user-media/uid-akun-a/avatar.jpg",
+        );
+        let _ = db::set_setting(
+            &db,
+            "profil_avatar_terkirim",
+            "https://cdn.example/user-media/uid-akun-a/avatar.jpg",
+        );
+        let _ = db::set_setting(&db, "profil_avatar_pending_upload", "1");
+
+        // 2. Logout Akun A → naikkan generasi & bersihkan seluruh state akun lokal
+        let _gen_logout = auth_gen_naik();
+        kaset_core::seasonal_event::reset_account_local_state(&db).expect("reset");
+        let _ = db::set_setting(
+            &db,
+            kaset_core::seasonal_event::SETTINGS_KEY_LAST_USER_ID,
+            "",
+        );
+        assert_eq!(
+            db::get_setting(&db, "profil_avatar_cached_url").unwrap(),
+            None
+        );
+        assert_eq!(
+            db::get_setting(&db, "profil_avatar_terkirim").unwrap(),
+            None
+        );
+        assert_eq!(db::get_setting(&db, "profil_nama_terkirim").unwrap(), None);
+        assert_eq!(
+            db::get_setting(&db, "profil_avatar_pending_upload").unwrap(),
+            None
+        );
+
+        // 3. Login Akun B & unggah avatar X yang identik
+        let gen_b = auth_gen_naik();
+        let sesi_b = sesi_uji("uid-akun-b", "b@example.com", "Akun B");
+        let _ = kaset_core::seasonal_event::prepare_account_switch(&db, &sesi_b.user_id);
+        let _ = db::set_setting(&db, "profil_avatar_pending_upload", "1");
+
+        // 4. Event Synced stale milik Akun A tiba terlambat (baik dari gen_a maupun salah uid):
+        //    WAJIB ditolak sehingga sesi aktif tetap 100% Akun B.
+        assert!(!terima_synced_event(Some(&sesi_b), gen_a, gen_b, &sesi_a));
+        assert!(!terima_synced_event(Some(&sesi_b), gen_b, gen_b, &sesi_a));
+        assert!(!terima_synced_event(None, gen_b, gen_b, &sesi_a));
+        // Event Synced sah milik Akun B pada gen_b diterima.
+        assert!(terima_synced_event(Some(&sesi_b), gen_b, gen_b, &sesi_b));
+        assert_eq!(sesi_b.user_id, "uid-akun-b");
+        assert_eq!(sesi_b.email.as_deref(), Some("b@example.com"));
     }
 }

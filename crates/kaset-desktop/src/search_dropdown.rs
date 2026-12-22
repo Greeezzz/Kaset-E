@@ -6,6 +6,10 @@ use kaset_core::db;
 
 use crate::{theme, Root};
 
+fn bersihkan_baris(teks: &str) -> String {
+    teks.replace(['\n', '\r', '\0'], " ")
+}
+
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Option<Stateful<Div>> {
     if !root.search_focus.is_focused(window) || root.search_force_closed {
         return None;
@@ -53,6 +57,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Option<St
                         .text_color(theme::muted())
                         .hover(|s| s.text_color(theme::danger()))
                         .on_click(cx.listener(|this, _, _w, cx| {
+                            cx.stop_propagation();
                             if let Err(e) = db::search_history::kosongkan(&this.state.db) {
                                 tracing::warn!(error = %e, "gagal mengosongkan riwayat");
                             }
@@ -92,7 +97,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Option<St
                             .text_color(theme::ink())
                             .whitespace_nowrap()
                             .overflow_hidden()
-                            .child(SharedString::from(q.clone())),
+                            .child(SharedString::from(bersihkan_baris(q))),
                     )
                     .child(
                         div()
@@ -103,6 +108,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Option<St
                             .text_color(theme::muted())
                             .hover(|s| s.text_color(theme::danger()))
                             .on_click(cx.listener(move |this, _, _w, cx| {
+                                cx.stop_propagation();
                                 let _ = db::search_history::hapus(&this.state.db, &hapus);
                                 this.muat_riwayat_cari();
                                 cx.notify();
@@ -161,7 +167,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Option<St
                         .text_color(theme::ink())
                         .whitespace_nowrap()
                         .overflow_hidden()
-                        .child(SharedString::from(q.clone())),
+                        .child(SharedString::from(bersihkan_baris(q))),
                 )
                 .child(
                     div()

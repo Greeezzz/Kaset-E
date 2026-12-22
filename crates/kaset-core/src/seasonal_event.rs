@@ -785,9 +785,13 @@ pub fn reset_account_local_state(db: &Db) -> AppResult<()> {
             "DELETE FROM settings WHERE key IN (
                 'profile.display_name',
                 'profil_nama',
+                'profil_nama_terkirim',
                 'profil_avatar_pending_upload',
                 'profil_avatar_reset_google',
                 'profil_avatar_cached_url',
+                'profil_avatar_terkirim',
+                'prefs_snapshot',
+                'prefs_updated_at',
                 'profile.equipped_border',
                 'profile.unlocked_borders',
                 'profile.unlocked_collectibles',

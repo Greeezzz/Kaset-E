@@ -691,25 +691,31 @@ impl Render for Root {
             }
             if let Some(drop) = drop {
                 let b = self.search_bounds.get();
-                let slot = self.search_drop_bounds.clone();
-                layer = layer.child(
-                    div()
-                        .on_children_prepainted(move |bb, _w, _cx| {
-                            if let Some(first) = bb.first() {
-                                slot.set(*first);
-                            }
-                        })
-                        .id("search-popover")
-                        .absolute()
-                        .top(b.origin.y + b.size.height + px(6.0))
-                        .left(b.origin.x)
-                        .w(b.size.width)
-                        .occlude()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-                        .child(drop),
-                );
+                let lebar_ok = f32::from(b.size.width).is_finite() && b.size.width > px(1.0);
+                let tinggi_ok = f32::from(b.size.height).is_finite() && b.size.height > px(1.0);
+                if lebar_ok && tinggi_ok {
+                    let slot = self.search_drop_bounds.clone();
+                    layer = layer.child(
+                        div()
+                            .on_children_prepainted(move |bb, _w, _cx| {
+                                if let Some(first) = bb.first() {
+                                    slot.set(*first);
+                                }
+                            })
+                            .id("search-popover")
+                            .absolute()
+                            .top(b.origin.y + b.size.height + px(6.0))
+                            .left(b.origin.x)
+                            .w(b.size.width)
+                            .occlude()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                            .child(drop),
+                    );
+                } else {
+                    self.search_drop_bounds.set(gpui::Bounds::default());
+                }
             } else {
                 self.search_drop_bounds.set(gpui::Bounds::default());
             }

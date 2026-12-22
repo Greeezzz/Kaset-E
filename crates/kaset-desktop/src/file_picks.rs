@@ -52,6 +52,21 @@ impl Root {
                 img_w,
                 img_h,
             } => {
+                // Tolak hasil dialog avatar yang dibuka sebelum logout / ganti akun.
+                if let files::CropTarget::Avatar {
+                    auth_gen,
+                    ref user_id,
+                } = target
+                {
+                    let aktif_uid = self.auth.session.as_ref().map(|s| s.user_id.as_str());
+                    if !auth_sync::auth_gen_aktif(auth_gen) || aktif_uid != user_id.as_deref() {
+                        tracing::info!(
+                            auth_gen,
+                            "mengabaikan hasil pilih foto profil dari sesi akun lama"
+                        );
+                        return;
+                    }
+                }
                 self.overlay = Some(crate::overlay::Overlay::CropImage {
                     target,
                     preview_path: path,
@@ -128,8 +143,14 @@ impl Root {
 
         match kaset_core::playlist_cover::crop_and_encode(&raw_bytes, center_x, center_y, zoom) {
             Ok(jpeg_bytes) => match target {
-                files::CropTarget::Avatar => {
-                    if let Err(e) = auth_sync::simpan_avatar_lokal(&jpeg_bytes) {
+                files::CropTarget::Avatar { auth_gen, user_id } => {
+                    let aktif_uid = self.auth.session.as_ref().map(|s| s.user_id.as_str());
+                    if !auth_sync::auth_gen_aktif(auth_gen) || aktif_uid != user_id.as_deref() {
+                        tracing::info!(
+                            auth_gen,
+                            "membatalkan simpan avatar karena sesi akun telah berubah"
+                        );
+                    } else if let Err(e) = auth_sync::simpan_avatar_lokal(&jpeg_bytes) {
                         self.show_toast(format!("Gagal simpan avatar: {e}"), ToastKind::Danger);
                     } else {
                         let _ =

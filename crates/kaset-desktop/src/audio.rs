@@ -82,7 +82,7 @@ enum AudioCmd {
         generation: u64,
         stream: Arc<PagedSparseBuffer>,
     },
-    TogglePause,
+    SetPaused(bool),
     Stop(Option<u64>),
     SetVolume(f32),
     /// Seek absolut ke posisi milidetik.
@@ -1604,26 +1604,31 @@ impl AudioEngine {
                                     }
                                 }
                             }
-                            AudioCmd::TogglePause => {
-                                // Cek perangkat saat itu juga: kalau stream sudah
-                                // mati, jangan "melanjutkan" sink yang tak berbunyi.
-                                if let Some(p) = pantau.as_mut() {
-                                    p.paksa_periksa();
-                                }
-                                if let Some(ref s_ref) = sink {
-                                    if s_ref.is_paused() {
-                                        s_ref.play();
-                                        if let Ok(mut s) = state_bg.lock() {
-                                            s.status = PlaybackStatus::Playing;
-                                        }
-                                    } else {
-                                        // Jeda membatalkan crossfade yang berjalan.
-                                        if let Some(d) = &dek {
-                                            d.batalkan_ekor();
-                                        }
-                                        s_ref.pause();
-                                        if let Ok(mut s) = state_bg.lock() {
+                            AudioCmd::SetPaused(paused) => {
+                                if paused {
+                                    // Jeda membatalkan crossfade yang berjalan.
+                                    if let Some(d) = &dek {
+                                        d.batalkan_ekor();
+                                    }
+                                    if let Ok(mut s) = state_bg.lock() {
+                                        if s.status == PlaybackStatus::Playing {
                                             s.status = PlaybackStatus::Paused;
+                                        }
+                                    }
+                                } else {
+                                    // Cek perangkat saat lanjut: kalau stream sudah mati,
+                                    // jangan "melanjutkan" sink yang tak berbunyi.
+                                    if let Some(p) = pantau.as_mut() {
+                                        p.paksa_periksa();
+                                    }
+                                    if let Some(ref s_ref) = sink {
+                                        if s_ref.is_paused() {
+                                            s_ref.play();
+                                        }
+                                        if let Ok(mut s) = state_bg.lock() {
+                                            if s.status == PlaybackStatus::Paused {
+                                                s.status = PlaybackStatus::Playing;
+                                            }
                                         }
                                     }
                                 }
@@ -1750,7 +1755,8 @@ impl AudioEngine {
                     {
                         let kini = kini_ms();
                         if p.waktunya_periksa(kini) {
-                            let memutar = !s_ref.is_paused()
+                            let memutar = !dsp_bg.dijeda()
+                                && !s_ref.is_paused()
                                 && state_bg
                                     .lock()
                                     .map(|s| s.status == PlaybackStatus::Playing)
@@ -1864,6 +1870,7 @@ impl AudioEngine {
         } else {
             None
         };
+        self.dsp.atur_jeda(false);
         self.swap_active_stream(None);
         let _ = self.tx.send(AudioCmd::Stop(prev_gen));
     }
@@ -1954,6 +1961,7 @@ impl AudioEngine {
         if !cocok {
             return;
         }
+        self.dsp.atur_jeda(false);
         self.swap_active_stream(None);
         let _ = self.tx.send(AudioCmd::PlayBytes { generation, bytes });
     }
@@ -1968,12 +1976,33 @@ impl AudioEngine {
             stream.abort();
             return;
         }
+        self.dsp.atur_jeda(false);
         self.swap_active_stream(Some(Arc::clone(&stream)));
         let _ = self.tx.send(AudioCmd::PlayStream { generation, stream });
     }
 
     pub fn toggle_pause(&self) {
-        let _ = self.tx.send(AudioCmd::TogglePause);
+        let target_paused = if let Ok(mut s) = self.state.lock() {
+            match s.status {
+                PlaybackStatus::Playing => {
+                    s.status = PlaybackStatus::Paused;
+                    Some(true)
+                }
+                PlaybackStatus::Paused => {
+                    s.status = PlaybackStatus::Playing;
+                    Some(false)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(paused) = target_paused {
+            // Flip flag atomik SEBELUM kirim perintah ke thread audio agar callback
+            // real-time langsung micro-fade ke hening (< 30 ms) dan ikon UI berubah di frame sama.
+            self.dsp.atur_jeda(paused);
+            let _ = self.tx.send(AudioCmd::SetPaused(paused));
+        }
     }
 
     /// Seek absolut ke posisi milidetik. Sumber yang mendukung seek (PCM dari
@@ -1996,6 +2025,7 @@ impl AudioEngine {
 
     /// Hentikan pemutaran (dipakai saat antrean habis).
     pub fn stop(&self) {
+        self.dsp.atur_jeda(false);
         let gen = self.state.lock().map(|s| s.generation).ok();
         self.swap_active_stream(None);
         let _ = self.tx.send(AudioCmd::Stop(gen));

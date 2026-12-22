@@ -397,7 +397,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
             ..
         } => render_crop_image(
             root,
-            *target,
+            target.clone(),
             preview_path,
             *img_w,
             *img_h,
@@ -1254,7 +1254,9 @@ fn render_profile_photo_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Di
                     )
                     .on_click(cx.listener(|this, _, _w, cx| {
                         this.close_overlay(cx);
-                        crate::files::pick_avatar(this.pick_queue.clone());
+                        let gen = crate::auth_sync::auth_gen_sekarang();
+                        let uid = this.auth.session.as_ref().map(|s| s.user_id.clone());
+                        crate::files::pick_avatar(this.pick_queue.clone(), gen, uid);
                         cx.notify();
                     })),
                 )
@@ -1381,7 +1383,7 @@ fn render_crop_image(
     cx: &mut Context<Root>,
 ) -> Stateful<Div> {
     let vp = 260.0_f32;
-    let is_avatar = matches!(target, crate::files::CropTarget::Avatar);
+    let is_avatar = matches!(target, crate::files::CropTarget::Avatar { .. });
     let min_dim = img_w.min(img_h).max(1) as f32;
     let z = zoom.clamp(1.0, 4.0);
     let scale = vp / (min_dim / z);

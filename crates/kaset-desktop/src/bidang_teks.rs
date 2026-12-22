@@ -63,6 +63,36 @@ pub fn ketik(
     Hasil::Lanjut
 }
 
+/// Potong/turunkan indeks byte agar selalu jatuh pada batas UTF-8 valid `0..=teks.len()`.
+fn clamp_char_boundary(teks: &str, idx: usize) -> usize {
+    let mut i = idx.min(teks.len());
+    while i > 0 && !teks.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+/// Indeks karakter aman dari koordinat `x` relatif terhadap `asal`.
+fn indeks_aman(
+    baris: &gpui::ShapedLine,
+    tampil: &str,
+    ada_teks: bool,
+    x: Pixels,
+    asal: Pixels,
+) -> usize {
+    if !ada_teks || tampil.is_empty() || baris.len() == 0 {
+        return 0;
+    }
+    let xf = f32::from(x);
+    let af = f32::from(asal);
+    if !xf.is_finite() || !af.is_finite() {
+        return 0;
+    }
+    let rel = px(xf - af);
+    let idx = baris.closest_index_for_x(rel);
+    clamp_char_boundary(tampil, idx)
+}
+
 /// Rentang "kata" di sekitar offset byte `pos`: huruf/angka, spasi, atau tanda
 /// baca yang berderet.
 fn kata_di(teks: &str, pos: usize) -> (usize, usize) {
@@ -75,7 +105,7 @@ fn kata_di(teks: &str, pos: usize) -> (usize, usize) {
             2
         }
     }
-    let pos = pos.min(teks.len());
+    let pos = clamp_char_boundary(teks, pos);
     // Di ujung teks, ambil karakter terakhir.
     let Some((awal, ch)) = teks.char_indices().take_while(|(i, _)| *i <= pos).last() else {
         return (0, 0);
@@ -134,13 +164,22 @@ pub fn isi(
     canvas(
         move |batas: Bounds<Pixels>, window: &mut Window, _cx: &mut App| {
             let gaya = window.text_style();
-            let ukuran = gaya.font_size.to_pixels(window.rem_size());
+            let raw_ukuran = gaya.font_size.to_pixels(window.rem_size());
+            let ukuran = if f32::from(raw_ukuran).is_finite() && f32::from(raw_ukuran) > 0.0 {
+                raw_ukuran
+            } else {
+                px(14.0)
+            };
             // `shape_line` menolak baris baru; penggantinya sama panjang (byte).
-            let tampil = if ada_teks {
+            // Jangan pernah kirim string kosong ke DirectWrite `shape_line`.
+            let mut tampil = if ada_teks {
                 teks.replace(['\n', '\r'], " ")
             } else {
                 kosong.to_string()
             };
+            if tampil.is_empty() {
+                tampil.push(' ');
+            }
             let run = TextRun {
                 len: tampil.len(),
                 font: gaya.font(),
@@ -153,23 +192,37 @@ pub fn isi(
                 underline: None,
                 strikethrough: None,
             };
-            let baris =
-                window
-                    .text_system()
-                    .shape_line(SharedString::from(tampil), ukuran, &[run], None);
+            let baris = window.text_system().shape_line(
+                SharedString::from(tampil.clone()),
+                ukuran,
+                &[run],
+                None,
+            );
             // Zona klik sedikit lebih luas dari teksnya: klik di bantalan kiri/kanan
             // atau di tepi atas/bawah kotak tetap menaruh kursor (di awal/akhir).
-            let zona = Bounds::new(
-                point(batas.left() - px(12.0), batas.top() - px(8.0)),
-                size(batas.size.width + px(24.0), batas.size.height + px(16.0)),
-            );
-            let hitbox = window.insert_hitbox(zona, HitboxBehavior::Normal);
-            (teks, baris, hitbox)
+            let lebar_ok = f32::from(batas.size.width).is_finite() && batas.size.width > px(0.0);
+            let tinggi_ok = f32::from(batas.size.height).is_finite() && batas.size.height > px(0.0);
+            let hitbox = if lebar_ok && tinggi_ok {
+                let zona = Bounds::new(
+                    point(batas.left() - px(12.0), batas.top() - px(8.0)),
+                    size(batas.size.width + px(24.0), batas.size.height + px(16.0)),
+                );
+                Some(window.insert_hitbox(zona, HitboxBehavior::Normal))
+            } else {
+                None
+            };
+            (tampil, baris, hitbox)
         },
-        move |batas, (_teks, baris, hitbox), window, cx| {
+        move |batas, (tampil, baris, hitbox), window, cx| {
             let x_dari = |i: usize| {
-                if ada_teks {
-                    f32::from(baris.x_for_index(i))
+                if ada_teks && baris.len() > 0 {
+                    let safe_i = clamp_char_boundary(&tampil, i).min(baris.len());
+                    let x = f32::from(baris.x_for_index(safe_i));
+                    if x.is_finite() {
+                        x
+                    } else {
+                        0.0
+                    }
                 } else {
                     0.0
                 }
@@ -190,22 +243,26 @@ pub fn isi(
             let asal = batas.left() - px(geser);
 
             window.with_content_mask(Some(ContentMask { bounds: batas }), |window| {
-                if aktif && caret.seleksi() {
+                let tinggi = f32::from(batas.size.height);
+                if aktif && caret.seleksi() && tinggi.is_finite() && tinggi > 0.0 {
                     let (a, b) = caret.range();
                     let (xa, xb) = (x_dari(a), x_dari(b));
-                    window.paint_quad(fill(
-                        Bounds::new(
-                            point(asal + px(xa), batas.top()),
-                            size(px(xb - xa), batas.size.height),
-                        ),
-                        theme::accent_soft(),
-                    ));
+                    let (x0, x1) = if xa <= xb { (xa, xb) } else { (xb, xa) };
+                    if x1 > x0 {
+                        window.paint_quad(fill(
+                            Bounds::new(
+                                point(asal + px(x0), batas.top()),
+                                size(px(x1 - x0), batas.size.height),
+                            ),
+                            theme::accent_soft(),
+                        ));
+                    }
                 }
                 if let Err(e) = baris.paint(point(asal, batas.top()), batas.size.height, window, cx)
                 {
                     tracing::warn!(error = %e, "gagal menggambar teks field");
                 }
-                if aktif && !caret.seleksi() {
+                if aktif && !caret.seleksi() && tinggi.is_finite() && tinggi > 2.0 {
                     window.paint_quad(fill(
                         Bounds::new(
                             point(asal + px(x_dari(caret.head)), batas.top() + px(1.0)),
@@ -219,49 +276,53 @@ pub fn isi(
             // Offset byte teks di bawah pointer.
             let indeks = {
                 let baris = baris.clone();
-                move |x: Pixels| {
-                    if ada_teks {
-                        baris.closest_index_for_x(x - asal)
-                    } else {
-                        0
-                    }
-                }
+                let tampil = tampil.clone();
+                move |x: Pixels| indeks_aman(&baris, &tampil, ada_teks, x, asal)
             };
 
-            window.on_mouse_event({
-                let (indeks, entity, keadaan) = (indeks.clone(), entity.clone(), keadaan.clone());
-                move |ev: &MouseDownEvent, fase, window, cx| {
-                    if fase != DispatchPhase::Bubble
-                        || ev.button != MouseButton::Left
-                        || !hitbox.is_hovered(window)
-                    {
-                        return;
-                    }
-                    let pos = indeks(ev.position.x);
-                    let (klik, shift) = (ev.click_count, ev.modifiers.shift);
-                    keadaan.seret.set(klik == 1);
-                    entity.update(cx, |root, cx| {
-                        if let Some((isi, caret)) = akses(root) {
-                            match klik {
-                                0 | 1 if shift => caret.head = pos,
-                                0 | 1 => caret.pindah(pos),
-                                2 => {
-                                    let (a, b) = kata_di(isi, pos.min(isi.len()));
-                                    caret.anchor = a;
-                                    caret.head = b;
-                                }
-                                _ => caret.pilih_semua(isi),
-                            }
-                            caret.koreksi(isi);
+            if let Some(hitbox) = hitbox {
+                window.on_mouse_event({
+                    let (indeks, entity, keadaan) =
+                        (indeks.clone(), entity.clone(), keadaan.clone());
+                    move |ev: &MouseDownEvent, fase, window, cx| {
+                        if fase != DispatchPhase::Bubble
+                            || ev.button != MouseButton::Left
+                            || !hitbox.is_hovered(window)
+                        {
+                            return;
                         }
-                        cx.notify();
-                    });
-                }
-            });
+                        let pos = indeks(ev.position.x);
+                        let (klik, shift) = (ev.click_count, ev.modifiers.shift);
+                        keadaan.seret.set(klik == 1);
+                        // Tunda mutasi ke akhir siklus dispatch agar tidak pernah bentrok
+                        // borrow `RefCell` dengan listener `on_mouse_down` induk (mis. `#search-input`).
+                        let entity = entity.clone();
+                        window.defer(cx, move |_window, cx| {
+                            entity.update(cx, |root, cx| {
+                                if let Some((isi, caret)) = akses(root) {
+                                    let pos = clamp_char_boundary(isi, pos);
+                                    match klik {
+                                        0 | 1 if shift => caret.head = pos,
+                                        0 | 1 => caret.pindah(pos),
+                                        2 => {
+                                            let (a, b) = kata_di(isi, pos);
+                                            caret.anchor = a;
+                                            caret.head = b;
+                                        }
+                                        _ => caret.pilih_semua(isi),
+                                    }
+                                    caret.koreksi(isi);
+                                }
+                                cx.notify();
+                            });
+                        });
+                    }
+                });
+            }
 
             window.on_mouse_event({
                 let (entity, keadaan) = (entity.clone(), keadaan.clone());
-                move |ev: &MouseMoveEvent, fase, _window, cx| {
+                move |ev: &MouseMoveEvent, fase, window, cx| {
                     if fase != DispatchPhase::Bubble || !keadaan.seret.get() {
                         return;
                     }
@@ -271,12 +332,15 @@ pub fn isi(
                         return;
                     }
                     let pos = indeks(ev.position.x);
-                    entity.update(cx, |root, cx| {
-                        if let Some((isi, caret)) = akses(root) {
-                            caret.head = pos;
-                            caret.koreksi(isi);
-                        }
-                        cx.notify();
+                    let entity = entity.clone();
+                    window.defer(cx, move |_window, cx| {
+                        entity.update(cx, |root, cx| {
+                            if let Some((isi, caret)) = akses(root) {
+                                caret.head = clamp_char_boundary(isi, pos);
+                                caret.koreksi(isi);
+                            }
+                            cx.notify();
+                        });
                     });
                 }
             });
@@ -328,5 +392,22 @@ mod tests {
         assert_eq!(geser_baru(150.0, 40.0, 300.0, 100.0), 40.0);
         // Teks memendek: tidak menyisakan ruang kosong.
         assert_eq!(geser_baru(150.0, 120.0, 120.0, 100.0), 20.0);
+        // Nilai NaN / Inf / lebar 0 tidak pernah menghasilkan NaN atau panic.
+        assert_eq!(geser_baru(f32::NAN, 10.0, 50.0, 100.0), 0.0);
+        assert_eq!(geser_baru(0.0, f32::INFINITY, 50.0, 100.0), 0.0);
+        assert_eq!(geser_baru(0.0, 10.0, 50.0, 0.0), 10.0);
+    }
+
+    #[test]
+    fn clamp_dan_kata_aman_untuk_emoji_dan_batas_liar() {
+        let emoji = "🎧 Lagu 夜に 🎵";
+        // Indeks di tengah karakter 4-byte emoji atau jauh melewati panjang string.
+        for i in 0..=(emoji.len() + 10) {
+            let safe = clamp_char_boundary(emoji, i);
+            assert!(emoji.is_char_boundary(safe));
+            let (a, b) = kata_di(emoji, i);
+            assert!(a <= b && b <= emoji.len());
+            assert!(emoji.is_char_boundary(a) && emoji.is_char_boundary(b));
+        }
     }
 }
