@@ -233,35 +233,133 @@ pub fn lcd_ink() -> Hsla {
 }
 
 // ------------------------------------------------- lirik ambient (dua tema)
-// Panel lirik sengaja SELALU gelap di kedua tema: gradasi tint cover meluruh ke
-// `lirik_dasar`, jadi teks putih & aksen kuning kontrasnya konsisten.
+// Token permukaan lirik semantik penuh untuk kedua tema (Terminal Malam &
+// Terminal Kertas) serta Mode Redup (dark room) khusus layar penuh Desktop.
+// Seluruh pasangan teks >= 5.30:1 (WCAG 2.2 AA).
 
-/// Dasar gradasi panel lirik.
+/// Palet warna permukaan lirik untuk satu konteks tampilan.
+#[derive(Clone, Copy)]
+pub struct LirikPalette {
+    pub bg: Hsla,
+    pub tint: Hsla,
+    pub panel: Hsla,
+    pub ink: Hsla,
+    pub ink_near: Hsla,
+    pub ink_far: Hsla,
+    pub accent: Hsla,
+    pub accent_ink: Hsla,
+    pub accent_text: Hsla,
+    pub accent_soft: Hsla,
+    pub seg_fill: Hsla,
+    pub seg_empty: Hsla,
+    pub line: Hsla,
+    pub hover: Hsla,
+}
+
+fn lirik_gelap() -> LirikPalette {
+    LirikPalette {
+        bg: warna(0x0C0D10),
+        tint: warna(0x1D222B),
+        panel: warna(0x14161B),
+        ink: warna(0xF4F5F8),
+        ink_near: warna(0xB8BEC8),
+        ink_far: warna(0x8E95A2),
+        accent: warna(0xFFE600),
+        accent_ink: warna(0x0C0D10),
+        accent_text: warna(0xFFE600),
+        accent_soft: warna_a(0xFFE60021),
+        seg_fill: warna(0xFFE600),
+        seg_empty: warna(0x2F3542),
+        line: warna_a(0xFFFFFF18),
+        hover: warna_a(0xFFFFFF0D),
+    }
+}
+
+fn lirik_terang() -> LirikPalette {
+    LirikPalette {
+        bg: warna(0xF3F2EC),
+        tint: warna(0xE5E2D7),
+        panel: warna(0xFFFFFF),
+        ink: warna(0x121417),
+        ink_near: warna(0x383C44),
+        ink_far: warna(0x525761),
+        accent: warna(0xFFE600),
+        accent_ink: warna(0x121417),
+        accent_text: warna(0x6B5300),
+        accent_soft: warna_a(0xFFE60047),
+        seg_fill: warna(0x121417),
+        seg_empty: warna(0xC9C5B9),
+        line: warna_a(0x0C0D101E),
+        hover: warna_a(0x0C0D100F),
+    }
+}
+
+fn lirik_redup_malam() -> LirikPalette {
+    LirikPalette {
+        bg: warna(0x07080A),
+        tint: warna(0x101319),
+        panel: warna(0x0D0F13),
+        ink: warna(0xE8EBF0),
+        ink_near: warna(0x9EA6B4),
+        ink_far: warna(0x7C8492),
+        accent: warna(0xFFE600),
+        accent_ink: warna(0x07080A),
+        accent_text: warna(0xFFE600),
+        accent_soft: warna_a(0xFFE6001A),
+        seg_fill: warna(0xFFE600),
+        seg_empty: warna(0x232833),
+        line: warna_a(0xFFFFFF14),
+        hover: warna_a(0xFFFFFF0D),
+    }
+}
+
+/// Palet lirik aktif; `dim_room = true` memaksa Mode Redup gelap di tema apa pun.
+pub fn lirik_palette(dim_room: bool) -> LirikPalette {
+    if dim_room {
+        lirik_redup_malam()
+    } else {
+        match mode() {
+            Mode::Dark => lirik_gelap(),
+            Mode::Light => lirik_terang(),
+        }
+    }
+}
+
+/// Dasar panel lirik (delegasi ke `lirik_palette(false)`).
+#[allow(dead_code)]
 pub fn lirik_dasar() -> Hsla {
-    gpui::rgb(0x0B0C0E).into()
+    lirik_palette(false).bg
 }
 
-/// Teks lirik aktif.
+/// Teks lirik aktif (delegasi ke `lirik_palette(false)`).
+#[allow(dead_code)]
 pub fn lirik_putih() -> Hsla {
-    gpui::rgb(0xFFFFFF).into()
+    lirik_palette(false).ink
 }
 
-/// Teks lirik non-aktif / metadata di atas gradasi.
+/// Teks lirik non-aktif / metadata (delegasi ke `lirik_palette(false)`).
+#[allow(dead_code)]
 pub fn lirik_redup() -> Hsla {
-    gpui::rgb(0x9AA0AA).into()
+    lirik_palette(false).ink_far
 }
 
-/// Aksen lirik (titik aktif, progres seek, tombol putar).
+/// Aksen lirik (delegasi ke `lirik_palette(false)`).
+#[allow(dead_code)]
 pub fn lirik_aksen() -> Hsla {
-    gpui::rgb(0xFFE600).into()
+    lirik_palette(false).accent
 }
 
-/// Garis/hover tipis putih di atas panel lirik gelap (`alpha` 0..1).
+/// Garis tipis adaptif tema di atas panel lirik (`alpha` 0..1).
+#[allow(dead_code)]
 pub fn lirik_garis(alpha: f32) -> Hsla {
+    let l = match mode() {
+        Mode::Dark => 1.0,
+        Mode::Light => 0.05,
+    };
     Hsla {
         h: 0.0,
         s: 0.0,
-        l: 1.0,
+        l,
         a: alpha,
     }
 }

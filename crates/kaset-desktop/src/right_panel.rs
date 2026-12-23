@@ -545,9 +545,9 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
                 None
             };
             let (warna, ukuran, tebal) = match offset {
-                -1 => (theme::muted().opacity(0.55), 11.5, false),
+                -1 => (theme::muted(), 11.5, false),
                 0 => (theme::ink(), 13.5, true),
-                _ => (theme::muted().opacity(0.8), 11.5, false),
+                _ => (theme::muted(), 11.5, false),
             };
             let mut baris_el = div().flex().flex_col().gap(px(2.0)).child(
                 div()
@@ -555,7 +555,7 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
                     .line_height(px(ukuran * 1.35))
                     .font_family(theme::font_body())
                     .font_weight(if tebal {
-                        gpui::FontWeight::SEMIBOLD
+                        gpui::FontWeight::BOLD
                     } else {
                         gpui::FontWeight::NORMAL
                     })
@@ -563,17 +563,13 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
                     .child(SharedString::from(line.text.clone())),
             );
             if let Some(rom) = roman {
-                let rom_size = (ukuran - 1.5).max(10.0);
+                let rom_size = (ukuran - 1.5).max(11.0);
                 baris_el = baris_el.child(
                     div()
                         .text_size(px(rom_size))
                         .line_height(px(rom_size * 1.3))
                         .font_family(theme::font_mono())
-                        .text_color(if offset == 0 {
-                            theme::muted()
-                        } else {
-                            theme::muted().opacity(0.55)
-                        })
+                        .text_color(theme::muted())
                         .child(SharedString::from(rom.clone())),
                 );
             }

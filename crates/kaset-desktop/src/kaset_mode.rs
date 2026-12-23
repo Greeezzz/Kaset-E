@@ -1,4 +1,5 @@
-//! Mode Kaset: halaman DEK KASET — bodi C-60 ([`crate::kaset_deck`]), LCD
+//! Mode Kaset: halaman DEK KASET — bodi C-60 ([`crate::kaset_deck`]) dengan
+//! toggle `LABEL: COVER` (full-bleed) / `LABEL: PITA` (matte klasik), LCD
 //! status, dan seek bersegmen.
 
 use gpui::{div, prelude::*, px, Context, Div, SharedString};
@@ -9,6 +10,21 @@ use kaset_core::models::RepeatMode;
 use crate::audio::{AudioSnapshot, PlaybackStatus};
 use crate::kaset_deck::{self, DataDek};
 use crate::{theme, ui, Root};
+
+impl Root {
+    /// Simpan pilihan stiker label Dek Kaset (`true` = COVER full-bleed, `false` = PITA).
+    pub(crate) fn set_kaset_label_cover(&mut self, pakai_cover: bool, cx: &mut Context<Self>) {
+        if self.kaset_label_cover == pakai_cover {
+            return;
+        }
+        self.kaset_label_cover = pakai_cover;
+        let nilai = if pakai_cover { "1" } else { "0" };
+        if let Err(e) = kaset_core::db::set_setting(&self.state.db, "kaset.label_cover", nilai) {
+            tracing::warn!(error = %e, "gagal menyimpan preferensi label dek kaset");
+        }
+        cx.notify();
+    }
+}
 
 /// Kode seri generatif dari `video_id` (4 pasang heksadesimal).
 fn kode_seri(video_id: &str) -> String {
@@ -46,6 +62,44 @@ fn indikator(cfg: &AudioSettings) -> Vec<SharedString> {
     chip
 }
 
+fn label_btn(id: &'static str, label: &'static str, aktif: bool) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .h(px(28.0))
+        .px_3()
+        .flex()
+        .items_center()
+        .rounded(theme::r_micro())
+        .font_family(theme::font_mono())
+        .text_size(theme::ts_label())
+        .font_weight(gpui::FontWeight::BOLD)
+        .bg(if aktif {
+            theme::accent()
+        } else {
+            theme::panel_2()
+        })
+        .border_1()
+        .border_color(if aktif {
+            theme::accent_ink()
+        } else {
+            theme::line_strong()
+        })
+        .text_color(if aktif {
+            theme::accent_ink()
+        } else {
+            theme::muted()
+        })
+        .hover(|s| {
+            if aktif {
+                s.opacity(0.9)
+            } else {
+                s.bg(theme::panel_3()).text_color(theme::ink())
+            }
+        })
+        .child(label)
+}
+
 pub fn render(
     root: &Root,
     jendela: gpui::Size<gpui::Pixels>,
@@ -78,14 +132,15 @@ pub fn render(
         .as_ref()
         .map(|t| kode_seri(&t.video_id))
         .unwrap_or_else(|| "KST-0000-0000".into());
+    let cover_path = trk
+        .as_ref()
+        .and_then(|t| root.covers.path(&t.video_id).map(|p| p.to_path_buf()));
 
-    // LED status.
     let (led, led_warna) = if playing {
         ("PUTAR", theme::lcd_ink())
     } else if paused {
         ("JEDA", gpui::rgb(0xF2C900).into())
     } else {
-        // LCD selalu gelap di kedua tema: pakai abu terang, bukan `muted`.
         ("STOP", gpui::rgb(0x949BA6).into())
     };
     let mode_badge = if root.shuffle_pintar {
@@ -98,17 +153,16 @@ pub fn render(
         "SEQ"
     };
 
-    // Sisi kaset mengikuti CassetteDeck Android: separuh pertama antrean = A,
-    // separuh kedua = B; antrean 1 lagu selalu A.
     let sisi = match (root.queue_active, root.queue_items.len()) {
         (Some(i), total) if total > 1 && i >= total.div_ceil(2) => "SISI B",
         _ => "SISI A",
     };
 
     let (nomor, total) = (root.queue_active, root.queue_items.len());
+    let pakai_cover = root.kaset_label_cover;
     let data = DataDek {
-        judul: judul.clone().into(),
-        artis: artis.clone().into(),
+        judul: judul.into(),
+        artis: artis.into(),
         kode: seri.into(),
         sisi,
         nomor: match nomor {
@@ -123,7 +177,13 @@ pub fn render(
         indikator: indikator(&root.audio_cfg),
         progres: frac,
         sudut: root.reel.sudut,
+        cover_path,
+        pakai_cover,
     };
+
+    // Hitung lebar bodi aman terhadap lebar & tinggi jendela (sidebar + padding).
+    let lebar_ruang = f32::from(jendela.width) - 340.0;
+    let lebar_bodi = kaset_deck::lebar_muat_dalam(lebar_ruang, f32::from(jendela.height));
 
     // Panel LCD.
     let lcd = div()
@@ -202,22 +262,37 @@ pub fn render(
         );
     }
 
-    // Kontrol di bawah kaset: LCD + seek. Lebarnya mengikuti bodi kaset, yang
-    // di jendela pendek dibatasi oleh tinggi (lihat `kaset_deck::lebar_muat`).
+    let toggle_label = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .child(
+            label_btn("kaset-label-cover", "LABEL: COVER", pakai_cover)
+                .on_click(cx.listener(|this, _, _w, cx| this.set_kaset_label_cover(true, cx))),
+        )
+        .child(
+            label_btn("kaset-label-pita", "LABEL: PITA", !pakai_cover)
+                .on_click(cx.listener(|this, _, _w, cx| this.set_kaset_label_cover(false, cx))),
+        );
+
     let panel = div()
         .w_full()
-        .max_w(px(kaset_deck::lebar_muat(f32::from(jendela.height))))
+        .max_w(px(lebar_bodi))
         .flex_none()
         .flex()
         .flex_col()
         .gap_3()
         .child(lcd)
-        .child(seek);
+        .child(seek)
+        .child(toggle_label);
 
     div()
         .id("kaset-mode")
         .flex_1()
         .min_h(px(0.0))
+        .overflow_y_scroll()
         .flex()
         .flex_col()
         .child(
@@ -250,16 +325,11 @@ pub fn render(
                 .flex()
                 .flex_col()
                 .items_center()
+                .justify_center()
                 .gap_4()
                 .px_6()
                 .py_4()
-                .child(
-                    div()
-                        .w_full()
-                        .flex_1()
-                        .min_h(px(180.0))
-                        .child(kaset_deck::kaset(data)),
-                )
+                .child(kaset_deck::kaset(data, lebar_bodi))
                 .child(panel),
         )
 }

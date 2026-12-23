@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -42,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -125,9 +127,11 @@ fun CassetteDeck(
     tiltEnabled: Boolean = false,
     indikator: List<String> = emptyList(),
     tinggiTersedia: Dp = Dp.Unspecified,
+    pakaiCoverAwal: Boolean = true,
+    onLabelModeChange: (Boolean) -> Unit = {},
     onJudulTerpotong: (Boolean) -> Unit = {},
 ) {
-    var pakaiCover by remember { mutableStateOf(true) }
+    var pakaiCover by remember(pakaiCoverAwal) { mutableStateOf(pakaiCoverAwal) }
     val animasiAktif = Tampilan.animasi
 
     // Efek tilt 3D ringan: gravitasi → rotasi ±8°. Listener selalu dilepas
@@ -234,8 +238,22 @@ fun CassetteDeck(
 
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SegTab("LABEL: COVER", pakaiCover, { pakaiCover = true })
-                SegTab("LABEL: PITA", !pakaiCover, { pakaiCover = false })
+                SegTab(
+                    "LABEL: COVER",
+                    pakaiCover,
+                    {
+                        pakaiCover = true
+                        onLabelModeChange(true)
+                    },
+                )
+                SegTab(
+                    "LABEL: PITA",
+                    !pakaiCover,
+                    {
+                        pakaiCover = false
+                        onLabelModeChange(false)
+                    },
+                )
             }
         }
     }
@@ -256,6 +274,22 @@ private fun BadanKaset(
     val judul = state.title.ifBlank { I18n.p("KASET KOSONG", "NO CASSETTE") }
     val artis = state.artist.ifBlank { "—" }
     val ringkasan = listOf(I18n.p("Dek kaset", "Cassette deck"), sisi, judul, artis) + indikator
+    var coverGagal by remember(state.coverUrl) { mutableStateOf(false) }
+    val tampilFullCover = pakaiCover && !state.coverUrl.isNullOrBlank() && !coverGagal
+
+    val stikerShape = remember {
+        GenericShape { size, _ ->
+            val w = size.width
+            val h = size.height
+            val cut = w * 0.047f
+            moveTo(0f, 0f)
+            lineTo(w - cut, 0f)
+            lineTo(w, cut)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+    }
 
     BoxWithConstraints(
         modifier.clearAndSetSemantics { contentDescription = ringkasan.joinToString(", ") },
@@ -263,9 +297,41 @@ private fun BadanKaset(
         val w = maxWidth
         val h = maxHeight
 
-        // Lapisan diam: bodi, stiker, jendela, takik head.
-        Canvas(Modifier.fillMaxSize()) { gambarBadan(progress) }
-        // Lapisan bergerak: sudut hanya dibaca di fase gambar (tanpa rekomposisi).
+        // Layer 1: bodi gunmetal, 4 sekrup, tab anti-rekam, dan dasar stiker matte.
+        Canvas(Modifier.fillMaxSize()) { gambarBadanBawah(tampilFullCover) }
+
+        // Layer 2: cover album full-bleed di permukaan stiker + scrim keterbacaan.
+        if (tampilFullCover) {
+            Box(
+                Modifier
+                    .offset(w * 0.072f, h * 0.070f)
+                    .size(w * 0.856f, h * 0.685f)
+                    .clip(stikerShape),
+            ) {
+                AsyncImage(
+                    model = state.coverUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onError = { coverGagal = true },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color(0xCC0B0C0E),
+                                0.46f to Color(0x780B0C0E),
+                                1.0f to Color(0xD60B0C0E),
+                            ),
+                        ),
+                )
+            }
+        }
+
+        // Layer 3: pita kuning atas, garis catatan, jendela pita gelap, takik head.
+        Canvas(Modifier.fillMaxSize()) { gambarBadanAtas(progress, tampilFullCover) }
+        // Layer 4: reel berputar (sudut hanya dibaca di fase gambar).
         Canvas(Modifier.fillMaxSize()) { gambarReel(progress, sudut()) }
 
         // Pita judul stiker.
@@ -279,25 +345,19 @@ private fun BadanKaset(
             TeksDek("C-60", Mono11.copy(fontWeight = FontWeight.Bold), KasetDekBandInk)
         }
 
-        // Judul + artis di atas garis catatan.
-        val adaCover = pakaiCover && !state.coverUrl.isNullOrBlank()
-        val xTeks = if (adaCover) w * 0.094f + h * 0.155f + 8.dp else w * 0.094f
-        if (adaCover) {
-            AsyncImage(
-                model = state.coverUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .offset(w * 0.094f, h * 0.190f)
-                    .size(h * 0.155f, h * 0.155f)
-                    .border(1.dp, KasetDekLabelInk),
+        // Judul + artis penuh di atas stiker (tanpa thumbnail kecil dobel).
+        val warnaJudul = if (tampilFullCover) Color(0xFFF4F5F8) else KasetDekLabelInk
+        val warnaArtis = if (tampilFullCover) Color(0xFFD4D9E2) else KasetDekLabelMuted
+        Kotak(w * 0.094f, h * 0.176f, w * 0.812f, h * 0.098f) {
+            TeksDek(
+                judul,
+                CassetteTitle.copy(fontSize = 17.sp, lineHeight = 19.sp),
+                warnaJudul,
+                onJudulTerpotong,
             )
         }
-        Kotak(xTeks, h * 0.176f, w * 0.906f - xTeks, h * 0.098f) {
-            TeksDek(judul, CassetteTitle.copy(fontSize = 17.sp, lineHeight = 19.sp), KasetDekLabelInk, onJudulTerpotong)
-        }
-        Kotak(xTeks, h * 0.276f, w * 0.906f - xTeks, h * 0.076f) {
-            TeksDek(artis, Mono10, KasetDekLabelMuted)
+        Kotak(w * 0.094f, h * 0.276f, w * 0.812f, h * 0.076f) {
+            TeksDek(artis, Mono10, warnaArtis)
         }
 
         // Indikator Audio Engine yang sedang menyala.
@@ -306,17 +366,21 @@ private fun BadanKaset(
                 TeksDek(
                     "NR " + kode.filter { it.isDigit() }.padStart(6, '0').take(6) + " · TYPE I",
                     Mono10,
-                    KasetDekLabelMuted,
+                    warnaArtis,
                 )
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     indikator.forEach { chip ->
                         Box(
                             Modifier
-                                .border(1.dp, KasetDekLabelInk)
+                                .background(if (tampilFullCover) Color(0xC80C0D10) else Color.Transparent)
+                                .border(
+                                    1.dp,
+                                    if (tampilFullCover) Color(0xAAFFE600) else KasetDekLabelInk,
+                                )
                                 .padding(horizontal = 4.dp),
                         ) {
-                            TeksDek(chip, Mono10, KasetDekLabelInk)
+                            TeksDek(chip, Mono10, if (tampilFullCover) Color(0xFFF4F5F8) else KasetDekLabelInk)
                         }
                     }
                 }
@@ -404,7 +468,7 @@ private fun jalurChamfer(
     close()
 }
 
-private fun DrawScope.gambarBadan(progress: Float) {
+private fun DrawScope.gambarBadanBawah(tampilFullCover: Boolean) {
     val w = size.width
     val h = size.height
     val tipis = 1.dp.toPx()
@@ -425,6 +489,23 @@ private fun DrawScope.gambarBadan(progress: Float) {
         drawRect(KasetDekScrewSlot.copy(alpha = 0.7f), Offset(w * x, 0f), Size(w * 0.05f, h * 0.024f))
     }
 
+    if (!tampilFullCover) {
+        val label = jalurChamfer(
+            w * 0.072f,
+            h * 0.070f,
+            w * 0.928f,
+            h * 0.755f,
+            floatArrayOf(0f, w * 0.040f, 0f, 0f),
+        )
+        drawPath(label, KasetDekLabel)
+    }
+}
+
+private fun DrawScope.gambarBadanAtas(progress: Float, tampilFullCover: Boolean) {
+    val w = size.width
+    val h = size.height
+    val tipis = 1.dp.toPx()
+
     // Stiker label + pita judul + garis catatan.
     val label = jalurChamfer(
         w * 0.072f,
@@ -433,7 +514,9 @@ private fun DrawScope.gambarBadan(progress: Float) {
         h * 0.755f,
         floatArrayOf(0f, w * 0.040f, 0f, 0f),
     )
-    drawPath(label, KasetDekLabel)
+    if (tampilFullCover) {
+        drawPath(label, Color(0x2EFFFFFF), style = Stroke(tipis))
+    }
     clipPath(label) {
         drawRect(KasetDekBand, Offset(0f, h * 0.070f), Size(w, h * 0.105f))
         // Tiga garis miring penanda teknis.
@@ -442,8 +525,9 @@ private fun DrawScope.gambarBadan(progress: Float) {
             drawLine(KasetDekBandInk, Offset(x, h * 0.150f), Offset(x + w * 0.014f, h * 0.095f), tipis * 2f)
         }
     }
+    val ruleColor = if (tampilFullCover) Color(0x28FFFFFF) else KasetDekLabelRule
     listOf(0.272f, 0.354f).forEach { y ->
-        drawLine(KasetDekLabelRule, Offset(w * 0.094f, h * y), Offset(w * 0.906f, h * y), tipis)
+        drawLine(ruleColor, Offset(w * 0.094f, h * y), Offset(w * 0.906f, h * y), tipis)
     }
 
     // Jendela pita.

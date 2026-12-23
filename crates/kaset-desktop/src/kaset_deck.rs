@@ -1,16 +1,23 @@
-//! Bodi kaset C-60 bergaya Endfield, dilukis dalam satu `canvas`.
+//! Bodi kaset C-60 bergaya Endfield dengan dukungan label full-bleed cover.
 //!
 //! Geometri ditulis dalam fraksi lebar (w) / tinggi (h) bodi dengan angka yang
 //! sama persis dengan `CassetteDeck.kt` (Android), jadi kedua dek tampak satu
 //! keluarga dan bodinya bisa diskalakan ke ukuran jendela berapa pun.
 //!
+//! Mode `LABEL: COVER` (default): artwork album lagu aktif dicetak full-bleed
+//! di permukaan stiker label (`gpui::ObjectFit::Cover`) dengan scrim gelap
+//! terukur supaya teks putih selalu tajam meski cover terang/putih. Bila cover
+//! belum tersedia, otomatis jatuh ke gaya `LABEL: PITA` klasik.
+//!
 //! Animasi: sudut reel disimpan di [`MotorReel`] dan hanya dimajukan oleh tick
 //! animasi selama dek terlihat; begitu reel diam, tidak ada repaint tambahan.
 
+use std::path::PathBuf;
+
 use gpui::{
-    canvas, font, linear_color_stop, linear_gradient, point, px, quad, rgb, rgba, size,
-    transparent_black, App, Background, BorderStyle, Bounds, FontWeight, Hsla, IntoElement,
-    PathBuilder, Pixels, Point, SharedString, Styled, TextRun, Window,
+    canvas, div, font, img, linear_color_stop, linear_gradient, point, prelude::*, px, quad,
+    relative, rgb, rgba, size, transparent_black, App, Background, BorderStyle, Bounds, FontWeight,
+    Hsla, IntoElement, ObjectFit, PathBuilder, Pixels, Point, SharedString, TextRun, Window,
 };
 
 use crate::theme;
@@ -54,6 +61,16 @@ impl MotorReel {
     }
 }
 
+/// Parse nilai pengaturan `kaset.label_cover`: hanya `"0"` yang berarti PITA.
+pub fn parse_label_cover_setting(val: Option<&str>) -> bool {
+    !matches!(val.map(str::trim), Some("0"))
+}
+
+/// Mode efektif: full-bleed cover hanya aktif bila preferensi ON **dan** cover ada.
+pub fn efektif_pakai_cover(pref_cover: bool, ada_cover: bool) -> bool {
+    pref_cover && ada_cover
+}
+
 /// Jari-jari gulungan (fraksi lebar) sebanding luas pita, seperti kaset asli.
 fn jari_pita(isi: f32) -> f32 {
     (PITA_MIN * PITA_MIN + (PITA_MAKS * PITA_MAKS - PITA_MIN * PITA_MIN) * isi.clamp(0.0, 1.0))
@@ -74,6 +91,10 @@ pub struct DataDek {
     pub progres: f32,
     /// Sudut reel dalam derajat.
     pub sudut: f32,
+    /// Path file cover lokal untuk stiker full-bleed (bila ada).
+    pub cover_path: Option<PathBuf>,
+    /// Preferensi pengguna: `true` = `LABEL: COVER`, `false` = `LABEL: PITA`.
+    pub pakai_cover: bool,
 }
 
 /// Warna kaset; bodi matte mengikuti tema, jendela pita selalu gelap.
@@ -126,22 +147,110 @@ fn warna() -> Warna {
 }
 
 /// Tinggi jendela yang dipakai selain bodi kaset: header, judul halaman, LCD,
-/// seek, player bar, dan jaraknya.
-const TINGGI_LAIN: f32 = 325.0;
+/// seek, player bar, toggle label, dan jaraknya.
+const TINGGI_LAIN: f32 = 345.0;
 
 /// Perkiraan lebar bodi untuk tinggi jendela tertentu, supaya LCD & seek di
 /// bawahnya tidak lebih lebar daripada kasetnya.
 pub fn lebar_muat(tinggi_jendela: f32) -> f32 {
-    ((tinggi_jendela - TINGGI_LAIN) * RASIO_KASET).clamp(360.0, LEBAR_MAKS)
+    ((tinggi_jendela - TINGGI_LAIN) * RASIO_KASET).clamp(280.0, LEBAR_MAKS)
 }
 
-/// Kaset yang mengisi ruang induknya (proporsi tetap, di tengah).
-pub fn kaset(data: DataDek) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |batas, _, window, cx| lukis(batas, &data, window, cx),
+/// Lebar bodi terjepit ke tinggi dan lebar ruang agar tidak overflow.
+pub fn lebar_muat_dalam(lebar_ruang: f32, tinggi_jendela: f32) -> f32 {
+    let by_h = lebar_muat(tinggi_jendela);
+    lebar_ruang.max(240.0).min(by_h).clamp(240.0, LEBAR_MAKS)
+}
+
+/// Kaset 3-lapis (shell canvas → artwork full-bleed + scrim → jendela/reel/teks canvas).
+pub fn kaset(data: DataDek, lebar_bodi: f32) -> impl IntoElement {
+    let w = lebar_bodi.clamp(240.0, LEBAR_MAKS);
+    let h = w / RASIO_KASET;
+    let tampil_cover = efektif_pakai_cover(data.pakai_cover, data.cover_path.is_some());
+    let cover_path = if tampil_cover {
+        data.cover_path.clone()
+    } else {
+        None
+    };
+
+    let data_layer3 = DataDek {
+        judul: data.judul,
+        artis: data.artis,
+        kode: data.kode,
+        sisi: data.sisi,
+        nomor: data.nomor,
+        durasi: data.durasi,
+        indikator: data.indikator,
+        progres: data.progres,
+        sudut: data.sudut,
+        cover_path: None,
+        pakai_cover: tampil_cover,
+    };
+
+    let mut frame = div().relative().flex_none().w(px(w)).h(px(h)).child(
+        canvas(
+            |_, _, _| (),
+            move |batas, _, window, _cx| {
+                let b = Bidang::muat(batas);
+                let k = warna();
+                lukis_badan_bawah(b, &k, tampil_cover, window);
+            },
+        )
+        .size_full(),
+    );
+
+    if let Some(path) = cover_path {
+        // Layer 2: cover full-bleed tepat di permukaan stiker label + scrim gelap keterbacaan.
+        frame = frame.child(
+            div()
+                .absolute()
+                .left(relative(0.072))
+                .top(relative(0.070))
+                .w(relative(0.856))
+                .h(relative(0.685))
+                .overflow_hidden()
+                .child(img(path).w_full().h_full().object_fit(ObjectFit::Cover))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .bg(linear_gradient(
+                            180.0,
+                            linear_color_stop(rgba(0x0B0C0ED6), 0.0),
+                            linear_color_stop(rgba(0x0B0C0EC4), 1.0),
+                        )),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w_full()
+                        .h(relative(0.46))
+                        .bg(linear_gradient(
+                            180.0,
+                            linear_color_stop(rgba(0x0B0C0EE6), 0.0),
+                            linear_color_stop(rgba(0x0B0C0E22), 1.0),
+                        )),
+                ),
+        );
+    }
+
+    frame.child(
+        div().absolute().top_0().left_0().size_full().child(
+            canvas(
+                |_, _, _| (),
+                move |batas, _, window, cx| {
+                    let b = Bidang::muat(batas);
+                    let k = warna();
+                    lukis_atas(b, &k, &data_layer3, tampil_cover, window, cx);
+                },
+            )
+            .size_full(),
+        ),
     )
-    .size_full()
 }
 
 /// Bidang bodi kaset: konversi fraksi → piksel.
@@ -154,7 +263,6 @@ struct Bidang {
 }
 
 impl Bidang {
-    /// Muat proporsional di tengah ruang yang tersedia.
     fn muat(batas: Bounds<Pixels>) -> Self {
         let lebar = f32::from(batas.size.width);
         let tinggi = f32::from(batas.size.height);
@@ -176,7 +284,6 @@ impl Bidang {
         Bounds::new(self.titik(fx, fy), size(px(self.w * fw), px(self.h * fh)))
     }
 
-    /// Ukuran huruf mengikuti bodi, dijepit 11px (batas keterbacaan) .. `maks`.
     fn huruf(&self, dasar: f32, maks: f32) -> f32 {
         (dasar * self.w / LEBAR_ACUAN).clamp(11.0, maks)
     }
@@ -211,7 +318,6 @@ fn persegi(window: &mut Window, batas: Bounds<Pixels>, warna: Hsla) {
     window.paint_quad(gpui::fill(batas, warna));
 }
 
-/// Lingkaran isi / cincin; dilukis sebagai quad bersudut bulat (tepinya halus).
 fn lingkaran(window: &mut Window, pusat: Point<Pixels>, r: f32, isi: Hsla, tepi: f32, garis: Hsla) {
     let batas = Bounds::new(
         point(pusat.x - px(r), pusat.y - px(r)),
@@ -267,12 +373,10 @@ fn bentuk(window: &mut Window, teks: String, g: Gaya) -> gpui::ShapedLine {
         .shape_line(SharedString::from(teks), px(g.ukuran), &[run], None)
 }
 
-/// Lebar teks bila dilukis dengan gaya ini.
 fn lebar_teks(window: &mut Window, teks: &str, g: Gaya) -> f32 {
     f32::from(bentuk(window, teks.to_string(), g).width)
 }
 
-/// Satu baris teks di dalam `batas`, dipotong dengan `…` bila kepanjangan.
 fn tulis(
     window: &mut Window,
     cx: &mut App,
@@ -286,7 +390,6 @@ fn tulis(
     let mut baris = bentuk(window, teks.clone(), g);
     if f32::from(baris.width) > maks {
         let huruf: Vec<char> = teks.chars().collect();
-        // Tebakan proporsional lalu mundur sedikit demi sedikit.
         let mut n =
             ((huruf.len() as f32 * maks / f32::from(baris.width)) as usize + 1).min(huruf.len());
         loop {
@@ -312,16 +415,6 @@ fn tulis(
     let _ = baris.paint(asal, px(tinggi_baris), window, cx);
 }
 
-fn lukis(batas: Bounds<Pixels>, data: &DataDek, window: &mut Window, cx: &mut App) {
-    let b = Bidang::muat(batas);
-    let k = warna();
-    lukis_badan(b, &k, window);
-    lukis_jendela(b, &k, data, window, cx);
-    lukis_takik(b, &k, window);
-    lukis_cetakan(b, &k, data, window, cx);
-}
-
-/// Persegi bersudut potong seragam (`potong` sebagai fraksi lebar).
 fn chamfer(
     b: Bidang,
     kiri: f32,
@@ -344,7 +437,7 @@ fn chamfer(
     ]
 }
 
-fn lukis_badan(b: Bidang, k: &Warna, window: &mut Window) {
+fn lukis_badan_bawah(b: Bidang, k: &Warna, tampil_cover: bool, window: &mut Window) {
     let badan = chamfer(b, 0.0, 0.0, 1.0, 1.0, 0.032);
     isi_poligon(
         window,
@@ -356,7 +449,6 @@ fn lukis_badan(b: Bidang, k: &Warna, window: &mut Window) {
         ),
     );
     garis_poligon(window, &badan, 1.5, k.shell_garis);
-    // Garis kontur teknis di dalam tepi.
     let dalam = 0.016;
     let dalam_y = dalam * RASIO_KASET;
     garis_poligon(
@@ -397,20 +489,61 @@ fn lukis_badan(b: Bidang, k: &Warna, window: &mut Window) {
         );
     }
 
-    // Stiker label (sudut kanan-atas terpotong) + pita judul.
+    // Dasar stiker matte (terlihat penuh pada mode LABEL: PITA atau fallback tanpa cover).
+    if !tampil_cover {
+        let potong = px(b.w * 0.040);
+        let (a, d) = (b.titik(0.072, 0.070), b.titik(0.928, 0.755));
+        isi_poligon(
+            window,
+            &[
+                a,
+                point(d.x - potong, a.y),
+                point(d.x, a.y + potong),
+                d,
+                point(a.x, d.y),
+            ],
+            k.label,
+        );
+    }
+}
+
+fn lukis_atas(
+    b: Bidang,
+    k: &Warna,
+    data: &DataDek,
+    tampil_cover: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    // Mask segitiga kanan-atas agar artwork full-bleed ikut chamfer stiker.
     let potong = px(b.w * 0.040);
     let (a, d) = (b.titik(0.072, 0.070), b.titik(0.928, 0.755));
-    isi_poligon(
-        window,
-        &[
-            a,
-            point(d.x - potong, a.y),
-            point(d.x, a.y + potong),
-            d,
-            point(a.x, d.y),
-        ],
-        k.label,
-    );
+    if tampil_cover {
+        isi_poligon(
+            window,
+            &[
+                point(d.x - potong, a.y),
+                point(d.x, a.y),
+                point(d.x, a.y + potong),
+            ],
+            k.shell_atas,
+        );
+        // Garis tipis bingkai stiker di atas cover agar batas tajam.
+        garis_poligon(
+            window,
+            &[
+                a,
+                point(d.x - potong, a.y),
+                point(d.x, a.y + potong),
+                d,
+                point(a.x, d.y),
+            ],
+            1.0,
+            rgba(0xFFFFFF2E).into(),
+        );
+    }
+
+    // Pita kuning judul di bagian atas stiker.
     let bawah_pita = b.titik(0.0, 0.175).y;
     isi_poligon(
         window,
@@ -423,8 +556,6 @@ fn lukis_badan(b: Bidang, k: &Warna, window: &mut Window) {
         ],
         k.pita_judul,
     );
-    // Tiga garis miring penanda teknis.
-    // (Disembunyikan di bodi kecil, ruangnya dipakai teks.)
     for n in 0..if b.w < 320.0 { 0 } else { 3 } {
         let x = 0.268 + n as f32 * 0.018;
         garis(
@@ -435,14 +566,24 @@ fn lukis_badan(b: Bidang, k: &Warna, window: &mut Window) {
             k.pita_judul_tinta,
         );
     }
-    // Garis kertas catatan.
+
+    // Garis catatan halus (putih transparan di atas scrim cover).
+    let garis_catatan = if tampil_cover {
+        rgba(0xFFFFFF28).into()
+    } else {
+        k.label_garis
+    };
     for y in [0.272, 0.354] {
         persegi(
             window,
             Bounds::new(b.titik(0.094, y), size(px(b.w * 0.812), px(1.0))),
-            k.label_garis,
+            garis_catatan,
         );
     }
+
+    lukis_jendela(b, k, data, window, cx);
+    lukis_takik(b, k, window);
+    lukis_cetakan(b, k, data, tampil_cover, window, cx);
 }
 
 fn lukis_jendela(b: Bidang, k: &Warna, data: &DataDek, window: &mut Window, cx: &mut App) {
@@ -450,7 +591,6 @@ fn lukis_jendela(b: Bidang, k: &Warna, data: &DataDek, window: &mut Window, cx: 
     isi_poligon(window, &jendela, k.jendela);
     garis_poligon(window, &jendela, 1.0, k.shell_garis);
 
-    // Skala ukuran pita 0‥100 + penanda posisi.
     let (x0, rentang) = (0.41, 0.18);
     for n in 0..9 {
         let x = x0 + rentang * n as f32 / 8.0;
@@ -486,7 +626,6 @@ fn lukis_jendela(b: Bidang, k: &Warna, data: &DataDek, window: &mut Window, cx: 
         );
     }
 
-    // Gulungan pita + spool bergigi enam.
     for (x, jari) in [
         (REEL_KIRI, jari_pita(1.0 - data.progres)),
         (REEL_KANAN, jari_pita(data.progres)),
@@ -526,7 +665,6 @@ fn lukis_jendela(b: Bidang, k: &Warna, data: &DataDek, window: &mut Window, cx: 
     }
 }
 
-/// Takik trapesium: lubang capstan, pinch roller, jendela head, dan pita.
 fn lukis_takik(b: Bidang, k: &Warna, window: &mut Window) {
     let takik = [
         b.titik(0.245, 0.785),
@@ -553,8 +691,14 @@ fn lukis_takik(b: Bidang, k: &Warna, window: &mut Window) {
     persegi(window, b.kotak(0.225, 0.950, 0.55, 0.016), k.pita_tepi);
 }
 
-/// Semua teks di stiker dan bodi.
-fn lukis_cetakan(b: Bidang, k: &Warna, data: &DataDek, window: &mut Window, cx: &mut App) {
+fn lukis_cetakan(
+    b: Bidang,
+    k: &Warna,
+    data: &DataDek,
+    tampil_cover: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let meta = b.huruf(11.0, 15.0);
     let tebal = |g: Gaya| Gaya {
         tebal: FontWeight::BOLD,
@@ -586,11 +730,22 @@ fn lukis_cetakan(b: Bidang, k: &Warna, data: &DataDek, window: &mut Window, cx: 
         Rata::Kanan,
     );
 
+    let warna_judul: Hsla = if tampil_cover {
+        rgb(0xF4F5F8).into()
+    } else {
+        k.label_tinta
+    };
+    let warna_artis: Hsla = if tampil_cover {
+        rgb(0xD4D9E2).into()
+    } else {
+        k.label_redup
+    };
+
     let judul = Gaya {
         keluarga: theme::font_display(),
         tebal: FontWeight::BOLD,
         ukuran: b.huruf(17.0, 32.0),
-        warna: k.label_tinta,
+        warna: warna_judul,
     };
     tulis(
         window,
@@ -604,25 +759,29 @@ fn lukis_cetakan(b: Bidang, k: &Warna, data: &DataDek, window: &mut Window, cx: 
         window,
         cx,
         &data.artis,
-        mono(meta, k.label_redup),
+        mono(meta, warna_artis),
         b.kotak(0.094, 0.276, 0.812, 0.076),
         Rata::Kiri,
     );
 
     let slot = b.kotak(0.094, 0.674, 0.812, 0.076);
-    let chip = mono(meta, k.label_tinta);
+    let chip_warna = if tampil_cover {
+        rgb(0xF4F5F8).into()
+    } else {
+        k.label_tinta
+    };
+    let chip = mono(meta, chip_warna);
     if data.indikator.is_empty() {
         let angka: String = data.kode.chars().filter(char::is_ascii_digit).collect();
         tulis(
             window,
             cx,
             &format!("NR {angka:0>6.6} · TYPE I"),
-            mono(meta, k.label_redup),
+            mono(meta, warna_artis),
             slot,
             Rata::Tengah,
         );
     } else {
-        // Chip berbingkai, rata tengah.
         let (dalam, jarak) = (10.0, 12.0);
         let lebar: Vec<f32> = data
             .indikator
@@ -631,7 +790,6 @@ fn lukis_cetakan(b: Bidang, k: &Warna, data: &DataDek, window: &mut Window, cx: 
             .collect();
         let total = lebar.iter().sum::<f32>() + jarak * (lebar.len() as f32 - 1.0);
         if total > f32::from(slot.size.width) {
-            // Bodi terlalu sempit untuk chip berbingkai: satu baris saja.
             tulis(
                 window,
                 cx,
@@ -644,9 +802,16 @@ fn lukis_cetakan(b: Bidang, k: &Warna, data: &DataDek, window: &mut Window, cx: 
             let mut x = f32::from(slot.origin.x) + (f32::from(slot.size.width) - total) / 2.0;
             for (teks, w) in data.indikator.iter().zip(lebar) {
                 let kotak = Bounds::new(point(px(x), slot.origin.y), size(px(w), slot.size.height));
+                if tampil_cover {
+                    persegi(window, kotak, rgba(0x0C0D10C8).into());
+                }
                 window.paint_quad(gpui::outline(
                     kotak,
-                    k.label_tinta.opacity(0.45),
+                    if tampil_cover {
+                        rgba(0xFFE600AA).into()
+                    } else {
+                        k.label_tinta.opacity(0.45)
+                    },
                     BorderStyle::Solid,
                 ));
                 tulis(window, cx, teks, chip, kotak, Rata::Tengah);
@@ -683,7 +848,6 @@ mod tests {
         assert!((jari_pita(0.0) - PITA_MIN).abs() < 1e-6);
         assert!((jari_pita(1.0) - PITA_MAKS).abs() < 1e-6);
         assert!(jari_pita(0.25) < jari_pita(0.5));
-        // Luas pita total tetap: r_kiri² + r_kanan² konstan.
         let luas = |p: f32| jari_pita(p).powi(2) + jari_pita(1.0 - p).powi(2);
         assert!((luas(0.0) - luas(0.3)).abs() < 1e-6);
     }
@@ -706,5 +870,15 @@ mod tests {
         let diam = m.sudut;
         m.maju(false, 0.033);
         assert_eq!(m.sudut, diam);
+    }
+
+    #[test]
+    fn preferensi_label_cover_dan_fallback_pita() {
+        assert!(parse_label_cover_setting(None));
+        assert!(parse_label_cover_setting(Some("1")));
+        assert!(!parse_label_cover_setting(Some("0")));
+        assert!(efektif_pakai_cover(true, true));
+        assert!(!efektif_pakai_cover(true, false));
+        assert!(!efektif_pakai_cover(false, true));
     }
 }

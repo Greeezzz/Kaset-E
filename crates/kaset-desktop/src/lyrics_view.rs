@@ -66,15 +66,13 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
         LyricsState::Empty(_) => ("KOSONG", "-", false),
         LyricsState::Idle => ("SIAP", "-", false),
     };
-    let mixed = match &root.lyrics_state {
-        LyricsState::Ready(p) => p
-            .lines
-            .iter()
-            .any(|l| l.text.chars().any(|c| c as u32 > 0x7F)),
+    let has_non_latin = match &root.lyrics_state {
+        LyricsState::Ready(p) => lyrics::has_non_latin_script(p),
         _ => false,
     };
     let offset = root.lyrics_offset;
 
+    let pal = theme::lirik_palette(false);
     let mut head = div()
         .w_full()
         .flex_shrink_0()
@@ -86,9 +84,9 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
         .flex_wrap()
         .items_center()
         .gap_3()
-        .bg(theme::lirik_dasar().opacity(0.35))
+        .bg(pal.panel.opacity(0.88))
         .border_b_1()
-        .border_color(theme::lirik_garis(0.08));
+        .border_color(pal.line);
 
     if let Some(trk) = &root.selected_track {
         head = head.child(covers::art(44.0, &trk.video_id, &trk.title, &root.covers));
@@ -109,7 +107,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                         .text_size(theme::ts_title())
                         .font_weight(gpui::FontWeight::BOLD)
                         .font_family(theme::font_body())
-                        .text_color(theme::lirik_putih())
+                        .text_color(pal.ink)
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .line_clamp(1)
@@ -154,7 +152,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                                 .min_w(px(0.0))
                                 .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
-                                .text_color(theme::lirik_redup())
+                                .text_color(pal.ink_far)
                                 .whitespace_nowrap()
                                 .overflow_hidden()
                                 .child(SharedString::from(format!(
@@ -206,12 +204,22 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                         this.set_lyrics_fs_size(i, cx);
                     }))
                 }))
-                .when(mixed, |el| {
+                .when(has_non_latin, |el| {
                     el.child(
                         chip("lyr-aksara", "AKSARA", root.lyrics_aksara)
                             .on_click(cx.listener(|this, _, _w, cx| this.toggle_aksara(cx))),
                     )
                 })
+                .when(
+                    matches!(&root.lyrics_state, LyricsState::Ready(p) if !p.lines.is_empty()),
+                    |el| {
+                        el.child(chip("lyr-quote", "KUTIP", false).on_click(cx.listener(
+                            |this, _, _w, cx| {
+                                this.open_quote_dialog(cx);
+                            },
+                        )))
+                    },
+                )
                 .child(
                     chip("lyr-calib", "ATUR LIRIK", root.lyrics_tools).on_click(cx.listener(
                         |this, _, _w, cx| {
@@ -242,14 +250,17 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 ),
         );
 
-    // Tint cover (sudah di-clamp `kaset_core::warna_cover`) memudar ke dasar
-    // gelap; titikterangnya di atas, bukan gradien penuh supaya teks tetap fokus.
-    let tint = root
-        .selected_track
-        .as_ref()
-        .and_then(|t| root.covers.ambient(&t.video_id))
-        .map(|w| gpui::Hsla { a: 1.0, ..w })
-        .unwrap_or_else(theme::lirik_dasar);
+    // Tint atas lembut: mode gelap memakai warna dominan cover yang di-clamp,
+    // mode terang (Terminal Kertas) memakai lembar kertas hangat agar kontras >= 5.3:1.
+    let tint = if theme::mode() == theme::Mode::Dark {
+        root.selected_track
+            .as_ref()
+            .and_then(|t| root.covers.ambient(&t.video_id))
+            .map(|w| gpui::Hsla { a: 1.0, ..w })
+            .unwrap_or(pal.tint)
+    } else {
+        pal.tint
+    };
 
     let mut body = div()
         .id("wide-lyrics")
@@ -259,7 +270,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
         .h_full()
         .flex()
         .flex_col()
-        .bg(theme::lirik_dasar())
+        .bg(pal.bg)
         .child(
             div()
                 .absolute()
@@ -269,13 +280,20 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 .bottom(px(0.0))
                 .bg(gpui::linear_gradient(
                     180.0,
-                    gpui::linear_color_stop(tint.opacity(0.88), 0.0),
-                    gpui::linear_color_stop(tint.opacity(0.10), 0.45),
+                    gpui::linear_color_stop(
+                        tint.opacity(if theme::mode() == theme::Mode::Dark {
+                            0.85
+                        } else {
+                            0.92
+                        }),
+                        0.0,
+                    ),
+                    gpui::linear_color_stop(pal.bg.opacity(0.0), 0.45),
                 )),
         )
         .child(head);
 
-    // Laci kalibrasi: offset, cari LRCLIB, impor .lrc.
+    // Laci kalibrasi: offset (-500/-100/0/+100/+500 ms), cari LRCLIB, impor .lrc.
     if root.lyrics_tools {
         body = body.child(
             div()
@@ -288,29 +306,29 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 .items_center()
                 .gap_1p5()
                 .flex_wrap()
-                .bg(theme::lirik_dasar().opacity(0.55))
+                .bg(pal.panel)
                 .border_b_1()
-                .border_color(theme::lirik_garis(0.07))
+                .border_color(pal.line)
                 .child(
                     div()
                         .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
-                        .text_color(theme::muted())
+                        .text_color(pal.ink_far)
                         .child(SharedString::from(format!(
                             "OFFSET: {}",
                             lyrics::label_offset(root.lyrics_offset)
                         ))),
                 )
                 .child(
-                    ui::ghost("lyr-off-m1", "-1 dtk")
-                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(-1000, cx))),
+                    ui::ghost("lyr-off-m05", "-500ms")
+                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(-500, cx))),
                 )
                 .child(
                     ui::ghost("lyr-off-m01", "-100ms")
                         .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(-100, cx))),
                 )
                 .child(
-                    ui::ghost("lyr-off-0", "NOL")
+                    ui::ghost("lyr-off-0", "0ms")
                         .on_click(cx.listener(|this, _, _w, cx| this.reset_lyrics_offset(cx))),
                 )
                 .child(
@@ -318,8 +336,8 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                         .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(100, cx))),
                 )
                 .child(
-                    ui::ghost("lyr-off-p1", "+1 dtk")
-                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(1000, cx))),
+                    ui::ghost("lyr-off-p05", "+500ms")
+                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(500, cx))),
                 )
                 .child(div().flex_1())
                 .child(
@@ -357,10 +375,12 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 .flex_wrap()
                 .border_b_1()
                 .border_color(theme::line())
-                .child(
-                    ui::ghost("lyr-menu-roman", "LATIN / ROMAJI")
-                        .on_click(cx.listener(|this, _, _w, cx| this.toggle_roman(cx))),
-                )
+                .when(has_non_latin, |el| {
+                    el.child(
+                        ui::ghost("lyr-menu-roman", "LATIN / ROMAJI")
+                            .on_click(cx.listener(|this, _, _w, cx| this.toggle_roman(cx))),
+                    )
+                })
                 .child(
                     ui::ghost("lyr-menu-search", "CARI LIRIK").on_click(cx.listener(
                         |this, _, window, cx| {
@@ -393,7 +413,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
             .child(
                 div()
                     .w_full()
-                    .max_w(px(700.0))
+                    .max_w(px(840.0))
                     .flex_1()
                     .min_h(px(0.0))
                     .flex()
