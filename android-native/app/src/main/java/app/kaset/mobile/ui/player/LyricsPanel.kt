@@ -2,7 +2,6 @@ package app.kaset.mobile.ui.player
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -245,7 +244,7 @@ fun LyricsPanel(
                 }
 
                 // Tombol mengambang IKUTI LIRIK setelah pengguna scroll manual.
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = c.sinkron && !c.ikutOtomatis,
                     enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.94f),
                     exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.94f),
