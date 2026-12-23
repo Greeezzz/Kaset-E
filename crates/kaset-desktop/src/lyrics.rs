@@ -111,8 +111,115 @@ pub fn label_offset(ms: i64) -> String {
     format!("{ms:+} ms")
 }
 
+/// Hitung progres baris aktif `0.0..=1.0` berdasarkan selisih waktu ke baris berikutnya.
+pub(crate) fn line_progress(pos_ms: i64, start_ms: i64, end_ms: i64) -> f32 {
+    let dur = (end_ms - start_ms).max(1200) as f32;
+    ((pos_ms - start_ms) as f32 / dur).clamp(0.0, 1.0)
+}
+
+/// Deteksi jeda instrumental (intro sebelum baris pertama, atau celah `>= 8.5 dtk` di tengah lagu).
+/// Mengembalikan `(sisa_detik, segmen_menyala_1_sd_4)`.
+pub(crate) fn interlude_state(
+    pos_ms: i64,
+    start_ms: i64,
+    next_ms: i64,
+    is_intro: bool,
+) -> Option<(f32, usize)> {
+    if is_intro {
+        if next_ms > 0 && pos_ms + 400 < next_ms {
+            let remain = ((next_ms - pos_ms).max(0) as f32) / 1000.0;
+            let ratio = (pos_ms.max(0) as f32 / next_ms as f32).clamp(0.0, 1.0);
+            let lit = ((ratio * 4.0).ceil() as usize).clamp(1, 4);
+            return Some((remain, lit));
+        }
+        return None;
+    }
+
+    const MIN_GAP_MS: i64 = 8_500;
+    const LEAD_AFTER_LINE_MS: i64 = 4_000;
+    if next_ms - start_ms >= MIN_GAP_MS
+        && pos_ms >= start_ms + LEAD_AFTER_LINE_MS
+        && pos_ms < next_ms
+    {
+        let gap_start = start_ms + LEAD_AFTER_LINE_MS;
+        let remain = ((next_ms - pos_ms).max(0) as f32) / 1000.0;
+        let ratio =
+            ((pos_ms - gap_start) as f32 / (next_ms - gap_start).max(1) as f32).clamp(0.0, 1.0);
+        let lit = ((ratio * 4.0).ceil() as usize).clamp(1, 4);
+        return Some((remain, lit));
+    }
+    None
+}
+
+/// Format timestamp ringkas `m:ss` untuk timecode hover tipis.
+pub(crate) fn fmt_ts(ms: i64) -> String {
+    let s = ms.max(0) / 1000;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// Deteksi apakah lirik mengandung aksara CJK/Hangul (bukan sekadar tanda baca/aksen Latin).
+pub(crate) fn has_non_latin_script(parsed: &ParsedLyrics) -> bool {
+    parsed
+        .lines
+        .iter()
+        .any(|l| l.text.chars().any(kaset_core::lyrics::romanize::is_cjk))
+}
+
+/// Banner jeda instrumental tinggi tetap (`34px`) agar tidak memicu lompatan scroll.
+pub(crate) fn render_interlude_banner(
+    pal: theme::LirikPalette,
+    is_intro: bool,
+    remain_secs: f32,
+    lit: usize,
+) -> Div {
+    let label = if is_intro {
+        format!("INTRO INSTRUMENTAL · MASUK {remain_secs:.1} DTK")
+    } else {
+        format!("JEDA INSTRUMENTAL · MASUK {remain_secs:.1} DTK")
+    };
+    div()
+        .w_full()
+        .h(px(34.0))
+        .flex_none()
+        .px_3()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .bg(pal.panel)
+        .border_l(px(3.0))
+        .border_color(pal.accent_text)
+        .child(
+            div()
+                .text_size(theme::ts_label())
+                .font_family(theme::font_mono())
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(pal.accent_text)
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .child(SharedString::from(label)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
+                .flex_none()
+                .children((1..=4usize).map(|seg| {
+                    div().w(px(14.0)).h(px(7.0)).bg(if seg <= lit {
+                        pal.seg_fill
+                    } else {
+                        pal.seg_empty
+                    })
+                })),
+        )
+}
+
 /// Isi lirik saja (tanpa strip alat) — dipakai Mode Lirik Lebar.
 pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
+    let pal = theme::lirik_palette(false);
     let mut body = div().flex_1().min_h(px(0.0)).w_full().flex().flex_col();
     // Di lirik fullscreen panelnya digambar lapisan fullscreen sendiri.
     if root.lyrics_search_open && !root.lyrics_fullscreen {
@@ -124,14 +231,14 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
             div()
                 .p_3()
                 .text_sm()
-                .text_color(theme::muted())
+                .text_color(pal.ink_far)
                 .child("Putar lagu untuk melihat lirik."),
         ),
         LyricsState::Loading => body.child(
             div()
                 .p_3()
                 .text_sm()
-                .text_color(theme::accent_text())
+                .text_color(pal.accent_text)
                 .child("Memuat lirik…"),
         ),
         LyricsState::Empty(pesan) => {
@@ -145,9 +252,9 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                 .flex_col()
                 .items_center()
                 .gap_3()
-                .bg(theme::bg())
+                .bg(pal.panel)
                 .border_1()
-                .border_color(theme::line())
+                .border_color(pal.line)
                 .text_center();
             if let Some(trk) = &root.selected_track {
                 kartu = kartu
@@ -156,7 +263,7 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                         div()
                             .text_sm()
                             .font_family(theme::font_body())
-                            .text_color(theme::ink())
+                            .text_color(pal.ink)
                             .child(SharedString::from(trk.title.clone())),
                     );
             }
@@ -166,14 +273,15 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                         div()
                             .text_xs()
                             .font_family(theme::font_mono())
-                            .text_color(theme::accent_text())
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(pal.accent_text)
                             .child("LIRIK TIDAK ADA"),
                     )
                     .child(
                         div()
                             .text_xs()
                             .font_family(theme::font_body())
-                            .text_color(theme::muted())
+                            .text_color(pal.ink_far)
                             .child(SharedString::from(pesan.clone())),
                     )
                     .child(
@@ -223,7 +331,17 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                     }
                 }));
             for (idx, line) in parsed.lines.iter().enumerate() {
-                list = list.child(render_line(root, cx, idx, line.text.clone(), false, None));
+                list = list.child(render_line(
+                    root,
+                    pal,
+                    cx,
+                    idx,
+                    line.text.clone(),
+                    false,
+                    Some(1),
+                    0.0,
+                    None,
+                ));
             }
             let stage = div()
                 .relative()
@@ -243,6 +361,13 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
         LyricsState::Ready(parsed) => {
             // Baris lirik wrap 2-3 baris, jadi tinggi tiap baris TIDAK seragam.
             let active = root.lyrics_active;
+            let eff_pos =
+                root.audio_snap.position_ms as i64 + parsed.file_offset_ms + root.lyrics_offset;
+            let total_ms = root
+                .selected_track
+                .as_ref()
+                .and_then(|t| t.duration_ms)
+                .unwrap_or(0) as i64;
             let scroll = root.lyrics_scroll.clone();
 
             let mut list = div()
@@ -254,10 +379,10 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                 .track_scroll(&scroll)
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap_1p5()
                 .px_2()
                 .pr_4()
-                .py_2()
+                .py_3()
                 .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _w, cx| {
                     let d = f32::from(ev.delta.pixel_delta(px(1.0)).y);
                     if d.abs() > 0.5 {
@@ -266,6 +391,14 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                         cx.notify();
                     }
                 }));
+
+            if let Some(first) = parsed.lines.first() {
+                if active.is_none() {
+                    if let Some((remain, lit)) = interlude_state(eff_pos, 0, first.time_ms, true) {
+                        list = list.child(render_interlude_banner(pal, true, remain, lit));
+                    }
+                }
+            }
 
             for (idx, line) in parsed.lines.iter().enumerate() {
                 let roman = if root.lyrics_roman {
@@ -278,14 +411,41 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                 } else {
                     None
                 };
+                let is_active = active == Some(idx);
+                let dist = active.map(|a| idx.abs_diff(a));
+                let next_ms = parsed
+                    .lines
+                    .get(idx + 1)
+                    .map(|l| l.time_ms)
+                    .unwrap_or_else(|| total_ms.max(line.time_ms + 4_000));
+                let progress = if is_active {
+                    line_progress(eff_pos, line.time_ms, next_ms)
+                } else if active.is_some_and(|a| idx < a) {
+                    1.0
+                } else {
+                    0.0
+                };
                 list = list.child(render_line(
                     root,
+                    pal,
                     cx,
                     idx,
                     line.text.clone(),
-                    active == Some(idx),
+                    is_active,
+                    dist,
+                    progress,
                     Some((line.time_ms, roman, terjemah)),
                 ));
+
+                if is_active {
+                    if let Some(next_line) = parsed.lines.get(idx + 1) {
+                        if let Some((remain, lit)) =
+                            interlude_state(eff_pos, line.time_ms, next_line.time_ms, false)
+                        {
+                            list = list.child(render_interlude_banner(pal, false, remain, lit));
+                        }
+                    }
+                }
             }
 
             let stage = div()
@@ -317,19 +477,19 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                                     // sekitar pill tetap bisa menggulir daftar.
                                     .occlude()
                                     .cursor_pointer()
-                                    .h(px(32.0))
+                                    .h(px(34.0))
                                     .px_4()
                                     .flex()
                                     .items_center()
                                     .gap_2()
                                     .rounded(theme::r_micro())
-                                    .bg(theme::lirik_dasar().opacity(0.92))
+                                    .bg(pal.accent)
                                     .border_1()
-                                    .border_color(theme::lirik_garis(0.16))
+                                    .border_color(pal.accent_ink)
                                     .text_size(theme::ts_label())
                                     .font_family(theme::font_mono())
                                     .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(theme::lirik_putih())
+                                    .text_color(pal.accent_ink)
                                     .shadow_lg()
                                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                         cx.stop_propagation()
@@ -346,7 +506,7 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                                             .w(px(6.0))
                                             .h(px(6.0))
                                             .rounded_full()
-                                            .bg(theme::lirik_aksen()),
+                                            .bg(pal.accent_ink),
                                     )
                                     .child("IKUTI LIRIK"),
                             ),
@@ -357,12 +517,16 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_line(
     root: &Root,
+    pal: theme::LirikPalette,
     cx: &mut Context<Root>,
     idx: usize,
     text: String,
     is_active: bool,
+    dist: Option<usize>,
+    progress: f32,
     synced: Option<(i64, Option<String>, Option<String>)>,
 ) -> gpui::Stateful<Div> {
     let (ts, roman, terjemah) = match synced {
@@ -370,52 +534,79 @@ fn render_line(
         None => (None, None, None),
     };
 
-    let lewat = root.lyrics_active.map(|a| idx < a).unwrap_or(false);
     let aksara = root.lyrics_aksara;
     let fs = match root.lyrics_fs_size {
-        0 => 14.5,
-        2 => 20.0,
-        _ => 17.0,
+        0 => 15.0,
+        2 => 20.5,
+        _ => 17.5,
     };
     let teks_utama = if !aksara {
         roman.clone().unwrap_or_else(|| text.clone())
     } else {
         text.clone()
     };
+
+    // Hierarki fokus 3-tingkat dengan warna solid (WCAG AA >= 5.3:1).
+    // Saat user scroll manual, baris non-aktif dipertajam ke `ink_near`.
+    let primary_color = if is_active {
+        pal.ink
+    } else if root.lyrics_user_scrolled || dist == Some(1) {
+        pal.ink_near
+    } else {
+        pal.ink_far
+    };
+    let primary_weight = if is_active {
+        gpui::FontWeight::BOLD
+    } else if dist == Some(1) {
+        gpui::FontWeight::SEMIBOLD
+    } else {
+        gpui::FontWeight::MEDIUM
+    };
+    let rom_color = if is_active || dist == Some(1) || root.lyrics_user_scrolled {
+        pal.ink_near
+    } else {
+        pal.ink_far
+    };
+    let tr_color = if is_active {
+        pal.ink
+    } else if dist == Some(1) || root.lyrics_user_scrolled {
+        pal.ink_near
+    } else {
+        pal.ink_far
+    };
+
     let mut content = div()
         .flex_1()
         .min_w(px(0.0))
+        .flex_shrink_0()
         .flex()
         .flex_col()
         .gap_1()
         .text_size(px(fs))
         .font_family(theme::font_body())
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .line_height(px(fs * 1.5))
-        .when(is_active, |el| {
-            el.text_color(theme::lirik_putih())
-                .font_weight(gpui::FontWeight::BOLD)
-        })
-        .when(!is_active && lewat, |el| {
-            el.text_color(theme::lirik_redup().opacity(0.45))
-        })
-        .when(!is_active && !lewat, |el| {
-            el.text_color(theme::lirik_redup().opacity(0.85))
-                .hover(|s| s.text_color(theme::lirik_putih()))
-        })
-        .child(SharedString::from(teks_utama));
+        .font_weight(primary_weight)
+        .line_height(px(fs * 1.45))
+        .text_color(primary_color)
+        .when(!is_active, |el| el.hover(|s| s.text_color(pal.ink)))
+        .child(
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex_shrink_0()
+                .child(SharedString::from(teks_utama)),
+        );
 
     if aksara {
         if let Some(r) = roman {
             content = content.child(
                 div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex_shrink_0()
                     .text_size(theme::ts_meta())
                     .font_family(theme::font_mono())
-                    .text_color(if is_active {
-                        theme::ink().opacity(0.8)
-                    } else {
-                        theme::muted()
-                    })
+                    .line_height(px(16.5))
+                    .text_color(rom_color)
                     .child(SharedString::from(r)),
             );
         }
@@ -423,33 +614,42 @@ fn render_line(
     if let Some(t) = terjemah {
         content = content.child(
             div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex_shrink_0()
                 .mt(px(2.0))
+                .pl(px(8.0))
+                .border_l(px(2.0))
+                .border_color(if is_active { pal.accent_text } else { pal.line })
                 .text_size(theme::ts_body())
-                .text_color(if is_active {
-                    theme::lirik_putih().opacity(0.9)
-                } else {
-                    theme::lirik_redup().opacity(0.7)
-                })
+                .font_family(theme::font_body())
+                .line_height(px(18.5))
+                .text_color(tr_color)
                 .child(SharedString::from(t)),
         );
     }
 
-    // Baris bersih: tanpa kotak timestamp, tanpa garis tepi. Titik kuning kecil
-    // di kiri hanya muncul pada baris aktif; ruangnya selalu disisakan supaya
-    // teks tidak bergeser saat baris berganti.
+    let grp = SharedString::from(format!("lyr-grp-{idx}"));
+
+    // Baris bersih tanpa border 4 sisi dan tanpa chamfer: hanya rel progres
+    // kiri 4px, wash latar tipis saat aktif, dan timecode tipis saat hover.
+    // `flex_shrink_0()` mencegah Taffy menekan tinggi baris saat lirik wrap 2-3 baris.
     let mut row = div()
         .id(SharedString::from(format!("lyr-{idx}")))
+        .group(grp.clone())
+        .relative()
         .w_full()
+        .min_h(px(fs * 1.45 + 20.0))
+        .flex_shrink_0()
         .flex()
         .flex_row()
         .items_start()
-        .gap_2()
-        .px(px(6.0))
+        .gap_3()
+        .pl(px(16.0))
+        .pr(px(10.0))
         .py(px(10.0))
-        .rounded(theme::r_micro())
-        .when(!is_active, |el| {
-            el.hover(|s| s.bg(theme::lirik_garis(0.03)))
-        });
+        .when(is_active, |el| el.bg(pal.accent_soft))
+        .when(!is_active, |el| el.hover(|s| s.bg(pal.hover)));
 
     if let Some(ts) = ts {
         let target = (ts - root.lyrics_offset).max(0);
@@ -461,32 +661,59 @@ fn render_line(
             }));
     }
 
-    row = row.child(
-        div().w(px(14.0)).flex_none().flex().justify_center().child(
-            div()
-                .mt(px(fs * 0.55))
-                .w(px(6.0))
-                .h(px(6.0))
-                .rounded_full()
-                .bg(if is_active {
-                    theme::lirik_aksen()
-                } else {
-                    theme::lirik_dasar().opacity(0.0)
-                }),
-        ),
-    );
+    let rail = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .bottom_0()
+        .w(px(4.0))
+        .overflow_hidden()
+        .bg(if is_active {
+            pal.seg_empty
+        } else {
+            pal.line.opacity(0.45)
+        })
+        .when(progress > 0.0, |el| {
+            el.child(
+                div()
+                    .w_full()
+                    .h(gpui::relative(progress.clamp(0.0, 1.0)))
+                    .bg(if is_active {
+                        pal.seg_fill
+                    } else {
+                        pal.ink_far.opacity(0.45)
+                    }),
+            )
+        });
 
-    if is_active {
-        row.child(anim::enter(
+    row = row.child(rail).child(if is_active {
+        anim::enter(
             content,
             SharedString::from(format!("lyr-act-{idx}")),
             root.animations_enabled,
             anim::TRANSITION_MS,
             0.0,
-        ))
+        )
+        .into_any_element()
     } else {
-        row.child(content)
+        content.into_any_element()
+    });
+
+    if let Some(ts) = ts {
+        row = row.child(
+            div()
+                .flex_none()
+                .pt(px(3.0))
+                .text_size(theme::ts_label())
+                .font_family(theme::font_mono())
+                .text_color(if is_active { pal.ink_near } else { pal.ink_far })
+                .opacity(if is_active { 0.85 } else { 0.0 })
+                .group_hover(grp, |s| s.opacity(0.85))
+                .child(SharedString::from(fmt_ts(ts))),
+        );
     }
+
+    row
 }
 
 /// Input + hasil pencarian manual LRCLIB.
@@ -703,7 +930,7 @@ impl Root {
             return None;
         }
         let item_center = f32::from(item.origin.y) + f32::from(item.size.height) / 2.0;
-        let target = f32::from(view.origin.y) + h * 0.38 - item_center;
+        let target = f32::from(view.origin.y) + h * 0.34 - item_center;
         let max = f32::from(handle.max_offset().height);
         // `clamp(min, max)` panic bila max NaN/negatif (viewport belum terukur).
         let max = if max.is_finite() && max > 0.0 {
@@ -1154,3 +1381,52 @@ pub fn gen_naik(gen: &std::sync::atomic::AtomicU64) -> u64 {
 
 pub type TranslationSlot = Arc<std::sync::Mutex<Option<(u64, Result<TranslationResult, String>)>>>;
 pub type SearchSlot = Arc<std::sync::Mutex<Option<(u64, Result<Vec<KandidatLirik>, String>)>>>;
+
+#[cfg(test)]
+mod tests_polish {
+    use super::*;
+
+    #[test]
+    fn progres_baris_terjepit_0_sd_1() {
+        assert_eq!(line_progress(500, 1000, 5000), 0.0);
+        assert!((line_progress(3000, 1000, 5000) - 0.5).abs() < 0.001);
+        assert_eq!(line_progress(9000, 1000, 5000), 1.0);
+        assert!((line_progress(1600, 1000, 1200) - 0.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn jeda_instrumental_intro_dan_tengah_lagu() {
+        let intro = interlude_state(2000, 0, 8000, true).unwrap();
+        assert!((intro.0 - 6.0).abs() < 0.01);
+        assert_eq!(intro.1, 1);
+        assert!(interlude_state(7800, 0, 8000, true).is_none());
+
+        assert!(interlude_state(5000, 1000, 7000, false).is_none());
+        assert!(interlude_state(4500, 1000, 11000, false).is_none());
+        let mid = interlude_state(7000, 1000, 11000, false).unwrap();
+        assert!((mid.0 - 4.0).abs() < 0.01);
+        assert_eq!(mid.1, 2);
+        assert!(interlude_state(11000, 1000, 11000, false).is_none());
+    }
+
+    #[test]
+    fn format_timestamp_ringkas() {
+        assert_eq!(fmt_ts(-500), "0:00");
+        assert_eq!(fmt_ts(65_000), "1:05");
+    }
+
+    #[test]
+    fn deteksi_aksara_non_latin() {
+        let latin = parse_lrc("[00:01.00] Don’t stop the café ♪\n[00:04.00] Still here");
+        assert!(!has_non_latin_script(&latin));
+
+        let jp = parse_lrc("[00:01.00] 夜に駆ける");
+        assert!(has_non_latin_script(&jp));
+
+        let kr = parse_lrc("[00:01.00] 안녕하세요");
+        assert!(has_non_latin_script(&kr));
+
+        let cn = parse_lrc("[00:01.00] 你好世界");
+        assert!(has_non_latin_script(&cn));
+    }
+}

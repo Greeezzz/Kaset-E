@@ -116,6 +116,8 @@ fun WalkmanSheet(
     onTabChange: (String) -> Unit,
     tiltEnabled: Boolean,
     onTiltToggle: () -> Unit,
+    labelCover: Boolean = true,
+    onLabelCoverChange: (Boolean) -> Unit = {},
     // v1.3.0: nama artis → sheet Profil Artis (default no-op: pemanggil lama tetap valid).
     onArtist: (String) -> Unit = {},
     // v1.3.0: tombol EQ di header → sheet Audio Engine.
@@ -337,6 +339,8 @@ fun WalkmanSheet(
                                 tiltEnabled = tiltEnabled,
                                 indikator = indikator,
                                 tinggiTersedia = tinggiPanggung,
+                                pakaiCoverAwal = labelCover,
+                                onLabelModeChange = onLabelCoverChange,
                                 onJudulTerpotong = { judulStikerTerpotong = it },
                             )
                         } else {

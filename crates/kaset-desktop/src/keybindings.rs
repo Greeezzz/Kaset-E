@@ -18,6 +18,7 @@ impl Root {
             || self.mix.is_some()
             || self.otp.is_some()
             || self.import.is_some()
+            || self.quote_dialog.is_some()
             || self.audio_panel_open
     }
 
@@ -104,6 +105,13 @@ impl Root {
         // hanya tombol modal yang `tab_stop` (fokus terkurung di modal).
         if ks.key == "tab" && !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform {
             self.fokus_tab(ks.modifiers.shift, window, cx);
+            return;
+        }
+
+        if self.quote_dialog.is_some() {
+            if ks.key == "escape" {
+                self.close_quote_dialog(cx);
+            }
             return;
         }
 

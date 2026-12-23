@@ -190,6 +190,32 @@ pub fn save_recap_png(
         });
 }
 
+/// Simpan Stiker Kutipan Lirik C-60 (PNG 1080px).
+pub fn export_quote_png(q: PickQueue, spec: kaset_core::quote_card::QuoteCardSpec) {
+    let nama_berkas = kaset_core::quote_card::safe_filename_slug(&spec.title);
+    let _ = std::thread::Builder::new()
+        .name("quote-export".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            let Some(path) = rfd::FileDialog::new()
+                .set_title("Simpan Stiker Kutipan Lirik C-60 (PNG)")
+                .add_filter("Gambar PNG", &["png"])
+                .set_file_name(&nama_berkas)
+                .save_file()
+            else {
+                return;
+            };
+            let hasil = kaset_core::quote_card::render_quote_card_png(&spec)
+                .map_err(|e| format!("gagal merender stiker PNG: {e}"))
+                .and_then(|bytes| {
+                    std::fs::write(&path, bytes)
+                        .map(|_| path)
+                        .map_err(|e| format!("gagal menulis berkas PNG: {e}"))
+                });
+            push(&q, PickResult::SavedText(hasil));
+        });
+}
+
 /// Dialog buka berkas JSON event mendengar.
 pub fn open_stats(q: PickQueue) {
     std::thread::spawn(move || {

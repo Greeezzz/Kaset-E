@@ -54,6 +54,7 @@ mod pointer;
 mod posisi;
 mod preferences;
 mod queue_panel;
+mod quote_dialog;
 mod right_panel;
 mod scrollbar;
 mod search_dropdown;
@@ -375,6 +376,10 @@ struct Root {
     /// Ukuran teks fullscreen (0=S, 1=M, 2=L) dan mode redup.
     lyrics_fs_size: usize,
     lyrics_dim: bool,
+    /// Preferensi stiker label Dek Kaset: `true` = COVER full-bleed, `false` = PITA.
+    kaset_label_cover: bool,
+    /// State dialog Stiker Kutipan Lirik C-60 (bila terbuka).
+    quote_dialog: Option<quote_dialog::QuoteDialogState>,
     /// Urutkan playlist: true = terbaru diputar dulu.
     sort_recent: bool,
     /// Timestamp putar terakhir per playlist (persist di settings JSON).
@@ -758,6 +763,10 @@ impl Render for Root {
                 )
                 .with_priority(30),
             );
+        }
+
+        if self.quote_dialog.is_some() {
+            root = root.child(deferred(quote_dialog::render(self, cx)).with_priority(40));
         }
 
         if self.otp.is_some() {

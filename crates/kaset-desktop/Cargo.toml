@@ -1,6 +1,6 @@
 [package]
 name = "kaset-desktop"
-version = "1.4.6"
+version = "1.5.0"
 description = "Aplikasi desktop native Kaset (Rust + GPUI)"
 authors = ["Kaset"]
 edition = "2021"

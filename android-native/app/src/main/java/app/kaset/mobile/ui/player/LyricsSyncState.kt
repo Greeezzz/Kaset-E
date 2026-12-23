@@ -39,6 +39,47 @@ internal fun indeksBarisAktif(lirik: AndroidLyrics?, positionMs: Long): Int {
 /** Besar offset kalibrasi, mis. "+500ms". */
 internal fun labelOffset(offsetMs: Long): String = "${if (offsetMs > 0) "+" else ""}${offsetMs}ms"
 
+/** Progres baris aktif `0f..1f` mengikuti selisih waktu ke baris berikutnya. */
+internal fun progresBaris(positionMs: Long, offsetMs: Long, startMs: Long, endMs: Long): Float {
+    val eff = positionMs - offsetMs
+    val dur = (endMs - startMs).coerceAtLeast(1_200L).toFloat()
+    return ((eff - startMs).toFloat() / dur).coerceIn(0f, 1f)
+}
+
+/**
+ * Deteksi jeda instrumental (intro sebelum baris pertama atau celah `>= 8.5 dtk`
+ * di tengah lagu). Mengembalikan `(sisaDetik, segmenMenyala1sd4)`.
+ */
+internal fun jedaInstrumental(
+    positionMs: Long,
+    offsetMs: Long,
+    startMs: Long,
+    nextMs: Long,
+    isIntro: Boolean,
+): Pair<Float, Int>? {
+    val eff = positionMs - offsetMs
+    if (isIntro) {
+        if (nextMs > 0L && eff + 400L < nextMs) {
+            val remain = (nextMs - eff).coerceAtLeast(0L) / 1000f
+            val ratio = (eff.coerceAtLeast(0L).toFloat() / nextMs.toFloat()).coerceIn(0f, 1f)
+            val lit = kotlin.math.ceil(ratio * 4f).toInt().coerceIn(1, 4)
+            return remain to lit
+        }
+        return null
+    }
+    val minGapMs = 8_500L
+    val leadAfterLineMs = 4_000L
+    if (nextMs - startMs >= minGapMs && eff >= startMs + leadAfterLineMs && eff < nextMs) {
+        val gapStart = startMs + leadAfterLineMs
+        val remain = (nextMs - eff).coerceAtLeast(0L) / 1000f
+        val ratio = ((eff - gapStart).toFloat() / (nextMs - gapStart).coerceAtLeast(1L).toFloat())
+            .coerceIn(0f, 1f)
+        val lit = kotlin.math.ceil(ratio * 4f).toInt().coerceIn(1, 4)
+        return remain to lit
+    }
+    return null
+}
+
 /** Offset baru setelah digeser, dijepit ke ±60 dtk. */
 internal fun offsetBaru(offsetMs: Long, delta: Long): Long =
     (offsetMs + delta).coerceIn(-BATAS_OFFSET_MS, BATAS_OFFSET_MS)
@@ -70,7 +111,9 @@ internal class LyricsController(
     var ikutOtomatis by mutableStateOf(true)
     var layarPenuh by mutableStateOf(false)
     var kalibrasiBuka by mutableStateOf(false)
+    var opsiSekunderBuka by mutableStateOf(false)
     var bukaLrclib by mutableStateOf(false)
+    var bukaKutip by mutableStateOf(false)
     var konfirmasiHapus by mutableStateOf(false)
     var terjemahan by mutableStateOf<List<String>>(emptyList())
     var memuatTerjemah by mutableStateOf(false)
@@ -160,6 +203,10 @@ internal class LyricsController(
             terjemahan = hasil
             memuatTerjemah = false
         }
+    }
+
+    fun muatUlangLirik() {
+        muatUlang?.invoke()
     }
 
     fun ubahOffset(delta: Long) {

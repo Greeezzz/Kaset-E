@@ -48,6 +48,7 @@ pub mod pembaruan_rilis;
 pub mod playlist_cover;
 pub mod prefetch;
 pub mod queue;
+pub mod quote_card;
 pub mod recap_card;
 pub mod rekomendasi;
 pub mod remote_config;

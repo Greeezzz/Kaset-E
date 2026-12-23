@@ -30,6 +30,11 @@ class KasetPrefs(context: Context) {
         get() = prefs.getString(KEY_TAB, "COVER") ?: "COVER"
         set(value) = prefs.edit().putString(KEY_TAB, value).apply()
 
+    /** Label stiker Dek Kaset: `true` = COVER full-bleed, `false` = PITA klasik. */
+    var cassetteLabelCover: Boolean
+        get() = prefs.getBoolean(KEY_CASSETTE_LABEL_COVER, true)
+        set(value) = prefs.edit().putBoolean(KEY_CASSETTE_LABEL_COVER, value).apply()
+
     var tiltEnabled: Boolean
         get() = prefs.getBoolean(KEY_TILT, false)
         set(value) = prefs.edit().putBoolean(KEY_TILT, value).apply()
@@ -85,6 +90,7 @@ class KasetPrefs(context: Context) {
 
     private companion object {
         const val KEY_TAB = "walkman_tab"
+        const val KEY_CASSETTE_LABEL_COVER = "cassette_label_cover"
         const val KEY_TILT = "walkman_tilt"
         const val KEY_LYRIC_SIZE = "lyric_size"
         const val KEY_AKSARA = "lyric_aksara"

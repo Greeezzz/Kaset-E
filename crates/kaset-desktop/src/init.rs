@@ -860,6 +860,8 @@ impl Root {
             lyrics_menu_open: false,
             lyrics_fs_size: 1,
             lyrics_dim: false,
+            kaset_label_cover: true,
+            quote_dialog: None,
             sort_recent: false,
             last_played: std::collections::HashMap::new(),
             saved_track_ids: std::collections::HashSet::new(),
@@ -901,6 +903,9 @@ impl Root {
             if let Ok(i) = v.parse::<usize>() {
                 root.lyrics_fs_size = i.min(2);
             }
+        }
+        if let Ok(Some(v)) = db::get_setting(&root.state.db, "kaset.label_cover") {
+            root.kaset_label_cover = crate::kaset_deck::parse_label_cover_setting(Some(&v));
         }
         if let Ok(Some(v)) = db::get_setting(&root.state.db, "ui.playlist_sort_mode") {
             if let Some(s) = TrackSort::dari_kunci(&v) {

@@ -2,13 +2,12 @@ package app.kaset.mobile.ui.player
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,9 +17,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,32 +41,29 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.data.bacaTeks
 import app.kaset.mobile.ui.ChamferShape
-import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.LoadingDot
 import app.kaset.mobile.ui.Mono10
+import app.kaset.mobile.ui.Tampilan
 import app.kaset.mobile.ui.theme.KasetLirikAccent
+import app.kaset.mobile.ui.theme.KasetLirikAccentInk
 import app.kaset.mobile.ui.theme.KasetLirikBg
-import app.kaset.mobile.ui.theme.KasetLirikBorder
 import app.kaset.mobile.ui.theme.KasetLirikMuted
-import app.kaset.mobile.ui.theme.KasetLirikPill
-import app.kaset.mobile.ui.theme.KasetLirikText
+import app.kaset.mobile.ui.theme.KasetLirikTint
 import app.kaset.mobile.ui.theme.KasetSudut
 import app.kaset.mobile.ui.theme.KasetTepi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Panel lirik — parity A5 dengan desktop.
- *
- * Orkestrator tipis: state & aksi di `LyricsSyncState.kt`, header + laci di
- * `LyricsHeader.kt`, daftar di `SyncedLyricsList.kt` + `PlainLyricsView.kt`,
- * dialog di `LyricsDialogs.kt`, transport di `LyricsTransportBar.kt`, tint
- * cover di `AmbientCover.kt`.
+ * Panel lirik — Fase 1 Polish: kontras dua tema (Terminal Malam & Kertas),
+ * rel progres kiri 4dp, hierarki fokus 3-tingkat, jeda instrumental,
+ * serta dek jempol satu tangan di bagian bawah.
  */
 @Composable
 fun LyricsPanel(
@@ -76,6 +72,8 @@ fun LyricsPanel(
     onClose: () -> Unit,
     onSeek: (Long) -> Unit,
     onToggle: () -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -93,21 +91,14 @@ fun LyricsPanel(
         c.gantiLagu(state.videoId, state.title, state.artist, state.durationMs, state.coverUrl)
     }
 
-    // Terjemahan dimuat saat mode aktif dan daftar baris sudah diketahui.
     LaunchedEffect(state.videoId, c.modeTerjemah, c.lirik?.lines?.size) {
         c.muatTerjemahan(state.videoId)
     }
 
     val aktifIndex = c.indeksAktif(state.positionMs)
-    val barisPertama = c.baris.firstOrNull()?.timeMs
-    val menungguIntro = c.sinkron &&
-        aktifIndex < 0 &&
-        barisPertama != null &&
-        state.positionMs + 400 < barisPertama
 
-    // Auto-follow: tunggu viewport terukur dulu (kalau panel baru dibuka di
-    // tengah lagu, layoutInfo masih 0), lalu taruh baris aktif ~32% dari atas.
-    LaunchedEffect(aktifIndex, c.ikutOtomatis, menungguIntro) {
+    // Auto-follow ke ~33% dari atas viewport.
+    LaunchedEffect(aktifIndex, c.ikutOtomatis) {
         if (!c.ikutOtomatis) return@LaunchedEffect
         val tinggi = snapshotFlow { listState.layoutInfo.viewportSize.height }
             .first { it > 0 }
@@ -116,15 +107,17 @@ fun LyricsPanel(
                 listState.animateScrollToItem(0)
             } else {
                 val target = (aktifIndex - 1).coerceAtLeast(0)
-                listState.animateScrollToItem(target, -(tinggi * 0.32f).toInt())
+                listState.animateScrollToItem(target, -(tinggi * 0.33f).toInt())
             }
         }
     }
 
-    // Tint cover: bitmap Coil yang sudah di-cache, transisi antar lagu halus.
-    val tint = rememberCoverTint(state.coverUrl)
+    // Di Terminal Malam gunakan tint dominan cover yang di-clamp;
+    // di Terminal Kertas gunakan lembar kertas hangat (`KasetLirikTint`).
+    val coverTint = rememberCoverTint(state.coverUrl)
+    val tintTarget = if (Tampilan.darkTheme) coverTint else KasetLirikTint
     val tintHalus by animateColorAsState(
-        targetValue = tint,
+        targetValue = tintTarget,
         animationSpec = tween(durationMillis = 600),
         label = "lirikTint",
     )
@@ -134,10 +127,7 @@ fun LyricsPanel(
             .fillMaxSize()
             .background(KasetLirikBg),
     ) {
-        // Perisai sentuh: `.clickable(indication = null, onClick = {})` tetap menyerap
-        // ketukan yang tidak diambil sheet (anti klik-tembus). B5: lapisan SAUDARA di
-        // bawah sheet + `clearAndSetSemantics {}` SEBELUM `.clickable` → TalkBack tidak
-        // mengumumkan perisai, isi sheet tetap terbaca utuh.
+        // Perisai sentuh saudara di bawah sheet (anti klik-tembus & bersih untuk TalkBack).
         Box(
             Modifier
                 .matchParentSize()
@@ -153,53 +143,73 @@ fun LyricsPanel(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to tintHalus.copy(alpha = 0.92f),
-                        0.52f to tintHalus.copy(alpha = 0.18f),
-                        0.78f to KasetLirikBg,
+                        0.0f to tintHalus.copy(alpha = if (Tampilan.darkTheme) 0.90f else 0.95f),
+                        0.48f to tintHalus.copy(alpha = 0.16f),
+                        0.76f to KasetLirikBg,
                     ),
                 ),
         )
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
             LyricsHeader(
                 state = state,
                 memuat = c.memuat,
                 sinkron = c.sinkron,
                 adaLirik = c.baris.isNotEmpty(),
                 layarPenuh = c.layarPenuh,
+                offset = c.offset,
+                opsiSekunderBuka = c.opsiSekunderBuka,
+                onToggleOpsiSekunder = { c.opsiSekunderBuka = !c.opsiSekunderBuka },
+                onKutip = { c.bukaKutip = true },
                 onClose = onClose,
                 onKeluarLayarPenuh = { c.layarPenuh = false },
                 onToggleLayarPenuh = { c.layarPenuh = !c.layarPenuh },
-                offset = c.offset,
-                kalibrasiBuka = c.kalibrasiBuka,
-                onToggleKalibrasi = { c.kalibrasiBuka = !c.kalibrasiBuka },
-                onOffset = c::ubahOffset,
-                latin = c.latin,
-                onToggleLatin = c::toggleLatin,
-                modeTerjemah = c.modeTerjemah,
-                onCycleTerjemah = c::siklusTerjemah,
-                ukuran = c.ukuran,
-                onCycleUkuran = c::siklusUkuran,
-                onLrclib = { c.bukaLrclib = true },
+                onLrclib = {
+                    c.opsiSekunderBuka = false
+                    c.bukaLrclib = true
+                },
                 onImporLrc = {
+                    c.opsiSekunderBuka = false
                     pemilihLrc.launch(arrayOf("text/*", "application/octet-stream", "*/*"))
                 },
-                onHapus = { c.konfirmasiHapus = true },
+                onHapus = {
+                    c.opsiSekunderBuka = false
+                    c.konfirmasiHapus = true
+                },
                 onKasetLyricGagal = { c.galat = "Tidak ada browser untuk membuka KasetLyric" },
             )
 
-            c.galat?.let {
-                ErrorBanner(it)
-                Spacer(Modifier.height(6.dp))
-            }
-
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    c.memuat -> LyricsEmptyView(memuat = true)
-                    c.baris.isEmpty() -> LyricsEmptyView(memuat = false)
+                    c.memuat -> LyricsEmptyView(
+                        memuat = true,
+                        galat = null,
+                        onCobaLagi = { c.muatUlangLirik() },
+                        onCariLrclib = { c.bukaLrclib = true },
+                        onImporLrc = {
+                            pemilihLrc.launch(arrayOf("text/*", "application/octet-stream", "*/*"))
+                        },
+                    )
+                    c.baris.isEmpty() -> LyricsEmptyView(
+                        memuat = false,
+                        galat = c.galat,
+                        onCobaLagi = { c.muatUlangLirik() },
+                        onCariLrclib = { c.bukaLrclib = true },
+                        onImporLrc = {
+                            pemilihLrc.launch(arrayOf("text/*", "application/octet-stream", "*/*"))
+                        },
+                    )
                     c.sinkron -> SyncedLyricsList(
                         baris = c.baris,
                         sinkron = true,
                         aktifIndex = aktifIndex,
+                        positionMs = state.positionMs,
+                        durationMs = state.durationMs,
+                        ikutOtomatis = c.ikutOtomatis,
                         latin = c.latin,
                         ukuran = c.ukuranTeks,
                         modeTerjemah = c.modeTerjemah,
@@ -207,7 +217,6 @@ fun LyricsPanel(
                         offset = c.offset,
                         listState = listState,
                         layarPenuh = c.layarPenuh,
-                        menungguIntro = menungguIntro,
                         onSeek = onSeek,
                         onUserScroll = { c.ikutOtomatis = false },
                     )
@@ -223,7 +232,9 @@ fun LyricsPanel(
 
                 if (c.memuatTerjemah) {
                     Row(
-                        Modifier.align(Alignment.BottomStart).padding(8.dp),
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(horizontal = KasetTepi.Layar, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         LoadingDot()
@@ -231,73 +242,102 @@ fun LyricsPanel(
                         Text("MENERJEMAHKAN…", style = Mono10, color = KasetLirikMuted)
                     }
                 }
-            }
 
-            if (c.baris.isNotEmpty() && !c.sinkron) {
-                Text(
-                    "Lirik ini tidak bertimestamp — klik tidak akan melompat.",
-                    style = Mono10,
-                    color = KasetLirikMuted,
-                    modifier = Modifier.padding(start = KasetTepi.Layar, top = 4.dp),
-                )
-            }
-
-            Column(Modifier.fillMaxWidth()) {
-                AnimatedVisibility(
+                // Tombol mengambang IKUTI LIRIK setelah pengguna scroll manual.
+                androidx.compose.animation.AnimatedVisibility(
                     visible = c.sinkron && !c.ikutOtomatis,
                     enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.94f),
                     exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.94f),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp),
                 ) {
                     Row(
                         Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        Row(
-                            Modifier
-                                .clip(ChamferShape(KasetSudut.Kecil))
-                                .background(KasetLirikPill)
-                                .border(1.dp, KasetLirikBorder, ChamferShape(KasetSudut.Kecil))
-                                .clickable(role = Role.Button) {
-                                    c.ikutOtomatis = true
-                                    scope.launch {
-                                        runCatching {
-                                            if (aktifIndex >= 0) {
-                                                val tinggi =
-                                                    listState.layoutInfo.viewportSize.height
-                                                listState.animateScrollToItem(
-                                                    (aktifIndex - 1).coerceAtLeast(0),
-                                                    -(tinggi * 0.32f).toInt(),
-                                                )
-                                            } else {
-                                                listState.animateScrollToItem(0)
-                                            }
+                            .defaultMinSize(minHeight = 44.dp)
+                            .clip(ChamferShape(KasetSudut.Kecil))
+                            .background(KasetLirikAccent)
+                            .border(1.dp, KasetLirikAccentInk, ChamferShape(KasetSudut.Kecil))
+                            .clickable(role = Role.Button) {
+                                c.ikutOtomatis = true
+                                scope.launch {
+                                    runCatching {
+                                        if (aktifIndex >= 0) {
+                                            val tinggi = listState.layoutInfo.viewportSize.height
+                                            listState.animateScrollToItem(
+                                                (aktifIndex - 1).coerceAtLeast(0),
+                                                -(tinggi * 0.33f).toInt(),
+                                            )
+                                        } else {
+                                            listState.animateScrollToItem(0)
                                         }
                                     }
                                 }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(KasetLirikAccent),
-                            )
-                            Text(
-                                "IKUTI LIRIK",
-                                style = Mono10,
-                                color = KasetLirikText,
-                            )
-                        }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(KasetLirikAccentInk),
+                        )
+                        Text(
+                            "IKUTI LIRIK",
+                            style = Mono10.copy(fontWeight = FontWeight.Bold),
+                            color = KasetLirikAccentInk,
+                        )
                     }
                 }
             }
 
-            LyricsTransportBar(state, onToggle, onSeek)
+            if (c.baris.isNotEmpty() && !c.sinkron) {
+                Text(
+                    "Lirik teks polos: tanpa penanda waktu.",
+                    style = Mono10,
+                    color = KasetLirikMuted,
+                    modifier = Modifier.padding(
+                        start = KasetTepi.Layar,
+                        top = 2.dp,
+                        bottom = 6.dp,
+                    ),
+                )
+            }
+
+            LyricsTransportBar(
+                state = state,
+                offset = c.offset,
+                kalibrasiBuka = c.kalibrasiBuka,
+                onToggleKalibrasi = { c.kalibrasiBuka = !c.kalibrasiBuka },
+                onOffset = c::ubahOffset,
+                latin = c.latin,
+                onToggleLatin = c::toggleLatin,
+                modeTerjemah = c.modeTerjemah,
+                onCycleTerjemah = c::siklusTerjemah,
+                ukuran = c.ukuran,
+                onCycleUkuran = c::siklusUkuran,
+                onToggle = onToggle,
+                onPrev = onPrev,
+                onNext = onNext,
+                onSeek = onSeek,
+            )
         }
+    }
+
+    if (c.bukaKutip && c.baris.isNotEmpty()) {
+        LyricsQuoteSheet(
+            title = state.title,
+            artist = state.artist,
+            baris = c.baris,
+            terjemahan = c.terjemahan,
+            sinkron = c.sinkron,
+            aktifIndex = aktifIndex,
+            latin = c.latin,
+            modeTerjemah = c.modeTerjemah,
+            onTutup = { c.bukaKutip = false },
+        )
     }
 
     if (c.bukaLrclib) {

@@ -122,14 +122,23 @@ val KasetLcdMuted = Color(0xFF949BA6)
 val KasetVuPeak = Color(0xFFFF5C52)
 
 // ------------------------------------------------------------ panel lirik
-// Panel lirik selalu gelap (dua tema): gradasi tint cover meluruh ke dasar ini.
-val KasetLirikBg = Color(0xFF0B0C0E)
-val KasetLirikText = Color(0xFFFFFFFF)
-val KasetLirikMuted = Color(0xFF9AA0AA)
+// Token permukaan lirik semantik penuh untuk kedua tema (Terminal Malam &
+// Terminal Kertas). Seluruh pasangan teks >= 5.30:1 (WCAG 2.2 AA).
+val KasetLirikBg: Color get() = dek(0xFF0C0D10, 0xFFF3F2EC)
+val KasetLirikTint: Color get() = dek(0xFF1D222B, 0xFFE5E2D7)
+val KasetLirikPanel: Color get() = dek(0xFF14161B, 0xFFFFFFFF)
+val KasetLirikText: Color get() = dek(0xFFF4F5F8, 0xFF121417)
+val KasetLirikNear: Color get() = dek(0xFFB8BEC8, 0xFF383C44)
+val KasetLirikMuted: Color get() = dek(0xFF8E95A2, 0xFF525761)
 val KasetLirikAccent = Color(0xFFFFE600)
-val KasetLirikPill = Color(0x1FFFFFFF)
-val KasetLirikBorder = Color(0x1AFFFFFF)
-val KasetLirikTrack = Color(0x24FFFFFF)
+val KasetLirikAccentInk: Color get() = dek(0xFF0C0D10, 0xFF121417)
+val KasetLirikAccentText: Color get() = dek(0xFFFFE600, 0xFF6B5300)
+val KasetLirikAccentSoft: Color get() = dek(0x21FFE600, 0x47FFE600)
+val KasetLirikSegFill: Color get() = dek(0xFFFFE600, 0xFF121417)
+val KasetLirikSegEmpty: Color get() = dek(0xFF2F3542, 0xFFC9C5B9)
+val KasetLirikPill: Color get() = dek(0xFF1B1E25, 0xFFE8E6DD)
+val KasetLirikBorder: Color get() = dek(0xFF2C313C, 0xFFCFCBC0)
+val KasetLirikTrack: Color get() = dek(0xFF2F3542, 0xFFC9C5B9)
 
 // ------------------------------------------------------------------- font
 

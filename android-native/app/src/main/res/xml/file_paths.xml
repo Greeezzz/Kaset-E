@@ -3,4 +3,7 @@
     <cache-path
         name="recap_cards"
         path="recap/" />
+    <cache-path
+        name="quote_cards"
+        path="quotes/" />
 </paths>

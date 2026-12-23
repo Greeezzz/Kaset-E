@@ -358,6 +358,8 @@ fun KasetApp() {
                     },
                     tiltEnabled = prefs.tiltEnabled,
                     onTiltToggle = { prefs.tiltEnabled = !prefs.tiltEnabled },
+                    labelCover = prefs.cassetteLabelCover,
+                    onLabelCoverChange = { prefs.cassetteLabelCover = it },
                     onArtist = { model.bukaArtis(it) },
                     onAudio = { audioEngine = true },
                     eqAktif = model.audio?.eqEnabled == true,
@@ -467,6 +469,8 @@ fun KasetApp() {
                     onClose = { lirik = false },
                     onSeek = { playback.seekTo(it) },
                     onToggle = putarJeda,
+                    onPrev = { playback.previous() },
+                    onNext = { playback.next() },
                 )
             }
         }

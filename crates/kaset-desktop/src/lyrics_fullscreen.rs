@@ -1,13 +1,13 @@
-//! Mode lirik layar penuh.
+//! Mode lirik layar penuh — panggung asimetris 2-zona.
 //!
 //! Overlay penuh di atas seluruh shell. State lirik tetap milik `Root`; modul
-//! ini hanya mengatur tata letak sinematik, ukuran teks, dan kontrol transport.
-//! Semua warna memakai token tema supaya tetap terbaca di `Terminal Kertas`.
+//! ini mengatur komposisi 2-zona (>= 900px), ukuran teks, Mode Redup dark room
+//! bagi pengguna tema terang, serta kontrol transport & kalibrasi offset.
 
 use gpui::{div, prelude::*, px, Context, Div, MouseButton, SharedString, Window};
 
 use crate::audio::PlaybackStatus;
-use crate::{assets, lyrics, player_bar, scrollbar, theme, ui, Root};
+use crate::{assets, covers, lyrics, player_bar, scrollbar, theme, ui, Root};
 
 fn fmt(ms: u64) -> String {
     let s = ms / 1000;
@@ -22,40 +22,728 @@ fn size_px(idx: usize) -> (f32, f32, f32, f32) {
     }
 }
 
-/// Chip kecil untuk grup kontrol header.
-fn chip(id: &'static str, label: &str, on: bool, accent: bool) -> gpui::Stateful<Div> {
+/// Chip kontrol kompak memakai `theme::LirikPalette` agar tetap tajam di
+/// Terminal Malam, Terminal Kertas, maupun Mode Redup.
+fn chip(id: &'static str, label: &str, on: bool, pal: theme::LirikPalette) -> gpui::Stateful<Div> {
     div()
         .id(id)
         .cursor_pointer()
-        .h(px(24.0))
-        .px_2()
+        .h(px(26.0))
+        .px_2p5()
         .flex()
         .items_center()
         .rounded(theme::r_micro())
         .font_family(theme::font_mono())
         .text_size(theme::ts_label())
         .font_weight(gpui::FontWeight::BOLD)
-        .bg(if on {
-            theme::lirik_aksen()
-        } else {
-            theme::lirik_garis(0.07)
-        })
-        .text_color(if on {
-            theme::lirik_dasar()
-        } else if accent {
-            theme::lirik_aksen()
-        } else {
-            theme::lirik_redup()
-        })
+        .bg(if on { pal.accent } else { pal.panel })
+        .border_1()
+        .border_color(if on { pal.accent_ink } else { pal.line })
+        .text_color(if on { pal.accent_ink } else { pal.ink_near })
         .hover(|s| {
             if on {
-                s.opacity(0.88)
+                s.opacity(0.9)
             } else {
-                s.bg(theme::lirik_garis(0.11))
-                    .text_color(theme::lirik_putih())
+                s.bg(pal.hover).text_color(pal.ink)
             }
         })
         .child(SharedString::from(label.to_string()))
+}
+
+/// Bingkai corner brackets adaptif `pal.ink` untuk sampul lagu.
+fn bracketed_cover(el: Div, pal: theme::LirikPalette) -> Div {
+    let siku = |atas: bool| {
+        let d = div()
+            .absolute()
+            .w(px(12.0))
+            .h(px(12.0))
+            .border_color(pal.ink);
+        if atas {
+            d.top(px(-2.0)).left(px(-2.0)).border_t_2().border_l_2()
+        } else {
+            d.bottom(px(-2.0)).right(px(-2.0)).border_b_2().border_r_2()
+        }
+    };
+    div()
+        .relative()
+        .p(px(2.0))
+        .flex_none()
+        .child(el)
+        .child(siku(true))
+        .child(siku(false))
+}
+
+/// Baris tombol kalibrasi offset (`-500 / -100 / 0 / +100 / +500 ms`) + aksi lirik.
+fn render_calib_drawer(pal: theme::LirikPalette, root: &Root, cx: &mut Context<Root>) -> Div {
+    let btn = |id: &'static str, label: &'static str, on: bool| {
+        div()
+            .id(id)
+            .cursor_pointer()
+            .h(px(26.0))
+            .px_2()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::r_micro())
+            .font_family(theme::font_mono())
+            .text_size(theme::ts_label())
+            .font_weight(gpui::FontWeight::BOLD)
+            .bg(if on { pal.accent } else { pal.bg })
+            .border_1()
+            .border_color(if on { pal.accent_ink } else { pal.line })
+            .text_color(if on { pal.accent_ink } else { pal.ink_near })
+            .hover(|s| s.bg(pal.hover).text_color(pal.ink))
+            .child(label)
+    };
+
+    div()
+        .w_full()
+        .p_3()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .bg(pal.panel)
+        .border_1()
+        .border_color(pal.line)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_mono())
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(pal.ink_far)
+                        .child("OFFSET SINKRONISASI"),
+                )
+                .child(
+                    div()
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_mono())
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(pal.accent_text)
+                        .child(SharedString::from(lyrics::label_offset(root.lyrics_offset))),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap_1p5()
+                .child(
+                    btn("fs-off-m05", "-500", false)
+                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(-500, cx))),
+                )
+                .child(
+                    btn("fs-off-m01", "-100", false)
+                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(-100, cx))),
+                )
+                .child(
+                    btn("fs-off-0", "0ms", root.lyrics_offset != 0)
+                        .on_click(cx.listener(|this, _, _w, cx| this.reset_lyrics_offset(cx))),
+                )
+                .child(
+                    btn("fs-off-p01", "+100", false)
+                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(100, cx))),
+                )
+                .child(
+                    btn("fs-off-p05", "+500", false)
+                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(500, cx))),
+                ),
+        )
+        .child(
+            div()
+                .pt_2()
+                .border_t_1()
+                .border_color(pal.line)
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap_1p5()
+                .child(btn("fs-cari", "CARI LRCLIB", false).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.buka_cari_lirik(window, cx);
+                    },
+                )))
+                .child(
+                    btn("fs-impor", "IMPOR .LRC", false)
+                        .on_click(cx.listener(|this, _, _w, cx| this.pick_lyrics_file(cx))),
+                )
+                .child(
+                    btn("fs-hapus", "HAPUS", false)
+                        .on_click(cx.listener(|this, _, _w, cx| this.hapus_lirik(cx))),
+                ),
+        )
+}
+
+/// Kontrol seekbar + PREV / PLAY-PAUSE / NEXT.
+fn render_transport(
+    pal: theme::LirikPalette,
+    root: &Root,
+    playing: bool,
+    pos: u64,
+    total: u64,
+    frac: f64,
+    cx: &mut Context<Root>,
+) -> Div {
+    let bounds = root.fs_seek_bounds.clone();
+    let seek = div()
+        .relative()
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(22.0))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .on_children_prepainted({
+            let slot = bounds.clone();
+            move |b, _w, _cx| {
+                if let Some(first) = b.first() {
+                    slot.set(*first);
+                }
+            }
+        })
+        .id("fs-seek")
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener({
+                let slot = bounds.clone();
+                move |this, ev: &gpui::MouseDownEvent, _w, cx| {
+                    let f = player_bar::frac_di(slot.get(), ev.position);
+                    this.seek_frac_commit(f, cx);
+                }
+            }),
+        )
+        .child(
+            div().w_full().h(px(4.0)).bg(pal.seg_empty).child(
+                div()
+                    .h_full()
+                    .w(gpui::relative(frac as f32))
+                    .bg(pal.seg_fill),
+            ),
+        );
+
+    let nav_btn = |id: &'static str, icon_name: &'static str| {
+        div()
+            .id(id)
+            .cursor_pointer()
+            .w(px(38.0))
+            .h(px(38.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme::r_micro())
+            .bg(pal.panel)
+            .border_1()
+            .border_color(pal.line)
+            .hover(|s| s.bg(pal.hover))
+            .child(assets::icon(icon_name, 16.0, pal.ink))
+    };
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2p5()
+                .child(
+                    div()
+                        .flex_none()
+                        .min_w(px(34.0))
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_mono())
+                        .text_color(pal.ink_far)
+                        .child(fmt(pos)),
+                )
+                .child(seek)
+                .child(
+                    div()
+                        .flex_none()
+                        .min_w(px(34.0))
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_mono())
+                        .text_color(pal.ink_far)
+                        .text_right()
+                        .child(fmt(total)),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    nav_btn("fs-prev", "prev")
+                        .tooltip(ui::tip("SEBELUMNYA", Some("SHIFT+←")))
+                        .on_click(cx.listener(|this, _, _w, cx| this.tekan_prev(cx))),
+                )
+                .child(
+                    div()
+                        .id("fs-play")
+                        .cursor_pointer()
+                        .flex_1()
+                        .h(px(40.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .rounded(theme::r_micro())
+                        .bg(pal.accent)
+                        .border_1()
+                        .border_color(pal.accent_ink)
+                        .hover(|s| s.opacity(0.9))
+                        .on_click(cx.listener(|this, _, _w, cx| this.tekan_putar(cx)))
+                        .child(assets::icon(
+                            if playing { "pause" } else { "play" },
+                            16.0,
+                            pal.accent_ink,
+                        ))
+                        .child(
+                            div()
+                                .text_size(theme::ts_label())
+                                .font_family(theme::font_mono())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(pal.accent_ink)
+                                .child(if playing { "JEDA" } else { "PUTAR" }),
+                        ),
+                )
+                .child(
+                    nav_btn("fs-next", "next")
+                        .tooltip(ui::tip("BERIKUTNYA", Some("SHIFT+→")))
+                        .on_click(cx.listener(|this, _, _w, cx| this.tekan_next(cx))),
+                ),
+        )
+}
+
+/// Area baca lirik layar penuh dengan rel durasi 4px, fokus 3-tingkat,
+/// timecode hover tipis, serta jeda instrumental intro & tengah lagu.
+fn render_lyrics_stage(
+    root: &Root,
+    pal: theme::LirikPalette,
+    fs: f32,
+    lh: f32,
+    fs_roman: f32,
+    fs_gap: f32,
+    pos: u64,
+    total: u64,
+    cx: &mut Context<Root>,
+) -> Div {
+    match &root.lyrics_state {
+        lyrics::LyricsState::Idle | lyrics::LyricsState::Empty(_) => {
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .p_6()
+                .child(
+                    div()
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_mono())
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(pal.accent_text)
+                        .child("STATUS // LIRIK BELUM TERSEDIA"),
+                )
+                .child(
+                    div()
+                        .text_size(theme::ts_title())
+                        .text_color(pal.ink_far)
+                        .child("Putar lagu atau cari lirik manual dari LRCLIB."),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .child(chip("fs-empty-cari", "CARI LRCLIB", true, pal).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.buka_cari_lirik(window, cx);
+                            }),
+                        ))
+                        .child(
+                            chip("fs-empty-impor", "IMPOR .LRC", false, pal)
+                                .on_click(cx.listener(|this, _, _w, cx| this.pick_lyrics_file(cx))),
+                        ),
+                )
+        }
+        lyrics::LyricsState::Loading => div()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(theme::ts_label())
+                    .font_family(theme::font_mono())
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(pal.accent_text)
+                    .child("SYS//MEMUAT LIRIK · LRCLIB"),
+            )
+            .child(
+                div()
+                    .text_size(theme::ts_body())
+                    .text_color(pal.ink_near)
+                    .child("Memeriksa arsip lokal dan katalog sinkronisasi…"),
+            ),
+        lyrics::LyricsState::Ready(parsed) => {
+            let scroll = root.lyrics_fullscreen_scroll.clone();
+            let eff_pos = pos as i64 + parsed.file_offset_ms + root.lyrics_offset;
+            let active = root.lyrics_active;
+            let mut list = div()
+                .id("lyrics-fullscreen")
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .overflow_y_scroll()
+                .track_scroll(&scroll)
+                .flex()
+                .flex_col()
+                .gap(px(fs_gap * 0.65))
+                .pl(px(32.0))
+                .pr(px(40.0))
+                .pt(px(88.0))
+                .pb(px(120.0))
+                .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _w, cx| {
+                    let d = f32::from(ev.delta.pixel_delta(px(1.0)).y);
+                    if d.abs() > 0.5 {
+                        this.lyrics_user_scrolled = true;
+                        this.lyrics_anim = None;
+                        cx.notify();
+                    }
+                }));
+
+            // Banner intro instrumental sebelum baris pertama.
+            if active.is_none() {
+                if let Some(first) = parsed.lines.first() {
+                    if let Some((remain, lit)) =
+                        lyrics::interlude_state(eff_pos, 0, first.time_ms, true)
+                    {
+                        list = list.child(
+                            div()
+                                .w_full()
+                                .max_w(px(920.0))
+                                .flex_shrink_0()
+                                .child(lyrics::render_interlude_banner(pal, true, remain, lit)),
+                        );
+                    }
+                }
+            }
+
+            for (idx, line) in parsed.lines.iter().enumerate() {
+                let aktif = parsed.is_synced && active == Some(idx);
+                let dist = active.map(|a| idx.abs_diff(a));
+                let roman = if root.lyrics_roman {
+                    root.lyrics_roman_lines.get(idx).cloned().flatten()
+                } else {
+                    None
+                };
+                let terjemah = if root.lyrics_trans {
+                    root.lyrics_trans_lines.get(idx).cloned().flatten()
+                } else {
+                    None
+                };
+                let ts = line.time_ms;
+                let target = (ts - root.lyrics_offset).max(0);
+                let teks_utama = if !root.lyrics_aksara {
+                    roman.clone().unwrap_or_else(|| line.text.clone())
+                } else {
+                    line.text.clone()
+                };
+
+                let next_ms = parsed
+                    .lines
+                    .get(idx + 1)
+                    .map(|l| l.time_ms)
+                    .unwrap_or_else(|| (total as i64).max(ts + 4_000));
+                let progress = if !parsed.is_synced {
+                    0.0
+                } else if aktif {
+                    lyrics::line_progress(eff_pos, ts, next_ms)
+                } else if active.is_some_and(|a| idx < a) {
+                    1.0
+                } else {
+                    0.0
+                };
+
+                // Hierarki fokus 3-tingkat dengan warna solid (WCAG AA >= 5.3:1).
+                let primary_color = if !parsed.is_synced {
+                    pal.ink_near
+                } else if aktif {
+                    pal.ink
+                } else if root.lyrics_user_scrolled || dist == Some(1) {
+                    pal.ink_near
+                } else {
+                    pal.ink_far
+                };
+                let primary_weight = if aktif {
+                    gpui::FontWeight::BOLD
+                } else if !parsed.is_synced || dist == Some(1) {
+                    gpui::FontWeight::SEMIBOLD
+                } else {
+                    gpui::FontWeight::MEDIUM
+                };
+                let rom_color = if aktif || dist == Some(1) || root.lyrics_user_scrolled {
+                    pal.ink_near
+                } else {
+                    pal.ink_far
+                };
+                let tr_color = if aktif {
+                    pal.ink
+                } else if dist == Some(1) || root.lyrics_user_scrolled {
+                    pal.ink_near
+                } else {
+                    pal.ink_far
+                };
+
+                let grp = SharedString::from(format!("fs-grp-{idx}"));
+
+                let rail = div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .bottom_0()
+                    .w(px(4.0))
+                    .overflow_hidden()
+                    .bg(if aktif {
+                        pal.seg_empty
+                    } else {
+                        pal.line.opacity(0.45)
+                    })
+                    .when(progress > 0.0, |el| {
+                        el.child(div().w_full().h(gpui::relative(progress)).bg(if aktif {
+                            pal.seg_fill
+                        } else {
+                            pal.ink_far.opacity(0.4)
+                        }))
+                    });
+
+                let mut text_col = div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .flex_shrink_0()
+                            .text_size(px(fs))
+                            .line_height(px(lh))
+                            .font_family(theme::font_body())
+                            .font_weight(primary_weight)
+                            .text_color(primary_color)
+                            .when(!aktif, |el| el.hover(|s| s.text_color(pal.ink)))
+                            .child(SharedString::from(teks_utama)),
+                    );
+
+                if root.lyrics_aksara {
+                    if let Some(r) = roman {
+                        text_col = text_col.child(
+                            div()
+                                .w_full()
+                                .min_w(px(0.0))
+                                .flex_shrink_0()
+                                .text_size(px(fs_roman))
+                                .font_family(theme::font_mono())
+                                .line_height(px(fs_roman * 1.35))
+                                .text_color(rom_color)
+                                .child(SharedString::from(r)),
+                        );
+                    }
+                }
+                if let Some(t) = terjemah {
+                    text_col = text_col.child(
+                        div()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .flex_shrink_0()
+                            .mt(px(2.0))
+                            .pl(px(10.0))
+                            .border_l(px(2.0))
+                            .border_color(if aktif { pal.accent_text } else { pal.line })
+                            .text_size(px((fs * 0.62).max(14.0)))
+                            .line_height(px((fs * 0.88).max(20.0)))
+                            .font_family(theme::font_body())
+                            .text_color(tr_color)
+                            .child(SharedString::from(t)),
+                    );
+                }
+
+                // Baris bersih: tanpa border 4 sisi, tanpa chamfer, timecode tipis saat hover.
+                // `flex_shrink_0()` + `min_h` menjaga tinggi dinamis tanpa saling tumpang tindih.
+                let mut item = div()
+                    .id(SharedString::from(format!("fs-lyr-{idx}")))
+                    .group(grp.clone())
+                    .relative()
+                    .w_full()
+                    .max_w(px(920.0))
+                    .min_h(px(lh + 20.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap_3p5()
+                    .pl(px(18.0))
+                    .pr(px(14.0))
+                    .py(px(10.0))
+                    .when(aktif, |el| el.bg(pal.accent_soft))
+                    .when(!aktif, |el| el.hover(|s| s.bg(pal.hover)))
+                    .child(rail)
+                    .child(text_col)
+                    .when(parsed.is_synced, |el| {
+                        el.child(
+                            div()
+                                .flex_none()
+                                .pt(px(6.0))
+                                .text_size(theme::ts_label())
+                                .font_family(theme::font_mono())
+                                .text_color(if aktif { pal.ink_near } else { pal.ink_far })
+                                .opacity(if aktif { 0.85 } else { 0.0 })
+                                .group_hover(grp, |s| s.opacity(0.85))
+                                .child(SharedString::from(lyrics::fmt_ts(ts))),
+                        )
+                    });
+
+                if parsed.is_synced {
+                    item = item
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _w, cx| {
+                            this.lyrics_user_scrolled = false;
+                            this.seek_to_ms(target, cx);
+                        }));
+                }
+                list = list.child(item);
+
+                // Banner jeda instrumental di tengah lagu (celah >= 8.5 detik).
+                if aktif {
+                    if let Some(next_line) = parsed.lines.get(idx + 1) {
+                        if let Some((remain, lit)) =
+                            lyrics::interlude_state(eff_pos, ts, next_line.time_ms, false)
+                        {
+                            list =
+                                list.child(div().w_full().max_w(px(920.0)).flex_shrink_0().child(
+                                    lyrics::render_interlude_banner(pal, false, remain, lit),
+                                ));
+                        }
+                    }
+                }
+            }
+
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .overflow_hidden()
+                .child(list)
+                .child(scrollbar::render_free(
+                    &root.lirik_fs_scroll_model,
+                    &root.lyrics_fullscreen_scroll,
+                    cx,
+                ))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(0.0))
+                        .left(px(0.0))
+                        .right(px(0.0))
+                        .h(px(56.0))
+                        .bg(gpui::linear_gradient(
+                            180.0,
+                            gpui::linear_color_stop(pal.bg, 0.0),
+                            gpui::linear_color_stop(pal.bg.opacity(0.0), 1.0),
+                        )),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom(px(0.0))
+                        .left(px(0.0))
+                        .right(px(0.0))
+                        .h(px(64.0))
+                        .bg(gpui::linear_gradient(
+                            0.0,
+                            gpui::linear_color_stop(pal.bg, 0.0),
+                            gpui::linear_color_stop(pal.bg.opacity(0.0), 1.0),
+                        )),
+                )
+                .when(root.lyrics_user_scrolled, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .bottom(px(18.0))
+                            .left(px(0.0))
+                            .right(px(0.0))
+                            .flex()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .id("fs-kembali")
+                                    .occlude()
+                                    .cursor_pointer()
+                                    .h(px(36.0))
+                                    .px_5()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .rounded(theme::r_micro())
+                                    .bg(pal.accent)
+                                    .border_1()
+                                    .border_color(pal.accent_ink)
+                                    .shadow_lg()
+                                    .text_size(theme::ts_label())
+                                    .font_family(theme::font_mono())
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(pal.accent_ink)
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .on_mouse_up(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .on_click(cx.listener(|this, _, _w, cx| {
+                                        cx.stop_propagation();
+                                        this.kembali_ke_baris_aktif(cx)
+                                    }))
+                                    .child(
+                                        div()
+                                            .w(px(6.0))
+                                            .h(px(6.0))
+                                            .rounded_full()
+                                            .bg(pal.accent_ink),
+                                    )
+                                    .child("IKUTI LIRIK"),
+                            ),
+                    )
+                })
+        }
+    }
 }
 
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
@@ -80,12 +768,18 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     };
     let (fs, lh, fs_roman, fs_gap) = size_px(root.lyrics_fs_size);
     let dim = root.lyrics_dim;
-    let mixed = match &root.lyrics_state {
-        lyrics::LyricsState::Ready(p) => p
-            .lines
-            .iter()
-            .any(|l| l.text.chars().any(|c| c as u32 > 0x7F)),
+    let pal = theme::lirik_palette(dim);
+    let wide = f32::from(window.viewport_size().width) >= 900.0;
+    let has_non_latin = match &root.lyrics_state {
+        lyrics::LyricsState::Ready(p) => lyrics::has_non_latin_script(p),
         _ => false,
+    };
+    let (status, synced) = match &root.lyrics_state {
+        lyrics::LyricsState::Ready(p) if p.is_synced => ("LRCLIB · TERSINKRON", true),
+        lyrics::LyricsState::Ready(_) => ("TEKS POLOS", false),
+        lyrics::LyricsState::Loading => ("MEMUAT", false),
+        lyrics::LyricsState::Empty(_) => ("KOSONG", false),
+        lyrics::LyricsState::Idle => ("SIAP", false),
     };
 
     let mut body = div()
@@ -95,18 +789,19 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
         .flex_col()
         .relative()
         .occlude()
-        .bg(theme::lirik_dasar())
-        .text_color(theme::lirik_putih());
+        .bg(pal.bg)
+        .text_color(pal.ink);
 
-    // Gradasi tint cover yang sudah di-clamp `kaset_core::warna_cover`:
-    // memudar ke dasar gelap di tengah, tidak ada gambar blur (warna saja).
-    let tint = if video_id.is_empty() {
-        theme::lirik_dasar()
-    } else {
+    // Wash ambient atas: mode gelap & Mode Redup memakai tint cover ter-clamp,
+    // Terminal Kertas memakai kertas hangat agar kontras >= 5.3:1.
+    let use_cover_tint = dim || theme::mode() == theme::Mode::Dark;
+    let tint = if use_cover_tint && !video_id.is_empty() {
         root.covers
             .ambient(&video_id)
             .map(|w| gpui::Hsla { a: 1.0, ..w })
-            .unwrap_or_else(theme::lirik_dasar)
+            .unwrap_or(pal.tint)
+    } else {
+        pal.tint
     };
     body = body.child(
         div()
@@ -117,219 +812,103 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
             .bottom(px(0.0))
             .bg(gpui::linear_gradient(
                 180.0,
-                gpui::linear_color_stop(tint.opacity(if dim { 0.80 } else { 0.95 }), 0.0),
-                gpui::linear_color_stop(tint.opacity(0.0), 0.62),
+                gpui::linear_color_stop(tint.opacity(if dim { 0.72 } else { 0.88 }), 0.0),
+                gpui::linear_color_stop(pal.bg.opacity(0.0), 0.56),
             )),
     );
-    {
-        let grid = theme::lirik_garis(0.03);
-        let mut lapis = div()
-            .absolute()
-            .top(px(0.0))
-            .left(px(0.0))
-            .right(px(0.0))
-            .bottom(px(0.0))
-            .flex()
-            .flex_col();
-        for _ in 0..40 {
-            lapis = lapis.child(div().w_full().h(px(24.0)).border_b_1().border_color(grid));
-        }
-        body = body.child(lapis);
-    }
 
-    // Header ringkas: tutup (chevron), judul + status, pil KALIBRASI.
-    let (status, synced) = match &root.lyrics_state {
-        lyrics::LyricsState::Ready(p) if p.is_synced => ("TERSINKRON", true),
-        lyrics::LyricsState::Ready(_) => ("TEKS BIASA", false),
-        lyrics::LyricsState::Loading => ("MEMUAT", false),
-        lyrics::LyricsState::Empty(_) => ("KOSONG", false),
-        lyrics::LyricsState::Idle => ("SIAP", false),
-    };
-    body = body
+    // Top bar ringkas (h 48px): badge FS // 2-ZONA + toggle tampilan + ESC.
+    let topbar = div()
+        .w_full()
+        .min_h(px(48.0))
+        .flex_shrink_0()
+        .px_5()
+        .py_2()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .bg(pal.panel.opacity(0.92))
+        .border_b_1()
+        .border_color(pal.line)
         .child(
             div()
-                .w_full()
-                .flex_shrink_0()
-                .px_6()
-                .pt(px(14.0))
-                .pb(px(12.0))
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_3()
+                .gap_2p5()
                 .child(
                     div()
-                        .id("fs-tutup")
-                        .tooltip(ui::tip("TUTUP LIRIK FULLSCREEN", Some("F / ESC")))
-                        .cursor_pointer()
-                        .w(px(30.0))
-                        .h(px(30.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
+                        .px_2()
+                        .py(px(2.0))
                         .rounded(theme::r_micro())
-                        .hover(|s| s.bg(theme::lirik_garis(0.06)))
-                        .on_click(cx.listener(|this, _, _w, cx| this.toggle_fullscreen_lyrics(cx)))
-                        .child(
-                            div()
-                                .text_size(theme::ts_title())
-                                .font_family(theme::font_mono())
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme::lirik_putih())
-                                .child("⌄"),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.0))
-                        .child(
-                            div()
-                                .text_size(px(17.0))
-                                .line_height(px(21.0))
-                                .font_family(theme::font_body())
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme::lirik_putih())
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .line_clamp(1)
-                                .child(SharedString::from(title)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_1p5()
-                                .child(div().w(px(5.0)).h(px(5.0)).rounded_full().bg(if synced {
-                                    theme::lirik_aksen()
-                                } else {
-                                    theme::lirik_redup().opacity(0.6)
-                                }))
-                                .child(
-                                    div()
-                                        .text_size(theme::ts_label())
-                                        .font_family(theme::font_mono())
-                                        .text_color(theme::lirik_aksen())
-                                        .child(SharedString::from(status)),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(theme::ts_label())
-                                        .font_family(theme::font_mono())
-                                        .text_color(theme::lirik_redup())
-                                        .child(SharedString::from(format!(
-                                            "· {} · {}",
-                                            artist,
-                                            lyrics::label_offset(root.lyrics_offset)
-                                        ))),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("fs-calib")
-                        .cursor_pointer()
-                        .h(px(30.0))
-                        .px_3()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .rounded(theme::r_micro())
-                        .bg(if root.lyrics_tools {
-                            theme::lirik_aksen()
-                        } else {
-                            theme::lirik_garis(0.07)
-                        })
-                        .border_1()
-                        .border_color(if root.lyrics_tools {
-                            theme::lirik_aksen()
-                        } else {
-                            theme::lirik_garis(0.10)
-                        })
-                        .hover(|s| s.bg(theme::lirik_garis(0.11)))
-                        .on_click(cx.listener(|this, _, _w, cx| {
-                            this.lyrics_tools = !this.lyrics_tools;
-                            cx.notify();
-                        }))
-                        .child(
-                            div()
-                                .text_size(theme::ts_label())
-                                .font_family(theme::font_mono())
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(if root.lyrics_tools {
-                                    theme::lirik_dasar()
-                                } else {
-                                    theme::lirik_putih()
-                                })
-                                .child("≡ ATUR LIRIK"),
-                        ),
-                ),
-        )
-        .child(div().w_full().h(px(1.0)).bg(theme::lirik_garis(0.06)));
-
-    // Laci kalibrasi: semua kontrol sekunder, layar utama tetap bersih.
-    if root.lyrics_tools {
-        body = body.child(
-            div()
-                .w_full()
-                .flex_shrink_0()
-                .px_6()
-                .py_2()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .flex_wrap()
-                .bg(theme::lirik_dasar().opacity(0.55))
-                .border_b_1()
-                .border_color(theme::lirik_garis(0.07))
-                .child(
-                    div()
+                        .bg(pal.accent)
                         .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
-                        .text_color(theme::lirik_redup())
-                        .child(SharedString::from(format!(
-                            "OFFSET: {}",
-                            lyrics::label_offset(root.lyrics_offset)
-                        ))),
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(pal.accent_ink)
+                        .child("FS // 2-ZONA"),
                 )
+                .when(wide, |el| {
+                    el.child(
+                        div()
+                            .text_size(theme::ts_label())
+                            .font_family(theme::font_mono())
+                            .text_color(pal.ink_far)
+                            .child(if synced {
+                                "TITIK BACA 34%"
+                            } else {
+                                "MODE BACA"
+                            }),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_1p5()
                 .child(
-                    ui::ghost("fs-off-m1", "-1 dtk")
-                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(-1000, cx))),
+                    chip(
+                        "fs-dim",
+                        if dim { "REDUP: ON" } else { "MODE REDUP" },
+                        dim,
+                        pal,
+                    )
+                    .on_click(cx.listener(|this, _, _w, cx| {
+                        this.lyrics_dim = !this.lyrics_dim;
+                        cx.notify();
+                    })),
                 )
-                .child(
-                    ui::ghost("fs-off-m01", "-100ms")
-                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(-100, cx))),
-                )
-                .child(
-                    ui::ghost("fs-off-0", "NOL")
-                        .on_click(cx.listener(|this, _, _w, cx| this.reset_lyrics_offset(cx))),
-                )
-                .child(
-                    ui::ghost("fs-off-p01", "+100ms")
-                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(100, cx))),
-                )
-                .child(
-                    ui::ghost("fs-off-p1", "+1 dtk")
-                        .on_click(cx.listener(|this, _, _w, cx| this.set_lyrics_offset(1000, cx))),
-                )
-                .child(div().w(px(12.0)))
+                .when(has_non_latin, |el| {
+                    el.child(
+                        chip("fs-aksara", "AKSARA", root.lyrics_aksara, pal)
+                            .on_click(cx.listener(|this, _, _w, cx| this.toggle_aksara(cx))),
+                    )
+                    .child(
+                        chip("fs-roman", "LATIN", root.lyrics_roman, pal)
+                            .on_click(cx.listener(|this, _, _w, cx| this.toggle_roman(cx))),
+                    )
+                })
                 .child(
                     chip(
                         "fs-trans",
-                        match root.lyrics_lang.as_str() {
-                            "en" => "TERJEMAH: EN",
-                            _ => "TERJEMAH: ID",
+                        if !root.lyrics_trans {
+                            "TERJEMAH: OFF"
+                        } else if root.lyrics_lang == "en" {
+                            "TERJEMAH: EN"
+                        } else {
+                            "TERJEMAH: ID"
                         },
                         root.lyrics_trans,
-                        false,
+                        pal,
                     )
                     .on_click(cx.listener(|this, _, _w, cx| {
-                        // OFF → ID → EN → OFF
+                        // OFF -> ID -> EN -> OFF
                         if !this.lyrics_trans {
                             this.toggle_terjemahan(cx);
                         } else if this.lyrics_lang == "id" {
@@ -339,16 +918,6 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                         }
                     })),
                 )
-                .child(
-                    chip("fs-roman", "LATIN", root.lyrics_roman, false)
-                        .on_click(cx.listener(|this, _, _w, cx| this.toggle_roman(cx))),
-                )
-                .when(mixed, |el| {
-                    el.child(
-                        chip("fs-aksara", "AKSARA", root.lyrics_aksara, false)
-                            .on_click(cx.listener(|this, _, _w, cx| this.toggle_aksara(cx))),
-                    )
-                })
                 .children([("S", 0usize), ("M", 1), ("L", 2)].map(|(l, i)| {
                     chip(
                         match i {
@@ -358,42 +927,265 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                         },
                         l,
                         root.lyrics_fs_size == i,
-                        false,
+                        pal,
                     )
                     .on_click(cx.listener(move |this, _, _w, cx| {
                         this.set_lyrics_fs_size(i, cx);
                     }))
                 }))
-                .child(
-                    chip("fs-dim", "DIM", root.lyrics_dim, false).on_click(cx.listener(
-                        |this, _, _w, cx| {
-                            this.lyrics_dim = !this.lyrics_dim;
-                            cx.notify();
-                        },
-                    )),
-                )
-                .child(div().flex_1())
-                .child(ui::ghost("fs-cari", "CARI LIRIK").on_click(cx.listener(
-                    |this, _, window, cx| {
-                        this.buka_cari_lirik(window, cx);
+                .when(
+                    matches!(&root.lyrics_state, lyrics::LyricsState::Ready(p) if !p.lines.is_empty()),
+                    |el| {
+                        el.child(
+                            chip("fs-quote", "KUTIP", false, pal)
+                                .on_click(cx.listener(|this, _, _w, cx| {
+                                    this.open_quote_dialog(cx);
+                                })),
+                        )
                     },
-                )))
-                .child(
-                    ui::ghost("fs-impor", "IMPOR .LRC")
-                        .on_click(cx.listener(|this, _, _w, cx| this.pick_lyrics_file(cx))),
                 )
                 .child(
-                    ui::ghost("fs-hapus", "HAPUS")
-                        .on_click(cx.listener(|this, _, _w, cx| this.hapus_lirik(cx))),
+                    chip("fs-tutup", "TUTUP [ESC]", false, pal)
+                        .tooltip(ui::tip("TUTUP LIRIK FULLSCREEN", Some("F / ESC")))
+                        .on_click(cx.listener(|this, _, _w, cx| this.toggle_fullscreen_lyrics(cx))),
                 ),
         );
+
+    body = body.child(topbar);
+
+    // Toast sementara (terjemahan / galat).
+    if let Some((pesan, at)) = &root.lyrics_fs_toast {
+        if at.elapsed() < std::time::Duration::from_millis(3500) {
+            body = body.child(
+                div()
+                    .absolute()
+                    .top(px(62.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .px_4()
+                            .py_2()
+                            .rounded(theme::r_micro())
+                            .bg(pal.panel)
+                            .border_1()
+                            .border_color(pal.accent_text)
+                            .text_size(theme::ts_label())
+                            .font_family(theme::font_mono())
+                            .text_color(pal.ink)
+                            .child(SharedString::from(pesan.clone())),
+                    ),
+            );
+        }
     }
 
-    // Panel cari LRCLIB; lapisan normal tertutup, jadi digambar di sini.
+    let lyrics_stage = render_lyrics_stage(root, pal, fs, lh, fs_roman, fs_gap, pos, total, cx);
+
+    if wide {
+        // Tata letak Asimetris 2-Zona (>= 900px).
+        let left_anchor = div()
+            .id("fs-left-anchor")
+            .w(px(350.0))
+            .flex_none()
+            .h_full()
+            .overflow_y_scroll()
+            .p_6()
+            .flex()
+            .flex_col()
+            .justify_between()
+            .gap_5()
+            .border_r_1()
+            .border_color(pal.line)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(div().flex().child(bracketed_cover(
+                        covers::art(180.0, &video_id, &title, &root.covers),
+                        pal,
+                    )))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(px(26.0))
+                                    .line_height(px(30.0))
+                                    .font_family(theme::font_display())
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(pal.ink)
+                                    .child(SharedString::from(title)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(theme::ts_body())
+                                    .font_family(theme::font_body())
+                                    .text_color(pal.ink_near)
+                                    .child(SharedString::from(artist)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(div().w(px(7.0)).h(px(7.0)).bg(if synced {
+                                pal.accent_text
+                            } else {
+                                pal.ink_far
+                            }))
+                            .child(
+                                div()
+                                    .text_size(theme::ts_label())
+                                    .font_family(theme::font_mono())
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(if synced { pal.accent_text } else { pal.ink_far })
+                                    .child(status),
+                            )
+                            .when(synced && root.lyrics_offset != 0, |el| {
+                                el.child(
+                                    div()
+                                        .text_size(theme::ts_label())
+                                        .font_family(theme::font_mono())
+                                        .text_color(pal.ink_far)
+                                        .child(SharedString::from(format!(
+                                            "· {}",
+                                            lyrics::label_offset(root.lyrics_offset)
+                                        ))),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                chip(
+                                    "fs-calib",
+                                    if root.lyrics_tools {
+                                        "KALIBRASI OFFSET ▾"
+                                    } else {
+                                        "KALIBRASI OFFSET ▸"
+                                    },
+                                    root.lyrics_tools,
+                                    pal,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _w, cx| {
+                                        this.lyrics_tools = !this.lyrics_tools;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .when(root.lyrics_tools, |el| {
+                                el.child(render_calib_drawer(pal, root, cx))
+                            }),
+                    ),
+            )
+            .child(render_transport(pal, root, playing, pos, total, frac, cx));
+
+        body = body.child(
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .flex()
+                .flex_row()
+                .child(left_anchor)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .child(lyrics_stage),
+                ),
+        );
+    } else {
+        // Tata letak sempit (< 900px): header ringkas + panggung lirik penuh + transport bawah.
+        let compact_head = div()
+            .w_full()
+            .flex_shrink_0()
+            .px_4()
+            .py_2p5()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .border_b_1()
+            .border_color(pal.line)
+            .child(covers::art(52.0, &video_id, &title, &root.covers))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_size(theme::ts_title())
+                            .font_family(theme::font_display())
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(pal.ink)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .line_clamp(1)
+                            .child(SharedString::from(title)),
+                    )
+                    .child(
+                        div()
+                            .text_size(theme::ts_label())
+                            .font_family(theme::font_mono())
+                            .text_color(pal.ink_far)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .line_clamp(1)
+                            .child(SharedString::from(format!("{artist} · {status}"))),
+                    ),
+            )
+            .child(
+                chip("fs-calib", "KALIBRASI", root.lyrics_tools, pal).on_click(cx.listener(
+                    |this, _, _w, cx| {
+                        this.lyrics_tools = !this.lyrics_tools;
+                        cx.notify();
+                    },
+                )),
+            );
+
+        body = body
+            .child(compact_head)
+            .when(root.lyrics_tools, |el| {
+                el.child(div().p_3().child(render_calib_drawer(pal, root, cx)))
+            })
+            .child(lyrics_stage)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w_full()
+                    .px_4()
+                    .py_3()
+                    .bg(pal.panel)
+                    .border_t_1()
+                    .border_color(pal.line)
+                    .child(render_transport(pal, root, playing, pos, total, frac, cx)),
+            );
+    }
+
+    // Panel cari LRCLIB; digambar paling akhir agar berada di atas semua lapisan.
     let panel_cari = root.lyrics_search_open.then(|| {
         div()
             .absolute()
-            .top(px(168.0))
+            .top(px(64.0))
             .left(px(0.0))
             .right(px(0.0))
             .flex()
@@ -408,453 +1200,12 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                     .rounded(theme::r_micro())
                     .bg(theme::panel())
                     .border_1()
-                    .border_color(theme::line())
+                    .border_color(theme::line_strong())
                     .child(lyrics::render_search(root, window, cx)),
             )
     });
 
-    // Toast sementara (translation/error), bukan pill permanen.
-    if let Some((pesan, at)) = &root.lyrics_fs_toast {
-        if at.elapsed() < std::time::Duration::from_millis(3500) {
-            body = body.child(
-                div()
-                    .absolute()
-                    .top(px(84.0))
-                    .left(px(0.0))
-                    .right(px(0.0))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .px_4()
-                            .py_2()
-                            .rounded(theme::r_micro())
-                            .bg(theme::lirik_dasar().opacity(0.85))
-                            .border_1()
-                            .border_color(theme::lirik_aksen())
-                            .text_size(theme::ts_label())
-                            .font_family(theme::font_mono())
-                            .text_color(theme::lirik_putih())
-                            .child(SharedString::from(pesan.clone())),
-                    ),
-            );
-        }
-    }
-
-    // Isi lirik.
-    match &root.lyrics_state {
-        lyrics::LyricsState::Idle | lyrics::LyricsState::Empty(_) => {
-            body = body.child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .overflow_hidden()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(16.0))
-                    .text_color(theme::lirik_redup())
-                    .child("Putar lagu untuk melihat lirik."),
-            );
-        }
-        lyrics::LyricsState::Loading => {
-            body = body.child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .overflow_hidden()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(16.0))
-                    .text_color(theme::lirik_aksen())
-                    .child("Memuat lirik…"),
-            );
-        }
-        lyrics::LyricsState::Ready(parsed) => {
-            let scroll = root.lyrics_fullscreen_scroll.clone();
-            let mut list = div()
-                .id("lyrics-fullscreen")
-                .flex_1()
-                .min_h(px(0.0))
-                .w_full()
-                .overflow_y_scroll()
-                .track_scroll(&scroll)
-                .flex()
-                .flex_col()
-                .gap(px(fs_gap))
-                .px(px(28.0))
-                .pr(px(36.0))
-                .pt(px(96.0))
-                .pb(px(96.0))
-                .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _w, cx| {
-                    let d = f32::from(ev.delta.pixel_delta(px(1.0)).y);
-                    if d.abs() > 0.5 {
-                        this.lyrics_user_scrolled = true;
-                        this.lyrics_anim = None;
-                        cx.notify();
-                    }
-                }));
-
-            // Indikator intro ikut alur layout (bukan overlay) supaya tidak
-            // pernah menimpa baris pertama.
-            if root.lyrics_active.is_none()
-                && parsed
-                    .lines
-                    .first()
-                    .map(|l| (pos as i64) + 400 < l.time_ms)
-                    .unwrap_or(false)
-            {
-                let denyut = |fase: f32| {
-                    if !root.animations_enabled {
-                        0.7
-                    } else {
-                        0.25 + 0.75
-                            * (std::f32::consts::TAU * (root.anim_phase + fase))
-                                .sin()
-                                .abs()
-                    }
-                };
-                list = list.child(
-                    div()
-                        .w_full()
-                        .max_w(px(700.0))
-                        .mx_auto()
-                        .px(px(10.0))
-                        .py(px(7.0))
-                        .flex()
-                        .flex_row()
-                        .gap(px(6.0))
-                        .children((0..3).map(|i| {
-                            div()
-                                .w(px(6.0))
-                                .h(px(6.0))
-                                .rounded_full()
-                                .bg(theme::lirik_aksen().opacity(denyut(i as f32 * 0.16)))
-                        })),
-                );
-            }
-            for (idx, line) in parsed.lines.iter().enumerate() {
-                let aktif = root.lyrics_active == Some(idx);
-                let roman = if root.lyrics_roman {
-                    root.lyrics_roman_lines.get(idx).cloned().flatten()
-                } else {
-                    None
-                };
-                let terjemah = if root.lyrics_trans {
-                    root.lyrics_trans_lines.get(idx).cloned().flatten()
-                } else {
-                    None
-                };
-                let ts = line.time_ms;
-                let target = (ts - root.lyrics_offset).max(0);
-                let teks_utama = if !root.lyrics_aksara {
-                    roman.clone().unwrap_or_else(|| line.text.clone())
-                } else {
-                    line.text.clone()
-                };
-
-                // Baris bersih: tanpa kotak timestamp/garis tepi. Titik kuning
-                // kecil sejajar baris pertama hanya muncul saat baris aktif.
-                let mut item = div()
-                    .id(SharedString::from(format!("fs-lyr-{idx}")))
-                    .w_full()
-                    .max_w(px(700.0))
-                    .mx_auto()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .px(px(10.0))
-                    .py(px(7.0))
-                    .rounded(theme::r_micro())
-                    .when(!aktif, |el| {
-                        el.opacity(if dim { 0.30 } else { 0.55 })
-                            .hover(|s| s.opacity(1.0).bg(theme::lirik_garis(0.03)))
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_start()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .w(px(5.0))
-                                    .h(px(5.0))
-                                    .mt(px(lh * 0.42))
-                                    .flex_none()
-                                    .rounded_full()
-                                    .bg(if aktif {
-                                        theme::lirik_aksen()
-                                    } else {
-                                        theme::lirik_dasar().opacity(0.0)
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .text_size(px(fs))
-                                    .line_height(px(lh))
-                                    .font_family(theme::font_body())
-                                    .font_weight(if aktif {
-                                        gpui::FontWeight::BOLD
-                                    } else {
-                                        gpui::FontWeight::MEDIUM
-                                    })
-                                    .text_color(if aktif {
-                                        theme::lirik_putih()
-                                    } else {
-                                        theme::lirik_redup()
-                                    })
-                                    .child(SharedString::from(teks_utama)),
-                            ),
-                    );
-
-                if root.lyrics_aksara {
-                    if let Some(r) = roman {
-                        item = item.child(
-                            div()
-                                .pl(px(13.0))
-                                .text_size(px(fs_roman))
-                                .font_family(theme::font_mono())
-                                .line_height(px(fs_roman * 1.3))
-                                .text_color(theme::lirik_redup())
-                                .opacity(if aktif { 0.85 } else { 0.5 })
-                                .child(SharedString::from(r)),
-                        );
-                    }
-                }
-                if let Some(t) = terjemah {
-                    item = item.child(
-                        div()
-                            .pl(px(13.0))
-                            .text_size(px(fs * 0.65))
-                            .line_height(px(fs * 0.9))
-                            .font_family(theme::font_body())
-                            .text_color(if aktif {
-                                theme::lirik_putih().opacity(0.85)
-                            } else {
-                                theme::lirik_redup()
-                            })
-                            .opacity(if aktif { 0.95 } else { 0.6 })
-                            .child(SharedString::from(t)),
-                    );
-                }
-
-                if parsed.is_synced {
-                    item = item
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _w, cx| {
-                            this.lyrics_user_scrolled = false;
-                            this.seek_to_ms(target, cx);
-                        }));
-                }
-                list = list.child(item);
-            }
-            let stage = div()
-                .relative()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.0))
-                .w_full()
-                .overflow_hidden()
-                .child(list)
-                .child(scrollbar::render_free(
-                    &root.lirik_fs_scroll_model,
-                    &root.lyrics_fullscreen_scroll,
-                    cx,
-                ))
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(0.0))
-                        .left(px(0.0))
-                        .right(px(0.0))
-                        .h(px(64.0))
-                        .bg(gpui::linear_gradient(
-                            180.0,
-                            gpui::linear_color_stop(theme::lirik_dasar(), 0.0),
-                            gpui::linear_color_stop(theme::lirik_dasar().opacity(0.0), 1.0),
-                        )),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .bottom(px(0.0))
-                        .left(px(0.0))
-                        .right(px(0.0))
-                        .h(px(64.0))
-                        .bg(gpui::linear_gradient(
-                            0.0,
-                            gpui::linear_color_stop(theme::lirik_dasar(), 0.0),
-                            gpui::linear_color_stop(theme::lirik_dasar().opacity(0.0), 1.0),
-                        )),
-                )
-                .when(root.lyrics_user_scrolled, |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .bottom(px(18.0))
-                            .left(px(0.0))
-                            .right(px(0.0))
-                            .flex()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .id("fs-kembali")
-                                    .occlude()
-                                    .cursor_pointer()
-                                    .h(px(34.0))
-                                    .px_5()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .gap_2()
-                                    .rounded(theme::r_micro())
-                                    .bg(theme::lirik_dasar().opacity(0.92))
-                                    .border_1()
-                                    .border_color(theme::lirik_garis(0.16))
-                                    .shadow_lg()
-                                    .text_size(theme::ts_label())
-                                    .font_family(theme::font_mono())
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(theme::lirik_putih())
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
-                                    })
-                                    .on_mouse_up(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
-                                    })
-                                    .on_click(cx.listener(|this, _, _w, cx| {
-                                        cx.stop_propagation();
-                                        this.kembali_ke_baris_aktif(cx)
-                                    }))
-                                    .child(
-                                        div()
-                                            .w(px(6.0))
-                                            .h(px(6.0))
-                                            .rounded_full()
-                                            .bg(theme::lirik_aksen()),
-                                    )
-                                    .child("IKUTI LIRIK"),
-                            ),
-                    )
-                });
-            body = body.child(stage);
-        }
-    }
-
-    // Mini transport: play kotak kuning, seek tipis, timestamp kanan.
-    let bounds = root.fs_seek_bounds.clone();
-    let seek = div()
-        .relative()
-        .flex_1()
-        .min_w(px(0.0))
-        .h(px(20.0))
-        .flex()
-        .items_center()
-        .cursor_pointer()
-        .on_children_prepainted({
-            let slot = bounds.clone();
-            move |b, _w, _cx| {
-                if let Some(first) = b.first() {
-                    slot.set(*first);
-                }
-            }
-        })
-        .id("fs-seek")
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener({
-                let slot = bounds.clone();
-                move |this, ev: &gpui::MouseDownEvent, _w, cx| {
-                    let f = player_bar::frac_di(slot.get(), ev.position);
-                    this.seek_frac_commit(f, cx);
-                }
-            }),
-        )
-        .child(
-            div()
-                .w_full()
-                .h(px(3.0))
-                .rounded(theme::r_micro())
-                .bg(theme::lirik_garis(0.12))
-                .child(
-                    div()
-                        .h_full()
-                        .rounded(theme::r_micro())
-                        .w(gpui::relative(frac as f32))
-                        .bg(theme::lirik_aksen()),
-                ),
-        );
-
-    body.child(
-        div()
-            .flex_shrink_0()
-            .w_full()
-            .bg(theme::lirik_dasar().opacity(0.55))
-            .border_t_1()
-            .border_color(theme::lirik_garis(0.06))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(700.0))
-                    .mx_auto()
-                    .px_6()
-                    .py_3()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .id("fs-play")
-                            .cursor_pointer()
-                            .w(px(40.0))
-                            .h(px(40.0))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(theme::r_micro())
-                            .bg(theme::lirik_aksen())
-                            .hover(|s| s.opacity(0.86))
-                            .on_click(cx.listener(|this, _, _w, cx| this.tekan_putar(cx)))
-                            .child(assets::icon(
-                                if playing { "pause" } else { "play" },
-                                17.0,
-                                theme::lirik_dasar(),
-                            )),
-                    )
-                    .child(seek)
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(theme::ts_label())
-                            .font_family(theme::font_mono())
-                            .text_color(theme::lirik_redup())
-                            .child(fmt(pos)),
-                    ),
-            ),
-    )
-    .child(
-        div()
-            .w_full()
-            .h(px(2.0))
-            .bg(theme::lirik_garis(0.06))
-            .child(
-                div()
-                    .h_full()
-                    .w(gpui::relative(frac as f32))
-                    .bg(theme::lirik_aksen().opacity(if dim { 0.35 } else { 0.85 })),
-            ),
-    )
-    // Terakhir supaya berada di atas lirik dan bar bawah.
-    .children(panel_cari)
+    body.children(panel_cari)
 }
 
 #[cfg(test)]
