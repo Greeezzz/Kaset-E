@@ -12,10 +12,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -197,9 +197,7 @@ fun SocialScreen(
         },
     ) {
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding(),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = KasetTepi.Layar, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -575,10 +573,11 @@ private fun SocialComposerCard(
                 )
             }
 
+            // Baris 1: Lampiran lagu & kutipan
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 KasetChip(
                     if (attachTrack && activeTrack != null) {
@@ -594,15 +593,34 @@ private fun SocialComposerCard(
                     aktif = showQuote,
                     onClick = onToggleQuote,
                 )
-                Spacer(Modifier.weight(1f))
+            }
+
+            // Baris 2: Counter karakter di kiri & tombol Posting utuh (anti terpotong) di kanan
+            val canPost = !posting && body.trim().isNotEmpty()
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text("${body.length}/280", style = Mono10, color = KasetInkMuted)
-                KasetButton(
-                    if (posting) I18n.p("Mengirim…", "Posting…") else I18n.p("Posting", "Post"),
-                    onClick = onSubmit,
-                    aksen = true,
-                    kecil = true,
-                    enabled = !posting && body.trim().isNotEmpty(),
-                )
+                Spacer(Modifier.weight(1f))
+                Box(
+                    modifier = Modifier
+                        .widthIn(min = 96.dp)
+                        .heightIn(min = 48.dp)
+                        .clip(CircleShape)
+                        .background(if (canPost) KasetAccent else KasetPanel2)
+                        .clickable(enabled = canPost, role = Role.Button, onClick = onSubmit)
+                        .padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (posting) I18n.p("Mengirim…", "Posting…") else I18n.p("Posting", "Post"),
+                        style = Body13.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (canPost) KasetAccentInk else KasetInkMuted,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
     }
@@ -622,7 +640,9 @@ fun PublicUserRow(
         .take(2)
         .joinToString("")
         .ifBlank { "K" }
-    val avatar = user.avatarUrl?.takeIf { it.isNotBlank() } ?: localAvatarFallback
+    val remoteAvatar = user.avatarUrl?.takeIf { it.isNotBlank() }
+    val primaryAvatar = localAvatarFallback?.takeIf { it.isNotBlank() } ?: remoteAvatar
+    val fallbackAvatar = if (localAvatarFallback != null) remoteAvatar else null
     val jamUnit = I18n.p("j", "h")
 
     Row(
@@ -638,7 +658,8 @@ fun PublicUserRow(
             initials = initials,
             equippedBorder = user.equippedBorder.takeIf { it != "default" && it.isNotBlank() },
             size = 52.dp,
-            photoUrl = avatar,
+            photoUrl = primaryAvatar,
+            fallbackPhotoUrl = fallbackAvatar,
             animated = false,
         )
         Spacer(Modifier.width(12.dp))
@@ -710,8 +731,10 @@ fun SocialPostCard(
         .take(2)
         .joinToString("")
         .ifBlank { "K" }
-    val avatar = author?.avatarUrl?.takeIf { it.isNotBlank() } ?: localAvatarFallback
+    val remoteAvatar = author?.avatarUrl?.takeIf { it.isNotBlank() }
     val isMine = myUserId != null && post.userId == myUserId
+    val primaryAvatar = if (isMine && !localAvatarFallback.isNullOrBlank()) localAvatarFallback else remoteAvatar
+    val fallbackAvatar = if (isMine) remoteAvatar else null
 
     PanelBox(modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -727,7 +750,8 @@ fun SocialPostCard(
                     initials = initials,
                     equippedBorder = author?.equippedBorder?.takeIf { it != "default" && it.isNotBlank() },
                     size = 44.dp,
-                    photoUrl = avatar,
+                    photoUrl = primaryAvatar,
+                    fallbackPhotoUrl = fallbackAvatar,
                     animated = false,
                 )
                 Spacer(Modifier.width(10.dp))

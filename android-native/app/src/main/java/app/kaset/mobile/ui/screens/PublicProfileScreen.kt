@@ -108,8 +108,10 @@ fun PublicProfileScreen(
 
             prof != null -> {
                 val isSelf = myUid != null && prof.userId == myUid
-                val avatar = prof.avatarUrl?.takeIf { it.isNotBlank() }
-                    ?: if (isSelf) model.profil?.avatarUrl else null
+                val remoteAvatar = prof.avatarUrl?.takeIf { it.isNotBlank() }
+                val selfLocalAvatar = if (isSelf) model.profil?.avatarUrl?.takeIf { it.isNotBlank() } else null
+                val primaryAvatar = selfLocalAvatar ?: remoteAvatar
+                val fallbackAvatar = if (selfLocalAvatar != null) remoteAvatar else null
                 val initials = prof.displayName
                     .split(" ")
                     .mapNotNull { it.firstOrNull()?.uppercaseChar() }
@@ -135,7 +137,8 @@ fun PublicProfileScreen(
                                         initials = initials,
                                         equippedBorder = prof.equippedBorder.takeIf { it != "default" && it.isNotBlank() },
                                         size = 96.dp,
-                                        photoUrl = avatar,
+                                        photoUrl = primaryAvatar,
+                                        fallbackPhotoUrl = fallbackAvatar,
                                         animated = true,
                                     )
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -181,7 +184,7 @@ fun PublicProfileScreen(
                                     Text(prof.bio, style = Body13, color = KasetInk)
                                 }
 
-                                // Counter Pengikut / Mengikuti + Tombol Ikuti
+                                // Counter Pengikut / Mengikuti (baris 1) + tombol Ikuti (baris 2, anti terpotong)
                                 Row(
                                     Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -197,16 +200,16 @@ fun PublicProfileScreen(
                                         label = I18n.p("Mengikuti", "Following"),
                                         onClick = { followModalMode = "FOLLOWING" },
                                     )
-                                    Spacer(Modifier.weight(1f))
-                                    if (!isSelf) {
-                                        val isFollowing = follows?.isFollowing == true
-                                        KasetButton(
-                                            if (isFollowing) I18n.p("Mengikuti", "Following") else I18n.p("Ikuti", "Follow"),
-                                            onClick = { model.toggleFollow(prof.userId) },
-                                            aksen = !isFollowing,
-                                            kecil = true,
-                                        )
-                                    }
+                                }
+                                if (!isSelf) {
+                                    val isFollowing = follows?.isFollowing == true
+                                    KasetButton(
+                                        if (isFollowing) I18n.p("Mengikuti", "Following") else I18n.p("Ikuti", "Follow"),
+                                        onClick = { model.toggleFollow(prof.userId) },
+                                        aksen = !isFollowing,
+                                        kecil = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
                                 }
                             }
                         }

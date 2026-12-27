@@ -382,15 +382,15 @@ fun coilModel(
         else -> null
     }
     if (pathLokal == null) {
-        return if (cacheRev == 0) {
-            sumber
-        } else {
-            ImageRequest.Builder(context)
-                .data(sumber)
+        val builder = ImageRequest.Builder(context)
+            .data(sumber)
+            .crossfade(true)
+        if (cacheRev != 0) {
+            builder
                 .memoryCacheKey("$sumber#rev=$cacheRev")
                 .diskCacheKey("$sumber#rev=$cacheRev")
-                .build()
         }
+        return builder.build()
     }
     val berkas = java.io.File(pathLokal)
     val sig = "${berkas.lastModified()}_${berkas.length()}_$cacheRev"

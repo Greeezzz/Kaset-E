@@ -166,9 +166,28 @@ private fun rewardLabelClean(id: String): String {
     return if (year.isEmpty()) base else "$base ${shortYear(year)}"
 }
 
+private fun resolveUsableAvatarUrl(raw: String?): String? {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.startsWith("https://", ignoreCase = true) ||
+        trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("content://", ignoreCase = true)
+    ) {
+        return trimmed
+    }
+    val localPath = when {
+        trimmed.startsWith("file://", ignoreCase = true) -> trimmed.removePrefix("file://")
+        trimmed.startsWith("/") -> trimmed
+        else -> return null
+    }
+    val file = java.io.File(localPath)
+    return if (file.isFile && file.length() > 0L) trimmed else null
+}
+
 /**
- * Avatar profil: foto (atau inisial) di dalam cakram, dikelilingi live Profile Border
+ * Avatar profil: foto (atau inisial kontras tinggi) di dalam cakram, dikelilingi live Profile Border
  * yang identik dengan Desktop (`BorderSpec.kt` = `border_spec.rs`).
+ * Inisial selalu dirender di bawah `AsyncImage` saat memuat / kosong / gagal agar tidak pernah blank.
  */
 @Composable
 fun AvatarWithBorder(
@@ -177,6 +196,7 @@ fun AvatarWithBorder(
     modifier: Modifier = Modifier,
     size: Dp = 48.dp,
     photoUrl: String? = null,
+    fallbackPhotoUrl: String? = null,
     animated: Boolean = false,
     locked: Boolean = false,
 ) {
@@ -188,6 +208,17 @@ fun AvatarWithBorder(
     val clock = rememberBorderClock(live)
     val disc = size * 2f / 3f
     val side = size * (BORDER_CANVAS_SIDE / 120f)
+    val avatarRev = ImageCacheRev.avatar
+    val primaryUrl = remember(photoUrl, avatarRev) { resolveUsableAvatarUrl(photoUrl) }
+    val secondaryUrl = remember(fallbackPhotoUrl, avatarRev) { resolveUsableAvatarUrl(fallbackPhotoUrl) }
+    var primaryFailed by remember(primaryUrl, secondaryUrl) { mutableStateOf(false) }
+    val activeUrl = when {
+        !primaryFailed && primaryUrl != null -> primaryUrl
+        secondaryUrl != null && secondaryUrl != primaryUrl -> secondaryUrl
+        else -> null
+    }
+    var imageLoaded by remember(activeUrl, avatarRev) { mutableStateOf(false) }
+    val cleanInitials = initials.trim().take(2).uppercase().ifBlank { "K" }
 
     Box(
         modifier = modifier.size(size),
@@ -197,23 +228,33 @@ fun AvatarWithBorder(
             modifier = Modifier
                 .size(disc)
                 .clip(CircleShape)
-                .background(KasetPanel2),
+                .background(if (Tampilan.darkTheme) KasetPanel3 else KasetPanel2),
             contentAlignment = Alignment.Center,
         ) {
-            if (!photoUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = coilModel(context, photoUrl, upgrade = false, cacheRev = ImageCacheRev.avatar),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
+            if (!imageLoaded) {
                 Text(
-                    text = initials.take(2).uppercase(),
+                    text = cleanInitials,
                     color = KasetInk,
-                    fontSize = (disc.value * 0.36f).sp,
+                    fontSize = (disc.value * 0.38f).coerceAtLeast(11f).sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = PlusJakartaSans,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            if (activeUrl != null) {
+                AsyncImage(
+                    model = coilModel(context, activeUrl, upgrade = false, cacheRev = avatarRev),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { imageLoaded = true },
+                    onError = {
+                        imageLoaded = false
+                        if (!primaryFailed && primaryUrl != null && secondaryUrl != null && secondaryUrl != primaryUrl) {
+                            primaryFailed = true
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }

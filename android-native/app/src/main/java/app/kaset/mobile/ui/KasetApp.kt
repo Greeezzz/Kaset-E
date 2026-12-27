@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.SnackbarDuration
@@ -283,8 +284,11 @@ fun KasetApp() {
         label = "themeBg",
     )
 
+    val imeVisible = rememberImeVisible()
+    val hideMiniForIme = imeVisible && !bukaSetelan && detail == null && (tab == "SOCIAL" || tab == "SEARCH")
+
     Box(Modifier.fillMaxSize().background(bgColor)) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().imePadding()) {
             Box(Modifier.weight(1f)) {
                 val routeKey = when {
                     bukaSetelan -> "SETTINGS_PAGE"
@@ -357,7 +361,7 @@ fun KasetApp() {
             }
 
             AnimatedVisibility(
-                visible = state.videoId != null,
+                visible = state.videoId != null && !hideMiniForIme,
                 enter = slideInVertically(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)) { it } +
                     fadeIn(KasetMotion.tweenSpec(KasetMotion.MED_MS)),
                 exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it } +
@@ -371,10 +375,12 @@ fun KasetApp() {
                 )
             }
 
-            KasetBottomNav(if (bukaSetelan) "" else tab) {
-                tab = it
-                detail = null
-                bukaSetelan = false
+            if (!imeVisible) {
+                KasetBottomNav(if (bukaSetelan) "" else tab) {
+                    tab = it
+                    detail = null
+                    bukaSetelan = false
+                }
             }
         }
 
