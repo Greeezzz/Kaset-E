@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui::Context;
 
 use kaset_core::db;
+use kaset_core::lyrics::lrc::parse_lrc;
 
 use crate::model::{ToastKind, TrackRow};
 use crate::queue_panel::PanelTab;
@@ -94,6 +95,35 @@ impl Root {
                 *g = Some((gen, hasil));
             }
         });
+    }
+
+    /// Muat lirik dari cache SQLite saja (tanpa jaringan) untuk strip mini-player.
+    /// Jalur mini hanya mengenal AKSARA + LATIN; terjemahan diabaikan total dan
+    /// tidak pernah dibaca maupun dimuat di sini.
+    pub(crate) fn muat_lirik_lokal(&mut self, track: &TrackRow, cx: &mut Context<Self>) {
+        let cache = db::lyrics::get_lyrics(&self.state.db, &track.video_id)
+            .ok()
+            .flatten();
+        let Some(item) = cache else {
+            self.lyrics_offset = 0;
+            return;
+        };
+        self.lyrics_offset = item.offset_ms;
+        let parsed = parse_lrc(&item.lrc);
+        if parsed.lines.is_empty() {
+            return;
+        }
+
+        self.lyrics_active = None;
+        self.lyrics_user_scrolled = false;
+        self.lyrics_roman_lines = if self.lyrics_roman {
+            lyrics::hitung_roman(&parsed)
+        } else {
+            Vec::new()
+        };
+        self.lyrics_state = lyrics::LyricsState::Ready(parsed);
+        self.recompute_active(cx);
+        cx.notify();
     }
 
     pub(crate) fn toggle_fullscreen_lyrics(&mut self, cx: &mut Context<Self>) {

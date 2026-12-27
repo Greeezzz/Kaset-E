@@ -665,6 +665,16 @@ impl Root {
             .flatten()
             .map(|v| v != "false" && v != "0")
             .unwrap_or(true);
+        let mini_lyrics_awal = db::get_setting(&state.db, "mini.lyrics")
+            .ok()
+            .flatten()
+            .map(|v| matches!(v.as_str(), "1" | "true" | "on"))
+            .unwrap_or(false);
+        let mini_expanded_awal = db::get_setting(&state.db, "mini.expanded")
+            .ok()
+            .flatten()
+            .map(|v| matches!(v.as_str(), "1" | "true" | "on"))
+            .unwrap_or(false);
 
         auth_sync::mulai_fetch_remote_config(state.db.clone());
 
@@ -798,6 +808,8 @@ impl Root {
             os: os_integration::start(),
             os_pelacak: Default::default(),
             mini: None,
+            mini_lyrics: mini_lyrics_awal,
+            mini_expanded: mini_expanded_awal,
             rpc,
             rpc_enabled: rpc_awal,
             profile_menu: false,

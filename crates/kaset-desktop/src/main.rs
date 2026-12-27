@@ -262,6 +262,10 @@ struct Root {
     os_pelacak: media_controls::Pelacak,
     /// `Some` = jendela sedang dalam mode Mini-Player.
     mini: Option<mini_player::ModeMini>,
+    /// Tampilkan strip lirik dua baris di mini-player (default mati, persisten).
+    mini_lyrics: bool,
+    /// Mode lirik mini diperluas (default ringkas, persisten).
+    mini_expanded: bool,
     /// Worker Discord Rich Presence (background thread, non-blocking).
     rpc: discord_rpc::DiscordRpc,
     rpc_enabled: bool,
@@ -457,7 +461,7 @@ impl Render for Root {
                         }
                     }),
                 )
-                .child(mini_player::render(self, cx))
+                .child(mini_player::render(self, window, cx))
                 .into_any_element();
         }
 
