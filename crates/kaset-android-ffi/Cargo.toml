@@ -8,7 +8,7 @@
 # `staticlib` disediakan untuk kebutuhan CI yang ingin menautkan statis.
 [package]
 name = "kaset-android-ffi"
-version = "0.1.0"
+version = "2.0.0"
 description = "Jembatan UniFFI kaset-core untuk UI native Android (Kotlin/Compose)."
 authors = ["Kaset"]
 edition = "2021"
