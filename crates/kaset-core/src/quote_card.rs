@@ -646,6 +646,8 @@ fn wrap_text(
 /// Gambar `text` di `(x, y)`. Karakter kontrol dilewati; karakter yang tidak
 /// punya glyph di font primer maupun fallback dilewati dengan maju `px * 0.45`
 /// (tanpa kotak/placeholder). `measure_text` memakai lebar netral `px * 0.5`.
+// Posisi, font, skala, teks, dan warna diteruskan terpisah agar pemanggil
+// tidak perlu membuat struct perantara untuk setiap baris gambar.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_text(
     img: &mut RgbaImage,
