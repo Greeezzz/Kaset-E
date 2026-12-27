@@ -46,6 +46,40 @@ pub struct CompactLines {
     pub next: Option<usize>,
 }
 
+/// Teks satu baris setelah aturan tampilan AKSARA + LATIN diterapkan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BarisTampil {
+    /// Teks utama baris.
+    pub utama: String,
+    /// Romanisasi di bawah teks utama (hanya saat AKSARA aktif dan LATIN tersedia).
+    pub latin: Option<String>,
+}
+
+/// Terapkan aturan global AKSARA + LATIN pada satu baris lirik.
+///
+/// Semantik sama dengan panel lirik lebar/layar penuh:
+/// - `aksara = true`: teks asli jadi utama; romanisasi ditempel di bawah bila ada.
+/// - `aksara = false`: romanisasi jadi utama (fallback teks asli), tanpa baris latin.
+/// - `latin = false` atau roman kosong/sama dengan teks asli: tanpa baris latin.
+pub fn susun_baris(teks_asli: &str, roman: Option<&str>, aksara: bool, latin: bool) -> BarisTampil {
+    let roman = if latin {
+        roman.filter(|r| !r.trim().is_empty() && *r != teks_asli)
+    } else {
+        None
+    };
+    if aksara {
+        BarisTampil {
+            utama: teks_asli.to_string(),
+            latin: roman.map(str::to_string),
+        }
+    } else {
+        BarisTampil {
+            utama: roman.unwrap_or(teks_asli).to_string(),
+            latin: None,
+        }
+    }
+}
+
 impl ParsedLyrics {
     /// Mencari indeks baris lirik aktif untuk `current_pos_ms` tertentu
     /// dengan memperhitungkan `user_offset_ms` tambahan.
@@ -469,6 +503,65 @@ mod tests {
         // Semua baris kosong: tidak ada yang ditampilkan.
         let all_blank = parse_lrc("[00:01.00]\n[00:03.00]   ");
         assert_eq!(all_blank.compact_lines(5000, 0), CompactLines::default());
+    }
+
+    #[test]
+    fn test_susun_baris_aksara_latin() {
+        // AKSARA + LATIN: utama teks asli, roman di bawah.
+        assert_eq!(
+            susun_baris("夜空", Some("yozora"), true, true),
+            BarisTampil {
+                utama: "夜空".into(),
+                latin: Some("yozora".into())
+            }
+        );
+        // AKSARA tanpa LATIN: roman tidak ikut.
+        assert_eq!(
+            susun_baris("夜空", Some("yozora"), true, false),
+            BarisTampil {
+                utama: "夜空".into(),
+                latin: None
+            }
+        );
+        // LATIN saja: roman menggantikan teks utama, tanpa baris latin kedua.
+        assert_eq!(
+            susun_baris("夜空", Some("yozora"), false, true),
+            BarisTampil {
+                utama: "yozora".into(),
+                latin: None
+            }
+        );
+        // LATIN tanpa roman tersedia: fallback ke teks asli.
+        assert_eq!(
+            susun_baris("Hello", None, false, true),
+            BarisTampil {
+                utama: "Hello".into(),
+                latin: None
+            }
+        );
+        // Roman kosong atau identik dengan teks asli dianggap tidak ada.
+        assert_eq!(
+            susun_baris("Hello", Some("   "), true, true),
+            BarisTampil {
+                utama: "Hello".into(),
+                latin: None
+            }
+        );
+        assert_eq!(
+            susun_baris("Hello", Some("Hello"), true, true),
+            BarisTampil {
+                utama: "Hello".into(),
+                latin: None
+            }
+        );
+        // LATIN mati dengan AKSARA mati: tetap teks asli (bukan teks kosong).
+        assert_eq!(
+            susun_baris("夜空", Some("yozora"), false, false),
+            BarisTampil {
+                utama: "夜空".into(),
+                latin: None
+            }
+        );
     }
 
     #[test]

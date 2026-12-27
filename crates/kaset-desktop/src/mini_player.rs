@@ -339,10 +339,9 @@ fn tombol(
 
 /// Strip lirik dua baris untuk mini-player: baris aktif + baris berikutnya.
 ///
-/// Menghormati pengaturan lirik yang ada: AKSARA (teks asli/latin), LATIN
-/// (romanisasi inline di baris aktif), TERJEMAH (baris terjemahan aktif
-/// menggantikan pratinjau baris berikutnya), dan offset sinkronisasi.
-/// Hanya membaca state lirik yang sudah dimuat; tidak memicu request.
+/// Hanya mengikuti pengaturan global AKSARA dan LATIN. TERJEMAH diabaikan total:
+/// jalur mini tidak membaca atau memuat terjemahan. Teks diambil dari state lirik
+/// yang sudah dimuat; tidak memicu request.
 fn render_lirik(root: &Root) -> gpui::Div {
     use kaset_core::i18n::Kunci;
     use kaset_core::lyrics::lrc::ParsedLyrics;
@@ -387,8 +386,9 @@ fn render_lirik(root: &Root) -> gpui::Div {
         return dasar.child(placeholder(root.t(Kunci::LirikMiniKosong)));
     }
 
-    // Teks utama mengikuti AKSARA/LATIN seperti tampilan lirik lain.
-    let teks_baris = |idx: usize| -> (String, Option<String>) {
+    // Teks utama mengikuti AKSARA/LATIN global seperti layar lirik lain.
+    let teks_baris = |idx: usize| -> kaset_core::lyrics::lrc::BarisTampil {
+        use kaset_core::lyrics::lrc::susun_baris;
         let line = &parsed.lines[idx];
         let roman: Option<String> = if root.lyrics_roman {
             root.lyrics_roman_lines
@@ -399,38 +399,21 @@ fn render_lirik(root: &Root) -> gpui::Div {
         } else {
             None
         };
-        let utama = if root.lyrics_aksara {
-            line.text.clone()
-        } else {
-            roman.clone().unwrap_or_else(|| line.text.clone())
-        };
-        let roman_inline = if root.lyrics_aksara {
-            roman.filter(|r| !r.trim().is_empty() && r.as_str() != line.text.as_str())
-        } else {
-            None
-        };
-        (utama, roman_inline)
+        susun_baris(
+            &line.text,
+            roman.as_deref(),
+            root.lyrics_aksara,
+            root.lyrics_roman,
+        )
     };
 
     let (teks_aktif, roman_aktif, ada_aktif) = match compact.active {
         Some(idx) => {
-            let (utama, roman) = teks_baris(idx);
-            (utama, roman, true)
+            let baris = teks_baris(idx);
+            (baris.utama, baris.latin, true)
         }
         None => ("♪".to_string(), None, false),
     };
-
-    let terjemah_aktif = compact.active.and_then(|idx| {
-        if root.lyrics_trans {
-            root.lyrics_trans_lines
-                .get(idx)
-                .cloned()
-                .flatten()
-                .filter(|t| !t.trim().is_empty())
-        } else {
-            None
-        }
-    });
 
     let mut baris_aktif = div()
         .flex()
@@ -471,7 +454,7 @@ fn render_lirik(root: &Root) -> gpui::Div {
         );
     }
 
-    let teks_kedua = terjemah_aktif.or_else(|| compact.next.map(|idx| teks_baris(idx).0));
+    let teks_kedua = compact.next.map(|idx| teks_baris(idx).utama);
     let mut strip = dasar.child(baris_aktif);
     if let Some(teks) = teks_kedua {
         strip = strip.child(

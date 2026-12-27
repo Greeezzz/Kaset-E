@@ -7,7 +7,6 @@ use gpui::Context;
 
 use kaset_core::db;
 use kaset_core::lyrics::lrc::parse_lrc;
-use kaset_core::lyrics::translate::{calculate_lyrics_hash, get_cached_translation};
 
 use crate::model::{ToastKind, TrackRow};
 use crate::queue_panel::PanelTab;
@@ -99,7 +98,8 @@ impl Root {
     }
 
     /// Muat lirik dari cache SQLite saja (tanpa jaringan) untuk strip mini-player.
-    /// Terjemahan juga hanya diambil dari cache lokal; tidak ada request baru.
+    /// Jalur mini hanya mengenal AKSARA + LATIN; terjemahan diabaikan total dan
+    /// tidak pernah dibaca maupun dimuat di sini.
     pub(crate) fn muat_lirik_lokal(&mut self, track: &TrackRow, cx: &mut Context<Self>) {
         let cache = db::lyrics::get_lyrics(&self.state.db, &track.video_id)
             .ok()
@@ -121,17 +121,6 @@ impl Root {
         } else {
             Vec::new()
         };
-        self.lyrics_trans_lines.clear();
-        self.lyrics_trans_loading = false;
-        if self.lyrics_trans {
-            let lines: Vec<String> = parsed.lines.iter().map(|l| l.text.clone()).collect();
-            let hash = calculate_lyrics_hash(&lines);
-            if let Ok(Some(cached)) =
-                get_cached_translation(&self.state.db, &track.video_id, &self.lyrics_lang, &hash)
-            {
-                self.lyrics_trans_lines = cached.lines;
-            }
-        }
         self.lyrics_state = lyrics::LyricsState::Ready(parsed);
         self.recompute_active(cx);
         cx.notify();
