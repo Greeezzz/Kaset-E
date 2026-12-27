@@ -572,7 +572,6 @@ fn baris_normal(teks: &str, opasitas: f32) -> gpui::Div {
 /// Baris aktif mode diperluas: pita aksen selebar area lirik, bilah kiri 3px,
 /// teks putih penuh lebih besar, latin di bawah lebih terang, waktu di kanan.
 fn baris_aktif_diperluas(
-    root: &Root,
     baris: &kaset_core::lyrics::lrc::BarisTampil,
     waktu: String,
 ) -> AnyElement {
@@ -639,17 +638,7 @@ fn baris_aktif_diperluas(
                 .child(SharedString::from(waktu)),
         );
 
-    if root.animations_enabled {
-        row.with_animation(
-            SharedString::from("mini-lirik-baris-aktif"),
-            Animation::new(Duration::from_millis(anim::TRANSITION_MS))
-                .with_easing(anim::ease_out_cubic),
-            |el, t| el.mt(px(6.0 * (1.0 - t))),
-        )
-        .into_any_element()
-    } else {
-        row.into_any_element()
-    }
+    row.into_any_element()
 }
 
 /// Mode lirik mini diperluas: sampai 7 baris, baris aktif di tengah, tepi memudar.
@@ -730,7 +719,7 @@ fn render_lirik_diperluas(root: &Root, window: &Window) -> gpui::Div {
                 Some(idx) if jendela.aktif == Some(*idx) => {
                     let baris = teks_baris_ke(root, parsed, *idx);
                     let waktu = waktu_lirik(parsed.lines[*idx].time_ms);
-                    kolom = kolom.child(baris_aktif_diperluas(root, &baris, waktu));
+                    kolom = kolom.child(baris_aktif_diperluas(&baris, waktu));
                 }
                 Some(idx) => {
                     let baris = teks_baris_ke(root, parsed, *idx);

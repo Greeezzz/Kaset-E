@@ -78,7 +78,7 @@ impl StatusOfflineMenu {
     /// tanpa peduli huruf besar/kecil; nilai tak dikenal jatuh ke `Belum`.
     pub fn dari_str(s: &str) -> Self {
         match s.trim().to_ascii_uppercase().as_str() {
-            "MENGUNDUH" | "MENGUNDANG" => Self::Mengunduh,
+            "MENGUNDUH" => Self::Mengunduh,
             "TERSIMPAN" => Self::Tersimpan,
             _ => Self::Belum,
         }

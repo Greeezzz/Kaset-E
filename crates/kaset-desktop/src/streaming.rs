@@ -168,12 +168,16 @@ impl Root {
         self.lyrics_state = lyrics::LyricsState::Idle;
         self.lyrics_active = None;
         self.lyrics_user_scrolled = false;
-        if self.lyrics_open || self.lyrics_fullscreen || (self.panel_open && self.right_now_playing)
+        if self.mini.is_some() {
+            if self.mini_lyrics {
+                // Mini-player: hanya cache lokal, tanpa memicu request lirik baru.
+                self.muat_lirik_lokal(track, cx);
+            }
+        } else if self.lyrics_open
+            || self.lyrics_fullscreen
+            || (self.panel_open && self.right_now_playing)
         {
             self.muat_lirik(track, cx);
-        } else if self.mini.is_some() && self.mini_lyrics {
-            // Mini-player: hanya cache lokal, tanpa memicu request lirik baru.
-            self.muat_lirik_lokal(track, cx);
         }
 
         if let ActiveView::Playlist(id) = self.view {

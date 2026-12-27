@@ -107,6 +107,7 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var konfirmReset by remember { mutableStateOf(false) }
     var modeArsip by remember { mutableStateOf(false) }
+    var sedangEksporGambar by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
@@ -295,11 +296,17 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
                 KasetButton(
                     I18n.t("UnduhGambar", "UNDUH GAMBAR"),
                     onClick = {
+                        if (sedangEksporGambar) return@KasetButton
+                        sedangEksporGambar = true
                         model.eksporStatistikPng { hasil ->
                             hasil.onSuccess { png ->
                                 scope.launch {
-                                    val simpan = withContextIo {
-                                        StatsCardExporter.simpanKeGaleri(context, png.fileName, png.bytes)
+                                    val simpan = try {
+                                        withContextIo {
+                                            StatsCardExporter.simpanKeGaleri(context, png.fileName, png.bytes)
+                                        }
+                                    } finally {
+                                        sedangEksporGambar = false
                                     }
                                     val pesan = if (simpan.isSuccess) {
                                         model.pesanStatistikTersimpan(png.fileName)
@@ -314,9 +321,13 @@ fun StatsScreen(model: KasetAppModel, state: PlaybackUiState) {
                                     )
                                     if (aksi == SnackbarResult.ActionPerformed) bagikanStatistik(png)
                                 }
-                            }.onFailure { model.laporGalat(model.pesanError(it)) }
+                            }.onFailure {
+                                sedangEksporGambar = false
+                                model.laporGalat(model.pesanError(it))
+                            }
                         }
                     },
+                    enabled = !sedangEksporGambar,
                     kecil = true,
                     aksen = true,
                 )

@@ -1691,6 +1691,8 @@ async fn kirim_bertahap(
     Ok(terkirim)
 }
 
+// Parameter HTTP diteruskan terpisah agar pemanggil internal tetap ringkas.
+#[allow(clippy::too_many_arguments)]
 async fn panggil(
     client: &reqwest::Client,
     method: Method,
