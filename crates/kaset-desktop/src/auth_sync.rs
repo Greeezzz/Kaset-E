@@ -595,7 +595,23 @@ fn parse_session(text: &str) -> Result<Session, String> {
 }
 
 async fn segarkan(session: &mut Session, gen: u64) -> Result<(), String> {
-    if !session.kedaluwarsa() {
+    segarkan_opsi(session, gen, false).await
+}
+
+/// Pastikan `session.access_token` masih segar (otomatis refresh bila kedaluwarsa
+/// atau bila `paksa == true`), simpan ke `auth.json` jika masih pada `gen` aktif,
+/// dan kembalikan `access_token` terbaru.
+pub(crate) async fn pastikan_token_segar(
+    session: &mut Session,
+    gen: u64,
+    paksa: bool,
+) -> Result<String, String> {
+    segarkan_opsi(session, gen, paksa).await?;
+    Ok(session.access_token.clone())
+}
+
+async fn segarkan_opsi(session: &mut Session, gen: u64, paksa: bool) -> Result<(), String> {
+    if !paksa && !session.kedaluwarsa() {
         return Ok(());
     }
     let client = http_client()?;
@@ -2062,6 +2078,7 @@ impl Root {
         self.yt_liked_error = None;
         self.otp = None;
         self.profile_menu = false;
+        self.social.reset_on_logout();
         cx.notify();
     }
 
@@ -2306,6 +2323,12 @@ impl Root {
                     self.otp = None;
                     self.profile_menu = false;
                     self.sinkron_sekarang(cx);
+                    self.push_public_profile_async();
+                    self.refresh_my_social_async();
+                    if matches!(self.view, crate::model::ActiveView::Social) {
+                        let tab = self.social.feed_tab;
+                        self.load_social_feed(tab, cx);
+                    }
                     lagi = false;
                 }
                 AuthEvent::OtpTerkirim { gen } => {
@@ -2387,6 +2410,12 @@ impl Root {
                         crate::stats_view::muat(self);
                     } else if matches!(self.view, crate::model::ActiveView::Profile) {
                         crate::seasonal_ui::muat_profil_cache(self);
+                    }
+                    self.push_public_profile_async();
+                    self.refresh_my_social_async();
+                    if matches!(self.view, crate::model::ActiveView::Social) {
+                        let tab = self.social.feed_tab;
+                        self.load_social_feed(tab, cx);
                     }
                     lagi = false;
                 }

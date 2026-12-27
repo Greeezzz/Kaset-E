@@ -239,15 +239,23 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let name_focus = cx.focus_handle().tab_stop(true);
+        let handle_focus = cx.focus_handle().tab_stop(true);
         let bio_focus = cx.focus_handle().tab_stop(true);
         let caret = text_input::Caret::di_akhir(&current_name);
+        let handle = self.effective_handle();
+        let handle_caret = text_input::Caret::di_akhir(&handle);
         let bio = self.profile_bio.clone();
         let bio_caret = text_input::Caret::di_akhir(&bio);
+        self.social.handle_check = crate::social_state::HandleCheckState::Idle;
+        self.social.handle_check_pending = None;
         name_focus.focus(window);
         self.overlay = Some(Overlay::EditProfileName {
             name: current_name,
             caret,
             focus: name_focus,
+            handle,
+            handle_caret,
+            handle_focus,
             bio,
             bio_caret,
             bio_focus,
@@ -282,10 +290,12 @@ impl Root {
             return;
         }
         use text_input::Aksi;
-        let aksi = {
+        let (aksi, handle_snapshot) = {
             let Some(Overlay::EditProfileName {
                 name,
                 caret,
+                handle,
+                handle_caret,
                 bio,
                 bio_caret,
                 ..
@@ -293,33 +303,59 @@ impl Root {
             else {
                 return;
             };
-            match target {
-                EditField::Name => text_input::kunci(name, caret, &ev.keystroke, 60),
-                EditField::Desc => text_input::kunci(bio, bio_caret, &ev.keystroke, 120),
-            }
+            let aksi = match target {
+                EditField::Name => text_input::kunci(name, caret, &ev.keystroke, 40),
+                EditField::Handle => text_input::kunci(handle, handle_caret, &ev.keystroke, 24),
+                EditField::Desc => text_input::kunci(bio, bio_caret, &ev.keystroke, 140),
+            };
+            (aksi, (target == EditField::Handle).then(|| handle.clone()))
         };
         match aksi {
             Aksi::Batal => self.close_overlay(cx),
             Aksi::Kirim => self.save_profile_name(cx),
             Aksi::Salin(t) | Aksi::Potong(t) => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                if let Some(h) = handle_snapshot {
+                    self.schedule_handle_check(&h);
+                }
                 cx.notify();
             }
             Aksi::Tempel => {
+                let mut pasted_handle = None;
                 if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
                     if let Some(Overlay::EditProfileName {
                         name,
                         caret,
+                        handle,
+                        handle_caret,
                         bio,
                         bio_caret,
                         ..
                     }) = &mut self.overlay
                     {
                         match target {
-                            EditField::Name => text_input::sisip(name, caret, t.trim(), 60),
-                            EditField::Desc => text_input::sisip(bio, bio_caret, t.trim(), 120),
+                            EditField::Name => text_input::sisip(name, caret, t.trim(), 40),
+                            EditField::Handle => {
+                                text_input::sisip(
+                                    handle,
+                                    handle_caret,
+                                    t.trim().trim_start_matches('@'),
+                                    24,
+                                );
+                                pasted_handle = Some(handle.clone());
+                            }
+                            EditField::Desc => text_input::sisip(bio, bio_caret, t.trim(), 140),
                         }
                     }
+                }
+                if let Some(h) = pasted_handle {
+                    self.schedule_handle_check(&h);
+                }
+                cx.notify();
+            }
+            Aksi::Berubah => {
+                if let Some(h) = handle_snapshot {
+                    self.schedule_handle_check(&h);
                 }
                 cx.notify();
             }
@@ -328,11 +364,15 @@ impl Root {
     }
 
     pub(crate) fn save_profile_name(&mut self, cx: &mut Context<Self>) {
-        let Some(Overlay::EditProfileName { name, bio, .. }) = &self.overlay else {
+        let Some(Overlay::EditProfileName {
+            name, handle, bio, ..
+        }) = &self.overlay
+        else {
             return;
         };
         let clean = name.trim().to_string();
         let clean_bio = bio.trim().to_string();
+        let raw_handle = handle.trim().trim_start_matches('@').to_string();
         if clean.is_empty() {
             let msg = self.bi(
                 "Nama tampilan tidak boleh kosong",
@@ -342,15 +382,44 @@ impl Root {
             cx.notify();
             return;
         }
+        let valid_handle = match kaset_core::social::validate_handle(&raw_handle) {
+            Ok(h) => h,
+            Err(e) => {
+                self.show_toast(e.to_string(), ToastKind::Danger);
+                cx.notify();
+                return;
+            }
+        };
+        if matches!(
+            &self.social.handle_check,
+            crate::social_state::HandleCheckState::Taken(h) if h == &valid_handle
+        ) {
+            self.show_toast(
+                self.bi(
+                    "Handle sudah dipakai pengguna lain",
+                    "This handle is already taken",
+                ),
+                ToastKind::Danger,
+            );
+            cx.notify();
+            return;
+        }
         let _ = db::set_setting(&self.state.db, "profile.display_name", &clean);
         let _ = db::set_setting(&self.state.db, "profil_nama", &clean);
         let _ = db::set_setting(&self.state.db, "profile.bio", &clean_bio);
+        let _ = db::set_setting(
+            &self.state.db,
+            crate::social_state::SETTING_PROFILE_HANDLE,
+            &valid_handle,
+        );
         self.profile_display_name = Some(clean.clone());
         self.profile_bio = clean_bio;
+        self.social.my_handle = valid_handle;
         if let Some(sesi) = self.auth.session.as_mut() {
             sesi.name = clean;
         }
         self.jadwalkan_auto_sync();
+        self.push_public_profile_async();
         let msg = self.bi("Profil diperbarui", "Profile updated");
         self.show_toast(msg, ToastKind::Ok);
         self.close_overlay(cx);
@@ -419,7 +488,7 @@ impl Root {
         {
             match field {
                 EditField::Name => name_focus.focus(window),
-                EditField::Desc => desc_focus.focus(window),
+                EditField::Desc | EditField::Handle => desc_focus.focus(window),
             }
         }
     }
@@ -452,7 +521,9 @@ impl Root {
             };
             match field {
                 EditField::Name => text_input::kunci(name, name_caret, &ev.keystroke, 60),
-                EditField::Desc => text_input::kunci(desc, desc_caret, &ev.keystroke, 180),
+                EditField::Desc | EditField::Handle => {
+                    text_input::kunci(desc, desc_caret, &ev.keystroke, 180)
+                }
             }
         };
         match aksi {
@@ -481,7 +552,7 @@ impl Root {
                             EditField::Name => {
                                 text_input::sisip(name, name_caret, t.trim(), 60);
                             }
-                            EditField::Desc => {
+                            EditField::Desc | EditField::Handle => {
                                 text_input::sisip(desc, desc_caret, t.trim(), 180);
                             }
                         }

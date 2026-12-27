@@ -100,6 +100,10 @@ pub(crate) enum ActiveView {
     /// Profil artis (v1.3.0). Datanya ada di `Root::artis` (varian ini sengaja
     /// tanpa isi supaya `ActiveView` tetap `Copy`).
     Artist,
+    /// Halaman Sosial (feed, composer, cari pengguna).
+    Social,
+    /// Profil publik pengguna lain (`Root::social.viewing_profile`).
+    PublicProfile,
 }
 
 impl ActiveView {
@@ -127,6 +131,8 @@ impl ActiveView {
             ActiveView::Stats => "stats",
             ActiveView::Profile => "profile",
             ActiveView::Kaset => "kaset",
+            ActiveView::Social => "social",
+            ActiveView::PublicProfile => "public-profile",
             ActiveView::Home => "home",
             ActiveView::Standby => "none",
         }

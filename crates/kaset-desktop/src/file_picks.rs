@@ -130,6 +130,7 @@ impl Root {
                             db::set_setting(&self.state.db, "profil_avatar_pending_upload", "1");
                         let _ = db::set_setting(&self.state.db, "profil_avatar_reset_google", "0");
                         self.jadwalkan_auto_sync();
+                        self.push_public_profile_async();
                         self.show_toast(
                             self.bi("Foto profil berhasil diperbarui", "Profile photo updated"),
                             ToastKind::Ok,
@@ -193,6 +194,7 @@ impl Root {
                             db::set_setting(&self.state.db, "profil_avatar_pending_upload", "1");
                         let _ = db::set_setting(&self.state.db, "profil_avatar_reset_google", "0");
                         self.jadwalkan_auto_sync();
+                        self.push_public_profile_async();
                         self.show_toast(
                             self.bi("Foto profil berhasil diperbarui", "Profile photo updated"),
                             ToastKind::Ok,
@@ -238,6 +240,7 @@ impl Root {
         let _ = db::set_setting(&self.state.db, "profil_avatar_reset_google", "1");
         let _ = db::set_setting(&self.state.db, "profil_avatar_cached_url", "");
         self.jadwalkan_auto_sync();
+        self.push_public_profile_async();
         self.show_toast(
             if self.auth.masuk() {
                 self.bi(

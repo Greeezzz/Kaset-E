@@ -53,6 +53,7 @@ mod playlist_ops;
 mod pointer;
 mod posisi;
 mod preferences;
+mod qr_dialog;
 mod queue_panel;
 mod quote_dialog;
 mod right_panel;
@@ -63,6 +64,8 @@ mod seasonal_ui;
 mod settings_view;
 mod sidebar;
 mod sleep_timer;
+mod social_state;
+mod social_view;
 mod stats_view;
 mod streaming;
 mod text_input;
@@ -223,7 +226,9 @@ struct Root {
     mix_tampil: std::rc::Rc<bidang_teks::Keadaan>,
     picker_tampil: std::rc::Rc<bidang_teks::Keadaan>,
     edit_nama_tampil: std::rc::Rc<bidang_teks::Keadaan>,
+    edit_handle_tampil: std::rc::Rc<bidang_teks::Keadaan>,
     edit_desc_tampil: std::rc::Rc<bidang_teks::Keadaan>,
+    social: social_state::SocialState,
     lyrics_search_loading: bool,
     lyrics_search_msg: Option<String>,
     lyrics_search_results: Vec<kaset_core::lyrics::lrclib::KandidatLirik>,
@@ -622,6 +627,16 @@ impl Render for Root {
                                     } else if self.view == ActiveView::Profile {
                                         seasonal_ui::render_profile_page(self, cx)
                                             .into_any_element()
+                                    } else if self.view == ActiveView::Social
+                                        && matches!(self.search_state, SearchState::Idle)
+                                    {
+                                        social_view::render_social_page(self, window, cx)
+                                            .into_any_element()
+                                    } else if self.view == ActiveView::PublicProfile
+                                        && matches!(self.search_state, SearchState::Idle)
+                                    {
+                                        social_view::render_public_profile_page(self, cx)
+                                            .into_any_element()
                                     } else if self.view == ActiveView::Settings {
                                         settings_view::render(self, cx).into_any_element()
                                     } else if self.view == ActiveView::Artist
@@ -793,6 +808,10 @@ impl Render for Root {
 
         if self.quote_dialog.is_some() {
             root = root.child(deferred(quote_dialog::render(self, cx)).with_priority(40));
+        }
+
+        if self.social.qr_modal.is_some() {
+            root = root.child(deferred(qr_dialog::render(self, cx)).with_priority(35));
         }
 
         if self.otp.is_some() {

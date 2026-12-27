@@ -26,7 +26,12 @@ impl Root {
         self.keluar_lirik_bersih();
         if matches!(
             self.view,
-            ActiveView::Kaset | ActiveView::Stats | ActiveView::Profile | ActiveView::Settings
+            ActiveView::Kaset
+                | ActiveView::Stats
+                | ActiveView::Profile
+                | ActiveView::Settings
+                | ActiveView::Social
+                | ActiveView::PublicProfile
         ) {
             self.view = ActiveView::Home;
         }
@@ -40,6 +45,8 @@ impl Root {
         let gen = self.search_gen.fetch_add(1, Ordering::SeqCst) + 1;
         self.search_state = SearchState::Loading;
         self.hasil_untuk = query.clone();
+        // Juga cari akun pengguna paralel agar tab "Pengguna" langsung siap.
+        self.search_social_users(query.clone(), true, cx);
         cx.notify();
 
         let state = Arc::clone(&self.state);
@@ -300,6 +307,82 @@ impl Root {
     pub(crate) fn render_search_results(&self, cx: &mut Context<Self>) -> Div {
         let mut list = div().w_full().flex().flex_col().gap_1();
 
+        let tab_bar = div()
+            .px_3()
+            .pb_2()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(
+                ui::pill(
+                    "search-tab-tracks",
+                    self.bi("Lagu", "Tracks"),
+                    self.social.global_search_tab == crate::social_state::SearchResultTab::Tracks,
+                )
+                .on_click(cx.listener(|this, _, _w, cx| {
+                    this.social.global_search_tab = crate::social_state::SearchResultTab::Tracks;
+                    cx.notify();
+                })),
+            )
+            .child(
+                ui::pill(
+                    "search-tab-users",
+                    SharedString::from(format!(
+                        "{} ({})",
+                        self.bi("Pengguna", "Users"),
+                        self.social.global_user_results.len()
+                    )),
+                    self.social.global_search_tab == crate::social_state::SearchResultTab::Users,
+                )
+                .on_click(cx.listener(|this, _, _w, cx| {
+                    this.social.global_search_tab = crate::social_state::SearchResultTab::Users;
+                    if !this.hasil_untuk.is_empty()
+                        && this.social.global_user_query != this.hasil_untuk
+                    {
+                        let q = this.hasil_untuk.clone();
+                        this.search_social_users(q, true, cx);
+                    }
+                    cx.notify();
+                })),
+            );
+
+        if self.social.global_search_tab == crate::social_state::SearchResultTab::Users
+            && !matches!(self.search_state, SearchState::Idle)
+        {
+            list = list.child(tab_bar);
+            if self.social.global_user_loading {
+                return list.child(
+                    div()
+                        .px_3()
+                        .py_4()
+                        .text_size(theme::ts_meta())
+                        .text_color(theme::muted())
+                        .child(self.bi("Mencari pengguna…", "Searching users…")),
+                );
+            }
+            if self.social.global_user_results.is_empty() {
+                return list.child(ui::empty_state(
+                    self.bi("Pengguna tidak ditemukan", "No users found"),
+                    self.bi(
+                        "Coba cari dengan @handle atau nama tampilan lain.",
+                        "Try searching with a different @handle or display name.",
+                    ),
+                ));
+            }
+            let mut users_col = div().px_3().flex().flex_col().gap_2();
+            for (idx, u) in self.social.global_user_results.iter().enumerate() {
+                users_col = users_col.child(crate::social_view::render_user_row_card(
+                    "global-user",
+                    idx,
+                    u,
+                    self,
+                    cx,
+                ));
+            }
+            return list.child(users_col);
+        }
+
         match &self.search_state {
             SearchState::Idle => {
                 return list.child(div().text_xs().text_color(theme::muted()).child(self.bi(
@@ -308,24 +391,27 @@ impl Root {
                 )));
             }
             SearchState::Loading => {
-                return self.render_search_skeleton();
+                return list.child(tab_bar).child(self.render_search_skeleton());
             }
             SearchState::Error(err) => {
-                return list.child(div().text_sm().text_color(theme::danger()).child(
-                    SharedString::from(format!(
-                        "{}: {err}",
-                        self.bi("Pencarian gagal", "Search failed")
-                    )),
-                ));
+                return list.child(tab_bar).child(
+                    div()
+                        .text_sm()
+                        .text_color(theme::danger())
+                        .child(SharedString::from(format!(
+                            "{}: {err}",
+                            self.bi("Pencarian gagal", "Search failed")
+                        ))),
+                );
             }
             SearchState::Ready(items) if items.is_empty() => {
-                return list.child(ui::empty_state(
+                return list.child(tab_bar).child(ui::empty_state(
                     self.bi("Tidak ada hasil", "No results found"),
                     self.bi("Coba kata kunci lain.", "Try a different keyword."),
                 ));
             }
             SearchState::Ready(items) => {
-                list = list.child(
+                list = list.child(tab_bar).child(
                     div()
                         .flex()
                         .flex_col()

@@ -124,6 +124,27 @@ impl Root {
                 self.profile_pin_picker_open = false;
                 crate::seasonal_ui::sinkron_hadiah_dev(self);
                 crate::seasonal_ui::muat_profil_cache(self);
+                self.refresh_my_social_async();
+                self.ensure_anim_loop(cx);
+                cx.notify();
+            }
+            ActiveView::Social => {
+                self.selected_playlist = None;
+                self.search_state = crate::model::SearchState::Idle;
+                if !self.social.feed_loaded_once {
+                    let initial_tab = if self.auth.masuk() {
+                        crate::social_state::FeedTab::Following
+                    } else {
+                        crate::social_state::FeedTab::Explore
+                    };
+                    self.load_social_feed(initial_tab, cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            ActiveView::PublicProfile => {
+                self.selected_playlist = None;
+                self.search_state = crate::model::SearchState::Idle;
                 self.ensure_anim_loop(cx);
                 cx.notify();
             }
@@ -240,6 +261,8 @@ impl Root {
             | ActiveView::Settings
             | ActiveView::Stats
             | ActiveView::Profile
+            | ActiveView::Social
+            | ActiveView::PublicProfile
             | ActiveView::Kaset
             | ActiveView::Standby => Ok(Vec::new()),
         };

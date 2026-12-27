@@ -113,6 +113,9 @@ impl Root {
                 if root.poll_auth(cx) {
                     cx.notify();
                 }
+                if root.poll_social(cx) {
+                    cx.notify();
+                }
                 if root.poll_update(cx) {
                     cx.notify();
                 }
@@ -716,6 +719,7 @@ impl Root {
             .unwrap_or(false);
 
         auth_sync::mulai_fetch_remote_config(state.db.clone());
+        let social_awal = crate::social_state::SocialState::new(&state.db, cx);
 
         let mut root = Self {
             rt,
@@ -807,7 +811,9 @@ impl Root {
             mix_tampil: Default::default(),
             picker_tampil: Default::default(),
             edit_nama_tampil: Default::default(),
+            edit_handle_tampil: Default::default(),
             edit_desc_tampil: Default::default(),
+            social: social_awal,
             lyrics_search_loading: false,
             lyrics_search_msg: None,
             lyrics_search_results: Vec::new(),

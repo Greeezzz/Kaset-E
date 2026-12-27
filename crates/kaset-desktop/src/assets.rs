@@ -31,7 +31,7 @@ icons! {
     "timer", "heart", "heart-filled", "settings", "stats", "history", "cassette",
     "more", "close", "sun", "moon", "user", "mail", "fullscreen-exit", "download",
     "offline", "chevron-down", "chevron-up", "arrow-up", "arrow-down", "eq", "mini",
-    "expand", "pin", "edit", "panel-left", "panel-right"
+    "expand", "pin", "edit", "panel-left", "panel-right", "social", "qr"
 }
 
 pub struct KasetAssets;

@@ -23,6 +23,7 @@ use crate::{anim, Root};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum EditField {
     Name,
+    Handle,
     Desc,
 }
 
@@ -64,15 +65,23 @@ pub enum Overlay {
     ConfirmClearHistory,
     /// Menu ringkas ubah/hapus foto profil (dibuka dari tombol pensil di avatar Profil).
     ProfilePhotoMenu,
-    /// Modal ubah nama tampilan & bio profil.
+    /// Modal ubah nama tampilan, `@handle`, & bio profil.
     EditProfileName {
         name: String,
         caret: text_input::Caret,
         focus: FocusHandle,
+        handle: String,
+        handle_caret: text_input::Caret,
+        handle_focus: FocusHandle,
         bio: String,
         bio_caret: text_input::Caret,
         bio_focus: FocusHandle,
         field: EditField,
+    },
+    /// Modal daftar Pengikut / Mengikuti yang dapat diklik menuju profil publik.
+    FollowList {
+        is_followers: bool,
+        users: Vec<kaset_core::social::PublicProfile>,
     },
     /// Modal Crop 1:1 interaktif untuk foto profil (lingkaran) & cover playlist (kotak).
     CropImage {
@@ -389,13 +398,32 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
             name,
             caret,
             focus,
+            handle,
+            handle_caret,
+            handle_focus,
             bio,
             bio_caret,
             bio_focus,
             field,
         } => render_edit_profile_name(
-            root, name, caret, focus, bio, bio_caret, bio_focus, *field, window, cx,
+            root,
+            name,
+            caret,
+            focus,
+            handle,
+            handle_caret,
+            handle_focus,
+            bio,
+            bio_caret,
+            bio_focus,
+            *field,
+            window,
+            cx,
         ),
+        Overlay::FollowList {
+            is_followers,
+            users,
+        } => render_follow_list_modal(root, *is_followers, users, cx),
         Overlay::CropImage {
             target,
             preview_path,
@@ -891,6 +919,17 @@ fn akses_picker(r: &mut Root) -> Option<(&mut String, &mut text_input::Caret)> {
 fn akses_edit_profil_nama(r: &mut Root) -> Option<(&mut String, &mut text_input::Caret)> {
     match r.overlay.as_mut() {
         Some(Overlay::EditProfileName { name, caret, .. }) => Some((name, caret)),
+        _ => None,
+    }
+}
+
+fn akses_edit_profil_handle(r: &mut Root) -> Option<(&mut String, &mut text_input::Caret)> {
+    match r.overlay.as_mut() {
+        Some(Overlay::EditProfileName {
+            handle,
+            handle_caret,
+            ..
+        }) => Some((handle, handle_caret)),
         _ => None,
     }
 }
@@ -1400,6 +1439,9 @@ fn render_edit_profile_name(
     name: &str,
     caret: &text_input::Caret,
     focus: &FocusHandle,
+    handle: &str,
+    handle_caret: &text_input::Caret,
+    handle_focus: &FocusHandle,
     bio: &str,
     bio_caret: &text_input::Caret,
     bio_focus: &FocusHandle,
@@ -1409,20 +1451,57 @@ fn render_edit_profile_name(
 ) -> Stateful<Div> {
     let kb = root.fokus_kb;
     let name_focused = focus.is_focused(window)
-        || (!kb && !bio_focus.is_focused(window) && field == EditField::Name);
+        || (!kb
+            && !handle_focus.is_focused(window)
+            && !bio_focus.is_focused(window)
+            && field == EditField::Name);
+    let handle_focused = handle_focus.is_focused(window)
+        || (!kb
+            && !focus.is_focused(window)
+            && !bio_focus.is_focused(window)
+            && field == EditField::Handle);
     let bio_focused = bio_focus.is_focused(window)
-        || (!kb && !focus.is_focused(window) && field == EditField::Desc);
+        || (!kb
+            && !focus.is_focused(window)
+            && !handle_focus.is_focused(window)
+            && field == EditField::Desc);
     let trimmed = name.trim();
-    let valid = !trimmed.is_empty() && trimmed.chars().count() <= 60;
+    let valid = !trimmed.is_empty() && trimmed.chars().count() <= 40;
     let nf = focus.clone();
+    let hf = handle_focus.clone();
     let bf = bio_focus.clone();
+
+    let (handle_status_txt, handle_status_col) = match &root.social.handle_check {
+        crate::social_state::HandleCheckState::Idle => (
+            root.bi(
+                "3–24 huruf kecil, angka, _, .",
+                "3–24 lowercase, digits, _, .",
+            )
+            .to_string(),
+            theme::dim(),
+        ),
+        crate::social_state::HandleCheckState::Checking(_) => (
+            root.bi("Memeriksa ketersediaan…", "Checking availability…")
+                .to_string(),
+            theme::muted(),
+        ),
+        crate::social_state::HandleCheckState::Available(_) => (
+            root.bi("Tersedia ✓", "Available ✓").to_string(),
+            theme::ok(),
+        ),
+        crate::social_state::HandleCheckState::Taken(_) => (
+            root.bi("Sudah dipakai", "Already taken").to_string(),
+            theme::danger(),
+        ),
+        crate::social_state::HandleCheckState::Invalid(msg) => (msg.clone(), theme::danger()),
+    };
 
     card()
         .child(header(
             root.bi("Edit profil", "Edit profile"),
             root.bi(
-                "Ubah nama tampilan dan bio singkat di halaman profilmu.",
-                "Update your display name and short bio on your profile page.",
+                "Ubah nama tampilan, @handle publik, dan bio singkatmu.",
+                "Update your display name, public @handle, and short bio.",
             ),
         ))
         .child(ui::divider())
@@ -1443,7 +1522,7 @@ fn render_edit_profile_name(
                             theme::danger()
                         })
                         .child(SharedString::from(format!(
-                            "{}/60",
+                            "{}/40",
                             trimmed.chars().count()
                         ))),
                 ),
@@ -1467,13 +1546,41 @@ fn render_edit_profile_name(
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .child(ui::label("@handle"))
+                .child(
+                    div()
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_body())
+                        .text_color(handle_status_col)
+                        .child(SharedString::from(handle_status_txt)),
+                ),
+        )
+        .child(input_box(
+            "prof-handle-input",
+            handle,
+            handle_caret,
+            root.bi("handle_kamu", "your_handle"),
+            handle_focused,
+            handle_focus.clone(),
+            root.edit_handle_tampil.clone(),
+            akses_edit_profil_handle,
+            cx,
+            move |this, window, cx| this.profile_edit_focus(EditField::Handle, &hf, window, cx),
+            |this, ev, window, cx| this.profile_name_key(EditField::Handle, ev, window, cx),
+        ))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
                 .child(ui::label(root.bi("Bio singkat", "Short bio")))
                 .child(
                     div()
                         .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
-                        .child(SharedString::from(format!("{}/120", bio.chars().count()))),
+                        .child(SharedString::from(format!("{}/140", bio.chars().count()))),
                 ),
         )
         .child(input_box(
@@ -1515,6 +1622,63 @@ fn render_edit_profile_name(
                     )),
                 ),
         )
+}
+
+fn render_follow_list_modal(
+    root: &Root,
+    is_followers: bool,
+    users: &[kaset_core::social::PublicProfile],
+    cx: &mut Context<Root>,
+) -> Stateful<Div> {
+    let title = if is_followers {
+        root.bi("Pengikut", "Followers")
+    } else {
+        root.bi("Mengikuti", "Following")
+    };
+    let sub = format!("{} {}", users.len(), root.bi("pengguna", "users"));
+
+    let mut list = div()
+        .id("follow-list-scroll")
+        .max_h(px(340.0))
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap_2();
+
+    if users.is_empty() {
+        list = list.child(
+            div()
+                .p_4()
+                .rounded(theme::r_lg())
+                .bg(theme::panel_2())
+                .text_size(theme::ts_meta())
+                .text_color(theme::muted())
+                .child(if is_followers {
+                    root.bi("Belum ada pengikut.", "No followers yet.")
+                } else {
+                    root.bi("Belum mengikuti siapa pun.", "Not following anyone yet.")
+                }),
+        );
+    } else {
+        for (idx, u) in users.iter().enumerate() {
+            list = list.child(crate::social_view::render_user_row_card(
+                "fl-modal", idx, u, root, cx,
+            ));
+        }
+    }
+
+    card()
+        .child(header(title, &sub))
+        .child(ui::divider())
+        .child(list)
+        .child(div().flex().flex_row().justify_end().child(ui::tombol_kb(
+            ui::ghost("fl-modal-close", root.bi("Tutup", "Close")),
+            root,
+            ui::Lapisan::Modal,
+            ui::Ukur::GHOST,
+            cx,
+            |this, _w, cx| this.close_overlay(cx),
+        )))
 }
 
 fn clamp_crop_pan(img_w: u32, img_h: u32, zoom: f32, pan_x: f32, pan_y: f32) -> (f32, f32) {

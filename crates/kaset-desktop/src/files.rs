@@ -158,6 +158,26 @@ pub fn save_text(q: PickQueue, judul: &str, nama_berkas: &str, teks: String) {
     });
 }
 
+/// Dialog simpan berkas gambar PNG (Kartu QR Profil, dll.) di thread terpisah.
+pub fn save_png_bytes(q: PickQueue, judul: &str, nama_berkas: &str, bytes: Vec<u8>) {
+    let judul = judul.to_string();
+    let nama_berkas = nama_berkas.to_string();
+    std::thread::spawn(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(judul)
+            .add_filter("PNG Image", &["png"])
+            .set_file_name(&nama_berkas)
+            .save_file()
+        else {
+            return;
+        };
+        let hasil = std::fs::write(&path, bytes)
+            .map(|_| path)
+            .map_err(|e| format!("gagal menulis berkas: {e}"));
+        push(&q, PickResult::SavedText(hasil));
+    });
+}
+
 /// Dialog simpan gambar PNG (Kartu Arsip Pita) + render PNG di worker thread
 /// ber-stack 8 MB agar tidak pernah membebani atau memblokir main thread GPUI.
 pub fn save_recap_png(

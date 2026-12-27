@@ -102,6 +102,11 @@ impl Root {
                 self.bi("Artis", "Artist").to_string(),
                 None,
             ),
+            ActiveView::Social | ActiveView::PublicProfile => (
+                self.bi("Sosial", "Social").to_string(),
+                self.bi("Sosial", "Social").to_string(),
+                None,
+            ),
         };
 
         let mut container = div().flex_1().min_h(px(0.0)).flex().flex_col().gap_2();

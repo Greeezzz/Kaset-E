@@ -827,6 +827,10 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
         featured_row = featured_row.child(tape_stamp(cid, true));
     }
 
+    let handle_str = root.effective_handle();
+    let follows = &root.social.my_follows;
+    let followers_list = follows.followers.clone();
+    let following_list = follows.following.clone();
     let nama_edit = nama.clone();
     let nama_edit_bio = nama.clone();
     let hero = div()
@@ -902,6 +906,79 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                 )
                 .child(
                     div()
+                        .text_size(theme::ts_meta())
+                        .font_family(theme::font_body())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme::accent_text())
+                        .child(SharedString::from(format!("@{handle_str}"))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_4()
+                        .child(
+                            div()
+                                .id("my-followers-btn")
+                                .cursor_pointer()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .hover(|s| s.opacity(0.85))
+                                .on_click(cx.listener(move |this, _, _w, cx| {
+                                    this.open_follow_list_modal(true, followers_list.clone(), cx);
+                                }))
+                                .child(
+                                    div()
+                                        .text_size(theme::ts_body())
+                                        .font_family(theme::font_display())
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(theme::ink())
+                                        .child(SharedString::from(
+                                            follows.followers_count.to_string(),
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(theme::ts_meta())
+                                        .text_color(theme::muted())
+                                        .child(root.bi("Pengikut", "Followers")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("my-following-btn")
+                                .cursor_pointer()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .hover(|s| s.opacity(0.85))
+                                .on_click(cx.listener(move |this, _, _w, cx| {
+                                    this.open_follow_list_modal(false, following_list.clone(), cx);
+                                }))
+                                .child(
+                                    div()
+                                        .text_size(theme::ts_body())
+                                        .font_family(theme::font_display())
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(theme::ink())
+                                        .child(SharedString::from(
+                                            follows.following_count.to_string(),
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(theme::ts_meta())
+                                        .text_color(theme::muted())
+                                        .child(root.bi("Mengikuti", "Following")),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
                         .id("prof-bio-line")
                         .cursor_pointer()
                         .text_size(theme::ts_body())
@@ -925,15 +1002,6 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                             bio_teks.to_string()
                         }),
                 )
-                .when_some(root.auth.email().map(str::to_string), |el, e| {
-                    el.child(
-                        div()
-                            .text_size(theme::ts_label())
-                            .font_family(theme::font_body())
-                            .text_color(theme::dim())
-                            .child(e),
-                    )
-                })
                 .when(!rewards.featured_collectibles.is_empty(), |el| {
                     el.child(featured_row)
                 })
@@ -955,6 +1023,13 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                                 .on_click(cx.listener(|this, _, _w, cx| {
                                     this.open_profile_photo_menu(cx);
                                 })),
+                        )
+                        .child(
+                            ui::ghost("prof-qr-btn", root.bi("Kartu QR", "QR Card")).on_click(
+                                cx.listener(|this, _, _w, cx| {
+                                    this.open_my_qr_dialog(cx);
+                                }),
+                            ),
                         ),
                 ),
         );
@@ -1179,6 +1254,7 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                         );
                     }
                     simpan_pinned_playlists(this);
+                    this.push_public_profile_async();
                     cx.notify();
                 })),
             );
@@ -1209,6 +1285,7 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
         .on_click(cx.listener(|this, _, _w, cx| {
             this.profile_equipped_title = None;
             let _ = kaset_core::db::set_setting(&this.state.db, "profile.equipped_title", "");
+            this.push_public_profile_async();
             cx.notify();
         })),
     );
@@ -1224,6 +1301,7 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
             .on_click(cx.listener(move |this, _, _w, cx| {
                 this.profile_equipped_title = Some(val.clone());
                 let _ = kaset_core::db::set_setting(&this.state.db, "profile.equipped_title", &val);
+                this.push_public_profile_async();
                 cx.notify();
             })),
         );
@@ -1275,6 +1353,7 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                 invalidasi_cache_seasonal();
                 this.profile_rewards =
                     kaset_core::seasonal_event::get_profile_rewards(&this.state.db);
+                this.push_public_profile_async();
                 cx.notify();
             }))
         }),
@@ -1320,6 +1399,7 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                     invalidasi_cache_seasonal();
                     this.profile_rewards =
                         kaset_core::seasonal_event::get_profile_rewards(&this.state.db);
+                    this.push_public_profile_async();
                     cx.notify();
                 }))
                 .into_any_element()
@@ -1396,6 +1476,7 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                         kaset_core::seasonal_event::set_featured_collectibles(&this.state.db, &cur);
                     this.profile_rewards =
                         kaset_core::seasonal_event::get_profile_rewards(&this.state.db);
+                    this.push_public_profile_async();
                     cx.notify();
                 }));
         }
@@ -1403,7 +1484,40 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
         collectibles_grid = collectibles_grid.child(item);
     }
 
-    div()
+    let profile_tabs = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(
+            ui::pill(
+                "my-prof-tab-overview",
+                root.bi("Ringkasan", "Overview"),
+                root.social.my_profile_tab == crate::social_state::ProfileTab::Overview,
+            )
+            .on_click(cx.listener(|this, _, _w, cx| {
+                this.social.my_profile_tab = crate::social_state::ProfileTab::Overview;
+                cx.notify();
+            })),
+        )
+        .child(
+            ui::pill(
+                "my-prof-tab-posts",
+                SharedString::from(format!(
+                    "{} ({})",
+                    root.bi("Postingan", "Posts"),
+                    root.social.my_posts.len()
+                )),
+                root.social.my_profile_tab == crate::social_state::ProfileTab::Posts,
+            )
+            .on_click(cx.listener(|this, _, _w, cx| {
+                this.social.my_profile_tab = crate::social_state::ProfileTab::Posts;
+                this.refresh_my_social_async();
+                cx.notify();
+            })),
+        );
+
+    let mut page = div()
         .id("profile-scroll")
         .flex_1()
         .h_full()
@@ -1415,91 +1529,156 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
         .gap_6()
         .child(hero)
         .child(snapshot_strip)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(judul_seksi(
-                            root.bi("Playlist pilihan", "Featured playlists"),
-                            root.bi(
-                                "Hingga 4 playlist yang dipajang di profilmu",
-                                "Up to 4 playlists showcased on your profile",
-                            ),
-                        ))
-                        .when(!root.load.playlists.is_empty(), |el| {
-                            el.child(
-                                ui::pill(
-                                    "prof-pin-curate",
-                                    if root.profile_pin_picker_open {
-                                        root.bi("Selesai", "Done")
-                                    } else {
-                                        root.bi("Pilih playlist", "Pick playlists")
-                                    },
-                                    root.profile_pin_picker_open,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _w, cx| {
-                                        this.profile_pin_picker_open =
-                                            !this.profile_pin_picker_open;
-                                        cx.notify();
-                                    },
-                                )),
+        .child(profile_tabs);
+
+    if root.social.my_profile_tab == crate::social_state::ProfileTab::Posts {
+        if !root.auth.masuk() {
+            page = page.child(
+                div()
+                    .w_full()
+                    .p_6()
+                    .rounded(theme::r_panel())
+                    .bg(theme::panel_2())
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_size(theme::ts_title())
+                            .font_family(theme::font_display())
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(theme::ink())
+                            .child(root.bi(
+                                "Masuk untuk melihat postinganmu",
+                                "Sign in to view your posts",
+                            )),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(400.0))
+                            .text_center()
+                            .text_size(theme::ts_meta())
+                            .text_color(theme::muted())
+                            .child(root.bi(
+                                "Masuk dengan Google agar postingan Sosial tampil di halaman profilmu.",
+                                "Sign in with Google so your Social posts appear on your profile.",
+                            )),
+                    )
+                    .child(
+                        ui::primary(
+                            "my-prof-posts-signin",
+                            root.bi("Masuk dengan Google", "Sign in with Google"),
+                        )
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            this.mulai_login_google(cx);
+                        })),
+                    ),
+            );
+        } else if root.social.my_posts.is_empty() {
+            page = page.child(ui::empty_state(
+                root.bi("Belum ada postingan", "No posts yet"),
+                root.bi(
+                    "Buka tab Sosial di sidebar untuk membagikan lagu atau catatan singkat.",
+                    "Open Social in the sidebar to share a track or short note.",
+                ),
+            ));
+        } else {
+            let mut posts_col = div().flex().flex_col().gap_3();
+            for (idx, post) in root.social.my_posts.iter().enumerate() {
+                posts_col = posts_col.child(crate::social_view::render_post_card(
+                    "my-prof", idx, post, root, cx,
+                ));
+            }
+            page = page.child(posts_col);
+        }
+        return page;
+    }
+
+    page.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(judul_seksi(
+                        root.bi("Playlist pilihan", "Featured playlists"),
+                        root.bi(
+                            "Hingga 4 playlist yang dipajang di profilmu",
+                            "Up to 4 playlists showcased on your profile",
+                        ),
+                    ))
+                    .when(!root.load.playlists.is_empty(), |el| {
+                        el.child(
+                            ui::pill(
+                                "prof-pin-curate",
+                                if root.profile_pin_picker_open {
+                                    root.bi("Selesai", "Done")
+                                } else {
+                                    root.bi("Pilih playlist", "Pick playlists")
+                                },
+                                root.profile_pin_picker_open,
                             )
-                        }),
-                )
-                .children(pin_curator)
-                .child(pinned_grid),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(judul_seksi(
-                    root.bi("Title event", "Event titles"),
-                    root.bi(
-                        "Pilih gelar dari event musiman atau hadiah Dev yang sudah terbuka",
-                        "Choose a title from your unlocked seasonal or Dev rewards",
-                    ),
-                ))
-                .child(title_row),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(judul_seksi(
-                    root.bi("Atur border", "Profile borders"),
-                    root.bi(
-                        "Pilih bingkai avatar — pratinjau langsung memakai fotomu",
-                        "Choose an avatar frame — live preview using your photo",
-                    ),
-                ))
-                .child(borders_grid),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(judul_seksi(
-                    root.bi("Koleksi stempel pita", "Tape stamp collection"),
-                    root.bi(
-                        "Pajang hingga 3 stempel event di kartu profilmu",
-                        "Feature up to 3 event stamps on your profile card",
-                    ),
-                ))
-                .child(collectibles_grid),
-        )
+                            .on_click(cx.listener(
+                                |this, _, _w, cx| {
+                                    this.profile_pin_picker_open = !this.profile_pin_picker_open;
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                    }),
+            )
+            .children(pin_curator)
+            .child(pinned_grid),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(judul_seksi(
+                root.bi("Title event", "Event titles"),
+                root.bi(
+                    "Pilih gelar dari event musiman atau hadiah Dev yang sudah terbuka",
+                    "Choose a title from your unlocked seasonal or Dev rewards",
+                ),
+            ))
+            .child(title_row),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(judul_seksi(
+                root.bi("Atur border", "Profile borders"),
+                root.bi(
+                    "Pilih bingkai avatar — pratinjau langsung memakai fotomu",
+                    "Choose an avatar frame — live preview using your photo",
+                ),
+            ))
+            .child(borders_grid),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(judul_seksi(
+                root.bi("Koleksi stempel pita", "Tape stamp collection"),
+                root.bi(
+                    "Pajang hingga 3 stempel event di kartu profilmu",
+                    "Feature up to 3 event stamps on your profile card",
+                ),
+            ))
+            .child(collectibles_grid),
+    )
 }
 
 /// Kartu pilih border Clean Modern: pratinjau avatar di atas, nama + status + keterangan.

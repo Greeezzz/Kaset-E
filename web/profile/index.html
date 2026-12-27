@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kaset Profile</title>
+  <meta name="description" content="Lihat profil pendengar, playlist pilihan, dan catatan musik di Kaset." />
+  <meta name="theme-color" content="#0D0F14" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0D0F14;
+      --surface: #151820;
+      --surface-2: #1E222D;
+      --surface-3: #262B38;
+      --line: rgba(255, 255, 255, 0.08);
+      --accent: #F2C900;
+      --accent-soft: rgba(242, 201, 0, 0.14);
+      --accent-ink: #101217;
+      --ink: #F3F5F8;
+      --muted: #969FB0;
+      --dim: #687182;
+      --danger: #F87171;
+      --r-panel: 20px;
+      --r-lg: 14px;
+      --r-md: 10px;
+      --r-pill: 999px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: radial-gradient(circle at top center, rgba(242, 201, 0, 0.07), transparent 46%), var(--bg);
+      color: var(--ink);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      min-height: 100vh;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .wrap {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 20px 16px 56px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 4px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--ink);
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-weight: 800;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 16px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--r-panel);
+      padding: 22px;
+    }
+
+    .hero {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 12px;
+    }
+
+    .avatar-ring {
+      width: 96px;
+      height: 96px;
+      border-radius: 50%;
+      padding: 3px;
+      background: linear-gradient(135deg, var(--accent), rgba(242, 201, 0, 0.35));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .avatar {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      background: var(--surface-2);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-weight: 800;
+      font-size: 32px;
+      color: var(--accent);
+    }
+
+    .avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .name-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    h1 {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .pill-badge {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: var(--r-pill);
+      letter-spacing: 0.02em;
+    }
+
+    .handle {
+      color: var(--accent);
+      font-weight: 600;
+      font-size: 14px;
+    }
+
+    .bio {
+      color: var(--muted);
+      font-size: 14px;
+      max-width: 480px;
+    }
+
+    .follow-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .follow-row strong {
+      color: var(--ink);
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-weight: 700;
+      margin-right: 4px;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-top: 6px;
+      width: 100%;
+    }
+
+    .btn-primary, .btn-ghost {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 42px;
+      padding: 0 20px;
+      border-radius: var(--r-pill);
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+      border: none;
+      transition: opacity 0.15s ease, background 0.15s ease;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    .btn-primary:hover { opacity: 0.9; }
+
+    .btn-ghost {
+      background: var(--surface-2);
+      color: var(--ink);
+      border: 1px solid var(--line);
+    }
+
+    .btn-ghost:hover { background: var(--surface-3); }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .stat-tile {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .stat-label {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .stat-val {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .section-title {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 16px;
+      font-weight: 700;
+      margin-bottom: 12px;
+      color: var(--ink);
+    }
+
+    .playlist-list, .post-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .playlist-card {
+      background: var(--surface-2);
+      border-radius: var(--r-lg);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .playlist-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .pl-cover {
+      width: 48px;
+      height: 48px;
+      border-radius: var(--r-md);
+      background: var(--surface-3);
+      overflow: hidden;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--accent);
+      font-weight: 700;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+    }
+
+    .pl-cover img, .track-cover img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .pl-meta { min-width: 0; flex: 1; }
+    .pl-name {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-weight: 700;
+      font-size: 15px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pl-count { font-size: 12px; color: var(--muted); }
+
+    .preview-tracks {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .preview-track {
+      background: var(--surface);
+      border-radius: var(--r-md);
+      padding: 8px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 13px;
+    }
+
+    .preview-track-info { min-width: 0; flex: 1; }
+    .preview-track-title {
+      color: var(--ink);
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .preview-track-artist {
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .post-card {
+      background: var(--surface-2);
+      border-radius: var(--r-lg);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .post-time {
+      font-size: 12px;
+      color: var(--dim);
+    }
+
+    .post-body {
+      font-size: 14px;
+      color: var(--ink);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .post-quote {
+      background: var(--surface);
+      border-left: 3px solid var(--accent);
+      border-radius: 8px;
+      padding: 8px 12px;
+      color: var(--muted);
+      font-size: 13px;
+      font-style: italic;
+    }
+
+    .track-chip {
+      background: var(--surface);
+      border-radius: var(--r-md);
+      padding: 10px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: inherit;
+    }
+
+    .track-cover {
+      width: 42px;
+      height: 42px;
+      border-radius: 8px;
+      background: var(--surface-3);
+      overflow: hidden;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--accent);
+      font-weight: 700;
+    }
+
+    .state-box {
+      text-align: center;
+      padding: 44px 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .state-box p { color: var(--muted); font-size: 14px; max-width: 380px; }
+
+    .skeleton {
+      height: 14px;
+      border-radius: 8px;
+      background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-3) 50%, var(--surface-2) 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.2s infinite;
+    }
+
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    .footer {
+      text-align: center;
+      font-size: 12px;
+      color: var(--dim);
+      margin-top: 8px;
+    }
+
+    @media (max-width: 520px) {
+      .stats-grid { grid-template-columns: 1fr; }
+      .card { padding: 18px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="topbar">
+      <a class="brand" href="/">
+        <span class="brand-mark">K</span>
+        <span>Kaset</span>
+      </a>
+      <span id="top-handle" class="handle"></span>
+    </header>
+
+    <section id="app"></section>
+
+    <footer class="footer">
+      Kaset Social &middot; kaset.cheloarchive.my.id
+    </footer>
+  </main>
+
+  <script>
+    // Hanya memakai SUPABASE_URL + SUPABASE_ANON_KEY (publik, dilindungi RLS SELECT).
+    const SUPABASE_URL = "https://itqcjpunnnqsnudgbpli.supabase.co";
+    const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Iml0cWNqcHVubm5xc251ZGdicGxpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU3OTA1ODYsImV4cCI6MjExMTM2NjU4Nn0.eMipMryNEhrBZP8XD0b3WXXPKrjxjqbGMhy3istV2Ow";
+
+    const app = document.getElementById("app");
+    const topHandle = document.getElementById("top-handle");
+
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined && text !== null) node.textContent = String(text);
+      return node;
+    }
+
+    function extractHandle() {
+      const path = window.location.pathname || "";
+      const m = path.match(/\/u\/([^/?#]+)/i);
+      if (m && m[1]) return decodeURIComponent(m[1]).trim().replace(/^@/, "").toLowerCase();
+      const params = new URLSearchParams(window.location.search);
+      const q = params.get("u") || params.get("handle") || (window.location.hash || "").replace(/^#/, "");
+      return q ? q.trim().replace(/^@/, "").toLowerCase() : "";
+    }
+
+    function initials(name) {
+      const parts = (name || "K").trim().split(/\s+/).filter(Boolean);
+      const res = parts.slice(0, 2).map((w) => Array.from(w)[0] || "").join("").toUpperCase();
+      return res || "K";
+    }
+
+    function relativeTime(iso) {
+      const ms = Date.parse(iso);
+      if (Number.isNaN(ms)) return "";
+      const secs = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+      if (secs < 60) return "Baru saja";
+      if (secs < 3600) return `${Math.floor(secs / 60)}m lalu`;
+      if (secs < 86400) return `${Math.floor(secs / 3600)}j lalu`;
+      if (secs < 86400 * 30) return `${Math.floor(secs / 86400)}h lalu`;
+      return new Date(ms).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+    }
+
+    function renderLoading() {
+      app.innerHTML = "";
+      const card = el("div", "card hero");
+      const av = el("div", "skeleton");
+      av.style.width = "92px";
+      av.style.height = "92px";
+      av.style.borderRadius = "50%";
+      const l1 = el("div", "skeleton");
+      l1.style.width = "180px";
+      l1.style.height = "22px";
+      const l2 = el("div", "skeleton");
+      l2.style.width = "120px";
+      const l3 = el("div", "skeleton");
+      l3.style.width = "260px";
+      card.append(av, l1, l2, l3);
+      app.appendChild(card);
+    }
+
+    function renderState(title, message, showRetry) {
+      app.innerHTML = "";
+      const card = el("div", "card state-box");
+      card.appendChild(el("h1", "", title));
+      card.appendChild(el("p", "", message));
+      if (showRetry) {
+        const btn = el("button", "btn-primary", "Coba lagi");
+        btn.type = "button";
+        btn.addEventListener("click", loadProfile);
+        card.appendChild(btn);
+      }
+      app.appendChild(card);
+    }
+
+    async function supaGet(path) {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+          Accept: "application/json",
+        },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    }
+
+    function renderProfile(profile, followersCount, followingCount, posts) {
+      app.innerHTML = "";
+      document.title = `${profile.display_name} (@${profile.handle}) · Kaset`;
+      topHandle.textContent = `@${profile.handle}`;
+
+      // 1. Hero Card
+      const hero = el("div", "card hero");
+      const ring = el("div", "avatar-ring");
+      const av = el("div", "avatar");
+      if (profile.avatar_url) {
+        const img = document.createElement("img");
+        img.src = profile.avatar_url;
+        img.alt = profile.display_name;
+        img.referrerPolicy = "no-referrer";
+        img.onerror = () => {
+          av.innerHTML = "";
+          av.textContent = initials(profile.display_name);
+        };
+        av.appendChild(img);
+      } else {
+        av.textContent = initials(profile.display_name);
+      }
+      ring.appendChild(av);
+      hero.appendChild(ring);
+
+      const nameRow = el("div", "name-row");
+      nameRow.appendChild(el("h1", "", profile.display_name));
+      if (profile.is_dev) nameRow.appendChild(el("span", "pill-badge", "DEV"));
+      if (profile.equipped_title) nameRow.appendChild(el("span", "pill-badge", profile.equipped_title));
+      hero.appendChild(nameRow);
+
+      hero.appendChild(el("div", "handle", `@${profile.handle}`));
+      if (profile.bio && profile.bio.trim()) {
+        hero.appendChild(el("p", "bio", profile.bio.trim()));
+      }
+
+      const followRow = el("div", "follow-row");
+      const f1 = el("span");
+      f1.append(el("strong", "", followersCount), document.createTextNode("Pengikut"));
+      const f2 = el("span");
+      f2.append(el("strong", "", followingCount), document.createTextNode("Mengikuti"));
+      followRow.append(f1, f2);
+      hero.appendChild(followRow);
+
+      const actions = el("div", "actions");
+      const openApp = el("a", "btn-primary", "Buka di Kaset");
+      openApp.href = `kaset://u/${encodeURIComponent(profile.handle)}`;
+      const copyBtn = el("button", "btn-ghost", "Salin @handle");
+      copyBtn.type = "button";
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(`@${profile.handle}`);
+          copyBtn.textContent = "Disalin ✓";
+          setTimeout(() => (copyBtn.textContent = "Salin @handle"), 1800);
+        } catch {
+          copyBtn.textContent = `@${profile.handle}`;
+        }
+      });
+      actions.append(openApp, copyBtn);
+      hero.appendChild(actions);
+      app.appendChild(hero);
+
+      // 2. Listening Snapshot
+      const stats = el("div", "stats-grid");
+      const tiles = [
+        ["Waktu dengar", `${Math.max(0, profile.listening_hours || 0)} jam`],
+        ["Streak aktif", `${Math.max(0, profile.active_streak || 0)} hari`],
+        ["Artis teratas", profile.top_artist || "Belum ada"],
+      ];
+      for (const [label, val] of tiles) {
+        const t = el("div", "stat-tile");
+        t.append(el("div", "stat-label", label), el("div", "stat-val", val));
+        stats.appendChild(t);
+      }
+      app.appendChild(stats);
+
+      // 3. Playlist Pilihan
+      const playlists = Array.isArray(profile.pinned_playlists) ? profile.pinned_playlists : [];
+      if (playlists.length > 0) {
+        const plSection = el("div", "card");
+        plSection.appendChild(el("h2", "section-title", "Playlist Pilihan"));
+        const plList = el("div", "playlist-list");
+        for (const pl of playlists.slice(0, 4)) {
+          const pc = el("div", "playlist-card");
+          const head = el("div", "playlist-head");
+          const cov = el("div", "pl-cover");
+          const firstVid = Array.isArray(pl.preview_tracks) && pl.preview_tracks[0] ? pl.preview_tracks[0].video_id : null;
+          const covUrl = pl.cover_url || (firstVid ? `https://i.ytimg.com/vi/${encodeURIComponent(firstVid)}/hqdefault.jpg` : null);
+          if (covUrl) {
+            const img = document.createElement("img");
+            img.src = covUrl;
+            img.alt = pl.name || "Playlist";
+            img.onerror = () => {
+              cov.innerHTML = "";
+              cov.textContent = initials(pl.name || "P");
+            };
+            cov.appendChild(img);
+          } else {
+            cov.textContent = initials(pl.name || "P");
+          }
+          const meta = el("div", "pl-meta");
+          meta.append(
+            el("div", "pl-name", pl.name || "Playlist"),
+            el("div", "pl-count", `${pl.track_count || 0} lagu`)
+          );
+          head.append(cov, meta);
+          pc.appendChild(head);
+
+          if (Array.isArray(pl.preview_tracks) && pl.preview_tracks.length > 0) {
+            const trkWrap = el("div", "preview-tracks");
+            for (const trk of pl.preview_tracks.slice(0, 4)) {
+              const row = el("div", "preview-track");
+              const info = el("div", "preview-track-info");
+              info.append(
+                el("div", "preview-track-title", trk.title || "Untitled"),
+                el("div", "preview-track-artist", trk.artist || "")
+              );
+              row.appendChild(info);
+              trkWrap.appendChild(row);
+            }
+            pc.appendChild(trkWrap);
+          }
+          plList.appendChild(pc);
+        }
+        plSection.appendChild(plList);
+        app.appendChild(plSection);
+      }
+
+      // 4. 5 Postingan Terbaru
+      const postSection = el("div", "card");
+      postSection.appendChild(el("h2", "section-title", "Postingan Terbaru"));
+      if (!posts || posts.length === 0) {
+        const empty = el("p", "bio", "Belum ada postingan publik.");
+        postSection.appendChild(empty);
+      } else {
+        const plist = el("div", "post-list");
+        for (const p of posts) {
+          const pc = el("article", "post-card");
+          pc.appendChild(el("div", "post-time", relativeTime(p.created_at)));
+          pc.appendChild(el("div", "post-body", p.body));
+          if (p.quote_text && p.quote_text.trim()) {
+            pc.appendChild(el("blockquote", "post-quote", `“${p.quote_text.trim()}”`));
+          }
+          if (p.video_id && p.track_title) {
+            const chip = el("div", "track-chip");
+            const tc = el("div", "track-cover");
+            const url = p.track_cover_url || `https://i.ytimg.com/vi/${encodeURIComponent(p.video_id)}/hqdefault.jpg`;
+            const img = document.createElement("img");
+            img.src = url;
+            img.alt = p.track_title;
+            img.onerror = () => {
+              tc.innerHTML = "";
+              tc.textContent = "♪";
+            };
+            tc.appendChild(img);
+            const ti = el("div", "preview-track-info");
+            ti.append(
+              el("div", "preview-track-title", p.track_title),
+              el("div", "preview-track-artist", p.track_artist || "YouTube Music")
+            );
+            chip.append(tc, ti);
+            pc.appendChild(chip);
+          }
+          plist.appendChild(pc);
+        }
+        postSection.appendChild(plist);
+      }
+      app.appendChild(postSection);
+    }
+
+    async function loadProfile() {
+      const handle = extractHandle();
+      if (!handle) {
+        renderState(
+          "Profil Kaset",
+          "Buka tautan profil seperti /u/username atau pindai Kartu QR dari aplikasi Kaset.",
+          false
+        );
+        return;
+      }
+      if (!/^[a-z0-9_.]{3,24}$/.test(handle)) {
+        renderState("Handle tidak valid", `Format @${handle} tidak dikenali.`, false);
+        return;
+      }
+
+      renderLoading();
+      try {
+        const rows = await supaGet(
+          `public_profiles?select=*&handle=eq.${encodeURIComponent(handle)}&limit=1`
+        );
+        if (!Array.isArray(rows) || rows.length === 0) {
+          renderState(
+            "Profil tidak ditemukan",
+            `Akun @${handle} belum terdaftar atau sudah mengganti handle.`,
+            false
+          );
+          return;
+        }
+        const profile = rows[0];
+        const uid = encodeURIComponent(profile.user_id);
+        const [followers, following, posts] = await Promise.all([
+          supaGet(`user_follows?select=follower_id&following_id=eq.${uid}`).catch(() => []),
+          supaGet(`user_follows?select=following_id&follower_id=eq.${uid}`).catch(() => []),
+          supaGet(`social_posts?select=*&user_id=eq.${uid}&order=created_at.desc&limit=5`).catch(() => []),
+        ]);
+        renderProfile(profile, followers.length, following.length, posts);
+      } catch (err) {
+        renderState(
+          "Gagal memuat profil",
+          "Koneksi jaringan bermasalah atau server sedang tidak dapat dijangkau. Coba lagi beberapa saat.",
+          true
+        );
+      }
+    }
+
+    loadProfile();
+  </script>
+</body>
+</html>

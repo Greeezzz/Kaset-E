@@ -19,6 +19,7 @@ impl Root {
             || self.otp.is_some()
             || self.import.is_some()
             || self.quote_dialog.is_some()
+            || self.social.qr_modal.is_some()
             || self.audio_panel_open
     }
 
@@ -70,7 +71,10 @@ impl Root {
         let fokus_input = self.search_focus.is_focused(window)
             || self.form_focus.is_focused(window)
             || self.lyrics_search_focus.is_focused(window)
-            || self.track_filter_focus.is_focused(window);
+            || self.track_filter_focus.is_focused(window)
+            || self.social.search_focus.is_focused(window)
+            || self.social.composer_focus.is_focused(window)
+            || self.social.composer_quote_focus.is_focused(window);
         if (modal_ditutup && !fokus_input) || window.focused(cx).is_none() {
             self.root_focus.focus(window);
         }
@@ -105,6 +109,13 @@ impl Root {
         // hanya tombol modal yang `tab_stop` (fokus terkurung di modal).
         if ks.key == "tab" && !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform {
             self.fokus_tab(ks.modifiers.shift, window, cx);
+            return;
+        }
+
+        if self.social.qr_modal.is_some() {
+            if ks.key == "escape" {
+                self.close_qr_dialog(cx);
+            }
             return;
         }
 

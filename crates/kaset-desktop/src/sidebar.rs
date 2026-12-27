@@ -595,6 +595,15 @@ impl Root {
                     cx,
                 ))
                 .child(nav_item(
+                    "nav-social",
+                    "social",
+                    self.bi("Sosial", "Social"),
+                    matches!(self.view, ActiveView::Social | ActiveView::PublicProfile),
+                    None,
+                    ActiveView::Social,
+                    cx,
+                ))
+                .child(nav_item(
                     "nav-kaset",
                     "cassette",
                     self.bi("Dek Kaset", "Tape Deck"),
