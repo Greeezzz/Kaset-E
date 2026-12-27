@@ -659,7 +659,7 @@ private fun ActivityBarChart(st: AndroidListeningStats, range: String) {
                 if (byMonth.isEmpty()) {
                     listOf(ChartBucket(LocalDate.now().format(fmt), st.totalMs))
                 } else {
-                    byMonth.entries.takeLast(8).map { (ym, total) ->
+                    byMonth.entries.toList().takeLast(8).map { (ym, total) ->
                         val label = runCatching { LocalDate.parse("$ym-01").format(fmt) }.getOrDefault(ym.takeLast(2))
                         ChartBucket(label, total)
                     }

@@ -241,7 +241,7 @@ fun LyricsPanel(
                     }
                 }
 
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = c.sinkron && !c.ikutOtomatis,
                     enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.94f),
                     exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.94f),

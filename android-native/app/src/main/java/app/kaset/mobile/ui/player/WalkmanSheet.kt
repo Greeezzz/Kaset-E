@@ -327,7 +327,7 @@ fun WalkmanSheet(
                         }
                     }
 
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = tampilUmpan,
                         enter = fadeIn(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
                         exit = fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),

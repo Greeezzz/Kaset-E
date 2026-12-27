@@ -43,6 +43,7 @@ import androidx.compose.ui.window.DialogProperties
 import app.kaset.mobile.data.QuoteCardData
 import app.kaset.mobile.data.QuoteCardExporter
 import app.kaset.mobile.data.QuoteLineItem
+import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.kasetcore.AndroidLyricLine
 import app.kaset.mobile.ui.Body13
 import app.kaset.mobile.ui.ChamferShape
