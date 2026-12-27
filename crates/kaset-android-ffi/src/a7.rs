@@ -55,6 +55,10 @@ pub struct AndroidListeningStats {
     pub heatmap: Vec<AndroidHeatCell>,
     /// 24 entri, indeks = jam lokal 0..23.
     pub per_jam: Vec<i64>,
+    /// 168 entri (`7 * 24`), indeks `hari * 24 + jam` (Senin=0..Minggu=6).
+    pub per_hari_jam: Vec<i64>,
+    /// Total waktu dengar periode sebelumnya untuk delta % nyata (None untuk Rentang::Semua).
+    pub prev_total_ms: Option<i64>,
     pub top_lagu: Vec<AndroidTopTrack>,
     pub top_artis: Vec<AndroidTopArtist>,
     pub event_rows: i64,
@@ -153,6 +157,12 @@ fn peta_statistik(rentang: Rentang, st: Statistik) -> AndroidListeningStats {
             })
             .collect(),
         per_jam: st.per_jam.iter().map(|j| j.total_ms).collect(),
+        per_hari_jam: st
+            .per_hari_jam
+            .iter()
+            .flat_map(|row| row.iter().copied())
+            .collect(),
+        prev_total_ms: st.prev_total_ms,
         top_lagu: st
             .lagu_teratas
             .iter()
@@ -438,13 +448,19 @@ impl KasetCoreHandle {
     // ------------------------------------------------------------ profil A7
 
     pub fn get_profile_info(&self) -> AndroidProfileInfo {
-        let nama_db = kaset_core::db::get_setting(&self.state.db, KEY_NAMA_PROFIL)
+        let nama_db = kaset_core::db::get_setting(&self.state.db, "profile.display_name")
             .ok()
             .flatten()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                kaset_core::db::get_setting(&self.state.db, KEY_NAMA_PROFIL)
+                    .ok()
+                    .flatten()
+            })
             .unwrap_or_default();
         let auth = self.get_auth_status();
         let nama = if nama_db.trim().is_empty() {
-            auth.name.clone().unwrap_or_else(|| "Operator Kaset".into())
+            auth.name.clone().unwrap_or_else(|| "Kaset Listener".into())
         } else {
             nama_db
         };
@@ -456,7 +472,7 @@ impl KasetCoreHandle {
         }
     }
 
-    /// Ganti nama tampilan lokal (maks 60 karakter). String kosong ditolak.
+    /// Ganti nama tampilan lokal (maks 40 karakter agar selaras `public_profiles`).
     pub fn update_profile_name(&self, name: String) -> Result<(), FfiError> {
         let n = name.trim();
         if n.is_empty() {
@@ -465,7 +481,71 @@ impl KasetCoreHandle {
         if n.chars().count() > 60 {
             return Err(FfiError::baru("nama profil maksimal 60 karakter"));
         }
+        kaset_core::db::set_setting(&self.state.db, "profile.display_name", n)
+            .map_err(FfiError::from)?;
         kaset_core::db::set_setting(&self.state.db, KEY_NAMA_PROFIL, n).map_err(FfiError::from)
+    }
+
+    pub fn get_profile_bio(&self) -> String {
+        kaset_core::db::get_setting(&self.state.db, "profile.bio")
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    pub fn set_profile_bio(&self, bio: String) -> Result<(), FfiError> {
+        let clean: String = bio.trim().chars().take(140).collect();
+        kaset_core::db::set_setting(&self.state.db, "profile.bio", &clean).map_err(FfiError::from)
+    }
+
+    pub fn get_profile_equipped_title(&self) -> Option<String> {
+        kaset_core::db::get_setting(&self.state.db, "profile.equipped_title")
+            .ok()
+            .flatten()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn set_profile_equipped_title(&self, title: Option<String>) -> Result<(), FfiError> {
+        let val = title.as_deref().map(str::trim).unwrap_or("");
+        kaset_core::db::set_setting(&self.state.db, "profile.equipped_title", val)
+            .map_err(FfiError::from)
+    }
+
+    pub fn get_profile_pinned_playlists(&self) -> Vec<String> {
+        let raw = kaset_core::db::get_setting(&self.state.db, "profile.pinned_playlists")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(&raw) {
+            return arr
+                .into_iter()
+                .filter_map(|v| match v {
+                    serde_json::Value::String(s) if !s.trim().is_empty() => Some(s),
+                    serde_json::Value::Number(n) => Some(n.to_string()),
+                    _ => None,
+                })
+                .take(4)
+                .collect();
+        }
+        Vec::new()
+    }
+
+    pub fn set_profile_pinned_playlists(&self, ids: Vec<String>) -> Result<(), FfiError> {
+        let mut clean: Vec<String> = Vec::new();
+        for id in ids {
+            let trimmed = id.trim().to_string();
+            if !trimmed.is_empty() && !clean.contains(&trimmed) {
+                clean.push(trimmed);
+                if clean.len() >= 4 {
+                    break;
+                }
+            }
+        }
+        let json = serde_json::to_string(&clean)
+            .map_err(|e| FfiError::baru(format!("gagal encode pinned playlists: {e}")))?;
+        kaset_core::db::set_setting(&self.state.db, "profile.pinned_playlists", &json)
+            .map_err(FfiError::from)
     }
 
     /// Simpan avatar: byte gambar diproses (crop + JPEG 512) di Rust, lalu

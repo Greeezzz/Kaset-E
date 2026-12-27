@@ -6,11 +6,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -31,6 +29,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,10 +46,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
@@ -61,7 +61,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -87,9 +86,8 @@ import app.kaset.mobile.audio.coverPerluCrop43
 import app.kaset.mobile.audio.coverUrlAman
 import app.kaset.mobile.audio.coverUrlHd
 import app.kaset.mobile.kasetcore.AndroidTrack
-import app.kaset.mobile.ui.theme.BarlowCondensed
 import app.kaset.mobile.ui.theme.IbmPlexMono
-import app.kaset.mobile.ui.theme.IbmPlexSans
+import app.kaset.mobile.ui.theme.Inter
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentInk
 import app.kaset.mobile.ui.theme.KasetAccentSoft
@@ -100,52 +98,71 @@ import app.kaset.mobile.ui.theme.KasetHuruf
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetLine
-import app.kaset.mobile.ui.theme.KasetLineStrong
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
+import app.kaset.mobile.ui.theme.KasetPanel3
 import app.kaset.mobile.ui.theme.KasetSegFill
 import app.kaset.mobile.ui.theme.KasetSudut
 import app.kaset.mobile.ui.theme.KasetTepi
+import app.kaset.mobile.ui.theme.PlusJakartaSans
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 
 // ---------------------------------------------------------------- tipografi
 
-// Skala tipografi (POLISH-UIUX B1): 11 / 12 / 13 / 15 / 20 / 28 sp, minimum 11.
-// `Mono10` nama historis: sekarang 11 sp (label mono terkecil yang masih
-// terbaca), letter-spacing diturunkan supaya lebar label nyaris tak berubah.
-val Mono10 = TextStyle(fontFamily = IbmPlexMono, fontSize = KasetHuruf.Label, letterSpacing = 0.8.sp)
-val Mono11 = TextStyle(fontFamily = IbmPlexMono, fontSize = KasetHuruf.Label, letterSpacing = 0.8.sp)
-val Mono12 = TextStyle(fontFamily = IbmPlexMono, fontSize = KasetHuruf.Kecil, letterSpacing = 0.4.sp)
-val Display20 = TextStyle(fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold, fontSize = KasetHuruf.Judul, letterSpacing = 0.3.sp)
-val Display26 = TextStyle(fontFamily = BarlowCondensed, fontWeight = FontWeight.Bold, fontSize = KasetHuruf.Besar, letterSpacing = 0.4.sp)
-val Body13 = TextStyle(fontFamily = IbmPlexSans, fontSize = KasetHuruf.Isi)
-val Body12 = TextStyle(fontFamily = IbmPlexSans, fontSize = KasetHuruf.Kecil)
+/** Gaya angka tabular & meta ringkas (nama historis dipertahankan untuk kompatibilitas). */
+val Mono10 = TextStyle(
+    fontFamily = Inter,
+    fontWeight = FontWeight.Medium,
+    fontSize = KasetHuruf.Label,
+    letterSpacing = 0.1.sp,
+    fontFeatureSettings = "tnum",
+)
+val Mono11 = TextStyle(
+    fontFamily = Inter,
+    fontWeight = FontWeight.Medium,
+    fontSize = KasetHuruf.Kecil,
+    letterSpacing = 0.1.sp,
+    fontFeatureSettings = "tnum",
+)
+val Mono12 = TextStyle(
+    fontFamily = IbmPlexMono,
+    fontSize = KasetHuruf.Kecil,
+    letterSpacing = 0.2.sp,
+    fontFeatureSettings = "tnum",
+)
+val Display20 = TextStyle(
+    fontFamily = PlusJakartaSans,
+    fontWeight = FontWeight.Bold,
+    fontSize = KasetHuruf.Judul,
+    letterSpacing = (-0.2).sp,
+)
+val Display26 = TextStyle(
+    fontFamily = PlusJakartaSans,
+    fontWeight = FontWeight.Bold,
+    fontSize = KasetHuruf.Besar,
+    letterSpacing = (-0.4).sp,
+)
+val Body13 = TextStyle(fontFamily = Inter, fontSize = KasetHuruf.Isi)
+val Body12 = TextStyle(fontFamily = Inter, fontSize = KasetHuruf.Kecil)
 
 // ------------------------------------------------------------------ bentuk
 
-/** Chamfer Endfield: sudut terpotong, bukan radius. */
+/**
+ * Alias sudut membulat Clean Modern (menggantikan sudut terpotong taktis).
+ * Nama kelas dipertahankan agar seluruh dialog & sheet sekunder otomatis membulat.
+ */
 class ChamferShape(private val cut: Dp = KasetSudut.Sedang) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val c = with(density) { cut.toPx() }.coerceAtMost(minOf(size.width, size.height) / 2f)
-        val p = Path().apply {
-            moveTo(0f, 0f)
-            lineTo(size.width - c, 0f)
-            lineTo(size.width, c)
-            lineTo(size.width, size.height)
-            lineTo(c, size.height)
-            lineTo(0f, size.height - c)
-            close()
-        }
-        return Outline.Generic(p)
-    }
+    private val delegate = RoundedCornerShape(cut)
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        delegate.createOutline(size, layoutDirection, density)
 }
 
 fun modHairlineTop(): Modifier = Modifier.fillMaxWidth().height(1.dp).background(KasetLine)
 
 // ----------------------------------------------------------------- kontrol
 
-/** Target sentuh minimum (POLISH-UIUX B7). */
+/** Target sentuh minimum (WCAG / Material 48dp). */
 val MinTouchTarget: Dp = 48.dp
 
 @Composable
@@ -155,19 +172,15 @@ fun IconBtn(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tint: Color = KasetInk,
-    size: Dp = 44.dp,
+    size: Dp = 48.dp,
     iconSize: Dp = 20.dp,
     peran: Role = Role.Button,
     keadaan: String? = null,
 ) {
-    // POLISH-UIUX B7: area sentuh minimal 48dp (Material/WCAG). Tombol ini tanpa
-    // latar, jadi `size` < 48dp cukup diperbesar ke 48dp — ikonnya tetap sama.
-    // B5: `peran` = Role.Button (default) atau Role.Switch untuk toggle ikon
-    // (acak/ulang); `keadaan` dibacakan TalkBack sebagai stateDescription.
     Box(
         modifier = modifier
             .size(if (size < MinTouchTarget) MinTouchTarget else size)
-            .clip(RoundedCornerShape(0.dp))
+            .clip(CircleShape)
             .clickable(role = peran, onClick = onClick)
             .then(if (keadaan != null) Modifier.semantics { stateDescription = keadaan } else Modifier),
         contentAlignment = Alignment.Center,
@@ -176,19 +189,10 @@ fun IconBtn(
     }
 }
 
-/** Garis aksen kecil `26dp x 2dp` di atas judul layar (mengikuti `Tampilan.aksen`). */
+/** Disimpan sebagai no-op kompatibilitas (Clean Modern tanpa garis taktis di atas judul). */
 @Composable
 fun AccentHairline(modifier: Modifier = Modifier) {
-    if (Tampilan.aksen) {
-        Box(
-            modifier = modifier
-                .padding(bottom = 8.dp)
-                .width(26.dp)
-                .height(2.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(KasetAccent),
-        )
-    }
+    // Clean Modern: judul layar tampil bersih tanpa strip taktis.
 }
 
 @Composable
@@ -202,21 +206,17 @@ fun KasetButton(
     kecil: Boolean = false,
 ) {
     val isPrimary = aksen || aktif
-    val shape: Shape = ChamferShape(if (kecil) KasetSudut.Kecil else KasetSudut.Sedang)
+    val shape: Shape = CircleShape
     val bg = when {
-        !enabled -> KasetPanel2.copy(alpha = 0.5f)
+        !enabled -> KasetPanel2.copy(alpha = 0.55f)
         isPrimary -> KasetAccent
-        else -> KasetPanel
+        else -> KasetPanel2
     }
     val fg = when {
         isPrimary && enabled -> KasetAccentInk
         enabled -> KasetInk
         else -> KasetInkMuted.copy(alpha = 0.55f)
     }
-    // POLISH-UIUX B7: bodi chamfer tetap 34dp/44dp, tapi area sentuhnya ≥ 48dp.
-    // `clickable` (tanpa indikasi) membungkus slot setinggi ≥ 48dp; bodi digambar
-    // di tengah slot dan ripple-nya tetap terpotong chamfer lewat `indication`.
-    // Lebar mengikuti `modifier` pemanggil (fillMaxWidth/weight tetap jalan).
     val interaksi = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
@@ -234,20 +234,20 @@ fun KasetButton(
                     .coerceAtMost(constraints.maxHeight)
                 layout(bodi.width, slot) { bodi.place(0, (slot - bodi.height) / 2) }
             }
-            .height(if (kecil) 34.dp else 44.dp)
+            .height(if (kecil) 36.dp else 44.dp)
             .clip(shape)
             .background(bg)
-            .border(
-                BorderStroke(1.dp, if (isPrimary && enabled) KasetAccent else KasetLineStrong),
-                shape,
-            )
             .indication(interaksi, LocalIndication.current)
-            .padding(horizontal = if (kecil) 12.dp else 16.dp),
+            .padding(horizontal = if (kecil) 14.dp else 20.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            teks.uppercase(),
-            style = if (kecil) Mono10.copy(fontWeight = FontWeight.Bold) else Mono11.copy(fontWeight = FontWeight.Bold),
+            I18n.sentenceCase(teks),
+            style = if (kecil) {
+                Body12.copy(fontWeight = FontWeight.SemiBold)
+            } else {
+                Body13.copy(fontWeight = FontWeight.SemiBold)
+            },
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -257,21 +257,19 @@ fun KasetButton(
 
 @Composable
 fun KasetChip(teks: String, onClick: () -> Unit = {}, modifier: Modifier = Modifier, aktif: Boolean = false) {
-    val shape = ChamferShape(KasetSudut.Kecil)
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .height(32.dp)
-            .clip(shape)
-            .background(if (aktif) KasetAccent else KasetPanel)
-            .border(1.dp, if (aktif) KasetAccent else KasetLine, shape)
+            .height(34.dp)
+            .clip(CircleShape)
+            .background(if (aktif) KasetAccent else KasetPanel2)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            teks,
-            style = Mono10.copy(fontWeight = if (aktif) FontWeight.Bold else FontWeight.Medium),
+            I18n.sentenceCase(teks),
+            style = Body12.copy(fontWeight = if (aktif) FontWeight.SemiBold else FontWeight.Medium),
             color = if (aktif) KasetAccentInk else KasetInkMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -280,10 +278,7 @@ fun KasetChip(teks: String, onClick: () -> Unit = {}, modifier: Modifier = Modif
 }
 
 /**
- * Segmen pilihan. B5: default `Role.Tab` + `selected` (grup pilihan tunggal:
- * tema, bahasa, sleep timer). Untuk toggle bersiklus (acak / ulang) panggil
- * dengan `peran = Role.Switch` dan `keadaan` (mis. "Acak pintar") supaya
- * TalkBack membacakan status, bukan sekadar teks label.
+ * Segmen pilihan pill Clean Modern (tanpa border 1px kasar, target sentuh >= 48dp).
  */
 @Composable
 fun SegTab(
@@ -293,21 +288,15 @@ fun SegTab(
     modifier: Modifier = Modifier,
     peran: Role = Role.Tab,
     keadaan: String? = null,
-    padatSamping: Dp = 12.dp,
+    padatSamping: Dp = 14.dp,
 ) {
-    val shape = ChamferShape(KasetSudut.Kecil)
     val bg by animateColorAsState(
-        targetValue = if (aktif) KasetAccentSoft else Color.Transparent,
+        targetValue = if (aktif) KasetAccent else KasetPanel2,
         animationSpec = KasetMotion.colorSpec(KasetMotion.FAST_MS),
         label = "segBg",
     )
-    val borderCol by animateColorAsState(
-        targetValue = if (aktif) KasetAccent else KasetLine,
-        animationSpec = KasetMotion.colorSpec(KasetMotion.FAST_MS),
-        label = "segBorder",
-    )
     val fgCol by animateColorAsState(
-        targetValue = if (aktif) KasetAccentText else KasetInkMuted,
+        targetValue = if (aktif) KasetAccentInk else KasetInkMuted,
         animationSpec = KasetMotion.colorSpec(KasetMotion.FAST_MS),
         label = "segFg",
     )
@@ -315,10 +304,9 @@ fun SegTab(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .tactilePress(scaleDown = 0.96f)
-            .height(30.dp)
-            .clip(shape)
+            .height(34.dp)
+            .clip(CircleShape)
             .background(bg)
-            .border(1.dp, borderCol, shape)
             .then(
                 if (peran == Role.Switch) {
                     Modifier.toggleable(value = aktif, role = Role.Switch, onValueChange = { onClick() })
@@ -331,8 +319,8 @@ fun SegTab(
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            teks.uppercase(),
-            style = Mono10.copy(fontWeight = if (aktif) FontWeight.Bold else FontWeight.Medium),
+            I18n.sentenceCase(teks),
+            style = Body12.copy(fontWeight = if (aktif) FontWeight.SemiBold else FontWeight.Medium),
             color = fgCol,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -340,13 +328,13 @@ fun SegTab(
     }
 }
 
-/** Kepala sistem: `01  JUDUL ───────── META` */
+/** Kepala bagian Clean Modern: Plus Jakarta Sans rapi, tanpa kode nomor/garis taktis. */
 @Composable
 fun SysHead(
     judul: String,
     modifier: Modifier = Modifier,
     meta: String? = null,
-    nomor: String? = null,
+    @Suppress("UNUSED_PARAMETER") nomor: String? = null,
     jarakBawah: Dp = 10.dp,
 ) {
     Row(
@@ -355,38 +343,26 @@ fun SysHead(
             .padding(bottom = jarakBawah),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (nomor != null) {
-            Text(nomor, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
-            Spacer(Modifier.width(8.dp))
-        }
-        // Baris dalam: judul diukur lebih dulu dengan seluruh sisa lebar, garis
-        // hanya mengisi yang tersisa — judul tidak lagi terpotong di setengah.
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                judul.uppercase(),
-                style = Mono11.copy(fontWeight = FontWeight.SemiBold),
-                color = KasetInk,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.width(10.dp))
-            Box(Modifier.weight(1f).height(1.dp).background(KasetLine))
-        }
+        Text(
+            I18n.sentenceCase(judul),
+            style = TextStyle(
+                fontFamily = PlusJakartaSans,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                letterSpacing = (-0.2).sp,
+            ),
+            color = KasetInk,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
         if (meta != null) {
             Spacer(Modifier.width(10.dp))
-            Text(meta.uppercase(), style = Mono10, color = KasetInkMuted, maxLines = 1)
+            Text(I18n.sentenceCase(meta), style = Mono10, color = KasetInkMuted, maxLines = 1)
         }
     }
 }
 
-/**
- * Bangun model Coil dengan cache-busting untuk berkas lokal (`file://` atau path
- * absolut) memakai `lastModified` + `length`, sehingga mengganti avatar atau
- * cover custom langsung tampil tanpa restart.
- *
- * URL jaringan di-upgrade dulu ([coverUrlAman]): thumbnail kecil
- * `=w60-h60` / `default.jpg` itulah penyebab cover tampak burik.
- */
 /** Counter revisi global agar Coil langsung bust cache saat foto profil / cover diganti. */
 object ImageCacheRev {
     var avatar by mutableStateOf(0)
@@ -431,20 +407,12 @@ fun CoverArt(
     title: String,
     size: Dp,
     modifier: Modifier = Modifier,
-    radius: Dp = 10.dp,
+    radius: Dp = 12.dp,
     videoId: String? = null,
 ) {
     val context = LocalContext.current
-    // Cover: chamfer proporsional (bahasa bentuk Endfield), bukan sudut bulat.
-    val shape: Shape = if (radius > 0.dp) {
-        ChamferShape(if (size > 80.dp) KasetSudut.Besar else KasetSudut.Kecil)
-    } else {
-        RectangleShape
-    }
-    // Coba maxres dulu; Coil melaporkan error bila 404 → turun ke sddefault.
+    val shape: Shape = if (radius > 0.dp) RoundedCornerShape(radius) else RectangleShape
     var hd by remember(url) { mutableStateOf(true) }
-    // Cover permanen hasil unduhan offline: menang atas URL apa pun & tidak
-    // pernah terhapus eviksi disk cache Coil.
     val lokal = remember(url, videoId) {
         videoId?.takeIf { it.isNotBlank() }?.let { id ->
             java.io.File(context.filesDir, "offline_covers/$id.jpg")
@@ -462,8 +430,7 @@ fun CoverArt(
         modifier = modifier
             .size(size)
             .clip(shape)
-            .background(KasetPanel2)
-            .border(1.dp, KasetLine, shape),
+            .background(KasetPanel2),
         contentAlignment = Alignment.Center,
     ) {
         if (sumber != null) {
@@ -476,14 +443,18 @@ fun CoverArt(
                     .fillMaxSize()
                     .clipToBounds()
                     .graphicsLayer {
-                        // Over-crop 1.36× hanya untuk 4:3 ber-letterbox.
                         val s = if (perluCrop43) 1.36f else 1.0f
                         scaleX = s
                         scaleY = s
                     },
             )
         } else {
-            Icon(KasetIcons.Note, contentDescription = null, tint = KasetInkMuted.copy(alpha = 0.55f), modifier = Modifier.size(size / 3))
+            Icon(
+                KasetIcons.Note,
+                contentDescription = null,
+                tint = KasetInkMuted.copy(alpha = 0.55f),
+                modifier = Modifier.size(size / 3),
+            )
         }
     }
 }
@@ -493,16 +464,36 @@ fun EmptyState(judul: String, hint: String, modifier: Modifier = Modifier, aksi:
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 40.dp, horizontal = 16.dp),
+            .padding(vertical = 36.dp, horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.size(40.dp).border(1.dp, KasetLine).padding(10.dp)) {
-            Icon(KasetIcons.Note, contentDescription = null, tint = KasetInkMuted, modifier = Modifier.fillMaxSize())
+        Box(
+            Modifier
+                .size(52.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(KasetPanel2),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(KasetIcons.Note, contentDescription = null, tint = KasetInkMuted, modifier = Modifier.size(22.dp))
         }
-        Text(judul.uppercase(), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
-        Text(hint, style = Body12, color = KasetInkMuted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        if (aksi != null) aksi()
+        Spacer(Modifier.height(2.dp))
+        Text(
+            I18n.sentenceCase(judul),
+            style = TextStyle(fontFamily = PlusJakartaSans, fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
+            color = KasetInk,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Text(
+            hint,
+            style = Body12,
+            color = KasetInkMuted,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        if (aksi != null) {
+            Spacer(Modifier.height(4.dp))
+            aksi()
+        }
     }
 }
 
@@ -516,22 +507,22 @@ fun KasetTextField(
     modifier: Modifier = Modifier,
     imeAction: androidx.compose.ui.text.input.ImeAction = androidx.compose.ui.text.input.ImeAction.Search,
     onIme: () -> Unit = {},
+    pill: Boolean = true,
 ) {
-    val shape = ChamferShape(KasetSudut.Sedang)
+    val shape = if (pill) CircleShape else RoundedCornerShape(KasetSudut.Sedang)
     BasicTextField(
         value = nilai,
         onValueChange = onNilai,
         singleLine = true,
         textStyle = Body13.copy(color = KasetInk),
-        cursorBrush = SolidColor(KasetAccent),
+        cursorBrush = SolidColor(KasetAccentText),
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = imeAction),
         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onIme() }, onDone = { onIme() }),
         modifier = modifier
             .height(48.dp)
             .clip(shape)
             .background(KasetPanel2)
-            .border(1.dp, KasetLine, shape)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 16.dp),
         decorationBox = { dalam ->
             Box(contentAlignment = Alignment.CenterStart) {
                 if (nilai.isEmpty()) Text(placeholder, style = Body13, color = KasetInkMuted)
@@ -552,18 +543,12 @@ fun KasetSeekBar(
     onSeekFinished: () -> Unit = {},
     tampilWaktu: Boolean = true,
 ) {
-    // Selama drag hanya pratinjau lokal yang berubah; `onSeek` dipanggil SEKALI
-    // saat jari dilepas (atau saat tap). Seek tiap frame drag membanjiri stream
-    // googlevideo dengan request range → audio tersendat.
     var dragging by remember { mutableStateOf(false) }
     var seret by remember { mutableStateOf(0f) }
     var lebar by remember { mutableStateOf(1f) }
     val pecahan = if (dragging) seret else if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
     val posisiTampil = if (dragging && durationMs > 0) (seret * durationMs.toFloat()).toLong() else positionMs
 
-    // B5: satu node slider untuk TalkBack (teks waktu di bawahnya ikut dibersihkan
-    // supaya tidak dibaca dua kali). Geser = usap atas/bawah (TalkBack memetakan
-    // ke setProgress ±5%), plus aksi "Mundur/Maju 10 detik".
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -572,7 +557,7 @@ fun KasetSeekBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(30.dp)
+                .height(34.dp)
                 .onSizeChanged { lebar = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(durationMs) {
                     detectTapGestures { pos ->
@@ -604,26 +589,40 @@ fun KasetSeekBar(
                 },
             contentAlignment = Alignment.CenterStart,
         ) {
-            Box(Modifier.fillMaxWidth().height(3.dp).background(KasetLine))
-            Box(Modifier.fillMaxWidth(pecahan).height(3.dp).background(KasetSegFill))
             Box(
                 Modifier
-                    .offset { IntOffset((lebar * pecahan).toInt() - 2, 0) }
-                    .width(4.dp)
-                    .height(if (dragging) 20.dp else 16.dp)
-                    .background(KasetSegFill),
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(KasetPanel3),
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth(pecahan)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(KasetAccent),
+            )
+            val thumbDp = if (dragging) 15.dp else 12.dp
+            Box(
+                Modifier
+                    .offset {
+                        val half = (thumbDp.toPx() / 2f).toInt()
+                        IntOffset((lebar * pecahan).toInt() - half, 0)
+                    }
+                    .size(thumbDp)
+                    .clip(CircleShape)
+                    .background(if (Tampilan.darkTheme) KasetAccent else KasetAccentText),
             )
         }
-        // Disembunyikan lewat alpha (bukan dibuang) supaya tinggi tidak loncat
-        // saat angka muncul sebagai pratinjau selama digeser.
         Row(
             Modifier.fillMaxWidth().graphicsLayer { alpha = if (tampilWaktu || dragging) 1f else 0f },
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(formatWaktu(posisiTampil), style = Mono10, color = if (dragging) KasetInk else KasetInkMuted)
+            Text(formatWaktu(posisiTampil), style = Mono12, color = if (dragging) KasetInk else KasetInkMuted)
             Text(
                 if (durationMs > 0) formatWaktu(durationMs) else "--:--",
-                style = Mono10,
+                style = Mono12,
                 color = KasetInkMuted,
             )
         }
@@ -640,7 +639,6 @@ fun formatWaktu(ms: Long): String {
     return "$menit:${detik.toString().padStart(2, '0')}"
 }
 
-/** B5: waktu untuk dibacakan TalkBack ("3 menit 05 detik" dibaca utuh, bukan "3:05"). */
 fun formatWaktuBaca(ms: Long): String {
     val total = (ms.coerceAtLeast(0L)) / 1000
     val menit = total / 60
@@ -652,17 +650,8 @@ fun formatWaktuBaca(ms: Long): String {
     }
 }
 
-/** Lompatan aksi aksesibilitas "Mundur/Maju" pada seekbar. */
 private const val LOMPAT_A11Y_MS = 10_000L
 
-/**
- * B5: semantics slider posisi lagu (dipakai `KasetSeekBar` & seek panel lirik).
- *
- * `clearAndSetSemantics` → satu node "Posisi lagu, 1 menit 5 detik dari 3 menit
- * 40 detik"; `progressBarRangeInfo` + `setProgress` membuatnya bisa digeser
- * TalkBack (usap atas/bawah) tanpa drag. Gestur sentuh (`pointerInput`) di node
- * yang sama tidak terpengaruh: semantics hanya untuk layanan aksesibilitas.
- */
 fun Modifier.semantikSeek(
     pecahan: Float,
     posisiMs: Long,
@@ -677,7 +666,6 @@ fun Modifier.semantikSeek(
             "${formatWaktuBaca(posisiMs)} of ${formatWaktuBaca(durasiMs)}",
         )
     } else if (posisiMs > 0) {
-        // Durasi total belum diketahui; waktu berjalan tetap dibacakan.
         formatWaktuBaca(posisiMs)
     } else {
         I18n.p("Belum ada lagu", "No track")
@@ -704,12 +692,12 @@ fun Modifier.semantikSeek(
     }
 }
 
-/** Tanggal/jam lokal singkat untuk label "sync terakhir". */
 fun formatTanggal(ms: Long): String =
     if (ms <= 0L) {
-        "belum pernah"
+        I18n.p("Belum pernah", "Never")
     } else {
-        java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale("id", "ID"))
+        val locale = if (I18n.code == "en") java.util.Locale.US else java.util.Locale("id", "ID")
+        java.text.SimpleDateFormat("dd MMM HH:mm", locale)
             .format(java.util.Date(ms))
     }
 
@@ -728,11 +716,10 @@ fun LoadingDot(modifier: Modifier = Modifier) {
     CircularProgressIndicator(
         modifier = modifier.size(16.dp),
         color = KasetSegFill,
-        strokeWidth = 1.5.dp,
+        strokeWidth = 2.dp,
     )
 }
 
-/** Mini equalizer 3-bar hanya untuk 1 baris lagu aktif. */
 @Composable
 fun MiniEqualizer(playing: Boolean, modifier: Modifier = Modifier) {
     val anim = playing && Tampilan.animasi
@@ -757,14 +744,16 @@ fun MiniEqualizer(playing: Boolean, modifier: Modifier = Modifier) {
     )?.value ?: 0.45f
 
     Canvas(modifier.size(width = 14.dp, height = 12.dp)) {
-        val bw = 2.5.dp.toPx()
+        val bw = 2.6.dp.toPx()
         val gap = (size.width - bw * 3f) / 2f
+        val r = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
         listOf(b1, b2, b3).forEachIndexed { idx, frac ->
-            val bh = size.height * frac.coerceIn(0.2f, 1f)
-            drawRect(
+            val bh = size.height * frac.coerceIn(0.22f, 1f)
+            drawRoundRect(
                 color = KasetSegFill,
-                topLeft = androidx.compose.ui.geometry.Offset(idx * (bw + gap), size.height - bh),
+                topLeft = Offset(idx * (bw + gap), size.height - bh),
                 size = Size(bw, bh),
+                cornerRadius = r,
             )
         }
     }
@@ -782,7 +771,7 @@ fun TrackRow(
     mengunduh: Boolean = false,
     aksi: (@Composable () -> Unit)? = null,
 ) {
-    val rowShape = ChamferShape(KasetSudut.Sedang)
+    val rowShape = RoundedCornerShape(12.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -795,15 +784,15 @@ fun TrackRow(
         if (aktif) {
             Box(
                 Modifier
-                    .width(2.5.dp)
-                    .height(24.dp)
-                    .clip(RoundedCornerShape(3.dp))
+                    .width(3.dp)
+                    .height(26.dp)
+                    .clip(CircleShape)
                     .background(KasetAccent),
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(7.dp))
         }
         Box(
-            Modifier.width(if (aktif) 26.dp else 32.dp),
+            Modifier.width(if (aktif) 24.dp else 28.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             if (aktif && isPlaying) {
@@ -828,7 +817,6 @@ fun TrackRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(2.dp))
-            // Durasi ikut baris artis supaya judul dapat lebar penuh.
             val durasi = track.durationMs
             Row {
                 Text(
@@ -849,16 +837,16 @@ fun TrackRow(
             if (offline) {
                 Icon(
                     KasetIcons.Download,
-                    contentDescription = "Tersimpan offline",
+                    contentDescription = I18n.p("Tersimpan offline", "Saved offline"),
                     tint = KasetAccentText,
-                    modifier = Modifier.width(13.dp).height(13.dp),
+                    modifier = Modifier.size(14.dp),
                 )
             } else {
                 LoadingDot()
             }
         }
         if (aksi != null) {
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(2.dp))
             aksi()
         }
     }
@@ -866,24 +854,47 @@ fun TrackRow(
 
 @Composable
 fun ErrorBanner(pesan: String, modifier: Modifier = Modifier, onDismiss: (() -> Unit)? = null) {
+    val shape = RoundedCornerShape(KasetSudut.Sedang)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(KasetDanger.copy(alpha = 0.1f))
-            .border(1.dp, KasetDanger.copy(alpha = 0.5f))
-            .padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = if (onDismiss != null) 4.dp else 12.dp),
+            .clip(shape)
+            .background(KasetDanger.copy(alpha = 0.14f))
+            .padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = if (onDismiss != null) 4.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("!", style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetDanger)
-        Spacer(Modifier.width(8.dp))
-        Text(pesan, style = Body12, color = KasetInk, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Box(
+            Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .background(KasetDanger),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("!", style = Mono10.copy(fontWeight = FontWeight.Bold), color = Color.White)
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            pesan,
+            style = Body12,
+            color = KasetInk,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
         if (onDismiss != null) {
-            IconBtn(KasetIcons.Close, "Tutup", onDismiss, tint = KasetInkMuted, size = 40.dp, iconSize = 14.dp)
+            IconBtn(
+                KasetIcons.Close,
+                I18n.p("Tutup", "Dismiss"),
+                onDismiss,
+                tint = KasetInkMuted,
+                size = 48.dp,
+                iconSize = 15.dp,
+            )
         }
     }
 }
 
-/** Panel bawah penuh (Queue / Lyrics) dengan aman terhadap navigation bar. */
+/** Panel bawah penuh (Queue / Audio Engine) Clean Modern. */
 @Composable
 fun SheetPanel(
     judul: String,
@@ -894,14 +905,6 @@ fun SheetPanel(
     isi: @Composable () -> Unit,
 ) {
     Box(modifier.fillMaxSize()) {
-        // Perisai sentuh (touch-blocker): `.clickable(indication = null, onClick = {})`
-        // TETAP menyerap setiap ketukan yang tidak diambil konten, jadi tidak ada
-        // klik-tembus ke layar di belakang. B5: perisai dijadikan lapisan SAUDARA di
-        // bawah konten (bukan pembungkus) dan `clearAndSetSemantics {}` dipasang
-        // SEBELUM `.clickable` — urutan ini membuang semantics klik milik perisai
-        // (TalkBack tidak lagi mengumumkan "ketuk dua kali untuk mengaktifkan"
-        // seluas layar) tanpa ikut menghapus semantics isi sheet. Kalau perisai
-        // tetap pembungkus, clearAndSetSemantics akan menyembunyikan seluruh sheet.
         Box(
             Modifier
                 .matchParentSize()
@@ -923,16 +926,20 @@ fun SheetPanel(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 10.dp),
+                        .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconBtn(KasetIcons.ChevronDown, "Tutup", onTutup)
+                    IconBtn(KasetIcons.ChevronDown, I18n.p("Tutup", "Close"), onTutup)
                     Spacer(Modifier.width(6.dp))
-                    Text(judul.uppercase(), style = Display20, color = KasetInk, modifier = Modifier.weight(1f))
+                    Text(
+                        I18n.sentenceCase(judul),
+                        style = Display20,
+                        color = KasetInk,
+                        modifier = Modifier.weight(1f),
+                    )
                     aksi?.invoke()
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
             }
             Box(Modifier.weight(1f)) { isi() }
         }
@@ -944,54 +951,14 @@ fun Divider() {
     Box(Modifier.fillMaxWidth().height(1.dp).background(KasetLine))
 }
 
-/**
- * Kerangka layar: header tetap (dengan `statusBarsPadding`) + isi yang boleh
- * scroll. Ini yang mencegah konten menabrak jam/ikon status bar saat daftar
- * panjang digulir — padding status bar cukup diterapkan sekali di header,
- * bukan di dalam item scroll.
- */
+/** Kerangka layar Clean Modern tanpa latar grid taktis. */
 @Composable
 fun ScreenFrame(
     modifier: Modifier = Modifier,
     header: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
     isi: @Composable () -> Unit,
 ) {
-    androidx.compose.foundation.layout.Box(modifier.fillMaxSize().background(KasetBg)) {
-        if (Tampilan.grid) {
-            Canvas(Modifier.fillMaxSize()) {
-                val langkah = 32.dp.toPx()
-                val fadeH = 250.dp.toPx().coerceAtMost(size.height * 0.45f)
-                val baseAlpha = if (Tampilan.darkTheme) 0.055f else 0.065f
-                val gridColor = KasetInk
-                var y = 0f
-                while (y <= fadeH) {
-                    val t = (1f - (y / fadeH)).coerceIn(0f, 1f)
-                    drawLine(
-                        gridColor.copy(alpha = baseAlpha * t),
-                        androidx.compose.ui.geometry.Offset(0f, y),
-                        androidx.compose.ui.geometry.Offset(size.width, y),
-                        1f,
-                    )
-                    y += langkah
-                }
-                val vBrush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                    0f to gridColor.copy(alpha = baseAlpha),
-                    1f to Color.Transparent,
-                    startY = 0f,
-                    endY = fadeH,
-                )
-                var x = 0f
-                while (x <= size.width) {
-                    drawLine(
-                        vBrush,
-                        androidx.compose.ui.geometry.Offset(x, 0f),
-                        androidx.compose.ui.geometry.Offset(x, fadeH),
-                        1f,
-                    )
-                    x += langkah
-                }
-            }
-        }
+    Box(modifier.fillMaxSize().background(KasetBg)) {
         Column(Modifier.fillMaxSize()) {
             Column(
                 Modifier
@@ -1005,25 +972,18 @@ fun ScreenFrame(
     }
 }
 
+/** Kartu tonal membulat tanpa border 1px kasar. */
 @Composable
 fun PanelBox(modifier: Modifier = Modifier, isi: @Composable () -> Unit) {
-    val shape = ChamferShape(KasetSudut.Besar)
+    val shape = RoundedCornerShape(KasetSudut.Besar)
     Box(
         modifier = modifier
             .clip(shape)
             .background(KasetPanel)
-            .border(1.dp, KasetLine, shape)
-            .padding(14.dp),
+            .padding(16.dp),
     ) { isi() }
 }
 
-/**
- * Lepaskan fokus & tutup keyboard saat overlay muncul (atau [kunci] berubah).
- *
- * Tanpa ini `TextField` di belakang sheet tetap fokus, dan selection handle-nya
- * (popup milik sistem) mengambang di atas sheet. Panggil dari jendela yang sama
- * dengan field-nya (bukan dari dalam `Dialog`).
- */
 @Composable
 fun LepaskanFokus(kunci: Any? = Unit) {
     val fokus = LocalFocusManager.current

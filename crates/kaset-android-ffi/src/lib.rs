@@ -34,10 +34,29 @@ pub mod a7;
 pub mod audio;
 pub mod menu_lagu;
 pub mod seasonal;
+pub mod social;
 pub mod v130;
 
 /// Batas panjang kata kunci, sama dengan jalur Tauri (`commands/search.rs`).
 const MAX_QUERY_LEN: usize = 256;
+
+/// Hasil terjemahan lirik dengan mode pintar (`off` / `auto` / `id` / `en`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AndroidLyricsTranslation {
+    /// Target bahasa hasil resolusi (`Some("id")` / `Some("en")`), atau `None` saat Off / skip ID.
+    pub resolved_target: Option<String>,
+    /// Daftar baris terjemahan sejajar indeks lirik (kosong bila Off atau skip otomatis).
+    pub lines: Vec<String>,
+    /// `true` bila mode `auto` mendeteksi lirik sudah berbahasa Indonesia sehingga di-skip.
+    pub skipped_auto_id: bool,
+}
+
+/// Deteksi bahasa target otomatis untuk baris lirik (JP/KR/CN -> `en`, EN -> `id`, ID -> `None`).
+#[uniffi::export]
+pub fn detect_lyrics_auto_target_ffi(lines: Vec<String>) -> Option<String> {
+    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    kaset_core::lyrics::translate::detect_lyrics_auto_target(&refs).map(str::to_string)
+}
 
 /// Error yang dilempar ke Kotlin sebagai exception.
 ///
@@ -1123,6 +1142,74 @@ impl KasetCoreHandle {
             .into_iter()
             .map(|o| o.unwrap_or_default())
             .collect())
+    }
+
+    /// Mode terjemahan lirik tersimpan (`off` / `auto` / `id` / `en`).
+    pub fn get_lyrics_translation_mode(&self) -> String {
+        kaset_core::lyrics::translate::load_translation_mode(&self.state.db)
+            .as_str()
+            .to_string()
+    }
+
+    /// Simpan mode terjemahan lirik (`off` / `auto` / `id` / `en`).
+    pub fn set_lyrics_translation_mode(&self, mode: String) -> Result<String, FfiError> {
+        let parsed = kaset_core::lyrics::translate::TranslationMode::from_str_lossy(&mode);
+        kaset_core::lyrics::translate::save_translation_mode(&self.state.db, parsed)
+            .map_err(FfiError::from)?;
+        Ok(parsed.as_str().to_string())
+    }
+
+    /// Terjemahkan lirik mengikuti mode pintar (`off` / `auto` / `id` / `en`),
+    /// dengan skip otomatis (0 panggilan jaringan) untuk lagu Indonesia di mode `auto`.
+    pub fn translate_lyrics_with_mode(
+        &self,
+        video_id: String,
+        mode: String,
+    ) -> Result<AndroidLyricsTranslation, FfiError> {
+        use kaset_core::lyrics::translate::TranslationMode;
+        let parsed_mode = TranslationMode::from_str_lossy(&mode);
+        if parsed_mode == TranslationMode::Off {
+            return Ok(AndroidLyricsTranslation {
+                resolved_target: None,
+                lines: Vec::new(),
+                skipped_auto_id: false,
+            });
+        }
+        let id = video_id.trim();
+        if id.is_empty() {
+            return Err(FfiError::baru("video_id kosong"));
+        }
+        let Some(l) =
+            kaset_core::db::lyrics::get_lyrics(&self.state.db, id).map_err(FfiError::from)?
+        else {
+            return Err(FfiError::baru("lirik lagu ini belum tersedia"));
+        };
+        let lines: Vec<String> = kaset_core::lyrics::lrc::parse_lrc(&l.lrc)
+            .lines
+            .into_iter()
+            .map(|b| b.text)
+            .collect();
+        if lines.is_empty() {
+            return Ok(AndroidLyricsTranslation {
+                resolved_target: None,
+                lines: Vec::new(),
+                skipped_auto_id: false,
+            });
+        }
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let Some(target) = parsed_mode.resolve_target(&refs) else {
+            return Ok(AndroidLyricsTranslation {
+                resolved_target: None,
+                lines: Vec::new(),
+                skipped_auto_id: parsed_mode == TranslationMode::Auto,
+            });
+        };
+        let translated = self.translate_lyrics(id.to_string(), target.to_string())?;
+        Ok(AndroidLyricsTranslation {
+            resolved_target: Some(target.to_string()),
+            lines: translated,
+            skipped_auto_id: false,
+        })
     }
 
     // ---------------------------------------------------------- riwayat cari
@@ -2679,6 +2766,7 @@ impl KasetCoreHandle {
             kaset_core::seasonal_event::SETTINGS_KEY_LAST_USER_ID,
             "",
         );
+        let _ = kaset_core::db::set_setting(&self.state.db, "profile.handle", "");
         Ok(())
     }
 

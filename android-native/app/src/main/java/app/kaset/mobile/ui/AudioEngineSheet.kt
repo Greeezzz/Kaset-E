@@ -2,7 +2,6 @@ package app.kaset.mobile.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -19,10 +18,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +34,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
@@ -56,12 +58,10 @@ import app.kaset.mobile.ui.theme.KasetAccentSoft
 import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
-import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetLineStrong
-import app.kaset.mobile.ui.theme.KasetPanel
+import app.kaset.mobile.ui.theme.KasetPanel2
 import app.kaset.mobile.ui.theme.KasetPanel3
 import app.kaset.mobile.ui.theme.KasetSegFill
-import app.kaset.mobile.ui.theme.KasetSudut
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -72,16 +72,11 @@ private const val KODE_TAPE = "tape_warmth"
 private const val KODE_CUSTOM = "custom"
 private const val CROSSFADE_MAKS = 12
 
-/** Di bawah lebar ini slider dibagi dua baris (tiap kolom tetap ≥ 48dp). */
 private val LEBAR_SATU_BARIS = 520.dp
 
 private fun teksDb(db: Float): String =
     if (db == 0f) "0" else String.format(Locale.US, "%+.1f", db)
 
-/**
- * AUDIO ENGINE: normalisasi volume, EQ grafis 10-band, preset, dan suara
- * mekanik dek. `SheetPanel` sudah membawa perisai sentuh anti klik-tembus.
- */
 @Composable
 fun AudioEngineSheet(
     model: KasetAppModel,
@@ -97,7 +92,7 @@ fun AudioEngineSheet(
             Row(Modifier.padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 LoadingDot()
                 Spacer(Modifier.width(10.dp))
-                Text("MEMUAT…", style = Mono10, color = KasetInkMuted)
+                Text(I18n.p("Memuat…", "Loading…"), style = Body12, color = KasetInkMuted)
             }
         } else {
             BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -107,7 +102,8 @@ fun AudioEngineSheet(
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .navigationBarsPadding()
-                        .padding(bottom = 16.dp),
+                        .padding(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     val infoNormalisasi = when {
                         !setelan.normalize -> I18n.p("nonaktif", "off")
@@ -120,72 +116,79 @@ fun AudioEngineSheet(
                             I18n.p("lagu ini belum punya data loudness (0 dB)", "no loudness data for this track (0 dB)")
                         else -> I18n.p("belum ada lagu", "no track")
                     }
-                    BarisSakelar(
-                        judul = I18n.p("NORMALISASI VOLUME", "VOLUME NORMALIZATION"),
-                        keterangan = "Target -14 LUFS · $infoNormalisasi",
-                        aktif = setelan.normalize,
-                        onUbah = { model.setNormalisasi(it) },
-                    )
-                    Divider()
-                    BarisSakelar(
-                        judul = I18n.p("EQ GRAFIS 10-BAND", "10-BAND GRAPHIC EQ"),
-                        keterangan = if (setelan.eqEnabled) {
-                            I18n.p("Aktif · preamp otomatis", "On · auto preamp")
-                        } else {
-                            I18n.p("Nonaktif", "Off")
-                        },
-                        aktif = setelan.eqEnabled,
-                        onUbah = { model.setEqAktif(it) },
-                    )
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        for (p in model.audioPresets) {
-                            ChipPreset(p.label, p.code, setelan) { model.pilihPreset(p.code) }
-                        }
-                        ChipPreset(I18n.p("KUSTOM", "CUSTOM"), KODE_CUSTOM, setelan) { model.pilihPreset(KODE_CUSTOM) }
+                    PanelBox(Modifier.fillMaxWidth()) {
+                        BarisSakelar(
+                            judul = I18n.p("Normalisasi volume", "Volume normalization"),
+                            keterangan = "Target -14 LUFS · $infoNormalisasi",
+                            aktif = setelan.normalize,
+                            onUbah = { model.setNormalisasi(it) },
+                        )
                     }
-                    Spacer(Modifier.height(10.dp))
-                    val kelompok = if (satuBaris) {
-                        listOf(0 until KasetDsp.BAND)
-                    } else {
-                        listOf(0 until 5, 5 until KasetDsp.BAND)
-                    }
-                    for (baris in kelompok) {
-                        Row(Modifier.fillMaxWidth()) {
-                            for (i in baris) {
-                                SliderBand(
-                                    indeks = i,
-                                    db = setelan.bands.getOrElse(i) { 0f },
-                                    aktif = setelan.eqEnabled,
-                                    onGeser = { model.geserBand(i, it) },
-                                    onSelesai = { model.simpanBand(i, it) },
-                                    modifier = Modifier.weight(1f),
-                                )
+
+                    PanelBox(Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            BarisSakelar(
+                                judul = I18n.p("EQ grafis 10-band", "10-band graphic EQ"),
+                                keterangan = if (setelan.eqEnabled) {
+                                    I18n.p("Aktif · preamp otomatis", "On · auto preamp")
+                                } else {
+                                    I18n.p("Nonaktif", "Off")
+                                },
+                                aktif = setelan.eqEnabled,
+                                onUbah = { model.setEqAktif(it) },
+                            )
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                for (p in model.audioPresets) {
+                                    ChipPreset(I18n.sentenceCase(p.label), p.code, setelan) { model.pilihPreset(p.code) }
+                                }
+                                ChipPreset(I18n.p("Kustom", "Custom"), KODE_CUSTOM, setelan) { model.pilihPreset(KODE_CUSTOM) }
                             }
+                            val kelompok = if (satuBaris) {
+                                listOf(0 until KasetDsp.BAND)
+                            } else {
+                                listOf(0 until 5, 5 until KasetDsp.BAND)
+                            }
+                            for (baris in kelompok) {
+                                Row(Modifier.fillMaxWidth()) {
+                                    for (i in baris) {
+                                        SliderBand(
+                                            indeks = i,
+                                            db = setelan.bands.getOrElse(i) { 0f },
+                                            aktif = setelan.eqEnabled,
+                                            onGeser = { model.geserBand(i, it) },
+                                            onSelesai = { model.simpanBand(i, it) },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                            KasetButton(I18n.p("Atur ulang EQ", "Reset EQ"), { model.resetEq() }, kecil = true)
                         }
-                        Spacer(Modifier.height(10.dp))
                     }
-                    KasetButton(I18n.p("ATUR ULANG EQ", "RESET EQ"), { model.resetEq() }, kecil = true)
-                    Spacer(Modifier.height(6.dp))
-                    Divider()
-                    SeksiTransisi(
-                        setelan = setelan,
-                        onMode = { model.setModeTransisi(it) },
-                        onGeser = { model.geserCrossfade(it) },
-                        onSelesai = { model.simpanCrossfade(it) },
-                    )
-                    Divider()
-                    BarisSakelar(
-                        judul = I18n.p("SUARA MEKANIK DEK", "DECK SFX"),
-                        keterangan = I18n.p(
-                            "Bunyi klik kaset saat memutar, ganti lagu, dan buka/tutup dek",
-                            "Cassette clicks on play, skip, and deck open/close",
-                        ),
-                        aktif = setelan.deckSfx,
-                        onUbah = { model.setDeckSfx(it) },
-                    )
+
+                    PanelBox(Modifier.fillMaxWidth()) {
+                        SeksiTransisi(
+                            setelan = setelan,
+                            onMode = { model.setModeTransisi(it) },
+                            onGeser = { model.geserCrossfade(it) },
+                            onSelesai = { model.simpanCrossfade(it) },
+                        )
+                    }
+
+                    PanelBox(Modifier.fillMaxWidth()) {
+                        BarisSakelar(
+                            judul = I18n.p("Suara mekanik dek", "Deck mechanical SFX"),
+                            keterangan = I18n.p(
+                                "Bunyi klik kaset saat memutar, ganti lagu, dan buka/tutup dek",
+                                "Cassette clicks on play, skip, and deck open/close",
+                            ),
+                            aktif = setelan.deckSfx,
+                            onUbah = { model.setDeckSfx(it) },
+                        )
+                    }
                 }
             }
         }
@@ -202,39 +205,35 @@ private fun BarisSakelar(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .toggleable(value = aktif, role = Role.Switch, onValueChange = onUbah)
-            .padding(vertical = 8.dp),
+            .heightIn(min = 52.dp)
+            .toggleable(value = aktif, role = Role.Switch, onValueChange = onUbah),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(judul, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
-            Spacer(Modifier.height(3.dp))
+            Text(judul, style = Body13.copy(fontWeight = FontWeight.SemiBold), color = KasetInk)
+            Spacer(Modifier.height(2.dp))
             Text(keterangan, style = Body12, color = KasetInkMuted)
         }
         Spacer(Modifier.width(12.dp))
-        val bentuk = ChamferShape(KasetSudut.Kecil)
         Box(
             Modifier
-                .width(44.dp)
-                .height(24.dp)
-                .clip(bentuk)
+                .width(46.dp)
+                .height(26.dp)
+                .clip(CircleShape)
                 .background(if (aktif) KasetAccent else KasetPanel3)
-                .border(1.dp, if (aktif) KasetAccent else KasetLineStrong, bentuk)
                 .padding(3.dp),
             contentAlignment = if (aktif) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
             Box(
                 Modifier
-                    .width(18.dp)
-                    .height(18.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
                     .background(if (aktif) KasetAccentInk else KasetInkMuted),
             )
         }
     }
 }
 
-/** Transisi antarlagu: MATI / GAPLESS / CROSSFADE + durasi. */
 @Composable
 private fun SeksiTransisi(
     setelan: AndroidAudioSettings,
@@ -242,55 +241,36 @@ private fun SeksiTransisi(
     onGeser: (Int) -> Unit,
     onSelesai: (Int) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            I18n.p("TRANSISI LAGU", "TRACK TRANSITION"),
-            style = Mono11.copy(fontWeight = FontWeight.Bold),
+            I18n.p("Transisi lagu", "Track transition"),
+            style = Body13.copy(fontWeight = FontWeight.SemiBold),
             color = KasetInk,
         )
-        Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ChipPilihan(
-                label = I18n.p("MATI", "OFF"),
-                dipilih = setelan.transitionMode == "off",
-                onClick = { onMode("off") },
-            )
-            ChipPilihan(
-                label = "GAPLESS",
-                dipilih = setelan.transitionMode == "gapless",
-                onClick = { onMode("gapless") },
-            )
-            ChipPilihan(
-                label = "CROSSFADE",
-                dipilih = setelan.transitionMode == "crossfade",
-                onClick = { onMode("crossfade") },
-            )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChipPilihan(I18n.p("Mati", "Off"), setelan.transitionMode == "off") { onMode("off") }
+            ChipPilihan("Gapless", setelan.transitionMode == "gapless") { onMode("gapless") }
+            ChipPilihan("Crossfade", setelan.transitionMode == "crossfade") { onMode("crossfade") }
         }
-        Spacer(Modifier.height(4.dp))
         Text(
             when (setelan.transitionMode) {
                 "crossfade" -> I18n.p(
-                    "Lagu memudar keluar lalu lagu berikutnya memudar masuk (tanpa " +
-                        "tumpang tindih). Skip manual tetap instan.",
-                    "The track fades out, then the next one fades in (no overlap). " +
-                        "Manual skips stay instant.",
+                    "Lagu memudar keluar lalu lagu berikutnya memudar masuk (tanpa tumpang tindih). Skip manual tetap instan.",
+                    "The track fades out, then the next one fades in (no overlap). Manual skips stay instant.",
                 )
                 "off" -> I18n.p(
-                    "Tanpa efek transisi. Android tetap menyiapkan lagu berikutnya di " +
-                        "belakang layar agar pemutaran tidak diputus sistem.",
-                    "No transition effect. Android still preloads the next track so the " +
-                        "system does not stop background playback.",
+                    "Tanpa efek transisi. Android tetap menyiapkan lagu berikutnya di belakang layar.",
+                    "No transition effect. Android still preloads the next track in the background.",
                 )
                 else -> I18n.p(
                     "Lagu berikutnya disambung langsung tanpa jeda bila sudah siap.",
-                    "The next track follows without a gap when it is ready.",
+                    "The next track follows without a gap when ready.",
                 )
             },
             style = Body12,
             color = KasetInkMuted,
         )
         if (setelan.transitionMode == "crossfade") {
-            Spacer(Modifier.height(8.dp))
             SliderDurasi(setelan.crossfadeSecs.toInt(), onGeser, onSelesai)
         }
     }
@@ -298,7 +278,6 @@ private fun SeksiTransisi(
 
 @Composable
 private fun ChipPilihan(label: String, dipilih: Boolean, onClick: () -> Unit) {
-    val bentuk = ChamferShape(KasetSudut.Kecil)
     Box(
         Modifier
             .heightIn(min = 48.dp)
@@ -308,15 +287,14 @@ private fun ChipPilihan(label: String, dipilih: Boolean, onClick: () -> Unit) {
         Box(
             Modifier
                 .height(34.dp)
-                .clip(bentuk)
-                .background(if (dipilih) KasetAccent else KasetPanel)
-                .border(1.dp, if (dipilih) KasetAccent else KasetLine, bentuk)
+                .clip(CircleShape)
+                .background(if (dipilih) KasetAccent else KasetPanel2)
                 .padding(horizontal = 14.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 label,
-                style = Mono10.copy(fontWeight = if (dipilih) FontWeight.Bold else FontWeight.Medium),
+                style = Body12.copy(fontWeight = if (dipilih) FontWeight.SemiBold else FontWeight.Medium),
                 color = if (dipilih) KasetAccentInk else KasetInkMuted,
                 maxLines = 1,
             )
@@ -324,13 +302,12 @@ private fun ChipPilihan(label: String, dipilih: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** Slider 12 segmen (1–12 detik): ketuk atau seret; TalkBack lewat usap. */
 @Composable
 private fun SliderDurasi(detik: Int, onGeser: (Int) -> Unit, onSelesai: (Int) -> Unit) {
     val geser by rememberUpdatedState(onGeser)
     val selesai by rememberUpdatedState(onSelesai)
     val nilai by rememberUpdatedState(detik)
-    val warnaIsi = KasetSegFill
+    val warnaIsi = KasetAccent
     val warnaRel = KasetPanel3
 
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -341,8 +318,7 @@ private fun SliderDurasi(detik: Int, onGeser: (Int) -> Unit, onSelesai: (Int) ->
                 .clearAndSetSemantics {
                     contentDescription = I18n.p("Durasi crossfade", "Crossfade duration")
                     stateDescription = "$nilai " + I18n.p("detik", "seconds")
-                    progressBarRangeInfo =
-                        ProgressBarRangeInfo(nilai.toFloat(), 1f..CROSSFADE_MAKS.toFloat(), 10)
+                    progressBarRangeInfo = ProgressBarRangeInfo(nilai.toFloat(), 1f..CROSSFADE_MAKS.toFloat(), 10)
                     setProgress { target ->
                         selesai(target.roundToInt().coerceIn(1, CROSSFADE_MAKS))
                         true
@@ -370,28 +346,29 @@ private fun SliderDurasi(detik: Int, onGeser: (Int) -> Unit, onSelesai: (Int) ->
                     )
                 },
         ) {
-            val celah = 3.dp.toPx()
+            val celah = 4.dp.toPx()
             val lebar = (size.width - celah * (CROSSFADE_MAKS - 1)) / CROSSFADE_MAKS
             val tinggi = 12.dp.toPx()
+            val rad = CornerRadius(4.dp.toPx(), 4.dp.toPx())
             for (i in 0 until CROSSFADE_MAKS) {
-                drawRect(
+                drawRoundRect(
                     if (i < detik) warnaIsi else warnaRel,
                     Offset(i * (lebar + celah), (size.height - tinggi) / 2f),
                     Size(lebar, tinggi),
+                    cornerRadius = rad,
                 )
             }
         }
         Spacer(Modifier.width(10.dp))
         Text(
-            "$detik " + I18n.p("DTK", "SEC"),
-            style = Mono11.copy(fontWeight = FontWeight.Bold),
+            "$detik " + I18n.p("dtk", "sec"),
+            style = Body12.copy(fontWeight = FontWeight.Bold),
             color = KasetAccentText,
             modifier = Modifier.clearAndSetSemantics {},
         )
     }
 }
 
-/** Posisi horizontal → detik `1..=12`. */
 private fun detikDariPosisi(x: Float, lebar: Float): Int {
     if (lebar <= 1f) return 1
     return ((x / lebar).coerceIn(0f, 0.999f) * CROSSFADE_MAKS).toInt() + 1
@@ -405,9 +382,7 @@ private fun ChipPreset(
     onClick: () -> Unit,
 ) {
     val dipilih = setelan.eqEnabled && setelan.preset == kode
-    // TAPE WARMTH = preset khas Kaset: disorot walau belum dipilih.
     val khas = kode == KODE_TAPE
-    val bentuk = ChamferShape(KasetSudut.Kecil)
     Box(
         Modifier
             .heightIn(min = 48.dp)
@@ -417,21 +392,20 @@ private fun ChipPreset(
         Box(
             Modifier
                 .height(34.dp)
-                .clip(bentuk)
+                .clip(CircleShape)
                 .background(
                     when {
                         dipilih -> KasetAccent
                         khas -> KasetAccentSoft
-                        else -> KasetPanel
+                        else -> KasetPanel2
                     },
                 )
-                .border(1.dp, if (dipilih || khas) KasetAccent else KasetLine, bentuk)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 14.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 label,
-                style = Mono10.copy(fontWeight = if (dipilih || khas) FontWeight.Bold else FontWeight.Medium),
+                style = Body12.copy(fontWeight = if (dipilih || khas) FontWeight.SemiBold else FontWeight.Medium),
                 color = when {
                     dipilih -> KasetAccentInk
                     khas -> KasetAccentText
@@ -443,7 +417,6 @@ private fun ChipPreset(
     }
 }
 
-/** Satu slider vertikal: ketuk atau seret; TalkBack lewat usap atas/bawah. */
 @Composable
 private fun SliderBand(
     indeks: Int,
@@ -473,10 +446,10 @@ private fun SliderBand(
         Canvas(
             Modifier
                 .fillMaxWidth()
-                .height(136.dp)
+                .height(132.dp)
                 .clearAndSetSemantics {
-                    contentDescription = "Band $label hertz"
-                    stateDescription = teksDb(nilai) + " desibel"
+                    contentDescription = "Band $label Hz"
+                    stateDescription = "${teksDb(nilai)} dB"
                     progressBarRangeInfo = ProgressBarRangeInfo(nilai, -MAKS..MAKS, 23)
                     setProgress { target ->
                         val baru = target.coerceIn(-MAKS, MAKS).roundToInt().toFloat()
@@ -510,30 +483,30 @@ private fun SliderBand(
             val tengahY = size.height / 2f
             val lebarRel = 4.dp.toPx()
             val y = tengahY - (db.coerceIn(-MAKS, MAKS) / MAKS) * tengahY
-            val tinggiKenop = 8.dp.toPx()
-            drawRect(warnaRel, Offset(tengahX - lebarRel / 2f, 0f), Size(lebarRel, size.height))
-            drawRect(warnaNol, Offset(tengahX - 12.dp.toPx(), tengahY), Size(24.dp.toPx(), 1.dp.toPx()))
-            drawRect(
+            val radRel = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+            drawRoundRect(warnaRel, Offset(tengahX - lebarRel / 2f, 0f), Size(lebarRel, size.height), radRel)
+            drawRect(warnaNol, Offset(tengahX - 10.dp.toPx(), tengahY), Size(20.dp.toPx(), 1.dp.toPx()))
+            drawRoundRect(
                 warnaIsi,
                 Offset(tengahX - lebarRel / 2f, minOf(y, tengahY)),
                 Size(lebarRel, abs(y - tengahY)),
+                radRel,
             )
-            drawRect(
-                warnaIsi,
-                Offset(tengahX - 14.dp.toPx(), (y - tinggiKenop / 2f).coerceIn(0f, size.height - tinggiKenop)),
-                Size(28.dp.toPx(), tinggiKenop),
+            drawCircle(
+                color = warnaIsi,
+                radius = 7.dp.toPx(),
+                center = Offset(tengahX, y.coerceIn(7.dp.toPx(), size.height - 7.dp.toPx())),
             )
         }
         Text(
             label,
-            style = Mono10.copy(fontWeight = FontWeight.Bold),
+            style = Mono10.copy(fontWeight = FontWeight.SemiBold),
             color = KasetInk,
             modifier = Modifier.clearAndSetSemantics {},
         )
     }
 }
 
-/** Posisi vertikal → dB, dibulatkan 0.5 dB. */
 private fun dbDariPosisi(y: Float, tinggi: Float): Float {
     if (tinggi <= 1f) return 0f
     val frac = (y / tinggi).coerceIn(0f, 1f)

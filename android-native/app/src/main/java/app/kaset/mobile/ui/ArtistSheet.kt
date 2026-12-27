@@ -99,8 +99,8 @@ fun ArtistSheet(
                 IconBtn(KasetIcons.ArrowBack, I18n.p("Kembali", "Back"), onClose, size = 40.dp)
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     Text(
-                        I18n.p("PROFIL ARTIS", "ARTIST PROFILE"),
-                        style = Mono10.copy(letterSpacing = 1.2.sp),
+                        I18n.p("Profil Artis", "Artist Profile"),
+                        style = Body12.copy(fontWeight = FontWeight.SemiBold),
                         color = KasetInkMuted,
                         maxLines = 1,
                         modifier = Modifier.semantics { heading() },

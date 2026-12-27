@@ -237,9 +237,12 @@ fun CassetteDeck(
             LcdStrip(state, progress, Modifier.width(lebar))
 
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(bottom = 8.dp),
+            ) {
                 SegTab(
-                    "LABEL: COVER",
+                    I18n.p("Label Cover", "Cover Label"),
                     pakaiCover,
                     {
                         pakaiCover = true
@@ -247,7 +250,7 @@ fun CassetteDeck(
                     },
                 )
                 SegTab(
-                    "LABEL: PITA",
+                    I18n.p("Label Pita", "Tape Label"),
                     !pakaiCover,
                     {
                         pakaiCover = false

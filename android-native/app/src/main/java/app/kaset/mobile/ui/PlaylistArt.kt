@@ -51,13 +51,14 @@ fun PlaylistArt(pl: AndroidPlaylist, size: Dp, modifier: Modifier = Modifier) {
         return
     }
     val urls = pl.coverUrls.filter { it.isNotBlank() }
-    val sudut = ChamferShape(if (size > 80.dp) KasetSudut.Besar else KasetSudut.Kecil)
+    val sudut = androidx.compose.foundation.shape.RoundedCornerShape(
+        if (size > 80.dp) KasetSudut.Besar else KasetSudut.Kecil,
+    )
     Box(
         modifier = modifier
             .size(size)
             .clip(sudut)
-            .background(KasetPanel2)
-            .border(1.dp, KasetLine, sudut),
+            .background(KasetPanel2),
         contentAlignment = Alignment.Center,
     ) {
         when {
@@ -112,13 +113,14 @@ private fun warnaHex(hex: String): Color = runCatching {
  */
 @Composable
 private fun GenerativeArt(spec: AndroidGenerativeCover, nama: String, size: Dp, modifier: Modifier) {
-    val sudut = ChamferShape(if (size > 80.dp) KasetSudut.Besar else KasetSudut.Kecil)
+    val sudut = androidx.compose.foundation.shape.RoundedCornerShape(
+        if (size > 80.dp) KasetSudut.Besar else KasetSudut.Kecil,
+    )
     Box(
         modifier = modifier
             .size(size)
             .clip(sudut)
-            .background(warnaHex(spec.bg))
-            .border(1.dp, warnaHex(spec.line), sudut),
+            .background(warnaHex(spec.bg)),
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val w = this.size.width
@@ -195,8 +197,8 @@ private fun GenerativeArt(spec: AndroidGenerativeCover, nama: String, size: Dp, 
 
 /** Nama mode cover untuk ditampilkan (nilai tersimpannya tetap bahasa Inggris). */
 fun labelModeCover(mode: String): String = when (mode.lowercase()) {
-    "auto" -> I18n.p("OTOMATIS", "AUTO")
-    "custom" -> I18n.p("KUSTOM", "CUSTOM")
-    "generative" -> I18n.p("GENERATIF", "GENERATIVE")
-    else -> mode.uppercase()
+    "auto" -> I18n.p("Otomatis", "Auto")
+    "custom" -> I18n.p("Kustom", "Custom")
+    "generative" -> I18n.p("Generatif", "Generative")
+    else -> I18n.sentenceCase(mode)
 }

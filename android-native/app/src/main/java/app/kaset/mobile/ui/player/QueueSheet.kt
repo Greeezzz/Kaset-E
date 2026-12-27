@@ -2,7 +2,6 @@ package app.kaset.mobile.ui.player
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -51,7 +52,7 @@ import androidx.compose.ui.zIndex
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.audio.QueueTrack
 import app.kaset.mobile.ui.Body12
-import app.kaset.mobile.ui.ChamferShape
+import app.kaset.mobile.ui.Body13
 import app.kaset.mobile.ui.CoverArt
 import app.kaset.mobile.ui.EmptyState
 import app.kaset.mobile.ui.I18n
@@ -70,21 +71,10 @@ import app.kaset.mobile.ui.theme.KasetAccentText
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkDim
 import app.kaset.mobile.ui.theme.KasetInkMuted
-import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetSudut
 import kotlinx.coroutines.delay
 
-/**
- * Antrean dua lapis:
- * 1. SEDANG DIPUTAR — lagu aktif.
- * 2. ANTREAN SPESIAL — "Putar Berikutnya" / "Tambah ke Antrean" (FIFO),
- *    diputar lebih dulu dan tidak ikut diacak; punya BERSIHKAN sendiri.
- * 3. SELANJUTNYA — sisa antrean biasa/playlist (tanpa lagu yang sudah lewat).
- *
- * Semua indeks yang dikirim ke service adalah indeks global `state.queue`,
- * jadi jump/remove/move tetap satu sumber kebenaran.
- */
 @Composable
 fun QueueSheet(
     state: PlaybackUiState,
@@ -97,7 +87,6 @@ fun QueueSheet(
     onClear: () -> Unit,
     onClearPriority: () -> Unit,
 ) {
-
     val nowPlaying = state.queue.getOrNull(state.index)
     val specialStart = if (nowPlaying != null) state.index + 1 else 0
     val specialSize = state.priorityCount
@@ -124,14 +113,10 @@ fun QueueSheet(
     val defaultItemHeightPx = with(density) { 62.dp.toPx() }
     val autoScrollEdgePx = with(density) { 52.dp.toPx() }
 
-    // -1 = tidak menyeret; 0 = Antrean Spesial; 1 = antrean biasa.
     var dragSection by remember { mutableStateOf(-1) }
     var dragLocal by remember { mutableStateOf(0) }
     var dragDeltaY by remember { mutableFloatStateOf(0f) }
 
-    // Indeks baris di LazyColumn (header & spacer ikut sebagai item):
-    // 0 = kartu Sedang Diputar, 1 = header spesial, 2.. = baris spesial,
-    // lalu spacer, header SELANJUTNYA, dan baris antrean biasa.
     val specialBase = 2
     val normalHeaderIndex = if (special.isNotEmpty()) specialBase + special.size + 1 else 1
     val normalBase = normalHeaderIndex + 1
@@ -174,7 +159,6 @@ fun QueueSheet(
                     dragSection = section
                     dragLocal = i
                     dragDeltaY = 0f
-                    // Getar "angkat" saat baris mulai diseret.
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 }
             },
@@ -238,21 +222,20 @@ fun QueueSheet(
             }
 
     SheetPanel(
-        judul = I18n.t("Antrean", "Antrean"),
+        judul = I18n.tc("Antrean", "Antrean"),
         onTutup = onClose,
     ) {
         Column(Modifier.fillMaxSize().navigationBarsPadding()) {
             Row(
-                Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // B5: toggle bersiklus → Role.Switch + stateDescription.
                 SegTab(
                     when (state.shuffleMode) {
-                        "smart" -> "SMART"
-                        "acak" -> "ACAK"
-                        else -> I18n.p("ACAK: MATI", "SHUFFLE: OFF")
+                        "smart" -> I18n.p("Acak pintar", "Smart shuffle")
+                        "acak" -> I18n.p("Acak", "Shuffle")
+                        else -> I18n.p("Acak: Mati", "Shuffle: Off")
                     },
                     state.shuffleMode != "off",
                     {
@@ -273,9 +256,9 @@ fun QueueSheet(
                 )
                 SegTab(
                     when (state.repeatMode) {
-                        "all" -> I18n.p("ULANGI SEMUA", "REPEAT ALL")
-                        "one" -> I18n.p("ULANGI 1", "REPEAT 1")
-                        else -> I18n.p("ULANGI: MATI", "REPEAT: OFF")
+                        "all" -> I18n.p("Ulangi semua", "Repeat all")
+                        "one" -> I18n.p("Ulangi 1", "Repeat 1")
+                        else -> I18n.p("Ulangi: Mati", "Repeat: Off")
                     },
                     state.repeatMode != "off",
                     { onRepeat(when (state.repeatMode) { "off" -> "all"; "all" -> "one"; else -> "off" }) },
@@ -288,30 +271,37 @@ fun QueueSheet(
                 )
                 Spacer(Modifier.weight(1f))
                 if (state.queue.isNotEmpty()) {
-                    Text(
-                        I18n.t("BersihkanAntrean", "BERSIHKAN"),
-                        style = Mono10.copy(fontWeight = FontWeight.Bold),
-                        color = KasetInkMuted,
-                        maxLines = 1,
-                        modifier = Modifier
-                            // Langsung jalan: bisa di-URUNGKAN dari snackbar (B4).
+                    Box(
+                        Modifier
+                            .heightIn(min = 48.dp)
                             .clickable(role = Role.Button) { onClear() }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                    )
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            I18n.p("Bersihkan", "Clear"),
+                            style = Body12.copy(fontWeight = FontWeight.SemiBold),
+                            color = KasetInkMuted,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
 
             if (state.queue.isEmpty() || nowPlaying == null) {
-                EmptyState(I18n.p("ANTREAN KOSONG", "QUEUE EMPTY"), I18n.p("Tambahkan lagu dari pencarian atau playlist.", "Add tracks from search or a playlist."))
+                EmptyState(
+                    I18n.p("Antrean kosong", "Queue is empty"),
+                    I18n.p("Tambahkan lagu dari pencarian atau playlist.", "Add songs from search or a playlist."),
+                )
             } else {
                 LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                     item(key = "now-header") {
                         Column {
                             Text(
-                                I18n.p("SEDANG DIPUTAR", "NOW PLAYING"),
-                                style = Mono10.copy(fontWeight = FontWeight.Bold),
+                                I18n.p("Sedang diputar", "Now playing"),
+                                style = Body12.copy(fontWeight = FontWeight.SemiBold),
                                 color = KasetAccentText,
-                                modifier = Modifier.padding(bottom = 4.dp),
+                                modifier = Modifier.padding(bottom = 6.dp),
                             )
                             NowPlayingQueueCard(
                                 index = state.index,
@@ -320,7 +310,7 @@ fun QueueSheet(
                                 onJump = { onJump(state.index) },
                                 onRemove = { onRemove(state.index) },
                             )
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(14.dp))
                         }
                     }
 
@@ -331,26 +321,30 @@ fun QueueSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    I18n.p("ANTREAN SPESIAL", "PRIORITY QUEUE"),
-                                    style = Mono10.copy(fontWeight = FontWeight.Bold),
+                                    I18n.p("Putar berikutnya", "Up next priority"),
+                                    style = Body12.copy(fontWeight = FontWeight.SemiBold),
                                     color = KasetAccentText,
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    "${special.size} ${I18n.p("LAGU", "TRACKS")}",
-                                    style = Mono10,
+                                    "${special.size} ${I18n.p("lagu", "tracks")}",
+                                    style = Body12,
                                     color = KasetInkMuted,
                                 )
                                 Spacer(Modifier.weight(1f))
-                                Text(
-                                    I18n.p("BERSIHKAN", "CLEAR"),
-                                    style = Mono10.copy(fontWeight = FontWeight.Bold),
-                                    color = KasetInkMuted,
-                                    maxLines = 1,
-                                    modifier = Modifier
+                                Box(
+                                    Modifier
+                                        .heightIn(min = 48.dp)
                                         .clickable(role = Role.Button) { onClearPriority() }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                )
+                                        .padding(horizontal = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        I18n.p("Bersihkan", "Clear"),
+                                        style = Body12.copy(fontWeight = FontWeight.SemiBold),
+                                        color = KasetInkMuted,
+                                    )
+                                }
                             }
                         }
                         itemsIndexed(
@@ -381,7 +375,6 @@ fun QueueSheet(
                                 dragHandleModifier = dragModifierFor(0, specialStart, specialBase, special, t),
                                 onJump = { onJump(specialStart + idx) },
                                 onRemove = { onRemove(specialStart + idx) },
-                                // B5: alternatif drag untuk TalkBack (aksi khusus).
                                 onNaik = if (idx > 0) {
                                     { onMove(specialStart + idx, specialStart + idx - 1) }
                                 } else null,
@@ -399,14 +392,14 @@ fun QueueSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                I18n.p("SELANJUTNYA", "UP NEXT"),
-                                style = Mono10.copy(fontWeight = FontWeight.Bold),
+                                I18n.p("Selanjutnya", "Up next"),
+                                style = Body12.copy(fontWeight = FontWeight.SemiBold),
                                 color = KasetInkMuted,
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                "${normal.size} ${I18n.p("LAGU", "TRACKS")}",
-                                style = Mono10,
+                                "${normal.size} ${I18n.p("lagu", "tracks")}",
+                                style = Body12,
                                 color = KasetInkMuted,
                             )
                         }
@@ -417,10 +410,9 @@ fun QueueSheet(
                             Box(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(ChamferShape(KasetSudut.Sedang))
+                                    .clip(RoundedCornerShape(KasetSudut.Sedang))
                                     .background(KasetPanel)
-                                    .border(1.dp, KasetLine, ChamferShape(KasetSudut.Sedang))
-                                    .padding(14.dp),
+                                    .padding(16.dp),
                             ) {
                                 Text(
                                     I18n.p("Tidak ada lagu berikutnya di antrean.", "No upcoming tracks in queue."),
@@ -458,7 +450,6 @@ fun QueueSheet(
                                 dragHandleModifier = dragModifierFor(1, normalStart, normalBase, normal, t),
                                 onJump = { onJump(normalStart + idx) },
                                 onRemove = { onRemove(normalStart + idx) },
-                                // B5: alternatif drag untuk TalkBack (aksi khusus).
                                 onNaik = if (idx > 0) {
                                     { onMove(normalStart + idx, normalStart + idx - 1) }
                                 } else null,
@@ -482,27 +473,26 @@ private fun NowPlayingQueueCard(
     onJump: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val shape = ChamferShape(KasetSudut.Sedang)
+    val shape = RoundedCornerShape(KasetSudut.Sedang)
     Row(
         Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(KasetAccentSoft)
-            .border(1.dp, KasetAccent.copy(alpha = 0.35f), shape)
             .clickable(onClickLabel = I18n.p("Putar dari awal", "Play from start"), onClick = onJump)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier
-                .width(2.5.dp)
-                .height(26.dp)
-                .clip(RoundedCornerShape(3.dp))
+                .width(3.dp)
+                .height(28.dp)
+                .clip(CircleShape)
                 .background(KasetAccent),
         )
         Spacer(Modifier.width(8.dp))
         Box(
-            Modifier.width(28.dp),
+            Modifier.width(26.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             if (isPlaying) {
@@ -516,12 +506,12 @@ private fun NowPlayingQueueCard(
                 )
             }
         }
-        CoverArt(track.coverUrl, track.title, 42.dp, radius = 9.dp, videoId = track.videoId)
+        CoverArt(track.coverUrl, track.title, 44.dp, radius = 10.dp, videoId = track.videoId)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 track.title,
-                style = Body12.copy(fontWeight = FontWeight.SemiBold),
+                style = Body13.copy(fontWeight = FontWeight.SemiBold),
                 color = KasetAccentText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -536,7 +526,14 @@ private fun NowPlayingQueueCard(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        IconBtn(KasetIcons.Close, "Hapus dari antrean", onRemove, tint = KasetInkMuted, size = 40.dp, iconSize = 16.dp)
+        IconBtn(
+            KasetIcons.Close,
+            I18n.p("Hapus dari antrean", "Remove from queue"),
+            onRemove,
+            tint = KasetInkMuted,
+            size = 48.dp,
+            iconSize = 16.dp,
+        )
     }
 }
 
@@ -552,7 +549,7 @@ private fun UpNextQueueRow(
     onNaik: (() -> Unit)? = null,
     onTurun: (() -> Unit)? = null,
 ) {
-    val rowShape = ChamferShape(KasetSudut.Sedang)
+    val rowShape = RoundedCornerShape(12.dp)
     val labelNaik = I18n.p("Naikkan", "Move up")
     val labelTurun = I18n.p("Turunkan", "Move down")
     val labelHapus = I18n.p("Hapus", "Remove")
@@ -562,11 +559,7 @@ private fun UpNextQueueRow(
             .padding(vertical = 2.dp)
             .clip(rowShape)
             .background(if (isDragging) KasetPanel else Color.Transparent)
-            .then(if (isDragging) Modifier.border(1.dp, KasetAccent, rowShape) else Modifier)
             .clickable(onClickLabel = I18n.p("Putar lagu ini", "Play this track"), onClick = onJump)
-            // B5: urutan antrean tanpa drag — TalkBack: usap atas-lalu-kanan / menu
-            // "Tindakan" → Naikkan / Turunkan / Hapus. Hanya aksi yang mungkin
-            // (baris teratas tidak punya "Naikkan", terbawah tidak punya "Turunkan").
             .semantics {
                 customActions = buildList {
                     if (onNaik != null) add(CustomAccessibilityAction(labelNaik) { onNaik(); true })
@@ -574,24 +567,22 @@ private fun UpNextQueueRow(
                     add(CustomAccessibilityAction(labelHapus) { onRemove(); true })
                 }
             }
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+            .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            dragHandleModifier.size(32.dp),
+            dragHandleModifier.size(44.dp),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 KasetIcons.DragHandle,
-                // Pegangan drag tak bisa dipakai TalkBack; penggantinya aksi khusus
-                // baris (Naikkan/Turunkan), jadi tidak dibacakan di setiap baris.
                 contentDescription = null,
                 tint = if (isDragging) KasetAccentText else KasetInkDim,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
         Box(
-            Modifier.width(34.dp),
+            Modifier.width(28.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             Text(
@@ -601,12 +592,12 @@ private fun UpNextQueueRow(
                 maxLines = 1,
             )
         }
-        CoverArt(track.coverUrl, track.title, 42.dp, radius = 9.dp, videoId = track.videoId)
+        CoverArt(track.coverUrl, track.title, 44.dp, radius = 10.dp, videoId = track.videoId)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 track.title,
-                style = Body12.copy(fontWeight = FontWeight.SemiBold),
+                style = Body13.copy(fontWeight = FontWeight.SemiBold),
                 color = KasetInk,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -619,6 +610,13 @@ private fun UpNextQueueRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        IconBtn(KasetIcons.Close, "Hapus dari antrean", onRemove, tint = KasetInkMuted, size = 40.dp, iconSize = 16.dp)
+        IconBtn(
+            KasetIcons.Close,
+            I18n.p("Hapus dari antrean", "Remove from queue"),
+            onRemove,
+            tint = KasetInkMuted,
+            size = 48.dp,
+            iconSize = 16.dp,
+        )
     }
 }

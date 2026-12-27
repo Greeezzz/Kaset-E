@@ -41,6 +41,7 @@ import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.data.AuthCallbackBus
 import app.kaset.mobile.data.KasetPrefs
 import app.kaset.mobile.data.KasetRepository
+import app.kaset.mobile.data.ProfileDeepLinkBus
 import app.kaset.mobile.kasetcore.AndroidAudioSettings
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidTrack
@@ -52,8 +53,10 @@ import app.kaset.mobile.ui.player.WalkmanSheet
 import app.kaset.mobile.ui.screens.HomeScreen
 import app.kaset.mobile.ui.screens.LibraryScreen
 import app.kaset.mobile.ui.screens.PlaylistDetailScreen
+import app.kaset.mobile.ui.screens.PublicProfileScreen
 import app.kaset.mobile.ui.screens.SearchScreen
 import app.kaset.mobile.ui.screens.SettingsScreen
+import app.kaset.mobile.ui.screens.SocialScreen
 import app.kaset.mobile.ui.screens.StatsScreen
 import app.kaset.mobile.ui.theme.KasetBg
 import kotlinx.coroutines.launch
@@ -166,6 +169,7 @@ fun KasetApp() {
     }
 
     var tab by remember { mutableStateOf("HOME") }
+    var bukaSetelan by remember { mutableStateOf(false) }
     var walkman by remember { mutableStateOf(false) }
     var antrean by remember { mutableStateOf(false) }
     var lirik by remember { mutableStateOf(false) }
@@ -175,6 +179,19 @@ fun KasetApp() {
     // Menu aksi lagu dari Walkman (Fitur 4) + pemilih playlist-nya.
     var menuWalkman by remember { mutableStateOf<AndroidTrack?>(null) }
     var pilihUntukWalkman by remember { mutableStateOf<AndroidTrack?>(null) }
+
+    // App Links & custom scheme profil publik (`https://kaset.cheloarchive.my.id/u/<handle>` & `kaset://u/<handle>`).
+    LaunchedEffect(Unit) {
+        ProfileDeepLinkBus.uri.collect { rawUri ->
+            ProfileDeepLinkBus.bersihkanReplay()
+            if (model.bukaProfilPublikDariInput(rawUri)) {
+                walkman = false
+                lirik = false
+                antrean = false
+                bukaSetelan = false
+            }
+        }
+    }
 
     // Suara mekanik dek (opsional, default mati): hanya untuk ketukan pengguna
     // di dalam aplikasi, bukan auto-next.
@@ -227,20 +244,21 @@ fun KasetApp() {
     // Ganti tab atau buka/tutup overlay → lepas fokus field di belakangnya.
     LepaskanFokus(
         listOf(
-            tab, detail?.id, walkman, antrean, terkait?.videoId, lirik, audioEngine, model.artisDibuka,
-            menuWalkman?.videoId, pilihUntukWalkman?.videoId,
+            tab, bukaSetelan, detail?.id, walkman, antrean, terkait?.videoId, lirik, audioEngine,
+            model.artisDibuka, model.publicProfileKey, menuWalkman?.videoId, pilihUntukWalkman?.videoId,
         ),
     )
 
     // Back sistem: tutup lapisan paling atas dulu, baru keluar aplikasi.
     BackHandler(
-        enabled = model.artisDibuka != null || audioEngine || pilihUntukWalkman != null ||
-            menuWalkman != null || terkait != null || lirik || antrean || walkman ||
-            detail != null || tab != "HOME",
+        enabled = model.publicProfileKey != null || model.artisDibuka != null || audioEngine ||
+            pilihUntukWalkman != null || menuWalkman != null || terkait != null || lirik ||
+            antrean || walkman || bukaSetelan || detail != null || tab != "HOME",
     ) {
         when {
             pilihUntukWalkman != null -> pilihUntukWalkman = null
             menuWalkman != null -> menuWalkman = null
+            model.publicProfileKey != null -> model.tutupProfilPublik()
             model.artisDibuka != null -> model.tutupArtis()
             audioEngine -> audioEngine = false
             terkait != null -> {
@@ -250,6 +268,7 @@ fun KasetApp() {
             lirik -> lirik = false
             antrean -> antrean = false
             walkman -> walkman = false
+            bukaSetelan -> bukaSetelan = false
             detail != null -> detail = null
             else -> tab = "HOME"
         }
@@ -267,7 +286,11 @@ fun KasetApp() {
     Box(Modifier.fillMaxSize().background(bgColor)) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
-                val routeKey = detail?.let { "DETAIL_${it.id}" } ?: tab
+                val routeKey = when {
+                    bukaSetelan -> "SETTINGS_PAGE"
+                    detail != null -> "DETAIL_${detail!!.id}"
+                    else -> tab
+                }
                 AnimatedContent(
                     targetState = routeKey,
                     transitionSpec = {
@@ -279,6 +302,13 @@ fun KasetApp() {
                 ) { key ->
                     val buka = detail
                     when {
+                        key == "SETTINGS_PAGE" -> SettingsScreen(
+                            model = model,
+                            state = state,
+                            onAudio = { audioEngine = true },
+                            onBack = { bukaSetelan = false },
+                        )
+
                         key.startsWith("DETAIL_") && buka != null -> PlaylistDetailScreen(
                             model = model,
                             state = state,
@@ -293,6 +323,7 @@ fun KasetApp() {
                             onOpenPlayer = { antrean = true },
                             onGoLibrary = { tab = "LIBRARY" },
                             onOpenRelated = { terkait = it },
+                            onOpenSettings = { bukaSetelan = true },
                         )
 
                         key == "STATS" -> StatsScreen(
@@ -305,6 +336,8 @@ fun KasetApp() {
                             state = state,
                             onOpenPlaylist = { detail = it },
                             onOpenRelated = { terkait = it },
+                            onOpenPublicProfile = { model.bukaProfilPublikById(it.userId, it) },
+                            onOpenHandle = { model.bukaProfilPublikByHandle(it) },
                         )
 
                         key == "LIBRARY" -> LibraryScreen(
@@ -313,10 +346,11 @@ fun KasetApp() {
                             onOpenPlaylist = { detail = it },
                         )
 
-                        else -> SettingsScreen(
+                        else -> SocialScreen(
                             model = model,
                             state = state,
-                            onAudio = { audioEngine = true },
+                            onOpenPublicProfile = { model.bukaProfilPublikById(it.userId, it) },
+                            onOpenHandle = { model.bukaProfilPublikByHandle(it) },
                         )
                     }
                 }
@@ -337,9 +371,10 @@ fun KasetApp() {
                 )
             }
 
-            KasetBottomNav(tab) {
+            KasetBottomNav(if (bukaSetelan) "" else tab) {
                 tab = it
                 detail = null
+                bukaSetelan = false
             }
         }
 
@@ -568,6 +603,36 @@ fun KasetApp() {
                             tab = "SEARCH"
                             model.cariDanSimpan(kata)
                         },
+                    )
+                }
+            }
+        }
+
+        // Profil Publik Pengguna Lain (Tahap 3 Layer 2): terbuka dari tab Sosial,
+        // tab Cari → Pengguna, daftar Pengikut/Mengikuti, maupun Android App Links.
+        AnimatedVisibility(
+            visible = model.publicProfileKey != null,
+            enter = slideInVertically(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)) { it / 4 } +
+                fadeIn(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)),
+            exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
+                fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
+        ) {
+            if (model.publicProfileKey != null) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .clearAndSetSemantics {}
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            ),
+                    )
+                    PublicProfileScreen(
+                        model = model,
+                        onClose = { model.tutupProfilPublik() },
+                        onOpenUser = { u -> model.bukaProfilPublikById(u.userId, u) },
                     )
                 }
             }

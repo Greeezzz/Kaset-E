@@ -20,24 +20,27 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.kaset.mobile.kasetcore.AndroidLyricLine
+import app.kaset.mobile.ui.Body12
+import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.KasetMotion
-import app.kaset.mobile.ui.Mono10
-import app.kaset.mobile.ui.theme.KasetLirikAccentSoft
+import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetLirikAccentText
 import app.kaset.mobile.ui.theme.KasetLirikBg
-import app.kaset.mobile.ui.theme.KasetLirikBorder
 import app.kaset.mobile.ui.theme.KasetLirikMuted
 import app.kaset.mobile.ui.theme.KasetLirikNear
 import app.kaset.mobile.ui.theme.KasetLirikPanel
@@ -50,9 +53,9 @@ import app.kaset.mobile.ui.theme.lyricLineStyle
 import kotlin.math.abs
 
 /**
- * Daftar lirik tersinkron dengan rel progres kiri 4dp, hierarki fokus 3-tingkat
- * (tanpa border 4 sisi / chamfer per baris / timecode per baris), tipografi
- * 3-lapis, dan jembatan jeda instrumental (intro & tengah lagu >= 8.5 dtk).
+ * Daftar lirik tersinkron Clean Modern: tanpa kotak/border di tiap baris.
+ * Baris aktif tegas dengan bar kiri 3dp kuning; baris sekitar meredup halus
+ * dengan fade lembut di tepi atas dan bawah.
  */
 @Composable
 internal fun SyncedLyricsList(
@@ -72,7 +75,6 @@ internal fun SyncedLyricsList(
     onSeek: (Long) -> Unit,
     onUserScroll: () -> Unit,
 ) {
-    // Hanya drag NYATA pengguna yang mematikan auto-follow.
     val sedangDigeser by listState.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(sedangDigeser) {
         if (sedangDigeser) onUserScroll()
@@ -88,12 +90,12 @@ internal fun SyncedLyricsList(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 16.dp,
+                start = 16.dp,
+                end = 18.dp,
                 top = if (layarPenuh) 28.dp else 36.dp,
-                bottom = 120.dp,
+                bottom = 128.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (introJeda != null) {
                 item(key = "intro_banner") {
@@ -106,7 +108,6 @@ internal fun SyncedLyricsList(
             }
             itemsIndexed(baris, key = { i, b -> "lyr_${i}_${b.timeMs}" }) { i, b ->
                 val aktif = sinkron && i == aktifIndex
-                val lewat = sinkron && aktifIndex >= 0 && i < aktifIndex
                 val dist = if (aktifIndex >= 0) abs(i - aktifIndex) else 2
                 val rom = b.romanized
                 val adaRom = !rom.isNullOrBlank()
@@ -115,15 +116,10 @@ internal fun SyncedLyricsList(
 
                 val nextMs = baris.getOrNull(i + 1)?.timeMs
                     ?: maxOf(durationMs, b.timeMs + 4_000L)
-                val progres = when {
-                    !sinkron -> 0f
-                    aktif -> progresBaris(positionMs, offset, b.timeMs, nextMs)
-                    lewat -> 1f
-                    else -> 0f
-                }
+                val progres = if (sinkron && aktif) {
+                    progresBaris(positionMs, offset, b.timeMs, nextMs)
+                } else 0f
 
-                // Hierarki fokus 3-tingkat (WCAG AA >= 5.3:1). Saat pengguna scroll
-                // manual, seluruh baris dipertajam ke tingkat tetangga (`KasetLirikNear`).
                 val targetInk by animateColorAsState(
                     targetValue = when {
                         !sinkron -> KasetLirikNear
@@ -139,23 +135,25 @@ internal fun SyncedLyricsList(
                     Modifier
                         .fillMaxWidth()
                         .height(IntrinsicSize.Min)
-                        .background(if (aktif) KasetLirikAccentSoft else Color.Transparent)
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable(enabled = b.timeMs > 0) { onSeek(b.timeMs + offset) }
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                        .padding(vertical = 8.dp, horizontal = 4.dp),
                 ) {
-                    // Rel progres kiri 4dp (tanpa border kotak / chamfer).
+                    // Aksen bar kiri 3dp kuning khusus baris aktif (tanpa border kotak di baris lain)
                     Box(
                         Modifier
-                            .width(4.dp)
+                            .width(3.dp)
                             .fillMaxHeight()
-                            .background(if (aktif) KasetLirikSegEmpty else KasetLirikBorder.copy(alpha = 0.55f)),
+                            .clip(CircleShape)
+                            .background(if (aktif) KasetLirikSegEmpty else Color.Transparent),
                     ) {
-                        if (progres > 0f) {
+                        if (aktif) {
                             Box(
                                 Modifier
                                     .fillMaxWidth()
-                                    .fillMaxHeight(fraction = progres)
-                                    .background(if (aktif) KasetLirikSegFill else KasetLirikMuted.copy(alpha = 0.5f)),
+                                    .fillMaxHeight(fraction = progres.coerceAtLeast(0.18f))
+                                    .clip(CircleShape)
+                                    .background(KasetAccent),
                             )
                         }
                     }
@@ -181,44 +179,31 @@ internal fun SyncedLyricsList(
                                 kedua,
                                 style = LyricRoman,
                                 color = if (aktif || !ikutOtomatis || dist == 1) {
-                                    KasetLirikNear
+                                    KasetLirikNear.copy(alpha = 0.85f)
                                 } else {
                                     KasetLirikMuted
                                 },
                                 textAlign = TextAlign.Start,
-                                modifier = Modifier.padding(top = 3.dp),
+                                modifier = Modifier.padding(top = 4.dp),
                             )
                         }
                         val terjemah = terjemahan.getOrNull(i)
                         if (modeTerjemah != "off" && !terjemah.isNullOrBlank()) {
-                            Row(
-                                Modifier
-                                    .padding(top = 4.dp)
-                                    .height(IntrinsicSize.Min),
-                            ) {
-                                Box(
-                                    Modifier
-                                        .width(2.dp)
-                                        .fillMaxHeight()
-                                        .background(if (aktif) KasetLirikAccentText else KasetLirikBorder),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    terjemah,
-                                    style = LyricTranslation,
-                                    color = when {
-                                        aktif -> KasetLirikText
-                                        !ikutOtomatis || dist == 1 -> KasetLirikNear
-                                        else -> KasetLirikMuted
-                                    },
-                                    textAlign = TextAlign.Start,
-                                )
-                            }
+                            Text(
+                                terjemah,
+                                style = LyricTranslation,
+                                color = when {
+                                    aktif -> KasetLirikAccentText
+                                    !ikutOtomatis || dist == 1 -> KasetLirikNear.copy(alpha = 0.82f)
+                                    else -> KasetLirikMuted
+                                },
+                                textAlign = TextAlign.Start,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
                         }
                     }
                 }
 
-                // Jembatan jeda instrumental tengah lagu (celah >= 8.5 detik).
                 if (aktif) {
                     val nextLine = baris.getOrNull(i + 1)
                     if (nextLine != null) {
@@ -236,25 +221,24 @@ internal fun SyncedLyricsList(
             }
         }
 
-        // Fade atas & bawah mengikuti warna tema aktif.
+        // Fade lembut atas & bawah mengikuti warna tema aktif
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .height(44.dp)
                 .align(Alignment.TopCenter)
                 .background(Brush.verticalGradient(listOf(KasetLirikBg, Color.Transparent))),
         )
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .height(52.dp)
                 .align(Alignment.BottomCenter)
                 .background(Brush.verticalGradient(listOf(Color.Transparent, KasetLirikBg))),
         )
     }
 }
 
-/** Baris polos (tanpa highlight sinkron) dengan tata letak bersih dan tipografi 3-lapis. */
 @Composable
 internal fun PlainLyricsView(
     baris: List<AndroidLyricLine>,
@@ -263,56 +247,59 @@ internal fun PlainLyricsView(
     layarPenuh: Boolean,
     offset: Long,
     onSeek: (Long) -> Unit,
+    modeTerjemah: String = "off",
+    terjemahan: List<String> = emptyList(),
 ) {
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 16.dp,
+                start = 20.dp,
+                end = 20.dp,
                 top = if (layarPenuh) 28.dp else 36.dp,
-                bottom = 120.dp,
+                bottom = 128.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            itemsIndexed(baris, key = { i, b -> "lyr_${i}_${b.timeMs}" }) { _, b ->
+            itemsIndexed(baris, key = { i, b -> "lyr_${i}_${b.timeMs}" }) { i, b ->
                 val rom = b.romanized
                 val adaRom = !rom.isNullOrBlank()
                 val utama = if (latin && adaRom) rom!! else b.text.ifBlank { "♪" }
                 val kedua = if (latin && adaRom) b.text else rom
-                Row(
+                Column(
                     Modifier
                         .fillMaxWidth()
-                        .height(IntrinsicSize.Min)
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable(enabled = b.timeMs > 0) { onSeek(b.timeMs + offset) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(vertical = 4.dp),
                 ) {
-                    Box(
-                        Modifier
-                            .width(4.dp)
-                            .fillMaxHeight()
-                            .background(KasetLirikBorder.copy(alpha = 0.55f)),
+                    Text(
+                        utama,
+                        style = lyricLineStyle(
+                            ukuran = ukuran.utama,
+                            aktif = false,
+                        ).copy(fontWeight = FontWeight.SemiBold),
+                        color = KasetLirikNear,
+                        textAlign = TextAlign.Start,
                     )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
+                    if (!kedua.isNullOrBlank()) {
                         Text(
-                            utama,
-                            style = lyricLineStyle(
-                                ukuran = ukuran.utama,
-                                aktif = false,
-                            ).copy(fontWeight = FontWeight.SemiBold),
-                            color = KasetLirikNear,
+                            kedua,
+                            style = LyricRoman,
+                            color = KasetLirikMuted,
                             textAlign = TextAlign.Start,
+                            modifier = Modifier.padding(top = 3.dp),
                         )
-                        if (!kedua.isNullOrBlank()) {
-                            Text(
-                                kedua,
-                                style = LyricRoman,
-                                color = KasetLirikMuted,
-                                textAlign = TextAlign.Start,
-                                modifier = Modifier.padding(top = 3.dp),
-                            )
-                        }
+                    }
+                    val terjemah = terjemahan.getOrNull(i)
+                    if (modeTerjemah != "off" && !terjemah.isNullOrBlank()) {
+                        Text(
+                            terjemah,
+                            style = LyricTranslation,
+                            color = KasetLirikAccentText.copy(alpha = 0.85f),
+                            textAlign = TextAlign.Start,
+                            modifier = Modifier.padding(top = 3.dp),
+                        )
                     }
                 }
             }
@@ -321,21 +308,20 @@ internal fun PlainLyricsView(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .height(44.dp)
                 .align(Alignment.TopCenter)
                 .background(Brush.verticalGradient(listOf(KasetLirikBg, Color.Transparent))),
         )
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .height(52.dp)
                 .align(Alignment.BottomCenter)
                 .background(Brush.verticalGradient(listOf(Color.Transparent, KasetLirikBg))),
         )
     }
 }
 
-/** Banner hitung mundur 4-segmen ringkas untuk intro & jeda instrumental tengah lagu. */
 @Composable
 internal fun JedaInstrumentalBanner(
     isIntro: Boolean,
@@ -344,39 +330,31 @@ internal fun JedaInstrumentalBanner(
     modifier: Modifier = Modifier,
 ) {
     val label = if (isIntro) {
-        "INTRO INSTRUMENTAL · MASUK %.1f DTK".format(remainSecs)
+        I18n.p("Intro instrumental · masuk %.1f dtk".format(remainSecs), "Instrumental intro · in %.1fs".format(remainSecs))
     } else {
-        "JEDA INSTRUMENTAL · MASUK %.1f DTK".format(remainSecs)
+        I18n.p("Jeda instrumental · masuk %.1f dtk".format(remainSecs), "Instrumental break · in %.1fs".format(remainSecs))
     }
     Row(
         modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min)
+            .clip(RoundedCornerShape(12.dp))
             .background(KasetLirikPanel)
-            .padding(end = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .width(3.dp)
-                .fillMaxHeight()
-                .background(KasetLirikAccentText),
-        )
-        Spacer(Modifier.width(10.dp))
         Text(
             label,
-            style = Mono10.copy(fontWeight = FontWeight.Bold),
+            style = Body12.copy(fontWeight = FontWeight.SemiBold),
             color = KasetLirikAccentText,
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 9.dp),
+            modifier = Modifier.weight(1f),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             for (seg in 1..4) {
                 Box(
                     Modifier
-                        .width(14.dp)
-                        .height(7.dp)
+                        .width(12.dp)
+                        .height(6.dp)
+                        .clip(CircleShape)
                         .background(if (seg <= lit) KasetLirikSegFill else KasetLirikSegEmpty),
                 )
             }

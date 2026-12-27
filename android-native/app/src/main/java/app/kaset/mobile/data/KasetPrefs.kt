@@ -49,9 +49,9 @@ class KasetPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_AKSARA, true)
         set(value) = prefs.edit().putBoolean(KEY_AKSARA, value).apply()
 
-    /** Latar grid Endfield (D3/A7). */
+    /** Latar grid (nonaktif secara default di Clean Modern). */
     var gridEnabled: Boolean
-        get() = prefs.getBoolean(KEY_GRID, true)
+        get() = prefs.getBoolean(KEY_GRID, false)
         set(value) = prefs.edit().putBoolean(KEY_GRID, value).apply()
 
     /** Garis aksen pada cover & penanda aktif. */
@@ -65,9 +65,9 @@ class KasetPrefs(context: Context) {
         get() = if (prefs.contains(KEY_ANIM)) prefs.getBoolean(KEY_ANIM, true) else animasiSistemAktif()
         set(value) = prefs.edit().putBoolean(KEY_ANIM, value).apply()
 
-    /** Garis sudut pada cover playlist. */
+    /** Garis sudut pada cover (nonaktif di Clean Modern). */
     var coverCorners: Boolean
-        get() = prefs.getBoolean(KEY_CORNERS, true)
+        get() = prefs.getBoolean(KEY_CORNERS, false)
         set(value) = prefs.edit().putBoolean(KEY_CORNERS, value).apply()
 
     /** Tema aktif: `true` = Terminal Malam, `false` = Terminal Kertas. */
@@ -75,9 +75,9 @@ class KasetPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_DARK_THEME, true)
         set(value) = prefs.edit().putBoolean(KEY_DARK_THEME, value).apply()
 
-    /** Mode terjemahan lirik: `off`, `id`, atau `en`. */
+    /** Mode terjemahan lirik: `off`, `auto`, `id`, atau `en`. */
     var lyricTranslate: String
-        get() = prefs.getString(KEY_TRANSLATE, "off") ?: "off"
+        get() = prefs.getString(KEY_TRANSLATE, "auto") ?: "auto"
         set(value) = prefs.edit().putString(KEY_TRANSLATE, value).apply()
 
     /** Sortir lagu per playlist: URUTAN / JUDUL / ARTIS / DURASI. */

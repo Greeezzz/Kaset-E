@@ -77,14 +77,14 @@ fun MixPlaylistSheet(model: KasetAppModel, onTutup: () -> Unit) {
         }
     }
 
-    SheetPanel(judul = "MIX PLAYLIST // GABUNG SUMBER", onTutup = onTutup) {
+    SheetPanel(judul = I18n.p("Mix playlist", "Mix playlist"), onTutup = onTutup) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .heightIn(max = 420.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
-            Text("SUMBER", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
+            Text(I18n.p("Sumber", "Sources"), style = Body12.copy(fontWeight = FontWeight.SemiBold), color = KasetAccentText)
             Spacer(Modifier.height(6.dp))
             BarisPilih("FAVORIT", favorit) { favorit = !favorit }
             model.playlists.forEach { pl ->
@@ -101,7 +101,7 @@ fun MixPlaylistSheet(model: KasetAppModel, onTutup: () -> Unit) {
             }
 
             Spacer(Modifier.height(14.dp))
-            Text("POLA", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
+            Text(I18n.p("Pola", "Pattern"), style = Body12.copy(fontWeight = FontWeight.SemiBold), color = KasetAccentText)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SegTab("BERGANTIAN", mode == "bergantian", { mode = "bergantian" })
@@ -110,7 +110,7 @@ fun MixPlaylistSheet(model: KasetAppModel, onTutup: () -> Unit) {
             }
 
             Spacer(Modifier.height(14.dp))
-            Text("BATAS LAGU", style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
+            Text(I18n.p("Batas lagu", "Track limit"), style = Body12.copy(fontWeight = FontWeight.SemiBold), color = KasetAccentText)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(25, 50, 100, 200).forEach { n ->

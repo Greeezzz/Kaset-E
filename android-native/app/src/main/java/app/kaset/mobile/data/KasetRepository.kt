@@ -12,8 +12,17 @@ import app.kaset.mobile.kasetcore.AndroidImportCandidate
 import app.kaset.mobile.kasetcore.AndroidImportMatchRow
 import app.kaset.mobile.kasetcore.AndroidImportResult
 import app.kaset.mobile.kasetcore.AndroidLikedFilterStatus
+import app.kaset.mobile.kasetcore.AndroidFollowSummary
 import app.kaset.mobile.kasetcore.AndroidLyrics
+import app.kaset.mobile.kasetcore.AndroidLyricsTranslation
 import app.kaset.mobile.kasetcore.AndroidNonMusicCleanResult
+import app.kaset.mobile.kasetcore.AndroidPublicProfile
+import app.kaset.mobile.kasetcore.AndroidQrCardSpec
+import app.kaset.mobile.kasetcore.AndroidQrMatrix
+import app.kaset.mobile.kasetcore.AndroidSocialPost
+import app.kaset.mobile.kasetcore.AndroidSocialPostInput
+import app.kaset.mobile.kasetcore.buildQrMatrix
+import app.kaset.mobile.kasetcore.renderProfileQrCardPng
 import app.kaset.mobile.kasetcore.AndroidNonMusicScan
 import app.kaset.mobile.kasetcore.AndroidLrclibCandidate
 import app.kaset.mobile.kasetcore.AndroidPlaylist
@@ -350,6 +359,17 @@ class KasetRepository(context: Context) {
     suspend fun translateLyrics(videoId: String, targetLang: String): Result<List<String>> =
         io { it.translateLyrics(videoId, targetLang) }
 
+    suspend fun lyricsTranslationMode(): String =
+        io { it.getLyricsTranslationMode() }.getOrDefault("auto")
+
+    suspend fun setLyricsTranslationMode(mode: String): String =
+        io { it.setLyricsTranslationMode(mode) }.getOrDefault(mode)
+
+    suspend fun translateLyricsWithMode(
+        videoId: String,
+        mode: String,
+    ): Result<AndroidLyricsTranslation> = io { it.translateLyricsWithMode(videoId, mode) }
+
     // ---------------------------------------------------- pencarian & rekomendasi A5
 
     suspend fun searchHistory(): List<String> =
@@ -497,6 +517,80 @@ class KasetRepository(context: Context) {
         io { it.setProfileAvatar(bytes, ext) }
 
     suspend fun clearProfileAvatar(): Result<Unit> = io { it.clearProfileAvatar() }
+
+    suspend fun profileBio(): String = io { it.getProfileBio() }.getOrDefault("")
+
+    suspend fun setProfileBio(bio: String): Result<Unit> = io { it.setProfileBio(bio) }
+
+    suspend fun profileEquippedTitle(): String? = io { it.getProfileEquippedTitle() }.getOrNull()
+
+    suspend fun setProfileEquippedTitle(title: String?): Result<Unit> =
+        io { it.setProfileEquippedTitle(title) }
+
+    suspend fun profilePinnedPlaylists(): List<String> =
+        io { it.getProfilePinnedPlaylists() }.getOrDefault(emptyList())
+
+    suspend fun setProfilePinnedPlaylists(ids: List<String>): Result<Unit> =
+        io { it.setProfilePinnedPlaylists(ids) }
+
+    // ------------------------------------------------------------- sosial & QR
+
+    suspend fun profileHandle(): String = io { it.getProfileHandle() }.getOrDefault("")
+
+    suspend fun setProfileHandle(raw: String): Result<String> = io { it.setProfileHandle(raw) }
+
+    suspend fun readLocalAvatarBytes(): ByteArray? = io { it.readLocalAvatarBytes() }.getOrNull()
+
+    suspend fun socialCheckHandleAvailable(handle: String): Result<Boolean> =
+        io { it.socialCheckHandleAvailable(handle) }
+
+    suspend fun socialSyncMyPublicProfile(
+        equippedBorder: String,
+        featuredCollectibles: List<String>,
+    ): Result<AndroidPublicProfile> =
+        io { it.socialSyncMyPublicProfile(equippedBorder, featuredCollectibles) }
+
+    suspend fun socialFetchProfileById(userId: String): Result<AndroidPublicProfile?> =
+        io { it.socialFetchProfileById(userId) }
+
+    suspend fun socialFetchProfileByHandle(handle: String): Result<AndroidPublicProfile?> =
+        io { it.socialFetchProfileByHandle(handle) }
+
+    suspend fun socialSearchUsers(query: String, limit: Int = 20): Result<List<AndroidPublicProfile>> =
+        io { it.socialSearchUsers(query, limit.toUInt()) }
+
+    suspend fun socialFollowUser(followingId: String): Result<Unit> =
+        io { it.socialFollowUser(followingId) }
+
+    suspend fun socialUnfollowUser(followingId: String): Result<Unit> =
+        io { it.socialUnfollowUser(followingId) }
+
+    suspend fun socialFetchFollows(targetUserId: String): Result<AndroidFollowSummary> =
+        io { it.socialFetchFollows(targetUserId) }
+
+    suspend fun socialCreatePost(input: AndroidSocialPostInput): Result<AndroidSocialPost> =
+        io { it.socialCreatePost(input) }
+
+    suspend fun socialDeletePost(postId: String): Result<Unit> =
+        io { it.socialDeletePost(postId) }
+
+    suspend fun socialTogglePostLike(postId: String, currentlyLiked: Boolean): Result<Boolean> =
+        io { it.socialTogglePostLike(postId, currentlyLiked) }
+
+    suspend fun socialFetchFollowingFeed(limit: Int = 30): Result<List<AndroidSocialPost>> =
+        io { it.socialFetchFollowingFeed(limit.toUInt()) }
+
+    suspend fun socialFetchExploreFeed(limit: Int = 30): Result<List<AndroidSocialPost>> =
+        io { it.socialFetchExploreFeed(limit.toUInt()) }
+
+    suspend fun socialFetchUserPosts(targetUserId: String, limit: Int = 30): Result<List<AndroidSocialPost>> =
+        io { it.socialFetchUserPosts(targetUserId, limit.toUInt()) }
+
+    suspend fun qrMatrix(payload: String): Result<AndroidQrMatrix> =
+        withContext(Dispatchers.IO) { runCatching { buildQrMatrix(payload) } }
+
+    suspend fun qrCardPng(spec: AndroidQrCardSpec): Result<ByteArray> =
+        withContext(Dispatchers.IO) { runCatching { renderProfileQrCardPng(spec) } }
 
     suspend fun diagnostics(): AndroidDiagnostics? = io { it.getDiagnostics() }.getOrNull()
 

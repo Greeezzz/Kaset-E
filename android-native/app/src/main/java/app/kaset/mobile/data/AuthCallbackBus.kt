@@ -20,3 +20,23 @@ object AuthCallbackBus {
         aliran.tryEmit(url)
     }
 }
+
+/**
+ * Jembatan deep link profil publik (`https://kaset.cheloarchive.my.id/u/<handle>`
+ * dan `kaset://u/<handle>`) untuk cold-start (`onCreate`) maupun warm-start (`onNewIntent`).
+ */
+object ProfileDeepLinkBus {
+
+    private val aliran = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 4)
+
+    val uri: SharedFlow<String> = aliran
+
+    fun kirim(rawUri: String) {
+        aliran.tryEmit(rawUri)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun bersihkanReplay() {
+        aliran.resetReplayCache()
+    }
+}

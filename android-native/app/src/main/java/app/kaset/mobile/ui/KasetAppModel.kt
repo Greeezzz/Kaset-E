@@ -22,11 +22,20 @@ import app.kaset.mobile.kasetcore.AndroidLrclibCandidate
 import app.kaset.mobile.kasetcore.AndroidProfileInfo
 import app.kaset.mobile.kasetcore.AndroidReleaseCheck
 import app.kaset.mobile.kasetcore.AndroidLikedFilterStatus
+import app.kaset.mobile.kasetcore.AndroidFollowSummary
 import app.kaset.mobile.kasetcore.AndroidLyrics
+import app.kaset.mobile.kasetcore.AndroidLyricsTranslation
 import app.kaset.mobile.kasetcore.AndroidNonMusicCleanResult
 import app.kaset.mobile.kasetcore.AndroidNonMusicScan
 import app.kaset.mobile.kasetcore.AndroidPlaylist
+import app.kaset.mobile.kasetcore.AndroidPublicProfile
+import app.kaset.mobile.kasetcore.AndroidQrCardSpec
+import app.kaset.mobile.kasetcore.AndroidQrMatrix
+import app.kaset.mobile.kasetcore.AndroidSocialPost
+import app.kaset.mobile.kasetcore.AndroidSocialPostInput
 import app.kaset.mobile.kasetcore.AndroidTrack
+import app.kaset.mobile.kasetcore.generateDefaultSocialHandle
+import app.kaset.mobile.kasetcore.parseSocialProfileTarget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -154,6 +163,74 @@ class KasetAppModel(
         private set
     var profil by mutableStateOf<AndroidProfileInfo?>(null)
         private set
+    var profilBio by mutableStateOf("")
+        private set
+    var profilTitle by mutableStateOf<String?>(null)
+        private set
+    var profilPinnedIds by mutableStateOf<List<String>>(emptyList())
+        private set
+    var profilHandle by mutableStateOf("")
+        private set
+    var profilStatsSnapshot by mutableStateOf<AndroidListeningStats?>(null)
+        private set
+    var modeTerjemahLirik by mutableStateOf("auto")
+        private set
+
+    // ------------------------------------------------------------- sosial (Tahap 3 Layer 2)
+
+    private var authGen: Long = 0L
+    private var socialFeedJob: Job? = null
+    private var socialSearchJob: Job? = null
+    private var globalUserSearchJob: Job? = null
+    private var publicProfileJob: Job? = null
+    private var mySocialJob: Job? = null
+
+    var myPublicProfile by mutableStateOf<AndroidPublicProfile?>(null)
+        private set
+    var myFollows by mutableStateOf<AndroidFollowSummary?>(null)
+        private set
+    var myPosts by mutableStateOf<List<AndroidSocialPost>>(emptyList())
+        private set
+    var memuatMySocial by mutableStateOf(false)
+        private set
+
+    var socialFeedTab by mutableStateOf("EXPLORE")
+        private set
+    var socialFeed by mutableStateOf<List<AndroidSocialPost>>(emptyList())
+        private set
+    var memuatFeed by mutableStateOf(false)
+        private set
+    var galatFeed by mutableStateOf<String?>(null)
+        private set
+    var sibukPost by mutableStateOf(false)
+        private set
+
+    var socialSearchUsers by mutableStateOf<List<AndroidPublicProfile>>(emptyList())
+        private set
+    var sedangCariPengguna by mutableStateOf(false)
+        private set
+    var galatCariPengguna by mutableStateOf<String?>(null)
+        private set
+
+    var globalUserResults by mutableStateOf<List<AndroidPublicProfile>>(emptyList())
+        private set
+    var sedangCariGlobalUsers by mutableStateOf(false)
+        private set
+
+    /** Target profil publik yang sedang dibuka (null = tertutup). */
+    var publicProfileKey by mutableStateOf<String?>(null)
+        private set
+    var publicProfile by mutableStateOf<AndroidPublicProfile?>(null)
+        private set
+    var publicProfileFollows by mutableStateOf<AndroidFollowSummary?>(null)
+        private set
+    var publicProfilePosts by mutableStateOf<List<AndroidSocialPost>>(emptyList())
+        private set
+    var memuatPublicProfile by mutableStateOf(false)
+        private set
+    var galatPublicProfile by mutableStateOf<String?>(null)
+        private set
+
     var diagnostik by mutableStateOf<AndroidDiagnostics?>(null)
         private set
     var pembaruan by mutableStateOf<AndroidReleaseCheck?>(null)
@@ -268,7 +345,11 @@ class KasetAppModel(
             muatSaranHome()
             // Auto-sync sopan: hanya kalau sudah login, dan tidak menghalangi
             // pemutaran offline (berjalan di coroutine terpisah).
-            if (auth?.loggedIn == true) sinkron(manual = false)
+            if (auth?.loggedIn == true) {
+                socialFeedTab = "FOLLOWING"
+                sinkron(manual = false)
+                muatSosialPribadi()
+            }
         }
     }
 
@@ -621,7 +702,453 @@ class KasetAppModel(
     }
 
     fun muatProfil() {
-        scope.launch { profil = repo.profileInfo() }
+        scope.launch {
+            profil = repo.profileInfo()
+            profilBio = repo.profileBio()
+            profilTitle = repo.profileEquippedTitle()
+            profilPinnedIds = repo.profilePinnedPlaylists()
+            profilHandle = repo.profileHandle()
+            modeTerjemahLirik = repo.lyricsTranslationMode()
+            prefs.lyricTranslate = modeTerjemahLirik
+        }
+    }
+
+    /** Reset seluruh cache sosial saat logout atau ganti akun (isolasi `authGen`). */
+    private fun resetSocialState() {
+        authGen++
+        socialFeedJob?.cancel()
+        socialSearchJob?.cancel()
+        globalUserSearchJob?.cancel()
+        publicProfileJob?.cancel()
+        mySocialJob?.cancel()
+        myPublicProfile = null
+        myFollows = null
+        myPosts = emptyList()
+        memuatMySocial = false
+        socialFeedTab = "EXPLORE"
+        socialFeed = emptyList()
+        galatFeed = null
+        memuatFeed = false
+        socialSearchUsers = emptyList()
+        galatCariPengguna = null
+        globalUserResults = emptyList()
+        publicProfileKey = null
+        publicProfile = null
+        publicProfileFollows = null
+        publicProfilePosts = emptyList()
+        galatPublicProfile = null
+        memuatPublicProfile = false
+    }
+
+    /** Handle efektif untuk Kartu QR / Profil Pribadi (fallback otomatis bila belum diset). */
+    fun handleEfektif(): String {
+        val saved = profilHandle.trim()
+        if (saved.isNotEmpty()) return saved
+        val remote = myPublicProfile?.handle?.trim().orEmpty()
+        if (remote.isNotEmpty()) return remote
+        val name = profil?.name?.takeIf { it.isNotBlank() } ?: auth?.name ?: "kaset"
+        val uid = auth?.userId ?: "local"
+        return generateDefaultSocialHandle(name, uid)
+    }
+
+    suspend fun cekHandleTersedia(raw: String): Result<Boolean> =
+        repo.socialCheckHandleAvailable(raw)
+
+    fun simpanHandleProfil(raw: String, selesai: (Result<String>) -> Unit = {}) {
+        val gen = authGen
+        scope.launch {
+            val r = repo.setProfileHandle(raw)
+            if (gen != authGen) return@launch
+            r.onSuccess { valid ->
+                profilHandle = valid
+                jadwalkanSync()
+            }.onFailure { galatAksi = pesanError(it) }
+            selesai(r)
+        }
+    }
+
+    /** Push profil publik ke Supabase di background (terikat `authGen`, aman bila offline/belum login). */
+    fun syncProfilPublik(equippedBorder: String? = null, featuredCollectibles: List<String>? = null) {
+        if (auth?.loggedIn != true) return
+        val gen = authGen
+        scope.launch {
+            val border = equippedBorder ?: myPublicProfile?.equippedBorder ?: "default"
+            val cols = featuredCollectibles ?: myPublicProfile?.featuredCollectibles ?: emptyList()
+            repo.socialSyncMyPublicProfile(border, cols)
+                .onSuccess { synced ->
+                    if (gen != authGen) return@onSuccess
+                    myPublicProfile = synced
+                    profilHandle = synced.handle
+                }
+        }
+    }
+
+    /** Muat profil publik sendiri, jumlah pengikut/mengikuti, dan postingan sendiri. */
+    fun muatSosialPribadi() {
+        val uid = auth?.userId ?: return
+        val gen = authGen
+        mySocialJob?.cancel()
+        mySocialJob = scope.launch {
+            memuatMySocial = true
+            val prof = repo.socialFetchProfileById(uid).getOrNull()
+            val follows = repo.socialFetchFollows(uid).getOrNull()
+            val posts = repo.socialFetchUserPosts(uid, 30).getOrNull()
+            if (gen != authGen) return@launch
+            if (prof != null) {
+                myPublicProfile = prof
+                if (profilHandle.isBlank()) {
+                    profilHandle = prof.handle
+                    repo.setProfileHandle(prof.handle)
+                }
+            }
+            if (follows != null) myFollows = follows
+            if (posts != null) myPosts = posts
+            memuatMySocial = false
+        }
+    }
+
+    fun pilihTabFeed(tab: String) {
+        socialFeedTab = tab
+        muatFeed(tab)
+    }
+
+    fun muatFeed(tab: String = socialFeedTab) {
+        val gen = authGen
+        socialFeedJob?.cancel()
+        if (tab == "FOLLOWING" && auth?.loggedIn != true) {
+            socialFeed = emptyList()
+            galatFeed = null
+            memuatFeed = false
+            return
+        }
+        socialFeedJob = scope.launch {
+            memuatFeed = true
+            galatFeed = null
+            val res = if (tab == "FOLLOWING") {
+                repo.socialFetchFollowingFeed(30)
+            } else {
+                repo.socialFetchExploreFeed(30)
+            }
+            if (gen != authGen) return@launch
+            res.onSuccess { socialFeed = it }
+                .onFailure { galatFeed = pesanError(it) }
+            memuatFeed = false
+        }
+    }
+
+    fun cariPenggunaSosial(query: String) {
+        val q = query.trim()
+        val gen = authGen
+        socialSearchJob?.cancel()
+        if (q.length < 2) {
+            socialSearchUsers = emptyList()
+            galatCariPengguna = null
+            sedangCariPengguna = false
+            return
+        }
+        socialSearchJob = scope.launch {
+            sedangCariPengguna = true
+            galatCariPengguna = null
+            kotlinx.coroutines.delay(260)
+            val res = repo.socialSearchUsers(q, 20)
+            if (gen != authGen) return@launch
+            res.onSuccess { socialSearchUsers = it }
+                .onFailure { galatCariPengguna = pesanError(it); socialSearchUsers = emptyList() }
+            sedangCariPengguna = false
+        }
+    }
+
+    fun cariPenggunaGlobal(query: String) {
+        val q = query.trim()
+        val gen = authGen
+        globalUserSearchJob?.cancel()
+        if (q.length < 2) {
+            globalUserResults = emptyList()
+            sedangCariGlobalUsers = false
+            return
+        }
+        globalUserSearchJob = scope.launch {
+            sedangCariGlobalUsers = true
+            kotlinx.coroutines.delay(260)
+            val res = repo.socialSearchUsers(q, 20)
+            if (gen != authGen) return@launch
+            globalUserResults = res.getOrElse { emptyList() }
+            sedangCariGlobalUsers = false
+        }
+    }
+
+    /** Buka profil publik dari URL (`https://kaset.cheloarchive.my.id/u/...`, `kaset://u/...`) atau `@handle`. */
+    fun bukaProfilPublikDariInput(raw: String): Boolean {
+        val handle = parseSocialProfileTarget(raw) ?: return false
+        bukaProfilPublikByHandle(handle)
+        return true
+    }
+
+    fun bukaProfilPublikByHandle(handle: String) {
+        val clean = handle.trim().removePrefix("@").lowercase()
+        if (clean.isEmpty()) return
+        val gen = authGen
+        publicProfileJob?.cancel()
+        publicProfileKey = "@$clean"
+        publicProfile = null
+        publicProfileFollows = null
+        publicProfilePosts = emptyList()
+        galatPublicProfile = null
+        memuatPublicProfile = true
+        publicProfileJob = scope.launch {
+            val res = repo.socialFetchProfileByHandle(clean)
+            if (gen != authGen || publicProfileKey != "@$clean") return@launch
+            res.onSuccess { prof ->
+                if (prof == null) {
+                    galatPublicProfile = I18n.p("Profil @$clean tidak ditemukan.", "Profile @$clean was not found.")
+                } else {
+                    publicProfile = prof
+                    val f = repo.socialFetchFollows(prof.userId).getOrNull()
+                    val p = repo.socialFetchUserPosts(prof.userId, 30).getOrNull()
+                    if (gen != authGen || publicProfileKey != "@$clean") return@onSuccess
+                    publicProfileFollows = f
+                    if (p != null) publicProfilePosts = p
+                }
+            }.onFailure { galatPublicProfile = pesanError(it) }
+            memuatPublicProfile = false
+        }
+    }
+
+    fun bukaProfilPublikById(userId: String, initial: AndroidPublicProfile? = null) {
+        val clean = userId.trim()
+        if (clean.isEmpty()) return
+        val gen = authGen
+        publicProfileJob?.cancel()
+        publicProfileKey = clean
+        publicProfile = initial
+        publicProfileFollows = null
+        publicProfilePosts = emptyList()
+        galatPublicProfile = null
+        memuatPublicProfile = true
+        publicProfileJob = scope.launch {
+            val res = repo.socialFetchProfileById(clean)
+            if (gen != authGen || publicProfileKey != clean) return@launch
+            res.onSuccess { prof ->
+                val target = prof ?: initial
+                if (target == null) {
+                    galatPublicProfile = I18n.p("Profil tidak ditemukan.", "Profile not found.")
+                } else {
+                    publicProfile = target
+                    val f = repo.socialFetchFollows(target.userId).getOrNull()
+                    val p = repo.socialFetchUserPosts(target.userId, 30).getOrNull()
+                    if (gen != authGen || publicProfileKey != clean) return@onSuccess
+                    publicProfileFollows = f
+                    if (p != null) publicProfilePosts = p
+                }
+            }.onFailure { galatPublicProfile = pesanError(it) }
+            memuatPublicProfile = false
+        }
+    }
+
+    fun tutupProfilPublik() {
+        publicProfileJob?.cancel()
+        publicProfileKey = null
+        publicProfile = null
+        publicProfileFollows = null
+        publicProfilePosts = emptyList()
+        galatPublicProfile = null
+        memuatPublicProfile = false
+    }
+
+    /** Ikuti / berhenti mengikuti dengan optimistic update + rollback otomatis saat gagal. */
+    fun toggleFollow(targetUserId: String) {
+        if (auth?.loggedIn != true) {
+            laporPesan(I18n.p("Masuk dengan Google untuk mengikuti pengguna.", "Sign in with Google to follow users."))
+            return
+        }
+        val prev = publicProfileFollows
+        val currentlyFollowing = prev?.isFollowing == true
+        val desired = !currentlyFollowing
+        if (prev != null && publicProfile?.userId == targetUserId) {
+            val delta = if (desired) 1 else -1
+            val newCount = (prev.followersCount.toInt() + delta).coerceAtLeast(0).toUInt()
+            publicProfileFollows = prev.copy(isFollowing = desired, followersCount = newCount)
+        }
+        val gen = authGen
+        scope.launch {
+            val res = if (desired) repo.socialFollowUser(targetUserId) else repo.socialUnfollowUser(targetUserId)
+            if (gen != authGen) return@launch
+            res.onSuccess {
+                if (publicProfile?.userId == targetUserId) {
+                    repo.socialFetchFollows(targetUserId).onSuccess {
+                        if (gen == authGen) publicProfileFollows = it
+                    }
+                }
+                muatSosialPribadi()
+            }.onFailure { err ->
+                if (prev != null && publicProfile?.userId == targetUserId) {
+                    publicProfileFollows = prev
+                }
+                galatAksi = pesanError(err)
+            }
+        }
+    }
+
+    fun buatPostingan(
+        body: String,
+        track: AndroidTrack?,
+        quote: String?,
+        selesai: (Boolean) -> Unit = {},
+    ) {
+        if (sibukPost) return
+        if (auth?.loggedIn != true) {
+            laporPesan(I18n.p("Masuk dengan Google untuk membuat postingan.", "Sign in with Google to post."))
+            selesai(false)
+            return
+        }
+        val cleanBody = body.trim()
+        if (cleanBody.isEmpty()) {
+            selesai(false)
+            return
+        }
+        val gen = authGen
+        sibukPost = true
+        scope.launch {
+            val input = AndroidSocialPostInput(
+                body = cleanBody.take(280),
+                videoId = track?.videoId,
+                trackTitle = track?.title,
+                trackArtist = track?.artist,
+                trackCoverUrl = track?.coverUrl?.takeIf { it.isNotBlank() }
+                    ?: track?.videoId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" },
+                quoteText = quote?.trim()?.takeIf { it.isNotEmpty() }?.take(240),
+            )
+            val res = repo.socialCreatePost(input)
+            if (gen != authGen) return@launch
+            sibukPost = false
+            res.onSuccess { created ->
+                val enriched = if (created.author == null && myPublicProfile != null) {
+                    created.copy(author = myPublicProfile)
+                } else created
+                socialFeed = listOf(enriched) + socialFeed
+                myPosts = listOf(enriched) + myPosts
+                laporPesan(I18n.p("Postingan terkirim", "Post published"))
+                selesai(true)
+            }.onFailure { err ->
+                galatAksi = pesanError(err)
+                selesai(false)
+            }
+        }
+    }
+
+    fun hapusPostingan(postId: String) {
+        if (auth?.loggedIn != true) return
+        val prevFeed = socialFeed
+        val prevMy = myPosts
+        val prevPub = publicProfilePosts
+        socialFeed = socialFeed.filterNot { it.id == postId }
+        myPosts = myPosts.filterNot { it.id == postId }
+        publicProfilePosts = publicProfilePosts.filterNot { it.id == postId }
+        val gen = authGen
+        scope.launch {
+            repo.socialDeletePost(postId).onFailure { err ->
+                if (gen != authGen) return@onFailure
+                socialFeed = prevFeed
+                myPosts = prevMy
+                publicProfilePosts = prevPub
+                galatAksi = pesanError(err)
+            }
+        }
+    }
+
+    fun toggleSukaPostingan(post: AndroidSocialPost) {
+        if (auth?.loggedIn != true) {
+            laporPesan(I18n.p("Masuk dengan Google untuk menyukai postingan.", "Sign in with Google to like posts."))
+            return
+        }
+        val wasLiked = post.likedByMe
+        fun applyLike(list: List<AndroidSocialPost>, liked: Boolean): List<AndroidSocialPost> =
+            list.map { p ->
+                if (p.id != post.id) p else {
+                    val delta = if (liked) 1 else -1
+                    p.copy(
+                        likedByMe = liked,
+                        likeCount = (p.likeCount.toInt() + delta).coerceAtLeast(0).toUInt(),
+                    )
+                }
+            }
+        val prevFeed = socialFeed
+        val prevMy = myPosts
+        val prevPub = publicProfilePosts
+        socialFeed = applyLike(socialFeed, !wasLiked)
+        myPosts = applyLike(myPosts, !wasLiked)
+        publicProfilePosts = applyLike(publicProfilePosts, !wasLiked)
+        val gen = authGen
+        scope.launch {
+            repo.socialTogglePostLike(post.id, wasLiked).onFailure { err ->
+                if (gen != authGen) return@onFailure
+                socialFeed = prevFeed
+                myPosts = prevMy
+                publicProfilePosts = prevPub
+                galatAksi = pesanError(err)
+            }
+        }
+    }
+
+    suspend fun bangunQrMatrix(payload: String): Result<AndroidQrMatrix> = repo.qrMatrix(payload)
+
+    suspend fun renderQrCardPng(spec: AndroidQrCardSpec): Result<ByteArray> = repo.qrCardPng(spec)
+
+    suspend fun bacaAvatarLokalBytes(): ByteArray? = repo.readLocalAvatarBytes()
+
+    /** Muat snapshot statistik ringkas (`all`) sekali untuk kartu Profil (0 query di Composable). */
+    fun muatSnapshotProfil() {
+        scope.launch {
+            profilStatsSnapshot = repo.listeningStats("all")
+        }
+    }
+
+    fun simpanBioProfil(bio: String, selesai: (Result<Unit>) -> Unit = {}) {
+        scope.launch {
+            val r = repo.setProfileBio(bio)
+            if (r.isSuccess) {
+                profilBio = repo.profileBio()
+                jadwalkanSync()
+            } else {
+                galatAksi = pesanError(r.exceptionOrNull()!!)
+            }
+            selesai(r)
+        }
+    }
+
+    fun aturTitleProfil(title: String?) {
+        scope.launch {
+            val r = repo.setProfileEquippedTitle(title)
+            if (r.isSuccess) {
+                profilTitle = repo.profileEquippedTitle()
+                jadwalkanSync()
+            } else {
+                galatAksi = pesanError(r.exceptionOrNull()!!)
+            }
+        }
+    }
+
+    fun togglePinnedPlaylist(playlistId: String) {
+        val sekarang = profilPinnedIds.toMutableList()
+        if (!sekarang.remove(playlistId)) {
+            if (sekarang.size >= 4) {
+                laporPesan(I18n.p("Maksimal 4 playlist pilihan.", "Maximum 4 featured playlists."))
+                return
+            }
+            sekarang.add(playlistId)
+        }
+        profilPinnedIds = sekarang
+        scope.launch {
+            repo.setProfilePinnedPlaylists(sekarang)
+                .onSuccess {
+                    profilPinnedIds = repo.profilePinnedPlaylists()
+                    jadwalkanSync()
+                }
+                .onFailure {
+                    profilPinnedIds = repo.profilePinnedPlaylists()
+                    galatAksi = pesanError(it)
+                }
+        }
     }
 
     fun gantiNamaProfil(nama: String, selesai: (Result<Unit>) -> Unit = {}) {
@@ -845,12 +1372,18 @@ class KasetAppModel(
                 .onSuccess { status ->
                     if (prevUid != null && prevUid != status.userId) {
                         repo.clearSeasonalAccountPrefs()
+                        resetSocialState()
+                    } else if (prevUid == null) {
+                        authGen++
                     }
                     auth = status
                     profil = repo.profileInfo()
+                    profilHandle = repo.profileHandle()
                     ImageCacheRev.avatar++
                     pesanAksi = "Masuk sebagai ${status.email ?: status.name ?: "akun Google"}"
                     muatPustaka()
+                    syncProfilPublik()
+                    muatSosialPribadi()
                     if (lanjutSyncYt) {
                         youtubeLikedReauthAttempted = true
                         if (repo.hasValidYoutubeToken()) {
@@ -1074,7 +1607,11 @@ class KasetAppModel(
                     "${r.skippedFiltered} dilewati · filter ${filterLiked?.label ?: "—"})"
                 youtubeLikedStatus = ringkas
                 laporPesan("YouTube Liked: $ringkas")
-                if (auth?.loggedIn == true) sinkron(manual = false)
+                if (auth?.loggedIn == true) {
+                socialFeedTab = "FOLLOWING"
+                sinkron(manual = false)
+                muatSosialPribadi()
+            }
             }
             .onFailure { err ->
                 if (repo.isNeedsReauth(err) && !youtubeLikedReauthAttempted) {
@@ -1179,14 +1716,16 @@ class KasetAppModel(
     fun keluarAkun() {
         scope.launch {
             repo.signOut()
+            resetSocialState()
             auth = repo.authStatus().getOrNull()
             profil = repo.profileInfo()
+            profilHandle = ""
             ImageCacheRev.avatar++
             pendingYouTubeLikedSync = false
             isSyncingYouTubeLiked = false
             youtubeLikedStatus = null
             youtubeLikedError = null
-            pesanAksi = "Keluar dari akun Google"
+            pesanAksi = I18n.p("Keluar dari akun Google", "Signed out of Google account")
         }
     }
 
@@ -1227,6 +1766,25 @@ class KasetAppModel(
 
     suspend fun terjemahLirik(videoId: String, bahasa: String): Result<List<String>> =
         repo.translateLyrics(videoId, bahasa)
+
+    suspend fun muatModeTerjemahLirik(): String {
+        val m = repo.lyricsTranslationMode()
+        modeTerjemahLirik = m
+        prefs.lyricTranslate = m
+        return m
+    }
+
+    suspend fun simpanModeTerjemahLirik(mode: String): String {
+        val m = repo.setLyricsTranslationMode(mode)
+        modeTerjemahLirik = m
+        prefs.lyricTranslate = m
+        return m
+    }
+
+    suspend fun terjemahLirikDenganMode(
+        videoId: String,
+        mode: String,
+    ): Result<AndroidLyricsTranslation> = repo.translateLyricsWithMode(videoId, mode)
 
     fun laporPesan(pesan: String) {
         pesanAksi = pesan

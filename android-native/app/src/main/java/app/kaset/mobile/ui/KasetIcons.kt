@@ -334,4 +334,39 @@ object KasetIcons {
             moveTo(16f, 20f); lineTo(16f, 4f); lineTo(19f, 4f); lineTo(19f, 20f)
         }
     }
+
+    /** Ikon tab Sosial: dua siluet komunitas monokrom. */
+    val Social: ImageVector by lazy {
+        garis("social") {
+            lingkaran(9.5f, 8f, 3f)
+            moveTo(3.5f, 19.5f)
+            curveTo(3.5f, 16f, 6f, 14f, 9.5f, 14f)
+            curveTo(13f, 14f, 15.5f, 16f, 15.5f, 19.5f)
+            lingkaran(16.5f, 9.2f, 2.3f)
+            moveTo(16.8f, 14.3f)
+            curveTo(19.2f, 14.6f, 20.8f, 16.3f, 20.8f, 19.5f)
+        }
+    }
+
+    /** Ikon Kartu QR ringkas. */
+    val QrCode: ImageVector by lazy {
+        garis("qr-code") {
+            moveTo(4f, 4f); lineTo(10f, 4f); lineTo(10f, 10f); lineTo(4f, 10f); close()
+            moveTo(14f, 4f); lineTo(20f, 4f); lineTo(20f, 10f); lineTo(14f, 10f); close()
+            moveTo(4f, 14f); lineTo(10f, 14f); lineTo(10f, 20f); lineTo(4f, 20f); close()
+            moveTo(14f, 14f); lineTo(17f, 14f); lineTo(17f, 17f)
+            moveTo(20f, 14f); lineTo(20f, 20f); lineTo(14f, 20f)
+        }
+    }
+
+    /** Ikon Bagikan (share nodes). */
+    val Share: ImageVector by lazy {
+        garis("share") {
+            lingkaran(18f, 5.5f, 2.3f)
+            lingkaran(6f, 12f, 2.3f)
+            lingkaran(18f, 18.5f, 2.3f)
+            moveTo(8.1f, 10.9f); lineTo(15.9f, 6.6f)
+            moveTo(8.1f, 13.1f); lineTo(15.9f, 17.4f)
+        }
+    }
 }

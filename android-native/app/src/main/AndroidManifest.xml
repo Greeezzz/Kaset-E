@@ -32,6 +32,27 @@
                     android:host="auth"
                     android:pathPrefix="/callback" />
             </intent-filter>
+
+            <!-- Android App Links untuk profil publik: https://kaset.cheloarchive.my.id/u/<handle> -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="kaset.cheloarchive.my.id"
+                    android:pathPrefix="/u/" />
+            </intent-filter>
+
+            <!-- Custom scheme untuk tombol "Buka di Kaset" dari web/profile: kaset://u/<handle> -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="kaset"
+                    android:host="u" />
+            </intent-filter>
         </activity>
 
         <!-- Alias launcher default & musiman (ikon berubah otomatis via PackageManager) -->

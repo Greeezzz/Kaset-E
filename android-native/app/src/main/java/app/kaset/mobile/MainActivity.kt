@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import app.kaset.mobile.data.AuthCallbackBus
+import app.kaset.mobile.data.ProfileDeepLinkBus
 import app.kaset.mobile.ui.KasetApp
 import app.kaset.mobile.ui.theme.KasetTheme
 
@@ -23,8 +24,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         mintaIzinNotifikasi()
-        // `singleTask`: kalau aplikasi sudah hidup, callback OAuth tiba lewat
-        // onNewIntent sehingga audio tidak berhenti dan activity tidak menumpuk.
+        // `singleTask`: cold-start & warm-start deep link ditangani satu pintu
+        // sehingga pemutaran audio tidak terputus dan activity tidak menumpuk.
         tanganiDeepLink(intent)
         setContent {
             KasetTheme {
@@ -44,17 +45,35 @@ class MainActivity : ComponentActivity() {
         val data = intent.data ?: return
         // Konsumsi data sekali pakai agar tidak diputar ulang saat recreate.
         intent.data = null
-        if (data.scheme != "kaset" || data.host != "auth" || data.path != "/callback") return
-        val rawQuery = data.encodedQuery.orEmpty()
-        val rawFragment = data.encodedFragment.orEmpty()
-        if (rawQuery.contains("access_token") ||
-            rawQuery.contains("refresh_token") ||
-            rawFragment.contains("access_token") ||
-            rawFragment.contains("refresh_token")
-        ) {
+
+        val scheme = data.scheme?.lowercase().orEmpty()
+        val host = data.host?.lowercase().orEmpty()
+        val path = data.path.orEmpty()
+
+        // 1. OAuth callback: kaset://auth/callback
+        if (scheme == "kaset" && host == "auth" && path == "/callback") {
+            val rawQuery = data.encodedQuery.orEmpty()
+            val rawFragment = data.encodedFragment.orEmpty()
+            if (rawQuery.contains("access_token") ||
+                rawQuery.contains("refresh_token") ||
+                rawFragment.contains("access_token") ||
+                rawFragment.contains("refresh_token")
+            ) {
+                return
+            }
+            AuthCallbackBus.kirim(data.toString())
             return
         }
-        AuthCallbackBus.kirim(data.toString())
+
+        // 2. Profil publik: https://kaset.cheloarchive.my.id/u/<handle> atau kaset://u/<handle>
+        val isHttpsProfile = (scheme == "https" || scheme == "http") &&
+            host == "kaset.cheloarchive.my.id" &&
+            path.startsWith("/u/") &&
+            path.length > 3
+        val isCustomProfile = scheme == "kaset" && host == "u" && path.trim('/').isNotEmpty()
+        if (isHttpsProfile || isCustomProfile) {
+            ProfileDeepLinkBus.kirim(data.toString())
+        }
     }
 
     private fun mintaIzinNotifikasi() {

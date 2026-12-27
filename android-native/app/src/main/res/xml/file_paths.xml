@@ -9,4 +9,7 @@
     <cache-path
         name="stats_cards"
         path="stats/" />
+    <cache-path
+        name="qr_cards"
+        path="qr/" />
 </paths>

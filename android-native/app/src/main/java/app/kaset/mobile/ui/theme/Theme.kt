@@ -16,48 +16,48 @@ import app.kaset.mobile.R
 import app.kaset.mobile.ui.Tampilan
 
 // ============================================================================
-// Token "Refined Tactical" — 1:1 dengan kaset_mobile_ui_redesign_mockup.html
-// Terminal Malam (Dark) & Terminal Kertas (Light).
+// Token "Clean Modern" — selaras dengan Desktop Clean Modern (Tahap 1–2):
+// Clean Dark & Kertas Light.
 //
-// ATURAN: seluruh `Color(0x...)` di android-native hanya boleh hidup di file
-// ini. Layar/komponen memakai token semantik di bawah, bukan hex langsung.
+// ATURAN: seluruh `Color(0x...)` utama hidup di file ini. Layar/komponen
+// memakai token semantik di bawah agar kontras WCAG AA terjaga di kedua tema.
 // ============================================================================
 
 // ---------------------------------------------------------------- palette inti
 
-private val TacticalInk = Color(0xFF14161A)
-private val TacticalInkInverse = Color(0xFFF2F3F6)
-private val TacticalMuted = Color(0xFF5D626C)
-private val TacticalMutedInverse = Color(0xFF949BA6)
-private val TacticalDim = Color(0xFF8A8F99)
-private val TacticalDimInverse = Color(0xFF5C626E)
-private val TacticalAccentDark = Color(0xFFF2DA24)
-private val TacticalAccentLight = Color(0xFFE6C800)
+private val InkLight = Color(0xFF14161A)
+private val InkDark = Color(0xFFF4F5F8)
+private val MutedLight = Color(0xFF525866)
+private val MutedDark = Color(0xFF9DA4B4)
+private val DimLight = Color(0xFF5C6270)
+private val DimDark = Color(0xFF8B92A3)
 
-/** Teks aksen tema terang: amber gelap, ≥ 5.4:1 di semua panel kertas. */
-private val TacticalAccentTextLight = Color(0xFF6B5300)
-private val TacticalDangerDark = Color(0xFFEF5350)
-private val TacticalDangerLight = Color(0xFFD9383A)
-private val TacticalOkDark = Color(0xFF4ADE80)
-private val TacticalOkLight = Color(0xFF16A34A)
+private val AccentYellow = Color(0xFFF2C900)
+private val AccentInk = Color(0xFF121317)
+
+/** Teks aksen tema terang: amber gelap >= 5.5:1 di permukaan Kertas & putih. */
+private val AccentTextLight = Color(0xFF7A5C00)
+private val DangerDark = Color(0xFFEF5350)
+private val DangerLight = Color(0xFFD9383A)
+private val OkDark = Color(0xFF4ADE80)
+private val OkLight = Color(0xFF16A34A)
 
 // ----------------------------------------------------------- surface & border
 
-private val BgDark = Color(0xFF0C0D10)
-private val BgLight = Color(0xFFF3F2EC)
-private val PanelDark = Color(0xFF14161B)
+private val BgDark = Color(0xFF0C0D12)
+private val BgLight = Color(0xFFE9E7E0)
+private val PanelDark = Color(0xFF14161C)
 private val PanelLight = Color(0xFFFFFFFF)
-private val Panel2Dark = Color(0xFF1B1E25)
-private val Panel2Light = Color(0xFFE8E6DD)
-private val Panel3Dark = Color(0xFF232730)
-private val Panel3Light = Color(0xFFDFDDD2)
-private val LineDark = Color(0x11FFFFFF)
-private val LineLight = Color(0x16121418)
-private val LineStrongDark = Color(0x21FFFFFF)
-private val LineStrongLight = Color(0x29121418)
-private val AccentInkDark = Color(0xFF0E0F12)
-private val AccentSoftDark = Color(0x1FF2DA24)
-private val AccentSoftLight = Color(0x29E6C800)
+private val Panel2Dark = Color(0xFF1D2029)
+private val Panel2Light = Color(0xFFEFECE4)
+private val Panel3Dark = Color(0xFF252936)
+private val Panel3Light = Color(0xFFE4E0D6)
+private val LineDark = Color(0x14FFFFFF)
+private val LineLight = Color(0x1414161A)
+private val LineStrongDark = Color(0x24FFFFFF)
+private val LineStrongLight = Color(0x2414161A)
+private val AccentSoftDark = Color(0x29F2C900)
+private val AccentSoftLight = Color(0x29F2C900)
 
 // ---------------------------------------------------------- token semantik UI
 
@@ -65,36 +65,29 @@ val KasetBg: Color get() = if (Tampilan.darkTheme) BgDark else BgLight
 val KasetPanel: Color get() = if (Tampilan.darkTheme) PanelDark else PanelLight
 val KasetPanel2: Color get() = if (Tampilan.darkTheme) Panel2Dark else Panel2Light
 val KasetPanel3: Color get() = if (Tampilan.darkTheme) Panel3Dark else Panel3Light
-val KasetInk: Color get() = if (Tampilan.darkTheme) TacticalInkInverse else TacticalInk
-val KasetInkMuted: Color get() = if (Tampilan.darkTheme) TacticalMutedInverse else TacticalMuted
-val KasetInkDim: Color get() = if (Tampilan.darkTheme) TacticalDimInverse else TacticalDim
+val KasetInk: Color get() = if (Tampilan.darkTheme) InkDark else InkLight
+val KasetInkMuted: Color get() = if (Tampilan.darkTheme) MutedDark else MutedLight
+val KasetInkDim: Color get() = if (Tampilan.darkTheme) DimDark else DimLight
 val KasetLine: Color get() = if (Tampilan.darkTheme) LineDark else LineLight
 val KasetLineStrong: Color get() = if (Tampilan.darkTheme) LineStrongDark else LineStrongLight
-val KasetAccent: Color get() = if (Tampilan.darkTheme) TacticalAccentDark else TacticalAccentLight
-val KasetAccentInk: Color get() = if (Tampilan.darkTheme) AccentInkDark else TacticalInk
+val KasetAccent: Color get() = AccentYellow
+val KasetAccentInk: Color get() = AccentInk
 val KasetAccentSoft: Color get() = if (Tampilan.darkTheme) AccentSoftDark else AccentSoftLight
-val KasetDanger: Color get() = if (Tampilan.darkTheme) TacticalDangerDark else TacticalDangerLight
-val KasetOk: Color get() = if (Tampilan.darkTheme) TacticalOkDark else TacticalOkLight
+val KasetDanger: Color get() = if (Tampilan.darkTheme) DangerDark else DangerLight
+val KasetOk: Color get() = if (Tampilan.darkTheme) OkDark else OkLight
 
-/**
- * Isi bar progres/seek/volume. Terminal Malam: kuning aksen. Terminal Kertas:
- * tinta — kuning di atas kertas putih cuma ~1.6:1 (di bawah minimum 3:1 untuk
- * komponen UI), jadi bar progres nyaris tak terlihat.
- */
-/**
- * Teks/ikon aksen di atas permukaan netral (bg/panel) — setara
- * `theme::accent_text()` desktop. Terminal Malam: kuning. Terminal Kertas:
- * tinta, karena kuning di atas kertas tidak terbaca (±1.6:1). Kuning penuh
- * (`KasetAccent`) tetap dipakai sebagai LATAR (tombol, chip aktif) dengan
- * `KasetAccentInk` di atasnya.
- */
-val KasetAccentText: Color get() = if (Tampilan.darkTheme) TacticalAccentDark else TacticalAccentTextLight
+/** Teks & ikon aksen di atas permukaan netral (`#F2C900` di Dark, `#7A5C00` di Kertas). */
+val KasetAccentText: Color get() = if (Tampilan.darkTheme) AccentYellow else AccentTextLight
 
-val KasetSegFill: Color get() = if (Tampilan.darkTheme) TacticalAccentDark else TacticalInk
+/** Warna bar progres / fill kontras tinggi di kedua tema. */
+val KasetSegFill: Color get() = if (Tampilan.darkTheme) AccentYellow else AccentTextLight
+
+/** Teks di atas Kartu Insight Kuning (`#F2C900`). */
+val KasetInsightInk = AccentInk
+val KasetInsightSub = Color(0xCC121317)
 
 // ------------------------------------------------------------ dek kaset C-60
-// Bodi matte mengikuti tema (grafit di Terminal Malam, abu kertas di Terminal
-// Kertas); jendela pita selalu gelap. Nilai identik dengan `kaset_mode.rs`.
+// Bodi matte mengikuti tema; jendela pita selalu gelap. Identik dengan Desktop.
 
 private fun dek(gelap: Long, terang: Long): Color = Color(if (Tampilan.darkTheme) gelap else terang)
 
@@ -106,9 +99,8 @@ val KasetDekLabel: Color get() = dek(0xFFE9E6DA, 0xFFFBFAF5)
 val KasetDekLabelInk = Color(0xFF15161A)
 val KasetDekLabelMuted = Color(0xFF4E5058)
 val KasetDekLabelRule = Color(0x3315161A)
-/** Pita judul stiker: kuning industrial / amber Terminal Kertas. */
-val KasetDekBand: Color get() = dek(0xFFF2C900, 0xFF6B5300)
-val KasetDekBandInk: Color get() = dek(0xFF111214, 0xFFFFFFFF)
+val KasetDekBand: Color get() = dek(0xFFF2C900, 0xFF7A5C00)
+val KasetDekBandInk: Color get() = dek(0xFF121317, 0xFFFFFFFF)
 val KasetDekWindow = Color(0xFF0B0C0E)
 val KasetDekWindowInk = Color(0xFFB9BCC4)
 val KasetDekMarker = Color(0xFFF2C900)
@@ -118,39 +110,48 @@ val KasetDekTapeRim = Color(0xFF6A503A)
 val KasetDekScrew: Color get() = dek(0xFF6A707B, 0xFF807D71)
 val KasetDekScrewSlot = Color(0xFF15161A)
 val KasetLcdBg = Color(0xFF0B0C0D)
-val KasetLcdMuted = Color(0xFF949BA6)
+val KasetLcdMuted = Color(0xFF9DA4B4)
 val KasetVuPeak = Color(0xFFFF5C52)
 
 // ------------------------------------------------------------ panel lirik
-// Token permukaan lirik semantik penuh untuk kedua tema (Terminal Malam &
-// Terminal Kertas). Seluruh pasangan teks >= 5.30:1 (WCAG 2.2 AA).
-val KasetLirikBg: Color get() = dek(0xFF0C0D10, 0xFFF3F2EC)
-val KasetLirikTint: Color get() = dek(0xFF1D222B, 0xFFE5E2D7)
-val KasetLirikPanel: Color get() = dek(0xFF14161B, 0xFFFFFFFF)
-val KasetLirikText: Color get() = dek(0xFFF4F5F8, 0xFF121417)
-val KasetLirikNear: Color get() = dek(0xFFB8BEC8, 0xFF383C44)
-val KasetLirikMuted: Color get() = dek(0xFF8E95A2, 0xFF525761)
-val KasetLirikAccent = Color(0xFFFFE600)
-val KasetLirikAccentInk: Color get() = dek(0xFF0C0D10, 0xFF121417)
-val KasetLirikAccentText: Color get() = dek(0xFFFFE600, 0xFF6B5300)
-val KasetLirikAccentSoft: Color get() = dek(0x21FFE600, 0x47FFE600)
-val KasetLirikSegFill: Color get() = dek(0xFFFFE600, 0xFF121417)
-val KasetLirikSegEmpty: Color get() = dek(0xFF2F3542, 0xFFC9C5B9)
-val KasetLirikPill: Color get() = dek(0xFF1B1E25, 0xFFE8E6DD)
-val KasetLirikBorder: Color get() = dek(0xFF2C313C, 0xFFCFCBC0)
-val KasetLirikTrack: Color get() = dek(0xFF2F3542, 0xFFC9C5B9)
+// Permukaan lirik Clean Modern untuk Clean Dark & Kertas Light (WCAG AA).
+val KasetLirikBg: Color get() = dek(0xFF0C0D12, 0xFFE9E7E0)
+val KasetLirikTint: Color get() = dek(0xFF1B1F2A, 0xFFDFDCD2)
+val KasetLirikPanel: Color get() = dek(0xFF14161C, 0xFFFFFFFF)
+val KasetLirikText: Color get() = dek(0xFFF4F5F8, 0xFF14161A)
+val KasetLirikNear: Color get() = dek(0xFFC2C8D6, 0xFF3A404D)
+val KasetLirikMuted: Color get() = dek(0xFF8B92A3, 0xFF5C6270)
+val KasetLirikAccent = AccentYellow
+val KasetLirikAccentInk: Color get() = AccentInk
+val KasetLirikAccentText: Color get() = dek(0xFFF2C900, 0xFF7A5C00)
+val KasetLirikAccentSoft: Color get() = dek(0x26F2C900, 0x33F2C900)
+val KasetLirikSegFill: Color get() = dek(0xFFF2C900, 0xFF7A5C00)
+val KasetLirikSegEmpty: Color get() = dek(0xFF252936, 0xFFD0CCC0)
+val KasetLirikPill: Color get() = dek(0xFF1D2029, 0xFFEFECE4)
+val KasetLirikBorder: Color get() = dek(0xFF252936, 0xFFD4D0C5)
+val KasetLirikTrack: Color get() = dek(0xFF252936, 0xFFD0CCC0)
 
 // ------------------------------------------------------------------- font
 
-val BarlowCondensed = FontFamily(
-    Font(R.font.barlow_condensed_bold, FontWeight.Bold),
-    Font(R.font.barlow_condensed_semibold, FontWeight.SemiBold),
+val PlusJakartaSans = FontFamily(
+    Font(R.font.plus_jakarta_sans_regular, FontWeight.Normal),
+    Font(R.font.plus_jakarta_sans_medium, FontWeight.Medium),
+    Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.plus_jakarta_sans_bold, FontWeight.Bold),
 )
 
-val IbmPlexSans = FontFamily(
-    Font(R.font.ibm_plex_sans, FontWeight.Normal),
+val Inter = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold),
 )
 
+/** Alias kompatibilitas: seluruh layar/dialog lama langsung mewarisi Plus Jakarta Sans & Inter. */
+val BarlowCondensed: FontFamily = PlusJakartaSans
+val IbmPlexSans: FontFamily = Inter
+
+/** Monospace ringan khusus timestamp LCD & angka tabular. */
 val IbmPlexMono = FontFamily(
     Font(R.font.ibm_plex_mono_regular, FontWeight.Normal),
     Font(R.font.ibm_plex_mono_medium, FontWeight.Medium),
@@ -158,34 +159,34 @@ val IbmPlexMono = FontFamily(
 )
 
 private val KasetDarkColors = darkColorScheme(
-    primary = TacticalAccentDark,
-    onPrimary = AccentInkDark,
+    primary = AccentYellow,
+    onPrimary = AccentInk,
     secondary = Panel2Dark,
-    onSecondary = TacticalInkInverse,
+    onSecondary = InkDark,
     background = BgDark,
-    onBackground = TacticalInkInverse,
+    onBackground = InkDark,
     surface = PanelDark,
-    onSurface = TacticalInkInverse,
+    onSurface = InkDark,
     surfaceVariant = Panel2Dark,
-    onSurfaceVariant = TacticalMutedInverse,
+    onSurfaceVariant = MutedDark,
     outline = LineDark,
-    error = TacticalDangerDark,
-    onError = TacticalInkInverse,
+    error = DangerDark,
+    onError = InkDark,
 )
 
 private val KasetLightColors = lightColorScheme(
-    primary = TacticalAccentLight,
-    onPrimary = TacticalInk,
+    primary = AccentYellow,
+    onPrimary = AccentInk,
     secondary = Panel2Light,
-    onSecondary = TacticalInk,
+    onSecondary = InkLight,
     background = BgLight,
-    onBackground = TacticalInk,
+    onBackground = InkLight,
     surface = PanelLight,
-    onSurface = TacticalInk,
+    onSurface = InkLight,
     surfaceVariant = Panel2Light,
-    onSurfaceVariant = TacticalMuted,
+    onSurfaceVariant = MutedLight,
     outline = LineLight,
-    error = TacticalDangerLight,
+    error = DangerLight,
     onError = PanelLight,
 )
 

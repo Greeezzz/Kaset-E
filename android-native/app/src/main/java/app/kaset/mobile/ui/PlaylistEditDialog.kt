@@ -88,7 +88,7 @@ fun PlaylistEditDialog(model: KasetAppModel, playlist: AndroidPlaylist, onDismis
     }
 
     Dialog(onDismissRequest = { if (!sibuk) onDismiss() }) {
-        val dlgShape = ChamferShape(KasetSudut.Besar)
+        val dlgShape = androidx.compose.foundation.shape.RoundedCornerShape(KasetSudut.Besar)
         Column(
             Modifier
                 .fillMaxWidth()
@@ -96,10 +96,13 @@ fun PlaylistEditDialog(model: KasetAppModel, playlist: AndroidPlaylist, onDismis
                 .verticalScroll(rememberScrollState())
                 .clip(dlgShape)
                 .background(KasetPanel)
-                .border(1.dp, KasetLine, dlgShape)
                 .padding(18.dp),
         ) {
-            Text(I18n.t("EditPlaylist", "EDIT PLAYLIST"), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk)
+            Text(
+                I18n.p("Edit playlist", "Edit playlist"),
+                style = Display20.copy(fontSize = androidx.compose.ui.unit.TextUnit(17f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                color = KasetInk,
+            )
             Spacer(Modifier.height(12.dp))
             KasetTextField(
                 nilai = nama,
@@ -115,7 +118,11 @@ fun PlaylistEditDialog(model: KasetAppModel, playlist: AndroidPlaylist, onDismis
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(14.dp))
-            Text(I18n.t("ModeCover", "MODE COVER"), style = Mono10.copy(fontWeight = FontWeight.Bold), color = KasetAccentText)
+            Text(
+                I18n.p("Mode cover", "Cover mode"),
+                style = Body12.copy(fontWeight = FontWeight.SemiBold),
+                color = KasetAccentText,
+            )
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SegTab(labelModeCover("auto"), mode == "auto", {

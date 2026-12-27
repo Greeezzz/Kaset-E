@@ -1,10 +1,9 @@
 package app.kaset.mobile.ui.screens
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -16,14 +15,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -39,25 +40,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.kaset.mobile.audio.PlaybackUiState
-import app.kaset.mobile.data.bacaTeks
-import app.kaset.mobile.data.namaBerkas
 import app.kaset.mobile.kasetcore.AndroidPlaylist
 import app.kaset.mobile.kasetcore.AndroidTrack
-import app.kaset.mobile.ui.AccentHairline
 import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.Body13
-import app.kaset.mobile.ui.ChamferShape
-import app.kaset.mobile.ui.Display20
 import app.kaset.mobile.ui.Display26
-import app.kaset.mobile.ui.Divider
 import app.kaset.mobile.ui.EmptyState
 import app.kaset.mobile.ui.ErrorBanner
 import app.kaset.mobile.ui.I18n
@@ -67,6 +60,7 @@ import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.KasetButton
 import app.kaset.mobile.ui.KasetChip
 import app.kaset.mobile.ui.KasetIcons
+import app.kaset.mobile.ui.KasetMotion
 import app.kaset.mobile.ui.KasetTextField
 import app.kaset.mobile.ui.KonfirmasiDialog
 import app.kaset.mobile.ui.LepaskanFokus
@@ -74,17 +68,18 @@ import app.kaset.mobile.ui.LikedFilterPanel
 import app.kaset.mobile.ui.LoadingDot
 import app.kaset.mobile.ui.MixPlaylistSheet
 import app.kaset.mobile.ui.Mono10
-import app.kaset.mobile.ui.Mono11
 import app.kaset.mobile.ui.PilihPlaylistDialog
 import app.kaset.mobile.ui.PlaylistArt
 import app.kaset.mobile.ui.PlaylistEditDialog
 import app.kaset.mobile.ui.ScreenFrame
 import app.kaset.mobile.ui.SegTab
+import app.kaset.mobile.ui.Tampilan
 import app.kaset.mobile.ui.TeksInputDialog
 import app.kaset.mobile.ui.TrackMenuSheet
 import app.kaset.mobile.ui.TrackRow
 import app.kaset.mobile.ui.labelModeCover
 import app.kaset.mobile.ui.pasangMenu
+import app.kaset.mobile.ui.player.rememberCoverTint
 import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetAccentSoft
 import app.kaset.mobile.ui.theme.KasetAccentText
@@ -92,7 +87,6 @@ import app.kaset.mobile.ui.theme.KasetBg
 import app.kaset.mobile.ui.theme.KasetHuruf
 import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
-import app.kaset.mobile.ui.theme.KasetLine
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
 import app.kaset.mobile.ui.theme.KasetSudut
@@ -120,15 +114,6 @@ fun LibraryScreen(
     var sortir by remember { mutableStateOf(SORT_TERBARU) }
     var filter by remember { mutableStateOf("") }
 
-    val context = LocalContext.current
-    val pemilihCsv = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val nama = namaBerkas(context, uri).substringBeforeLast('.').ifBlank { "Impor CSV" }
-        bacaTeks(context, uri)
-            .onSuccess { model.imporCsv(nama, it) }
-            .onFailure { model.laporGalat(it.message ?: "berkas CSV tidak bisa dibaca") }
-    }
-
     val daftarPlaylist = remember(model.playlists, sortir, filter) {
         val q = filter.trim().lowercase()
         val dasar = model.playlists.filter { q.isEmpty() || it.name.lowercase().contains(q) }
@@ -142,43 +127,41 @@ fun LibraryScreen(
     ScreenFrame(
         header = {
             Spacer(Modifier.height(10.dp))
-            AccentHairline()
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "03 / ${I18n.t("Pustaka", "PUSTAKA").uppercase()}",
-                    style = Display20,
-                    color = KasetInk,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        I18n.tc("Pustaka", "Pustaka"),
+                        style = Display26,
+                        color = KasetInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "${model.playlists.size} ${I18n.p("playlist", "playlists")} · ${model.likedTracks.size} ${I18n.p("disukai", "liked")}",
+                        style = Body12,
+                        color = KasetInkMuted,
+                        maxLines = 1,
+                    )
+                }
                 Spacer(Modifier.width(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    KasetButton("MIX", { mixBuka = true }, kecil = true)
-                    KasetButton(I18n.p("IMPOR", "IMPORT"), { imporBuka = true }, kecil = true)
-                    KasetButton(I18n.p("+ BARU", "+ NEW"), { buatBaru = true }, kecil = true, aksen = true)
+                    KasetButton("Mix", { mixBuka = true }, kecil = true)
+                    KasetButton(I18n.p("Impor", "Import"), { imporBuka = true }, kecil = true)
+                    KasetButton(I18n.p("+ Baru", "+ New"), { buatBaru = true }, kecil = true, aksen = true)
                 }
             }
-            Text(
-                "${model.playlists.size} PLAYLIST · ${model.likedTracks.size} ${I18n.p("SUKA", "LIKES")}",
-                style = Mono10,
-                color = KasetInkMuted,
-                maxLines = 1,
-            )
             val galat = model.galatAksi
             if (galat != null) {
                 Spacer(Modifier.height(10.dp))
                 ErrorBanner(galat, onDismiss = { model.bersihkanGalatAksi() })
             }
             Spacer(Modifier.height(14.dp))
-            // Sleek Segmented Control (1:1 mockup)
-            val segShape = ChamferShape(KasetSudut.Sedang)
+            // Tonal segmented pill control (borderless)
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(segShape)
+                    .clip(CircleShape)
                     .background(KasetPanel2)
-                    .border(1.dp, KasetLine, segShape)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -186,23 +169,22 @@ fun LibraryScreen(
                     "PLAYLIST" to I18n.p("Playlist", "Playlists"),
                     "DISUKAI" to I18n.p("Disukai", "Liked"),
                     "RIWAYAT" to I18n.p("Riwayat", "History"),
-                    "UNDUHAN" to I18n.p("Unduhan", "Offline"),
+                    "UNDUHAN" to I18n.p("Unduhan", "Downloads"),
                 ).forEach { (id, label) ->
                     val aktif = tab == id
-                    val tabShape = ChamferShape(KasetSudut.Kecil)
                     Box(
                         Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
-                            .height(34.dp)
-                            .clip(tabShape)
+                            .height(36.dp)
+                            .clip(CircleShape)
                             .background(if (aktif) KasetPanel else Color.Transparent)
                             .clickable { tab = id },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             label,
-                            style = Mono10.copy(fontWeight = FontWeight.SemiBold),
+                            style = Body12.copy(fontWeight = if (aktif) FontWeight.SemiBold else FontWeight.Medium),
                             color = if (aktif) KasetInk else KasetInkMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -214,28 +196,48 @@ fun LibraryScreen(
         },
     ) {
         when (tab) {
-            "PLAYLIST" -> Column(Modifier.fillMaxSize().padding(horizontal = KasetTepi.Layar)) {
+            "PLAYLIST" -> Column(
+                Modifier
+                    .fillMaxSize()
+                    .imePadding()
+                    .padding(horizontal = KasetTepi.Layar),
+            ) {
                 KasetTextField(
                     nilai = filter,
                     onNilai = { filter = it },
-                    placeholder = "Filter playlist…",
+                    placeholder = I18n.p("Filter playlist…", "Filter playlists…"),
                     modifier = Modifier.fillMaxWidth(),
                     onIme = {},
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SegTab(SORT_TERBARU, sortir == SORT_TERBARU, { sortir = SORT_TERBARU })
-                    SegTab(SORT_NAMA, sortir == SORT_NAMA, { sortir = SORT_NAMA })
-                    SegTab(SORT_JUMLAH, sortir == SORT_JUMLAH, { sortir = SORT_JUMLAH })
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                ) {
+                    SegTab(I18n.p("Terbaru", "Newest"), sortir == SORT_TERBARU, { sortir = SORT_TERBARU })
+                    SegTab(I18n.p("Nama A–Z", "Name A–Z"), sortir == SORT_NAMA, { sortir = SORT_NAMA })
+                    SegTab(I18n.p("Jumlah lagu", "Track count"), sortir == SORT_JUMLAH, { sortir = SORT_JUMLAH })
                 }
                 Spacer(Modifier.height(8.dp))
                 if (daftarPlaylist.isEmpty()) {
                     EmptyState(
-                        if (model.playlists.isEmpty()) "BELUM ADA PLAYLIST" else "TIDAK ADA YANG COCOK",
-                        if (model.playlists.isEmpty()) "Tekan + BARU untuk membuat playlist pertama." else "Coba kata kunci lain.",
+                        if (model.playlists.isEmpty()) {
+                            I18n.p("Belum ada playlist", "No playlists yet")
+                        } else {
+                            I18n.p("Tidak ada yang cocok", "No matches")
+                        },
+                        if (model.playlists.isEmpty()) {
+                            I18n.p("Tekan + Baru untuk membuat playlist pertamamu.", "Tap + New to create your first playlist.")
+                        } else {
+                            I18n.p("Coba kata kunci lain.", "Try another keyword.")
+                        },
                     )
                 } else {
-                    LazyColumn(Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 20.dp),
+                    ) {
                         itemsIndexed(daftarPlaylist, key = { _, pl -> pl.id }) { _, pl ->
                             PlaylistRow(
                                 pl = pl,
@@ -248,10 +250,18 @@ fun LibraryScreen(
             }
 
             "DISUKAI" -> if (model.likedTracks.isEmpty()) {
-                EmptyState("BELUM ADA FAVORIT", "Tandai hati pada lagu untuk mengumpulkannya di sini.")
+                EmptyState(
+                    I18n.p("Belum ada favorit", "No favorites yet"),
+                    I18n.p("Tandai hati pada lagu untuk mengumpulkannya di sini.", "Tap the heart on a track to collect it here."),
+                )
             } else {
                 Column(Modifier.fillMaxSize().padding(horizontal = KasetTepi.Layar)) {
-                    KasetChip("PUTAR SEMUA", { model.putar(model.likedTracks, 0) })
+                    KasetButton(
+                        I18n.p("Putar semua", "Play all"),
+                        { model.putar(model.likedTracks, 0) },
+                        aksen = true,
+                        kecil = true,
+                    )
                     Spacer(Modifier.height(6.dp))
                     LazyColumn(Modifier.fillMaxSize()) {
                         itemsIndexed(model.likedTracks, key = { i, t -> "like_${i}_${t.videoId}" }) { i, t ->
@@ -259,18 +269,18 @@ fun LibraryScreen(
                                 index = i,
                                 track = t,
                                 aktif = state.videoId == t.videoId,
+                                isPlaying = state.isPlaying,
                                 onClick = { model.putar(model.likedTracks, i) },
                                 offline = t.videoId in model.offline.offlineIds,
                                 mengunduh = t.videoId in model.offline.downloadingIds || t.videoId in model.offline.queuedDownloadIds,
-
                                 aksi = {
                                     IconBtn(
                                         KasetIcons.HeartFilled,
-                                        "Hapus dari suka",
+                                        I18n.p("Hapus dari suka", "Remove from liked"),
                                         { model.toggleSuka(t) },
                                         tint = KasetAccentText,
-                                        size = 36.dp,
-                                        iconSize = 17.dp,
+                                        size = 48.dp,
+                                        iconSize = 18.dp,
                                     )
                                 },
                             )
@@ -282,10 +292,13 @@ fun LibraryScreen(
             "UNDUHAN" -> OfflineLibraryTab(model, state)
 
             else -> if (model.recents.isEmpty()) {
-                EmptyState("BELUM ADA RIWAYAT", "Putar lagu untuk mengisi riwayat.")
+                EmptyState(
+                    I18n.p("Belum ada riwayat", "No history yet"),
+                    I18n.p("Putar lagu untuk mengisi riwayat dengarmu.", "Play songs to build your listening history."),
+                )
             } else {
                 Column(Modifier.fillMaxSize().padding(horizontal = KasetTepi.Layar)) {
-                    KasetButton("HAPUS RIWAYAT", { hapusRiwayat = true }, kecil = true)
+                    KasetButton(I18n.p("Hapus riwayat", "Clear history"), { hapusRiwayat = true }, kecil = true)
                     Spacer(Modifier.height(6.dp))
                     LazyColumn(Modifier.fillMaxSize()) {
                         itemsIndexed(model.recents, key = { i, t -> "rec_${i}_${t.videoId}" }) { i, t ->
@@ -293,10 +306,10 @@ fun LibraryScreen(
                                 index = i,
                                 track = t,
                                 aktif = state.videoId == t.videoId,
+                                isPlaying = state.isPlaying,
                                 onClick = { model.putar(model.recents, i) },
                                 offline = t.videoId in model.offline.offlineIds,
                                 mengunduh = t.videoId in model.offline.downloadingIds || t.videoId in model.offline.queuedDownloadIds,
-
                             )
                         }
                     }
@@ -311,17 +324,49 @@ fun LibraryScreen(
             Column(
                 Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(KasetSudut.Besar))
                     .background(KasetPanel)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(menu.name.uppercase(), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${menu.trackCount} LAGU · ${labelModeCover(menu.coverMode)}", style = Mono10, color = KasetInkMuted)
-                Spacer(Modifier.height(4.dp))
-                KasetButton("EDIT DETAIL & COVER", { edit = menu; menuUntuk = null }, kecil = true, aksen = true)
-                KasetButton("GANTI NAMA", { gantiNama = menu; menuUntuk = null }, kecil = true)
-                KasetButton("HAPUS PLAYLIST", { hapus = menu; menuUntuk = null }, kecil = true)
-                KasetButton("TUTUP", { menuUntuk = null }, kecil = true, aksen = true)
+                Text(
+                    menu.name,
+                    style = Body13.copy(fontSize = KasetHuruf.Sub, fontWeight = FontWeight.Bold),
+                    color = KasetInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "${menu.trackCount} ${I18n.p("lagu", "tracks")} · ${labelModeCover(menu.coverMode)}",
+                    style = Body12,
+                    color = KasetInkMuted,
+                )
+                Spacer(Modifier.height(6.dp))
+                KasetButton(
+                    I18n.p("Edit detail & cover", "Edit details & cover"),
+                    { edit = menu; menuUntuk = null },
+                    kecil = true,
+                    aksen = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                KasetButton(
+                    I18n.p("Ganti nama", "Rename"),
+                    { gantiNama = menu; menuUntuk = null },
+                    kecil = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                KasetButton(
+                    I18n.p("Hapus playlist", "Delete playlist"),
+                    { hapus = menu; menuUntuk = null },
+                    kecil = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                KasetButton(
+                    I18n.p("Tutup", "Close"),
+                    { menuUntuk = null },
+                    kecil = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }
@@ -344,8 +389,8 @@ fun LibraryScreen(
 
     if (buatBaru) {
         TeksInputDialog(
-            judul = "Playlist Baru",
-            label = "Nama playlist",
+            judul = I18n.p("Playlist baru", "New playlist"),
+            label = I18n.p("Nama playlist", "Playlist name"),
             onSimpan = { nama ->
                 model.buatPlaylist(nama)
                 buatBaru = false
@@ -357,7 +402,7 @@ fun LibraryScreen(
     val ganti = gantiNama
     if (ganti != null) {
         TeksInputDialog(
-            judul = "Ganti Nama",
+            judul = I18n.p("Ganti nama", "Rename"),
             label = ganti.name,
             awal = ganti.name,
             onSimpan = { nama ->
@@ -371,8 +416,11 @@ fun LibraryScreen(
     val untukHapus = hapus
     if (untukHapus != null) {
         KonfirmasiDialog(
-            judul = "Hapus Playlist",
-            pesan = "Hapus \"${untukHapus.name}\"? Lagu di dalamnya tidak terhapus.",
+            judul = I18n.p("Hapus playlist", "Delete playlist"),
+            pesan = I18n.p(
+                "Hapus \"${untukHapus.name}\"? Lagu di dalamnya tidak terhapus.",
+                "Delete \"${untukHapus.name}\"? Tracks inside will not be removed.",
+            ),
             onKonfirmasi = {
                 model.hapusPlaylist(untukHapus.id)
                 hapus = null
@@ -383,9 +431,9 @@ fun LibraryScreen(
 
     if (hapusRiwayat) {
         KonfirmasiDialog(
-            judul = "Hapus Riwayat",
-            pesan = "Kosongkan riwayat putar di perangkat ini?",
-            labelAksi = "KOSONGKAN",
+            judul = I18n.p("Hapus riwayat", "Clear history"),
+            pesan = I18n.p("Kosongkan riwayat putar di perangkat ini?", "Clear listening history on this device?"),
+            labelAksi = I18n.p("Kosongkan", "Clear"),
             onKonfirmasi = {
                 model.hapusRiwayat()
                 hapusRiwayat = false
@@ -397,20 +445,18 @@ fun LibraryScreen(
 
 @Composable
 private fun PlaylistRow(pl: AndroidPlaylist, onOpen: () -> Unit, onMenu: () -> Unit) {
-    val cardShape = ChamferShape(KasetSudut.Besar)
+    val cardShape = RoundedCornerShape(KasetSudut.Besar)
     val isCustom = pl.coverMode.equals("custom", ignoreCase = true)
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
             .clip(cardShape)
             .background(KasetPanel)
-            .border(1.dp, KasetLine, cardShape)
             .clickable(onClick = onOpen)
-            .padding(12.dp),
+            .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlaylistArt(pl, 54.dp)
+        PlaylistArt(pl, 56.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -421,13 +467,13 @@ private fun PlaylistRow(pl: AndroidPlaylist, onOpen: () -> Unit, onMenu: () -> U
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("${pl.trackCount} ${I18n.p("lagu", "tracks")}", style = Mono10, color = KasetInkMuted)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${pl.trackCount} ${I18n.p("lagu", "tracks")}", style = Body12, color = KasetInkMuted)
                 Box(
                     Modifier
-                        .clip(ChamferShape(KasetSudut.Kecil))
+                        .clip(CircleShape)
                         .background(if (isCustom) KasetAccentSoft else KasetPanel2)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
                         labelModeCover(pl.coverMode),
@@ -437,7 +483,14 @@ private fun PlaylistRow(pl: AndroidPlaylist, onOpen: () -> Unit, onMenu: () -> U
                 }
             }
         }
-        IconBtn(KasetIcons.More, "Menu playlist ${pl.name}", onMenu, tint = KasetInkMuted, size = 40.dp, iconSize = 18.dp)
+        IconBtn(
+            KasetIcons.More,
+            I18n.p("Menu playlist ${pl.name}", "Playlist menu ${pl.name}"),
+            onMenu,
+            tint = KasetInkMuted,
+            size = 48.dp,
+            iconSize = 18.dp,
+        )
     }
 }
 
@@ -460,14 +513,12 @@ fun PlaylistDetailScreen(
     var menuTrack by remember { mutableStateOf<AndroidTrack?>(null) }
     var pilihUntuk by remember { mutableStateOf<AndroidTrack?>(null) }
 
-    // `model.versiDaftar` naik setelah Bersihkan Non-Musik / URUNGKAN / sync YT Liked.
     LaunchedEffect(playlist.id, versi, model.versiDaftar) {
         memuat = true
         tracks = model.isiPlaylist(playlist.id)
         memuat = false
     }
 
-    // Daftar penuh (seluruh lagu playlist, sudah disortir) — sumber antrean.
     val penuh = remember(tracks, sortir) {
         when (sortir) {
             "JUDUL" -> tracks.sortedBy { it.title.lowercase() }
@@ -477,8 +528,6 @@ fun PlaylistDetailScreen(
         }
     }
 
-    // Tampilan hasil filter tetap membawa indeks asli terhadap `penuh`, supaya
-    // memutar lagu dari hasil filter mengisi antrean dengan SEMUA lagu playlist.
     val tampil = remember(penuh, filter) {
         val q = filter.trim().lowercase()
         val berindeks = penuh.withIndex()
@@ -502,15 +551,24 @@ fun PlaylistDetailScreen(
         ?: model.auth?.name?.takeIf { it.isNotBlank() }
         ?: "Kaset"
 
+    val firstCover = playlist.coverUrls.firstOrNull { it.isNotBlank() } ?: tracks.firstOrNull()?.coverUrl
+    val coverTint = rememberCoverTint(firstCover)
+    val ambientTop by animateColorAsState(
+        targetValue = if (Tampilan.darkTheme) coverTint else KasetAccent.copy(alpha = 0.14f),
+        animationSpec = tween(durationMillis = 500),
+        label = "playlistAmbient",
+    )
+
     Box(Modifier.fillMaxSize().background(KasetBg)) {
-        // Atmospheric tint wash behind hero cover (1:1 mockup)
+        // Ambient gradient lembut dari sampul playlist
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(260.dp)
+                .height(300.dp)
                 .background(
                     Brush.verticalGradient(
-                        0f to KasetAccent.copy(alpha = 0.08f),
+                        0f to ambientTop.copy(alpha = if (Tampilan.darkTheme) 0.72f else 0.16f),
+                        0.65f to ambientTop.copy(alpha = if (Tampilan.darkTheme) 0.18f else 0.04f),
                         1f to Color.Transparent,
                     ),
                 ),
@@ -526,7 +584,7 @@ fun PlaylistDetailScreen(
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().imePadding(),
             ) {
                 item(key = "detail_hero") {
                     Column(Modifier.fillMaxWidth()) {
@@ -534,8 +592,8 @@ fun PlaylistDetailScreen(
                             Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            PlaylistArt(playlist, 128.dp)
-                            Spacer(Modifier.height(12.dp))
+                            PlaylistArt(playlist, 156.dp)
+                            Spacer(Modifier.height(14.dp))
                             Text(
                                 playlist.name,
                                 style = Display26.copy(fontSize = KasetHuruf.Tajuk),
@@ -556,7 +614,7 @@ fun PlaylistDetailScreen(
                                         append(durasiTeks)
                                     }
                                 },
-                                style = Mono10,
+                                style = Body12,
                                 color = KasetInkMuted,
                                 textAlign = TextAlign.Center,
                             )
@@ -574,24 +632,22 @@ fun PlaylistDetailScreen(
                             }
                         }
 
-                        // v1.3.0: header playlist YouTube Liked menampilkan status filter
-                        // (ON/OFF + mode) dan tombol Bersihkan Non-Musik.
                         if (model.filterLiked?.playlistId == playlist.id) {
                             Spacer(Modifier.height(12.dp))
                             LikedFilterPanel(model, ringkas = true)
                         }
 
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(16.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             KasetButton(
-                                I18n.p("PUTAR SEMUA", "PLAY ALL"),
+                                I18n.p("Putar semua", "Play all"),
                                 { if (penuh.isNotEmpty()) model.putar(penuh, 0) },
                                 aksen = true,
                                 enabled = penuh.isNotEmpty(),
                                 modifier = Modifier.weight(1f),
                             )
                             KasetButton(
-                                I18n.p("ACAK", "SHUFFLE"),
+                                I18n.p("Acak", "Shuffle"),
                                 {
                                     if (penuh.isNotEmpty()) {
                                         model.putar(penuh.shuffled(), 0)
@@ -602,15 +658,15 @@ fun PlaylistDetailScreen(
                             )
                         }
 
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(6.dp))
                         run {
                             val p = model.offline.progresPlaylist(penuh)
                             val label = when {
-                                p.total == 0 -> I18n.p("TIDAK ADA LAGU", "NO TRACKS")
-                                p.aktif > 0 -> I18n.p("MENGUNDUH", "DOWNLOADING") + " ${p.terunduh}/${p.total}"
-                                p.selesai -> I18n.p("TERUNDUH", "DOWNLOADED")
-                                p.terunduh > 0 -> I18n.p("TERUNDUH", "DOWNLOADED") + " ${p.terunduh}/${p.total}"
-                                else -> I18n.p("UNDUH", "DOWNLOAD") + " (${p.total})"
+                                p.total == 0 -> I18n.p("Tidak ada lagu", "No tracks")
+                                p.aktif > 0 -> I18n.p("Mengunduh", "Downloading") + " ${p.terunduh}/${p.total}"
+                                p.selesai -> I18n.p("Terunduh", "Downloaded")
+                                p.terunduh > 0 -> I18n.p("Terunduh", "Downloaded") + " ${p.terunduh}/${p.total}"
+                                else -> I18n.p("Unduh semua", "Download all") + " (${p.total})"
                             }
                             KasetButton(
                                 label,
@@ -637,10 +693,15 @@ fun PlaylistDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         ) {
-                            listOf("URUTAN", "JUDUL", "ARTIS", "DURASI").forEach { s ->
-                                SegTab(s, sortir == s, {
-                                    sortir = s
-                                    model.prefs.setSortPlaylist(playlist.id, s)
+                            listOf(
+                                "URUTAN" to I18n.p("Urutan", "Order"),
+                                "JUDUL" to I18n.p("Judul", "Title"),
+                                "ARTIS" to I18n.p("Artis", "Artist"),
+                                "DURASI" to I18n.p("Durasi", "Duration"),
+                            ).forEach { (kode, label) ->
+                                SegTab(label, sortir == kode, {
+                                    sortir = kode
+                                    model.prefs.setSortPlaylist(playlist.id, kode)
                                 })
                             }
                         }
@@ -653,16 +714,22 @@ fun PlaylistDetailScreen(
                         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             LoadingDot()
                             Spacer(Modifier.width(10.dp))
-                            Text("MEMUAT…", style = Mono10, color = KasetInkMuted)
+                            Text(I18n.p("Memuat…", "Loading…"), style = Body12, color = KasetInkMuted)
                         }
                     }
 
                     tracks.isEmpty() -> item(key = "detail_empty") {
-                        EmptyState("PLAYLIST KOSONG", "Cari lagu lalu simpan ke playlist ini.")
+                        EmptyState(
+                            I18n.p("Playlist kosong", "Empty playlist"),
+                            I18n.p("Cari lagu lalu tambahkan ke playlist ini.", "Search for songs and add them here."),
+                        )
                     }
 
                     tampil.isEmpty() -> item(key = "detail_no_match") {
-                        EmptyState("TIDAK ADA HASIL", "Tidak ada lagu yang cocok dengan filter.")
+                        EmptyState(
+                            I18n.p("Tidak ada hasil", "No matches"),
+                            I18n.p("Tidak ada lagu yang cocok dengan filter.", "No songs match this filter."),
+                        )
                     }
 
                     else -> itemsIndexed(tampil, key = { _, item -> "pl_${item.index}_${item.value.videoId}" }) { _, item ->
@@ -673,23 +740,22 @@ fun PlaylistDetailScreen(
                             aktif = state.videoId == t.videoId,
                             isPlaying = state.isPlaying,
                             onClick = { model.putar(penuh, item.index) },
-                                offline = t.videoId in model.offline.offlineIds,
-                                mengunduh = t.videoId in model.offline.downloadingIds || t.videoId in model.offline.queuedDownloadIds,
-
+                            offline = t.videoId in model.offline.offlineIds,
+                            mengunduh = t.videoId in model.offline.downloadingIds || t.videoId in model.offline.queuedDownloadIds,
                             aksi = {
                                 IconBtn(
                                     KasetIcons.More,
-                                    I18n.t("AksiLagu"),
+                                    I18n.tc("AksiLagu", "Opsi lagu"),
                                     { menuTrack = t },
                                     tint = KasetInkMuted,
-                                    size = 40.dp,
-                                    iconSize = 16.dp,
+                                    size = 48.dp,
+                                    iconSize = 18.dp,
                                 )
                             },
                         )
                     }
                 }
-                item(key = "detail_bottom_pad") { Spacer(Modifier.height(16.dp)) }
+                item(key = "detail_bottom_pad") { Spacer(Modifier.height(20.dp)) }
             }
         }
     }
@@ -712,7 +778,6 @@ fun PlaylistDetailScreen(
             onHapusUnduhan = aksiBatal,
             onArtis = { model.bukaArtis(menu.artist) },
             onRemoveFromPlaylist = {
-                // Hapus di akhir: track yang sedang tampil tidak lagi valid.
                 model.hapusLaguDariPlaylist(playlist.id, menu.videoId)
                 versi++
             },
@@ -741,16 +806,51 @@ fun PlaylistDetailScreen(
     if (menuPlaylist) {
         Dialog(onDismissRequest = { menuPlaylist = false }) {
             Column(
-                Modifier.fillMaxWidth().background(KasetPanel).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(KasetSudut.Besar))
+                    .background(KasetPanel)
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(playlist.name.uppercase(), style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${tracks.size} LAGU · MODE COVER ${labelModeCover(playlist.coverMode)}", style = Mono10, color = KasetInkMuted)
-                Spacer(Modifier.height(4.dp))
-                KasetButton("EDIT DETAIL & COVER", { editDetail = true; menuPlaylist = false }, kecil = true, aksen = true)
-                KasetButton("GANTI NAMA", { gantiNama = true; menuPlaylist = false }, kecil = true)
-                KasetButton("HAPUS PLAYLIST", { hapus = true; menuPlaylist = false }, kecil = true)
-                KasetButton("TUTUP", { menuPlaylist = false }, kecil = true, aksen = true)
+                Text(
+                    playlist.name,
+                    style = Body13.copy(fontSize = KasetHuruf.Sub, fontWeight = FontWeight.Bold),
+                    color = KasetInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "${tracks.size} ${I18n.p("lagu", "tracks")} · ${labelModeCover(playlist.coverMode)}",
+                    style = Body12,
+                    color = KasetInkMuted,
+                )
+                Spacer(Modifier.height(6.dp))
+                KasetButton(
+                    I18n.p("Edit detail & cover", "Edit details & cover"),
+                    { editDetail = true; menuPlaylist = false },
+                    kecil = true,
+                    aksen = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                KasetButton(
+                    I18n.p("Ganti nama", "Rename"),
+                    { gantiNama = true; menuPlaylist = false },
+                    kecil = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                KasetButton(
+                    I18n.p("Hapus playlist", "Delete playlist"),
+                    { hapus = true; menuPlaylist = false },
+                    kecil = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                KasetButton(
+                    I18n.p("Tutup", "Close"),
+                    { menuPlaylist = false },
+                    kecil = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }
@@ -762,7 +862,7 @@ fun PlaylistDetailScreen(
 
     if (gantiNama) {
         TeksInputDialog(
-            judul = "Ganti Nama",
+            judul = I18n.p("Ganti nama", "Rename"),
             label = playlist.name,
             awal = playlist.name,
             onSimpan = { nama ->
@@ -775,8 +875,11 @@ fun PlaylistDetailScreen(
 
     if (hapus) {
         KonfirmasiDialog(
-            judul = "Hapus Playlist",
-            pesan = "Hapus \"${playlist.name}\"? Tindakan ini tidak bisa dibatalkan.",
+            judul = I18n.p("Hapus playlist", "Delete playlist"),
+            pesan = I18n.p(
+                "Hapus \"${playlist.name}\"? Tindakan ini tidak bisa dibatalkan.",
+                "Delete \"${playlist.name}\"? This cannot be undone.",
+            ),
             onKonfirmasi = {
                 model.hapusPlaylist(playlist.id)
                 hapus = false
@@ -798,14 +901,14 @@ private fun PlaylistDetailHeader(
         Modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconBtn(KasetIcons.ArrowBack, "Kembali", onBack, size = 40.dp)
+        IconBtn(KasetIcons.ArrowBack, I18n.p("Kembali", "Back"), onBack, size = 48.dp)
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             Crossfade(
                 targetState = tampilJudul,
-                animationSpec = app.kaset.mobile.ui.KasetMotion.tweenSpec(app.kaset.mobile.ui.KasetMotion.FAST_MS),
+                animationSpec = KasetMotion.tweenSpec(KasetMotion.FAST_MS),
                 label = "detailHeaderTitle",
             ) { showTitle ->
                 if (showTitle) {
@@ -818,14 +921,14 @@ private fun PlaylistDetailHeader(
                     )
                 } else {
                     Text(
-                        I18n.p("DETAIL PLAYLIST", "PLAYLIST DETAIL"),
-                        style = Mono10.copy(letterSpacing = 1.2.sp),
+                        I18n.p("Detail playlist", "Playlist detail"),
+                        style = Body12.copy(fontWeight = FontWeight.Medium),
                         color = KasetInkMuted,
                     )
                 }
             }
         }
-        IconBtn(KasetIcons.More, "Menu playlist", onMenu, tint = KasetInkMuted, size = 40.dp, iconSize = 18.dp)
+        IconBtn(KasetIcons.More, I18n.p("Menu playlist", "Playlist menu"), onMenu, tint = KasetInkMuted, size = 48.dp, iconSize = 20.dp)
     }
 }
 
@@ -839,14 +942,16 @@ private fun formatDurasiPlaylist(totalMs: Long): String? {
     return if (jam > 0) "${jam}$jLabel ${menit}m" else "${menit}m"
 }
 
-/** Tab UNDUHAN: daftar dari SQLite lokal, 100% bisa diputar tanpa internet. */
 @Composable
 private fun OfflineLibraryTab(model: KasetAppModel, state: PlaybackUiState) {
     val tracks = model.offline.offlineTracks
     if (tracks.isEmpty()) {
         EmptyState(
-            "BELUM ADA UNDUHAN",
-            "Unduh lagu dari menu aksi agar bisa diputar tanpa internet.",
+            I18n.p("Belum ada unduhan", "No downloads yet"),
+            I18n.p(
+                "Unduh lagu dari menu aksi agar bisa diputar tanpa internet.",
+                "Download songs from the track menu to listen offline.",
+            ),
         )
         return
     }
@@ -862,13 +967,14 @@ private fun OfflineLibraryTab(model: KasetAppModel, state: PlaybackUiState) {
         )
     }
     Column(Modifier.fillMaxSize().padding(horizontal = KasetTepi.Layar)) {
-        Text(
-            "${tracks.size} ${I18n.p("LAGU", "TRACKS")} · ${formatBytes(model.offline.stats.totalBytes)}",
-            style = Mono10,
-            color = KasetInkMuted,
-        )
-        Spacer(Modifier.height(6.dp))
-        KasetChip("PUTAR SEMUA", { model.putar(daftar, 0) })
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            KasetButton(I18n.p("Putar semua", "Play all"), { model.putar(daftar, 0) }, aksen = true, kecil = true)
+            Text(
+                "${tracks.size} ${I18n.p("lagu", "tracks")} · ${formatBytes(model.offline.stats.totalBytes)}",
+                style = Body12,
+                color = KasetInkMuted,
+            )
+        }
         Spacer(Modifier.height(6.dp))
         LazyColumn(Modifier.fillMaxSize()) {
             itemsIndexed(tracks, key = { _, info -> "off_${info.videoId}" }) { i, info ->
@@ -876,16 +982,17 @@ private fun OfflineLibraryTab(model: KasetAppModel, state: PlaybackUiState) {
                     index = i,
                     track = daftar[i],
                     aktif = state.videoId == info.videoId,
+                    isPlaying = state.isPlaying,
                     offline = true,
                     onClick = { model.putar(daftar, i) },
                     aksi = {
                         IconBtn(
                             KasetIcons.Trash,
-                            "Hapus unduhan",
+                            I18n.p("Hapus unduhan", "Delete download"),
                             { model.offline.hapusUnduhan(info.videoId) },
                             tint = KasetInkMuted,
-                            size = 36.dp,
-                            iconSize = 16.dp,
+                            size = 48.dp,
+                            iconSize = 18.dp,
                         )
                     },
                 )
@@ -894,7 +1001,6 @@ private fun OfflineLibraryTab(model: KasetAppModel, state: PlaybackUiState) {
     }
 }
 
-/** "42,5 MB" gaya Indonesia. */
 fun formatBytes(bytes: Long): String {
     if (bytes < 1024L) return "$bytes B"
     val kb = bytes / 1024.0

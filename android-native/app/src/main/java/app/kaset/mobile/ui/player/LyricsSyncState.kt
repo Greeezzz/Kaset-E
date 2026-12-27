@@ -8,18 +8,12 @@ import androidx.compose.ui.unit.sp
 import app.kaset.mobile.kasetcore.AndroidLrclibCandidate
 import app.kaset.mobile.kasetcore.AndroidLyrics
 import app.kaset.mobile.kasetcore.AndroidTrack
+import app.kaset.mobile.kasetcore.detectLyricsAutoTargetFfi
+import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.KasetAppModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-
-/**
- * Kalkulasi murni panel lirik: tanpa Compose state, tanpa model.
- *
- * Semua angka di sini adalah kontrak yang sama dengan desktop
- * (`src/features/player`): offset dibatasi ±60 dtk oleh `kaset-core`, baris
- * aktif = baris terakhir yang `timeMs <= positionMs - offset`.
- */
 
 /** Batas offset sama dengan penjaga di `kaset-core` (±60 dtk). */
 internal const val BATAS_OFFSET_MS = 60_000L
@@ -46,10 +40,7 @@ internal fun progresBaris(positionMs: Long, offsetMs: Long, startMs: Long, endMs
     return ((eff - startMs).toFloat() / dur).coerceIn(0f, 1f)
 }
 
-/**
- * Deteksi jeda instrumental (intro sebelum baris pertama atau celah `>= 8.5 dtk`
- * di tengah lagu). Mengembalikan `(sisaDetik, segmenMenyala1sd4)`.
- */
+/** Deteksi jeda instrumental (intro sebelum baris pertama atau celah `>= 8.5 dtk`). */
 internal fun jedaInstrumental(
     positionMs: Long,
     offsetMs: Long,
@@ -84,23 +75,33 @@ internal fun jedaInstrumental(
 internal fun offsetBaru(offsetMs: Long, delta: Long): Long =
     (offsetMs + delta).coerceIn(-BATAS_OFFSET_MS, BATAS_OFFSET_MS)
 
-/** Ukuran teks utama & baris aktif untuk tiap tingkat preferensi (0..2). */
 internal data class UkuranLirik(val utama: TextUnit, val aktif: TextUnit)
 
 internal fun ukuranLirik(level: Int): UkuranLirik = when (level) {
-    0 -> UkuranLirik(16.sp, 19.sp)
-    2 -> UkuranLirik(23.sp, 28.sp)
-    else -> UkuranLirik(19.sp, 24.sp)
+    0 -> UkuranLirik(16.sp, 20.sp)
+    2 -> UkuranLirik(22.sp, 27.sp)
+    else -> UkuranLirik(18.sp, 23.sp)
 }
 
-/** Siklus tingkat ukuran teks: kecil → sedang → besar → kecil. */
 internal fun siklusUkuran(level: Int): Int = (level + 1) % 3
 
-/**
- * State + aksi panel lirik. Dipisah dari composable supaya `LyricsPanel.kt`
- * tinggal merangkai tampilan; seluruh urutan muat/offset/terjemahan/hapus
- * identik dengan versi monolitik sebelumnya.
- */
+/** Label adaptif tombol terjemahan (`Auto → ID`, `Auto → EN`, `Auto (ID)`, `ID`, `EN`, `Off`). */
+internal fun labelModeTerjemah(
+    mode: String,
+    resolvedTarget: String?,
+    skippedAutoId: Boolean,
+): String = when (mode) {
+    "auto" -> when {
+        skippedAutoId -> "Auto (ID)"
+        resolvedTarget == "id" -> "Auto → ID"
+        resolvedTarget == "en" -> "Auto → EN"
+        else -> "Auto"
+    }
+    "id" -> "ID"
+    "en" -> "EN"
+    else -> I18n.p("Terjemah", "Translate")
+}
+
 internal class LyricsController(
     private val model: KasetAppModel,
     private val scope: CoroutineScope,
@@ -117,7 +118,9 @@ internal class LyricsController(
     var konfirmasiHapus by mutableStateOf(false)
     var terjemahan by mutableStateOf<List<String>>(emptyList())
     var memuatTerjemah by mutableStateOf(false)
-    var modeTerjemah by mutableStateOf(model.prefs.lyricTranslate)
+    var modeTerjemah by mutableStateOf(model.modeTerjemahLirik)
+    var resolvedTarget by mutableStateOf<String?>(null)
+    var skippedAutoId by mutableStateOf(false)
     var latin by mutableStateOf(!model.prefs.lyricAksara)
     var ukuran by mutableStateOf(model.prefs.lyricSize.coerceIn(0, 2))
 
@@ -131,9 +134,17 @@ internal class LyricsController(
     val offset get() = lirik?.offsetMs ?: 0L
     val ukuranTeks get() = ukuranLirik(ukuran)
 
+    init {
+        scope.launch {
+            val saved = model.muatModeTerjemahLirik()
+            if (saved != modeTerjemah) {
+                modeTerjemah = saved
+            }
+        }
+    }
+
     fun indeksAktif(positionMs: Long): Int = indeksBarisAktif(lirik, positionMs)
 
-    /** Lagu berganti: reset state lalu muat lirik baru. */
     fun gantiLagu(
         videoId: String?,
         title: String,
@@ -142,10 +153,11 @@ internal class LyricsController(
         coverUrl: String?,
     ) {
         videoIdAktif = videoId
-        // Respons lagu lama yang datang terlambat tidak boleh menimpa lagu aktif.
         muatJob?.cancel()
         terjemahJob?.cancel()
         memuatTerjemah = false
+        resolvedTarget = null
+        skippedAutoId = false
         if (videoId == null) {
             memuat = false
             muatUlang = null
@@ -188,19 +200,46 @@ internal class LyricsController(
         }
     }
 
-    /** Terjemahan dimuat saat mode aktif dan daftar baris sudah diketahui. */
+    /** Evaluasi ulang & muat terjemahan pintar (`off` / `auto` / `id` / `en`) di IO thread. */
     fun muatTerjemahan(videoId: String?) {
         terjemahJob?.cancel()
-        if (modeTerjemah == "off" || videoId == null || lirik == null) {
+        val curLirik = lirik
+        if (modeTerjemah == "off" || videoId == null || curLirik == null || curLirik.lines.isEmpty()) {
             memuatTerjemah = false
+            resolvedTarget = null
+            skippedAutoId = false
             if (modeTerjemah == "off") terjemahan = emptyList()
             return
         }
+        val modeSnapshot = modeTerjemah
+        // Tampilkan target Auto lebih cepat lewat detektor murni Rust sebelum request selesai.
+        if (modeSnapshot == "auto") {
+            val detected = runCatching {
+                detectLyricsAutoTargetFfi(curLirik.lines.map { it.text })
+            }.getOrNull()
+            resolvedTarget = detected
+            skippedAutoId = detected == null
+            if (detected == null) {
+                terjemahan = emptyList()
+                memuatTerjemah = false
+                return
+            }
+        } else {
+            resolvedTarget = modeSnapshot
+            skippedAutoId = false
+        }
+
         terjemahJob = scope.launch {
             memuatTerjemah = true
-            val hasil = model.terjemahLirik(videoId, modeTerjemah).getOrElse { emptyList() }
-            if (videoId != videoIdAktif) return@launch
-            terjemahan = hasil
+            val res = model.terjemahLirikDenganMode(videoId, modeSnapshot).getOrNull()
+            if (videoId != videoIdAktif || modeSnapshot != modeTerjemah) return@launch
+            if (res != null) {
+                resolvedTarget = res.resolvedTarget
+                skippedAutoId = res.skippedAutoId
+                terjemahan = res.lines
+            } else {
+                terjemahan = emptyList()
+            }
             memuatTerjemah = false
         }
     }
@@ -260,19 +299,24 @@ internal class LyricsController(
                 .onSuccess {
                     lirik = null
                     terjemahan = emptyList()
+                    resolvedTarget = null
+                    skippedAutoId = false
                     muatUlang?.invoke()
                 }
                 .onFailure { galat = model.pesanError(it) }
         }
     }
 
+    /** Siklus penuh: `auto` → `id` → `en` → `off` → `auto` (persisten ke SQLite `kaset-core`). */
     fun siklusTerjemah() {
-        modeTerjemah = when (modeTerjemah) {
-            "off" -> "id"
+        val berikut = when (modeTerjemah) {
+            "off" -> "auto"
+            "auto" -> "id"
             "id" -> "en"
             else -> "off"
         }
-        model.prefs.lyricTranslate = modeTerjemah
+        modeTerjemah = berikut
+        scope.launch { model.simpanModeTerjemahLirik(berikut) }
     }
 
     fun toggleLatin() {

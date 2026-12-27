@@ -2,6 +2,7 @@ package app.kaset.mobile.ui.player
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -9,7 +10,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -45,26 +45,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.kaset.mobile.audio.PlaybackUiState
 import app.kaset.mobile.data.bacaTeks
-import app.kaset.mobile.ui.ChamferShape
+import app.kaset.mobile.ui.Body12
+import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.KasetAppModel
 import app.kaset.mobile.ui.LoadingDot
-import app.kaset.mobile.ui.Mono10
 import app.kaset.mobile.ui.Tampilan
 import app.kaset.mobile.ui.theme.KasetLirikAccent
 import app.kaset.mobile.ui.theme.KasetLirikAccentInk
 import app.kaset.mobile.ui.theme.KasetLirikBg
 import app.kaset.mobile.ui.theme.KasetLirikMuted
 import app.kaset.mobile.ui.theme.KasetLirikTint
-import app.kaset.mobile.ui.theme.KasetSudut
 import app.kaset.mobile.ui.theme.KasetTepi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/**
- * Panel lirik — Fase 1 Polish: kontras dua tema (Terminal Malam & Kertas),
- * rel progres kiri 4dp, hierarki fokus 3-tingkat, jeda instrumental,
- * serta dek jempol satu tangan di bagian bawah.
- */
 @Composable
 fun LyricsPanel(
     state: PlaybackUiState,
@@ -84,7 +78,7 @@ fun LyricsPanel(
         if (uri == null) return@rememberLauncherForActivityResult
         bacaTeks(context, uri)
             .onSuccess { c.imporTeks(it) }
-            .onFailure { c.galat = it.message ?: "berkas LRC tidak bisa dibaca" }
+            .onFailure { c.galat = it.message ?: I18n.p("Berkas LRC tidak bisa dibaca", "Unable to read LRC file") }
     }
 
     LaunchedEffect(state.videoId) {
@@ -97,7 +91,6 @@ fun LyricsPanel(
 
     val aktifIndex = c.indeksAktif(state.positionMs)
 
-    // Auto-follow ke ~33% dari atas viewport.
     LaunchedEffect(aktifIndex, c.ikutOtomatis) {
         if (!c.ikutOtomatis) return@LaunchedEffect
         val tinggi = snapshotFlow { listState.layoutInfo.viewportSize.height }
@@ -112,8 +105,6 @@ fun LyricsPanel(
         }
     }
 
-    // Di Terminal Malam gunakan tint dominan cover yang di-clamp;
-    // di Terminal Kertas gunakan lembar kertas hangat (`KasetLirikTint`).
     val coverTint = rememberCoverTint(state.coverUrl)
     val tintTarget = if (Tampilan.darkTheme) coverTint else KasetLirikTint
     val tintHalus by animateColorAsState(
@@ -127,7 +118,6 @@ fun LyricsPanel(
             .fillMaxSize()
             .background(KasetLirikBg),
     ) {
-        // Perisai sentuh saudara di bawah sheet (anti klik-tembus & bersih untuk TalkBack).
         Box(
             Modifier
                 .matchParentSize()
@@ -143,7 +133,7 @@ fun LyricsPanel(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to tintHalus.copy(alpha = if (Tampilan.darkTheme) 0.90f else 0.95f),
+                        0.0f to tintHalus.copy(alpha = if (Tampilan.darkTheme) 0.88f else 0.92f),
                         0.48f to tintHalus.copy(alpha = 0.16f),
                         0.76f to KasetLirikBg,
                     ),
@@ -180,7 +170,9 @@ fun LyricsPanel(
                     c.opsiSekunderBuka = false
                     c.konfirmasiHapus = true
                 },
-                onKasetLyricGagal = { c.galat = "Tidak ada browser untuk membuka KasetLyric" },
+                onKasetLyricGagal = {
+                    c.galat = I18n.p("Tidak ada browser untuk membuka KasetLyric", "No browser available to open KasetLyric")
+                },
             )
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -227,6 +219,8 @@ fun LyricsPanel(
                         layarPenuh = c.layarPenuh,
                         offset = c.offset,
                         onSeek = onSeek,
+                        modeTerjemah = c.modeTerjemah,
+                        terjemahan = c.terjemahan,
                     )
                 }
 
@@ -234,30 +228,32 @@ fun LyricsPanel(
                     Row(
                         Modifier
                             .align(Alignment.BottomStart)
-                            .padding(horizontal = KasetTepi.Layar, vertical = 8.dp),
+                            .padding(horizontal = KasetTepi.Layar, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         LoadingDot()
                         Spacer(Modifier.width(8.dp))
-                        Text("MENERJEMAHKAN…", style = Mono10, color = KasetLirikMuted)
+                        Text(
+                            I18n.p("Menerjemahkan…", "Translating…"),
+                            style = Body12,
+                            color = KasetLirikMuted,
+                        )
                     }
                 }
 
-                // Tombol mengambang IKUTI LIRIK setelah pengguna scroll manual.
-                androidx.compose.animation.AnimatedVisibility(
+                AnimatedVisibility(
                     visible = c.sinkron && !c.ikutOtomatis,
                     enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.94f),
                     exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.94f),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 12.dp),
+                        .padding(bottom = 14.dp),
                 ) {
                     Row(
                         Modifier
-                            .defaultMinSize(minHeight = 44.dp)
-                            .clip(ChamferShape(KasetSudut.Kecil))
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(CircleShape)
                             .background(KasetLirikAccent)
-                            .border(1.dp, KasetLirikAccentInk, ChamferShape(KasetSudut.Kecil))
                             .clickable(role = Role.Button) {
                                 c.ikutOtomatis = true
                                 scope.launch {
@@ -274,7 +270,7 @@ fun LyricsPanel(
                                     }
                                 }
                             }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -285,8 +281,8 @@ fun LyricsPanel(
                                 .background(KasetLirikAccentInk),
                         )
                         Text(
-                            "IKUTI LIRIK",
-                            style = Mono10.copy(fontWeight = FontWeight.Bold),
+                            I18n.p("Ikuti lirik", "Follow lyrics"),
+                            style = Body12.copy(fontWeight = FontWeight.Bold),
                             color = KasetLirikAccentInk,
                         )
                     }
@@ -295,8 +291,8 @@ fun LyricsPanel(
 
             if (c.baris.isNotEmpty() && !c.sinkron) {
                 Text(
-                    "Lirik teks polos: tanpa penanda waktu.",
-                    style = Mono10,
+                    I18n.p("Lirik teks polos tanpa penanda waktu.", "Plain lyrics without timestamps."),
+                    style = Body12,
                     color = KasetLirikMuted,
                     modifier = Modifier.padding(
                         start = KasetTepi.Layar,
@@ -315,6 +311,8 @@ fun LyricsPanel(
                 latin = c.latin,
                 onToggleLatin = c::toggleLatin,
                 modeTerjemah = c.modeTerjemah,
+                resolvedTarget = c.resolvedTarget,
+                skippedAutoId = c.skippedAutoId,
                 onCycleTerjemah = c::siklusTerjemah,
                 ukuran = c.ukuran,
                 onCycleUkuran = c::siklusUkuran,

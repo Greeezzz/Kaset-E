@@ -1,7 +1,9 @@
 package app.kaset.mobile.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import app.kaset.mobile.ui.theme.KasetSudut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -96,18 +98,18 @@ fun TrackMenuSheet(
         Column(
             Modifier
                 .fillMaxWidth()
-                .background(KasetPanel)
-                .border(1.dp, KasetLine),
+                .clip(RoundedCornerShape(KasetSudut.Besar))
+                .background(KasetPanel),
         ) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Text(
-                    track.title.ifBlank { I18n.t("Lagu") },
+                    track.title.ifBlank { I18n.tc("Lagu", "Lagu") },
                     style = Body13.copy(fontWeight = FontWeight.SemiBold),
                     color = KasetInk,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(track.artist.ifBlank { "—" }, style = Mono10, color = KasetInkMuted, maxLines = 1)
+                Text(track.artist.ifBlank { "—" }, style = Body12, color = KasetInkMuted, maxLines = 1)
             }
             Box1()
             val jalankan: (() -> Unit) -> Unit = { blok ->
@@ -137,18 +139,18 @@ fun TrackMenuSheet(
                 }
             }
             Box1()
-            val tutup = I18n.t("Tutup")
+            val tutup = I18n.p("Tutup", "Close")
             Row(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = MinTouchTarget)
                     .clickable(role = Role.Button, onClick = onDismiss)
                     .semantics { contentDescription = tutup }
-                    .padding(horizontal = 14.dp),
+                    .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(tutup, style = Mono11.copy(fontWeight = FontWeight.Bold), color = KasetInkMuted)
+                Text(tutup, style = Body12.copy(fontWeight = FontWeight.SemiBold), color = KasetInkMuted)
             }
         }
     }

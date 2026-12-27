@@ -175,9 +175,8 @@ internal fun LyricsQuoteSheet(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 20.dp)
-                .clip(ChamferShape(KasetSudut.Sedang))
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(KasetSudut.Besar))
                 .background(KasetPanel)
-                .border(2.dp, KasetLineStrong, ChamferShape(KasetSudut.Sedang))
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -188,13 +187,13 @@ internal fun LyricsQuoteSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "STIKER KUTIPAN // C-60",
+                    I18n.p("Stiker Kutipan C-60", "C-60 Quote Sticker"),
                     fontFamily = BarlowCondensed,
-                    fontSize = 22.sp,
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     color = KasetInk,
                 )
-                QuoteActionBtn("TUTUP", accent = false, onClick = onTutup)
+                QuoteActionBtn(I18n.p("Tutup", "Close"), accent = false, onClick = onTutup)
             }
 
             Row(
@@ -203,13 +202,13 @@ internal fun LyricsQuoteSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "PILIH 1-3 BARIS (${terpilih.size}/3)",
-                    style = Mono10.copy(fontWeight = FontWeight.Bold),
+                    I18n.p("Pilih 1–3 baris (${terpilih.size}/3)", "Select 1–3 lines (${terpilih.size}/3)"),
+                    style = Mono10.copy(fontWeight = FontWeight.SemiBold),
                     color = KasetInkMuted,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    QuoteActionBtn("MALAM", accent = kartuGelap, onClick = { kartuGelap = true })
-                    QuoteActionBtn("KERTAS", accent = !kartuGelap, onClick = { kartuGelap = false })
+                    QuoteActionBtn(I18n.p("Gelap", "Dark"), accent = kartuGelap, onClick = { kartuGelap = true })
+                    QuoteActionBtn(I18n.p("Kertas", "Paper"), accent = !kartuGelap, onClick = { kartuGelap = false })
                 }
             }
 

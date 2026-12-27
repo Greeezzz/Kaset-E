@@ -7,72 +7,69 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 
 /**
- * Token tipografi terpusat (Material Typography + gaya khusus layar).
- *
- * Dipisah dari `Theme.kt` supaya ukuran/letter-spacing yang dipakai berulang di
- * dek kaset & panel lirik punya satu sumber. Nilai di sini identik dengan
- * sebelumnya — refactor struktural, bukan perubahan visual.
+ * Token tipografi Clean Modern — Plus Jakarta Sans untuk judul & display,
+ * Inter untuk isi & label UI, IBM Plex Mono ringan khusus timestamp/LCD.
  */
 val KasetTypography = Typography(
     displaySmall = TextStyle(
-        fontFamily = BarlowCondensed,
+        fontFamily = PlusJakartaSans,
         fontWeight = FontWeight.Bold,
-        fontSize = 38.sp,
-        letterSpacing = 0.6.sp,
+        fontSize = 32.sp,
+        letterSpacing = (-0.4).sp,
     ),
     titleMedium = TextStyle(
-        fontFamily = BarlowCondensed,
+        fontFamily = PlusJakartaSans,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        letterSpacing = 0.4.sp,
+        fontSize = 18.sp,
+        letterSpacing = (-0.1).sp,
     ),
     titleLarge = TextStyle(
-        fontFamily = BarlowCondensed,
+        fontFamily = PlusJakartaSans,
         fontWeight = FontWeight.Bold,
         fontSize = 22.sp,
-        letterSpacing = 0.4.sp,
+        letterSpacing = (-0.2).sp,
     ),
     headlineMedium = TextStyle(
-        fontFamily = BarlowCondensed,
+        fontFamily = PlusJakartaSans,
         fontWeight = FontWeight.Bold,
-        fontSize = 27.sp,
-        letterSpacing = 0.5.sp,
+        fontSize = 26.sp,
+        letterSpacing = (-0.3).sp,
     ),
     bodyMedium = TextStyle(
-        fontFamily = IbmPlexSans,
+        fontFamily = Inter,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
     ),
     bodySmall = TextStyle(
-        fontFamily = IbmPlexSans,
+        fontFamily = Inter,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
     ),
     labelSmall = TextStyle(
-        fontFamily = IbmPlexMono,
+        fontFamily = Inter,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        letterSpacing = 1.2.sp,
+        letterSpacing = 0.1.sp,
     ),
     labelMedium = TextStyle(
-        fontFamily = IbmPlexMono,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 11.sp,
-        letterSpacing = 1.sp,
-    ),
-    labelLarge = TextStyle(
-        fontFamily = IbmPlexMono,
+        fontFamily = Inter,
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
-        letterSpacing = 0.8.sp,
+        letterSpacing = 0.1.sp,
+    ),
+    labelLarge = TextStyle(
+        fontFamily = Inter,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        letterSpacing = 0.sp,
     ),
 )
 
 /** Judul lagu pada label kaset fisik. */
 val CassetteTitle = TextStyle(
-    fontFamily = BarlowCondensed,
+    fontFamily = PlusJakartaSans,
     fontWeight = FontWeight.Bold,
-    fontSize = 18.sp,
+    fontSize = 16.sp,
     lineHeight = 20.sp,
 )
 
@@ -80,27 +77,31 @@ val CassetteTitle = TextStyle(
 val Lcd15 = TextStyle(
     fontFamily = IbmPlexMono,
     fontSize = 15.sp,
-    letterSpacing = 0.5.sp,
+    letterSpacing = 0.4.sp,
+    fontFeatureSettings = "tnum",
 )
 
 /** Baris lirik utama — ukuran mengikuti preferensi teks, bobot mengikuti aktif. */
 fun lyricLineStyle(ukuran: TextUnit, aktif: Boolean): TextStyle = TextStyle(
-    fontFamily = IbmPlexSans,
+    fontFamily = PlusJakartaSans,
     fontWeight = if (aktif) FontWeight.Bold else FontWeight.SemiBold,
     fontSize = ukuran,
     lineHeight = ukuran * 1.35f,
+    letterSpacing = (-0.2).sp,
 )
 
 /** Baris romanisasi/tulisan asli di bawah lirik utama. */
 val LyricRoman = TextStyle(
-    fontFamily = IbmPlexMono,
-    fontSize = 11.sp,
-    letterSpacing = 0.4.sp,
+    fontFamily = Inter,
+    fontWeight = FontWeight.Medium,
+    fontSize = 12.sp,
+    lineHeight = 16.sp,
 )
 
 /** Baris terjemahan di bawah lirik utama. */
 val LyricTranslation = TextStyle(
-    fontFamily = IbmPlexSans,
-    fontSize = 12.sp,
-    lineHeight = 16.sp,
+    fontFamily = Inter,
+    fontWeight = FontWeight.Normal,
+    fontSize = 13.sp,
+    lineHeight = 18.sp,
 )

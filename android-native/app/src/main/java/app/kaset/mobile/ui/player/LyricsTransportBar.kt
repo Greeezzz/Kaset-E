@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -23,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -44,31 +43,30 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.kaset.mobile.audio.PlaybackUiState
-import app.kaset.mobile.ui.ChamferShape
+import app.kaset.mobile.ui.Body12
 import app.kaset.mobile.ui.I18n
 import app.kaset.mobile.ui.IconBtn
 import app.kaset.mobile.ui.KasetIcons
 import app.kaset.mobile.ui.KasetMotion
-import app.kaset.mobile.ui.Mono10
+import app.kaset.mobile.ui.Mono12
 import app.kaset.mobile.ui.formatWaktu
 import app.kaset.mobile.ui.semantikSeek
+import app.kaset.mobile.ui.theme.KasetAccent
 import app.kaset.mobile.ui.theme.KasetLirikAccent
 import app.kaset.mobile.ui.theme.KasetLirikAccentInk
 import app.kaset.mobile.ui.theme.KasetLirikAccentText
 import app.kaset.mobile.ui.theme.KasetLirikBg
-import app.kaset.mobile.ui.theme.KasetLirikBorder
 import app.kaset.mobile.ui.theme.KasetLirikMuted
 import app.kaset.mobile.ui.theme.KasetLirikPanel
 import app.kaset.mobile.ui.theme.KasetLirikPill
-import app.kaset.mobile.ui.theme.KasetLirikSegFill
 import app.kaset.mobile.ui.theme.KasetLirikText
 import app.kaset.mobile.ui.theme.KasetLirikTrack
-import app.kaset.mobile.ui.theme.KasetSudut
 import app.kaset.mobile.ui.theme.KasetTepi
 
-/** Tombol cepat dek jempol (target sentuh minimum 44dp). */
+/** Pill cepat dek jempol (target sentuh minimum 48dp). */
 @Composable
 private fun ThumbPill(
     label: String,
@@ -93,34 +91,30 @@ private fun ThumbPill(
     }
     Box(
         modifier
-            .defaultMinSize(minHeight = 44.dp)
-            .clip(ChamferShape(KasetSudut.Kecil))
-            .background(if (aktif) KasetLirikAccent else KasetLirikPill)
-            .border(
-                1.dp,
-                if (aktif) KasetLirikAccentInk else KasetLirikBorder,
-                ChamferShape(KasetSudut.Kecil),
-            )
-            .then(interaksi)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            .defaultMinSize(minHeight = 48.dp)
+            .then(interaksi),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            style = Mono10.copy(fontWeight = FontWeight.Bold),
-            color = if (aktif) KasetLirikAccentInk else KasetLirikText,
-            maxLines = 1,
-        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(36.dp)
+                .clip(CircleShape)
+                .background(if (aktif) KasetLirikAccent else KasetLirikPill)
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                style = Body12.copy(fontWeight = FontWeight.SemiBold),
+                color = if (aktif) KasetLirikAccentInk else KasetLirikText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
-/**
- * Dek jempol satu tangan di kaki panel lirik:
- * - Laci kalibrasi offset (`-500 / -100 / 0 / +100 / +500 ms`) dapat dibuka-tutup
- * - Baris cepat: `TERJEMAH`, `LATIN`/`AKSARA`, `KALIBRASI`, `S/M/L`
- * - Seekbar + waktu kini & total
- * - Baris transport lengkap: `PREV` / `PLAY-PAUSE` / `NEXT`
- */
 @Composable
 internal fun LyricsTransportBar(
     state: PlaybackUiState,
@@ -131,6 +125,8 @@ internal fun LyricsTransportBar(
     latin: Boolean,
     onToggleLatin: () -> Unit,
     modeTerjemah: String,
+    resolvedTarget: String?,
+    skippedAutoId: Boolean,
     onCycleTerjemah: () -> Unit,
     ukuran: Int,
     onCycleUkuran: () -> Unit,
@@ -154,14 +150,7 @@ internal fun LyricsTransportBar(
             .fillMaxWidth()
             .background(KasetLirikPanel),
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(KasetLirikBorder),
-        )
-
-        // Laci kalibrasi offset tepat di atas dek jempol.
+        // Laci kalibrasi offset
         AnimatedVisibility(
             visible = kalibrasiBuka,
             enter = expandVertically(KasetMotion.tweenSpec()) + fadeIn(KasetMotion.tweenSpec()),
@@ -180,23 +169,23 @@ internal fun LyricsTransportBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "KALIBRASI OFFSET",
-                        style = Mono10.copy(fontWeight = FontWeight.Bold),
+                        I18n.p("Kalibrasi offset", "Sync calibration"),
+                        style = Body12.copy(fontWeight = FontWeight.SemiBold),
                         color = KasetLirikMuted,
                     )
                     Text(
                         labelOffset(offset),
-                        style = Mono10.copy(fontWeight = FontWeight.Bold),
+                        style = Mono12.copy(fontWeight = FontWeight.Bold),
                         color = KasetLirikAccentText,
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item { ThumbPill("-500", false, { onOffset(-500) }) }
-                    item { ThumbPill("-100", false, { onOffset(-100) }) }
-                    item { ThumbPill("0ms", offset != 0L, { onOffset(-offset) }) }
-                    item { ThumbPill("+100", false, { onOffset(100) }) }
-                    item { ThumbPill("+500", false, { onOffset(500) }) }
+                Spacer(Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item { ThumbPill("-500", false, { onOffset(-500) }, Modifier.width(64.dp)) }
+                    item { ThumbPill("-100", false, { onOffset(-100) }, Modifier.width(64.dp)) }
+                    item { ThumbPill("0 ms", offset != 0L, { onOffset(-offset) }, Modifier.width(64.dp)) }
+                    item { ThumbPill("+100", false, { onOffset(100) }, Modifier.width(64.dp)) }
+                    item { ThumbPill("+500", false, { onOffset(500) }, Modifier.width(64.dp)) }
                 }
             }
         }
@@ -204,41 +193,33 @@ internal fun LyricsTransportBar(
         Column(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = KasetTepi.Layar, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = KasetTepi.Layar, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Baris kontrol harian cepat (semua >= 44dp).
+            // Baris kontrol cepat: Terjemah (Off/Auto/ID/EN), Latin/Aksara, Kalibrasi, S/M/L
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 ThumbPill(
-                    label = when (modeTerjemah) {
-                        "id" -> "TR: ID"
-                        "en" -> "TR: EN"
-                        else -> "TR: OFF"
-                    },
+                    label = labelModeTerjemah(modeTerjemah, resolvedTarget, skippedAutoId),
                     aktif = modeTerjemah != "off",
                     onClick = onCycleTerjemah,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1.35f),
                 )
                 ThumbPill(
-                    label = if (latin) "LATIN" else "AKSARA",
+                    label = if (latin) "Latin" else I18n.p("Aksara", "Script"),
                     aktif = latin,
                     onClick = onToggleLatin,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.95f),
                 )
                 ThumbPill(
-                    label = "KALIBRASI",
+                    label = I18n.p("Kalibrasi", "Sync"),
                     aktif = kalibrasiBuka,
                     onClick = onToggleKalibrasi,
-                    modifier = Modifier.weight(1.15f),
+                    modifier = Modifier.weight(1f),
                     sebagaiSwitch = true,
-                    switchDesc = if (kalibrasiBuka) {
-                        I18n.p("Terbuka", "Open")
-                    } else {
-                        I18n.p("Tertutup", "Closed")
-                    },
+                    switchDesc = if (kalibrasiBuka) I18n.p("Terbuka", "Open") else I18n.p("Tertutup", "Closed"),
                 )
                 ThumbPill(
                     label = when (ukuran) {
@@ -248,11 +229,11 @@ internal fun LyricsTransportBar(
                     },
                     aktif = false,
                     onClick = onCycleUkuran,
-                    modifier = Modifier.width(46.dp),
+                    modifier = Modifier.width(48.dp),
                 )
             }
 
-            // Seekbar tipis dengan waktu kini dan total.
+            // Seekbar tipis membulat dengan fill kuning
             val pecahanSeek = seret ?: if (durasi > 0) {
                 (state.positionMs.toFloat() / durasi.toFloat()).coerceIn(0f, 1f)
             } else 0f
@@ -264,16 +245,16 @@ internal fun LyricsTransportBar(
             ) {
                 Text(
                     formatWaktu(posisiTampil),
-                    style = Mono10,
+                    style = Mono12,
                     color = KasetLirikMuted,
                     modifier = Modifier
-                        .width(40.dp)
+                        .width(42.dp)
                         .clearAndSetSemantics {},
                 )
                 Box(
                     Modifier
                         .weight(1f)
-                        .height(32.dp)
+                        .height(34.dp)
                         .semantikSeek(
                             pecahan = pecahanSeek,
                             posisiMs = posisiTampil,
@@ -307,30 +288,31 @@ internal fun LyricsTransportBar(
                         Modifier
                             .fillMaxWidth()
                             .height(4.dp)
-                            .clip(RectangleShape)
+                            .clip(CircleShape)
                             .background(KasetLirikTrack),
                     ) {
                         Box(
                             Modifier
                                 .fillMaxWidth(pecahanSeek)
                                 .height(4.dp)
-                                .background(KasetLirikSegFill),
+                                .clip(CircleShape)
+                                .background(KasetAccent),
                         )
                     }
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
                     formatWaktu(durasi),
-                    style = Mono10,
+                    style = Mono12,
                     color = KasetLirikMuted,
                     modifier = Modifier.clearAndSetSemantics {},
                 )
             }
 
-            // Transport lengkap: PREV / PLAY-PAUSE / NEXT.
+            // Transport pill bersih: Prev / Play-Pause / Next
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconBtn(
@@ -347,17 +329,12 @@ internal fun LyricsTransportBar(
                     Modifier
                         .weight(1f)
                         .height(48.dp)
-                        .clip(ChamferShape(KasetSudut.Kecil))
+                        .clip(CircleShape)
                         .background(KasetLirikAccent)
-                        .border(1.dp, KasetLirikAccentInk, ChamferShape(KasetSudut.Kecil))
                         .semantics(mergeDescendants = true) {
                             role = Role.Button
                             onClick(
-                                label = if (state.isPlaying) {
-                                    I18n.p("Jeda", "Pause")
-                                } else {
-                                    I18n.p("Putar", "Play")
-                                },
+                                label = if (state.isPlaying) I18n.p("Jeda", "Pause") else I18n.p("Putar", "Play"),
                             ) {
                                 onToggle()
                                 true
@@ -377,13 +354,13 @@ internal fun LyricsTransportBar(
                     ) {
                         Icon(
                             if (state.isPlaying) KasetIcons.Pause else KasetIcons.Play,
-                            contentDescription = if (state.isPlaying) "Jeda" else "Putar",
+                            contentDescription = if (state.isPlaying) I18n.p("Jeda", "Pause") else I18n.p("Putar", "Play"),
                             tint = KasetLirikAccentInk,
                             modifier = Modifier.size(20.dp),
                         )
                         Text(
-                            if (state.isPlaying) "JEDA" else "PUTAR",
-                            style = Mono10.copy(fontWeight = FontWeight.Bold),
+                            if (state.isPlaying) I18n.p("Jeda", "Pause") else I18n.p("Putar", "Play"),
+                            style = Body12.copy(fontWeight = FontWeight.Bold),
                             color = KasetLirikAccentInk,
                         )
                     }
