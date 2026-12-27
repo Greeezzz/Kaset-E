@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.kaset.mobile",
+      "sha256_cert_fingerprints": [
+        "F5:C2:F2:B5:6D:FC:F2:7D:BA:B8:02:D7:1E:30:1D:D6:7B:D3:3D:61:6F:AB:88:05:65:D1:43:29:4E:B7:A7:67"
+      ]
+    }
+  }
+]
