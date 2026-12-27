@@ -17,12 +17,13 @@ use crate::audio::PlaybackStatus;
 use crate::{anim, assets, covers, theme, ui, Root};
 
 /// Ukuran isi jendela mini (px logis).
-const LEBAR: f32 = 420.0;
-const TINGGI: f32 = 128.0;
+const LEBAR: f32 = 432.0;
+const TINGGI: f32 = 124.0;
+/// Tinggi mode lirik ringkas 2 baris: cukup lega untuk kartu lirik + progress bar.
+const TINGGI_LIRIK: f32 = 186.0;
 /// Tinggi mode lirik diperluas: lebar tetap, jendela memanjang ke bawah.
-const TINGGI_DIPERLUAS: f32 = 340.0;
-const COVER: f32 = 72.0;
-const COVER_LIRIK: f32 = 64.0;
+const TINGGI_DIPERLUAS: f32 = 388.0;
+const COVER: f32 = 60.0;
 const TINGGI_AREA_LIRIK_DIPERLUAS: f32 = 250.0;
 /// Anggaran tinggi satu baris untuk menghitung jumlah baris dari tinggi area.
 const ANGGARAN_BARIS_LIRIK: f32 = 34.0;
@@ -141,6 +142,16 @@ mod jendela {
 const JEDA_JENDELA: Duration = Duration::from_millis(80);
 
 impl Root {
+    fn tinggi_mini(&self) -> f32 {
+        if !self.mini_lyrics {
+            TINGGI
+        } else if self.mini_expanded {
+            TINGGI_DIPERLUAS
+        } else {
+            TINGGI_LIRIK
+        }
+    }
+
     pub(crate) fn masuk_mini(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.mini.is_some() {
             return;
@@ -175,11 +186,7 @@ impl Root {
             window.toggle_fullscreen();
         }
         let hwnd = jendela::gagang(window);
-        let tinggi_awal = if self.mini_lyrics && self.mini_expanded {
-            TINGGI_DIPERLUAS
-        } else {
-            TINGGI
-        };
+        let tinggi_awal = self.tinggi_mini();
         cx.spawn_in(window, async move |_, cx| {
             if fullscreen || maximized {
                 cx.background_executor().timer(JEDA_JENDELA).await;
@@ -278,11 +285,7 @@ impl Root {
             "mini.lyrics",
             if self.mini_lyrics { "1" } else { "0" },
         );
-        let tinggi = if self.mini_lyrics && self.mini_expanded {
-            TINGGI_DIPERLUAS
-        } else {
-            TINGGI
-        };
+        let tinggi = self.tinggi_mini();
         window.resize(size(px(LEBAR), px(tinggi)));
         if self.mini_lyrics && matches!(self.lyrics_state, crate::lyrics::LyricsState::Idle) {
             if let Some(track) = self.selected_track.clone() {
@@ -303,11 +306,7 @@ impl Root {
             "mini.expanded",
             if self.mini_expanded { "1" } else { "0" },
         );
-        let tinggi = if self.mini_expanded {
-            TINGGI_DIPERLUAS
-        } else {
-            TINGGI
-        };
+        let tinggi = self.tinggi_mini();
         window.resize(size(px(LEBAR), px(tinggi)));
         cx.notify();
     }
@@ -349,7 +348,7 @@ impl Root {
     }
 }
 
-/// Tombol ikon kotak yang ikut urutan `Tab`.
+/// Tombol ikon Clean Modern yang ikut urutan `Tab` (Play/Pause bulat).
 #[allow(clippy::too_many_arguments)]
 fn tombol(
     id: &'static str,
@@ -363,16 +362,20 @@ fn tombol(
     let el = div()
         .id(id)
         .flex_none()
-        .w(px(if utama { 36.0 } else { 32.0 }))
-        .h(px(32.0))
+        .w(px(if utama { 30.0 } else { 26.0 }))
+        .h(px(if utama { 30.0 } else { 26.0 }))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(theme::r_micro())
+        .rounded(if utama {
+            theme::r_pill()
+        } else {
+            theme::r_sm()
+        })
         .cursor_pointer()
         .when(utama, |el| el.bg(theme::accent()).hover(|s| s.opacity(0.9)))
         .when(!utama, |el| el.hover(|s| s.bg(theme::panel_2())))
-        .child(assets::icon(ikon, 17.0, warna));
+        .child(assets::icon(ikon, if utama { 14.0 } else { 15.0 }, warna));
     ui::tombol_kb(el, root, ui::Lapisan::Dasar, ui::Ukur::Tetap, cx, aksi)
 }
 
@@ -435,8 +438,14 @@ fn render_lirik(root: &Root) -> gpui::Div {
     let dasar = div()
         .flex_none()
         .w_full()
-        .h(px(32.0))
+        .h(px(54.0))
         .min_w(px(0.0))
+        .px_3()
+        .py_2()
+        .rounded(theme::r_md())
+        .bg(theme::panel_2())
+        .border_l(px(3.0))
+        .border_color(theme::accent())
         .overflow_hidden()
         .flex()
         .flex_col()
@@ -464,60 +473,53 @@ fn render_lirik(root: &Root) -> gpui::Div {
         None => ("♪".to_string(), None, false),
     };
 
-    let mut baris_aktif = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
+    let baris_aktif = div()
+        .w_full()
         .min_w(px(0.0))
         .overflow_hidden()
-        .child(
-            div()
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .line_clamp(1)
-                .text_ellipsis()
-                .text_size(theme::ts_body())
-                .line_height(px(15.0))
-                .font_family(theme::font_body())
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(if ada_aktif {
-                    theme::ink()
-                } else {
-                    theme::muted()
-                })
-                .child(SharedString::from(teks_aktif)),
-        );
-    if let Some(roman) = roman_aktif {
-        baris_aktif = baris_aktif.child(
-            div()
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .line_clamp(1)
-                .text_ellipsis()
-                .text_size(theme::ts_label())
-                .line_height(px(15.0))
-                .font_family(theme::font_mono())
-                .text_color(theme::muted())
-                .child(SharedString::from(roman)),
-        );
-    }
+        .whitespace_nowrap()
+        .line_clamp(1)
+        .text_size(px(13.5))
+        .line_height(px(18.0))
+        .font_family(theme::font_display())
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(if ada_aktif {
+            theme::ink()
+        } else {
+            theme::muted()
+        })
+        .child(SharedString::from(teks_aktif));
 
-    let teks_kedua = compact
-        .next
-        .map(|idx| teks_baris_ke(root, parsed, idx).utama);
+    // Baris kedua: bacaan latin (jika mode Latin aktif) atau baris lirik
+    // berikutnya agar tidak pernah bertabrakan horizontal dengan baris utama.
+    let (teks_kedua, adalah_latin) = if let Some(roman) = roman_aktif {
+        (Some(roman), true)
+    } else {
+        (
+            compact
+                .next
+                .map(|idx| teks_baris_ke(root, parsed, idx).utama),
+            false,
+        )
+    };
+
     let mut strip = dasar.child(baris_aktif);
     if let Some(teks) = teks_kedua {
         strip = strip.child(
             div()
+                .w_full()
                 .min_w(px(0.0))
                 .overflow_hidden()
+                .whitespace_nowrap()
                 .line_clamp(1)
-                .text_ellipsis()
-                .text_size(theme::ts_meta())
-                .line_height(px(14.0))
+                .text_size(if adalah_latin { px(11.5) } else { px(12.0) })
+                .line_height(px(15.0))
                 .font_family(theme::font_body())
-                .text_color(theme::muted())
+                .text_color(if adalah_latin {
+                    theme::accent_text().opacity(0.85)
+                } else {
+                    theme::muted()
+                })
                 .child(SharedString::from(teks)),
         );
     }
@@ -558,8 +560,8 @@ fn baris_normal(teks: &str, opasitas: f32) -> gpui::Div {
                 .w_full()
                 .min_w(px(0.0))
                 .overflow_hidden()
+                .whitespace_nowrap()
                 .line_clamp(1)
-                .text_ellipsis()
                 .text_size(px(15.0))
                 .line_height(px(20.0))
                 .font_family(theme::font_body())
@@ -587,11 +589,11 @@ fn baris_aktif_diperluas(
                 .w_full()
                 .min_w(px(0.0))
                 .overflow_hidden()
+                .whitespace_nowrap()
                 .line_clamp(1)
-                .text_ellipsis()
                 .text_size(px(18.0))
                 .line_height(px(23.0))
-                .font_family(theme::font_body())
+                .font_family(theme::font_display())
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(theme::ink())
                 .child(SharedString::from(baris.utama.clone())),
@@ -602,8 +604,8 @@ fn baris_aktif_diperluas(
                 .w_full()
                 .min_w(px(0.0))
                 .overflow_hidden()
+                .whitespace_nowrap()
                 .line_clamp(1)
-                .text_ellipsis()
                 .text_size(px(13.0))
                 .line_height(px(17.0))
                 .font_family(theme::font_body())
@@ -796,7 +798,7 @@ pub(crate) fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> An
         return div().into_any_element();
     };
     let lirik_on = root.mini_lyrics;
-    let ukuran_sampul = if lirik_on { COVER_LIRIK } else { COVER };
+    let ukuran_sampul = COVER;
     let memutar = matches!(root.audio_snap.status, PlaybackStatus::Playing);
     let lagu = root.selected_track.as_ref();
     let total = lagu.and_then(|t| t.duration_ms).unwrap_or(0);
@@ -809,12 +811,18 @@ pub(crate) fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> An
     } else {
         0.0
     };
-    let judul = lagu.map_or_else(|| "Belum ada lagu".to_string(), |t| t.title.clone());
+    let judul = lagu.map_or_else(
+        || root.bi("Belum ada lagu", "No track playing").to_string(),
+        |t| t.title.clone(),
+    );
     let artis = match &root.audio_snap.status {
-        PlaybackStatus::Error(_) => "GAGAL MEMUTAR".to_string(),
-        _ if root.resolving_track_id.is_some() => "MEMUAT…".to_string(),
+        PlaybackStatus::Error(_) => root.bi("Gagal memutar", "Playback failed").to_string(),
+        _ if root.resolving_track_id.is_some() => root.bi("Memuat…", "Loading…").to_string(),
         _ => lagu.map_or_else(
-            || "Pilih lagu untuk mulai".to_string(),
+            || {
+                root.bi("Pilih lagu untuk mulai", "Pick a track to start")
+                    .to_string()
+            },
             |t| t.artist.clone(),
         ),
     };
@@ -824,8 +832,9 @@ pub(crate) fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> An
         .flex_none()
         .w(px(ukuran_sampul))
         .h(px(ukuran_sampul))
+        .rounded(theme::r_md())
         .border_1()
-        .border_color(theme::line_strong())
+        .border_color(theme::line())
         .overflow_hidden()
         .map(|el| match lagu {
             Some(t) => el.child(covers::art(
@@ -847,9 +856,9 @@ pub(crate) fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> An
             .line_height(px(14.0))
             .font_family(theme::font_body())
             .text_color(theme::muted())
+            .whitespace_nowrap()
             .line_clamp(1)
             .overflow_hidden()
-            .text_ellipsis()
             .hover(|s| s.text_color(theme::accent_text()))
             .child(SharedString::from(artis)),
         root,
@@ -1003,13 +1012,13 @@ pub(crate) fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> An
         .min_w(px(0.0))
         .flex()
         .flex_col()
-        .justify_between()
-        .h(px(ukuran_sampul))
+        .gap_1p5()
         .overflow_hidden()
         .child(
             div()
                 .flex()
                 .flex_col()
+                .gap(px(1.0))
                 .w_full()
                 .min_w(px(0.0))
                 .overflow_hidden()
@@ -1017,16 +1026,15 @@ pub(crate) fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> An
                     div()
                         .flex_none()
                         .w_full()
-                        .text_size(theme::ts_body())
-                        // Tinggi baris eksplisit: tanpa ini glyph CJK/emoji terpotong
-                        // saat info dibatasi tinggi sampul.
-                        .line_height(px(18.0))
-                        .font_family(theme::font_body())
+                        .text_size(px(14.0))
+                        // Tinggi baris eksplisit: tanpa ini glyph CJK/emoji terpotong.
+                        .line_height(px(19.0))
+                        .font_family(theme::font_display())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme::ink())
                         .overflow_hidden()
+                        .whitespace_nowrap()
                         .line_clamp(1)
-                        .text_ellipsis()
                         .child(SharedString::from(judul)),
                 )
                 .child(
@@ -1075,8 +1083,16 @@ pub(crate) fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> An
             div()
                 .w_full()
                 .h(px(4.0))
+                .rounded_full()
+                .overflow_hidden()
                 .bg(theme::seg_empty())
-                .child(div().h_full().w(gpui::relative(frac)).bg(theme::seg_fill())),
+                .child(
+                    div()
+                        .h_full()
+                        .w(gpui::relative(frac))
+                        .rounded_full()
+                        .bg(theme::seg_fill()),
+                ),
         );
 
     let baris_atas = div()
@@ -1099,26 +1115,23 @@ pub(crate) fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> An
             "--:--".into()
         }));
 
-    let (pad_y, jarak) = if lirik_on { (3.0, 3.0) } else { (12.0, 8.0) };
     let mut dek = div()
         .flex_1()
         .flex()
         .flex_col()
         .justify_between()
-        .py(px(pad_y))
-        .gap(px(jarak))
+        .py_3()
+        .gap_2p5()
         .bg(theme::panel())
-        .border_t_2()
-        .border_color(theme::accent())
-        .child(div().px(px(12.0)).child(baris_atas));
+        .child(div().px_3p5().child(baris_atas));
     if lirik_on {
         if root.mini_expanded {
             // Area lirik penuh selebar jendela supaya pita aktif sampai tepi.
             dek = dek.child(render_lirik_diperluas(root, window));
         } else {
-            dek = dek.child(div().px(px(12.0)).child(render_lirik(root)));
+            dek = dek.child(div().px_3p5().child(render_lirik(root)));
         }
     }
-    dek.child(div().px(px(12.0)).w_full().child(baris_waktu))
+    dek.child(div().px_3p5().w_full().child(baris_waktu))
         .into_any_element()
 }

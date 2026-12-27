@@ -23,13 +23,24 @@ impl Root {
                 self.t(kaset_core::i18n::Kunci::KasetLyricTip),
                 ToastKind::Info,
             ),
-            Err(e) => self.show_toast(format!("Gagal membuka browser: {e}"), ToastKind::Danger),
+            Err(e) => self.show_toast(
+                format!(
+                    "{}: {e}",
+                    self.bi("Gagal membuka browser", "Failed to open browser")
+                ),
+                ToastKind::Danger,
+            ),
         }
         cx.notify();
     }
 
-    /// Buka/tutup panel kanan pada tab tertentu.
+    /// Buka tampilan Lirik penuh di Main Stage; sembunyikan panel kanan sementara
+    /// bila preferensi `lyrics_autohide_right` aktif.
     pub(crate) fn buka_lirik_lebar(&mut self, cx: &mut Context<Self>) {
+        if !self.lyrics_open && self.lyrics_autohide_right {
+            self.lyrics_prev_panel_open = Some(self.panel_open);
+            self.panel_open = false;
+        }
         self.lyrics_open = true;
         self.lyrics_user_scrolled = false;
         if let Some(i) = self.lyrics_active {
@@ -44,8 +55,18 @@ impl Root {
         cx.notify();
     }
 
+    /// Keluar dari tampilan Lirik dan pulihkan status panel kanan sebelumnya.
+    pub(crate) fn keluar_lirik_bersih(&mut self) {
+        if self.lyrics_open {
+            self.lyrics_open = false;
+            if let Some(prev) = self.lyrics_prev_panel_open.take() {
+                self.panel_open = prev;
+            }
+        }
+    }
+
     pub(crate) fn tutup_lirik_lebar(&mut self, cx: &mut Context<Self>) {
-        self.lyrics_open = false;
+        self.keluar_lirik_bersih();
         cx.notify();
     }
 
@@ -57,9 +78,33 @@ impl Root {
         }
     }
 
+    pub(crate) fn toggle_sidebar_collapsed(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_collapsed = !self.sidebar_collapsed;
+        let _ = db::set_setting(
+            &self.state.db,
+            "ui.sidebar_collapsed",
+            if self.sidebar_collapsed { "1" } else { "0" },
+        );
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_lyrics_autohide_right(&mut self, cx: &mut Context<Self>) {
+        self.lyrics_autohide_right = !self.lyrics_autohide_right;
+        let _ = db::set_setting(
+            &self.state.db,
+            "ui.lyrics_autohide_right",
+            if self.lyrics_autohide_right { "1" } else { "0" },
+        );
+        cx.notify();
+    }
+
     pub(crate) fn toggle_queue_panel(&mut self, cx: &mut Context<Self>) {
         if self.panel_open && !self.right_now_playing && self.panel_tab == PanelTab::Queue {
-            self.right_now_playing = true;
+            if self.lyrics_open {
+                self.panel_open = false;
+            } else {
+                self.right_now_playing = true;
+            }
             cx.notify();
             return;
         }
@@ -89,8 +134,9 @@ impl Root {
         let title = track.title.clone();
         let artist = track.artist.clone();
         let durasi = track.duration_ms.map(|d| d as f64 / 1000.0);
+        let bahasa = self.bahasa_aktif();
         self.rt.spawn(async move {
-            let hasil = lyrics::muat(&state, &video_id, &title, &artist, durasi).await;
+            let hasil = lyrics::muat(&state, &video_id, &title, &artist, durasi, bahasa).await;
             if let Ok(mut g) = slot.lock() {
                 *g = Some((gen, hasil));
             }

@@ -230,7 +230,7 @@ fn baris_lagu(
         .gap_3()
         .pl_3()
         .pr_3()
-        .rounded(theme::r_micro())
+        .rounded(theme::r_md())
         .when(is_active || is_resolving, |el| el.bg(theme::accent_soft()))
         .when(!is_active && !is_resolving, |el| {
             el.hover(|s| s.bg(theme::panel_2()))
@@ -242,8 +242,8 @@ fn baris_lagu(
                     .left(px(0.0))
                     .top(px(8.0))
                     .bottom(px(8.0))
-                    .w(px(2.5))
-                    .rounded(px(3.0))
+                    .w(px(3.0))
+                    .rounded(theme::r_pill())
                     .bg(theme::accent()),
             )
         })
@@ -279,25 +279,31 @@ fn baris_lagu(
                         ),
                 )
                 .child(
-                    div().relative().flex_none().child(cover).child(
-                        div()
-                            .absolute()
-                            .top(px(8.0))
-                            .left(px(8.0))
-                            .size(px(20.0))
-                            .rounded(theme::r_micro())
-                            .bg(theme::accent())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            // Selalu ada di tree; tampil saat baris
-                            // di-hover (grup) atau sedang di-resolve.
-                            .when(!is_resolving, |el| {
-                                el.invisible()
-                                    .group_hover(grup_baris.clone(), |s| s.visible())
-                            })
-                            .child(assets::icon("play", 11.0, theme::accent_ink())),
-                    ),
+                    div()
+                        .relative()
+                        .flex_none()
+                        .rounded(theme::r_sm())
+                        .overflow_hidden()
+                        .child(cover)
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(7.0))
+                                .left(px(7.0))
+                                .size(px(22.0))
+                                .rounded_full()
+                                .bg(theme::accent())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                // Selalu ada di tree; tampil saat baris
+                                // di-hover (grup) atau sedang di-resolve.
+                                .when(!is_resolving, |el| {
+                                    el.invisible()
+                                        .group_hover(grup_baris.clone(), |s| s.visible())
+                                })
+                                .child(assets::icon("play", 11.0, theme::accent_ink())),
+                        ),
                 )
                 .child(
                     div()

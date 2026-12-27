@@ -66,24 +66,22 @@ fn label_btn(id: &'static str, label: &'static str, aktif: bool) -> gpui::Statef
     div()
         .id(id)
         .cursor_pointer()
-        .h(px(28.0))
-        .px_3()
+        .h(px(30.0))
+        .px_3p5()
         .flex()
         .items_center()
-        .rounded(theme::r_micro())
-        .font_family(theme::font_mono())
-        .text_size(theme::ts_label())
-        .font_weight(gpui::FontWeight::BOLD)
+        .rounded(theme::r_pill())
+        .font_family(theme::font_body())
+        .text_size(theme::ts_meta())
+        .font_weight(if aktif {
+            gpui::FontWeight::SEMIBOLD
+        } else {
+            gpui::FontWeight::MEDIUM
+        })
         .bg(if aktif {
             theme::accent()
         } else {
             theme::panel_2()
-        })
-        .border_1()
-        .border_color(if aktif {
-            theme::accent_ink()
-        } else {
-            theme::line_strong()
         })
         .text_color(if aktif {
             theme::accent_ink()
@@ -123,11 +121,11 @@ pub fn render(
     let judul = trk
         .as_ref()
         .map(|t| t.title.clone())
-        .unwrap_or_else(|| "BELUM ADA KASET".into());
+        .unwrap_or_else(|| root.bi("BELUM ADA KASET", "NO TAPE LOADED").into());
     let artis = trk
         .as_ref()
         .map(|t| t.artist.clone())
-        .unwrap_or_else(|| "BELUM ADA LAGU".into());
+        .unwrap_or_else(|| root.bi("BELUM ADA LAGU", "NO TRACK SELECTED").into());
     let seri = trk
         .as_ref()
         .map(|t| kode_seri(&t.video_id))
@@ -137,9 +135,9 @@ pub fn render(
         .and_then(|t| root.covers.path(&t.video_id).map(|p| p.to_path_buf()));
 
     let (led, led_warna) = if playing {
-        ("PUTAR", theme::lcd_ink())
+        (root.bi("PUTAR", "PLAY"), theme::lcd_ink())
     } else if paused {
-        ("JEDA", gpui::rgb(0xF2C900).into())
+        (root.bi("JEDA", "PAUSE"), gpui::rgb(0xF2C900).into())
     } else {
         ("STOP", gpui::rgb(0x949BA6).into())
     };
@@ -154,8 +152,8 @@ pub fn render(
     };
 
     let sisi = match (root.queue_active, root.queue_items.len()) {
-        (Some(i), total) if total > 1 && i >= total.div_ceil(2) => "SISI B",
-        _ => "SISI A",
+        (Some(i), total) if total > 1 && i >= total.div_ceil(2) => root.bi("SISI B", "SIDE B"),
+        _ => root.bi("SISI A", "SIDE A"),
     };
 
     let (nomor, total) = (root.queue_active, root.queue_items.len());
@@ -181,21 +179,21 @@ pub fn render(
         pakai_cover,
     };
 
-    // Hitung lebar bodi aman terhadap lebar & tinggi jendela (sidebar + padding).
-    let lebar_ruang = f32::from(jendela.width) - 340.0;
-    let lebar_bodi = kaset_deck::lebar_muat_dalam(lebar_ruang, f32::from(jendela.height));
+    // Hitung lebar bodi aman terhadap padding panel melayang, LCD, seek, dan tombol label.
+    let lebar_ruang = f32::from(jendela.width) - 380.0;
+    let tinggi_ruang = (f32::from(jendela.height) - 110.0).max(320.0);
+    let lebar_bodi = kaset_deck::lebar_muat_dalam(lebar_ruang, tinggi_ruang);
 
-    // Panel LCD.
+    // Panel LCD Clean Modern (sudut lembut, kontras fosfor tinggi).
     let lcd = div()
         .w_full()
         .px_4()
         .py_3()
+        .rounded(theme::r_lg())
         .flex()
         .flex_col()
         .gap_2()
         .bg(theme::lcd_bg())
-        .border_1()
-        .border_color(theme::line_strong())
         .child(
             div()
                 .flex()
@@ -269,12 +267,20 @@ pub fn render(
         .justify_center()
         .gap_2()
         .child(
-            label_btn("kaset-label-cover", "LABEL: COVER", pakai_cover)
-                .on_click(cx.listener(|this, _, _w, cx| this.set_kaset_label_cover(true, cx))),
+            label_btn(
+                "kaset-label-cover",
+                root.bi("Label Cover", "Cover Label"),
+                pakai_cover,
+            )
+            .on_click(cx.listener(|this, _, _w, cx| this.set_kaset_label_cover(true, cx))),
         )
         .child(
-            label_btn("kaset-label-pita", "LABEL: PITA", !pakai_cover)
-                .on_click(cx.listener(|this, _, _w, cx| this.set_kaset_label_cover(false, cx))),
+            label_btn(
+                "kaset-label-pita",
+                root.bi("Label Pita", "Tape Label"),
+                !pakai_cover,
+            )
+            .on_click(cx.listener(|this, _, _w, cx| this.set_kaset_label_cover(false, cx))),
         );
 
     let panel = div()
@@ -298,23 +304,22 @@ pub fn render(
         .child(
             div()
                 .flex_none()
-                .px_6()
-                .py_3()
+                .px_4()
+                .py_2()
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .border_b_1()
-                .border_color(theme::line())
                 .child(
                     div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::accent_text())
-                        .child("03 // DEK KASET"),
+                        .text_size(theme::ts_head())
+                        .font_family(theme::font_display())
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(theme::ink())
+                        .child(root.bi("Dek Kaset", "Tape Deck")),
                 )
                 .child(
-                    ui::ghost("kaset-tutup", "×  TUTUP")
+                    ui::ghost("kaset-tutup", root.bi("Tutup", "Close"))
                         .on_click(cx.listener(|this, _, _w, cx| this.tutup_kaset(cx))),
                 ),
         )
@@ -322,13 +327,14 @@ pub fn render(
             div()
                 .flex_1()
                 .min_h(px(0.0))
+                .w_full()
                 .flex()
                 .flex_col()
                 .items_center()
-                .justify_center()
-                .gap_4()
+                .gap_3p5()
                 .px_6()
-                .py_4()
+                .pt_2()
+                .pb_6()
                 .child(kaset_deck::kaset(data, lebar_bodi))
                 .child(panel),
         )

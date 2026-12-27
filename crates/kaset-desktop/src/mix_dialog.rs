@@ -29,7 +29,7 @@ pub fn buka(root: &mut Root) {
     let mut sumber = Vec::new();
     if let Ok(fav) = db::library::list_favorites(&root.state.db) {
         sumber.push(Sumber {
-            label: "FAVORIT".to_string(),
+            label: root.bi("Disukai", "Liked").to_string(),
             jumlah: fav.len(),
             tracks: fav,
         });
@@ -105,7 +105,10 @@ pub fn buat(root: &mut Root, cx: &mut Context<Root>) {
     let nama = st.nama.trim().to_string();
     if nama.is_empty() {
         root.mix = Some(MixState {
-            err: Some("Nama playlist wajib diisi.".into()),
+            err: Some(
+                root.bi("Nama playlist wajib diisi.", "Playlist name is required.")
+                    .into(),
+            ),
             ..st
         });
         cx.notify();
@@ -113,7 +116,10 @@ pub fn buat(root: &mut Root, cx: &mut Context<Root>) {
     }
     if st.dipilih.is_empty() {
         root.mix = Some(MixState {
-            err: Some("Pilih minimal satu sumber.".into()),
+            err: Some(
+                root.bi("Pilih minimal satu sumber.", "Select at least one source.")
+                    .into(),
+            ),
             ..st
         });
         cx.notify();
@@ -131,18 +137,34 @@ pub fn buat(root: &mut Root, cx: &mut Context<Root>) {
             Ok(rep) => {
                 root.load = crate::model::muat_playlist(&root.state);
                 root.jadwalkan_auto_sync();
-                root.show_toast(
-                    format!(
+                let msg = match root.bahasa_aktif() {
+                    kaset_core::i18n::Bahasa::Id => format!(
                         "Mix dibuat: {} lagu ({} dobel dilewati)",
                         rep.ditambahkan, rep.dobel
                     ),
-                    ToastKind::Ok,
-                );
+                    kaset_core::i18n::Bahasa::En => format!(
+                        "Mix created: {} tracks ({} duplicates skipped)",
+                        rep.ditambahkan, rep.dobel
+                    ),
+                };
+                root.show_toast(msg, ToastKind::Ok);
                 root.set_view(ActiveView::Playlist(pl.id), cx);
             }
-            Err(e) => root.show_toast(format!("Gagal mengisi mix: {e}"), ToastKind::Danger),
+            Err(e) => root.show_toast(
+                format!(
+                    "{}: {e}",
+                    root.bi("Gagal mengisi mix", "Failed to populate mix")
+                ),
+                ToastKind::Danger,
+            ),
         },
-        Err(e) => root.show_toast(format!("Gagal membuat playlist: {e}"), ToastKind::Danger),
+        Err(e) => root.show_toast(
+            format!(
+                "{}: {e}",
+                root.bi("Gagal membuat playlist", "Failed to create playlist")
+            ),
+            ToastKind::Danger,
+        ),
     }
     cx.notify();
 }
@@ -196,7 +218,10 @@ fn baris_sumber(
                 .text_xs()
                 .font_family(theme::font_mono())
                 .text_color(theme::muted())
-                .child(SharedString::from(format!("{jumlah} LAGU"))),
+                .child(SharedString::from(format!(
+                    "{jumlah} {}",
+                    root.bi("lagu", "tracks")
+                ))),
         );
     // B6: baris sumber bisa dipilih lewat Tab + Spasi/Enter.
     ui::tombol_kb(
@@ -264,11 +289,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .id("mix-card")
                 .w(px(620.0))
                 .max_h(px(660.0))
+                .rounded(theme::r_panel())
+                .overflow_hidden()
                 .flex()
                 .flex_col()
-                .bg(theme::panel())
+                .bg(theme::panel_2())
                 .border_1()
                 .border_color(theme::line())
+                .shadow_lg()
                 .child(
                     div()
                         .px_4()
@@ -281,10 +309,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .border_color(theme::line())
                         .child(
                             div()
-                                .text_xs()
-                                .font_family(theme::font_mono())
-                                .text_color(theme::accent_text())
-                                .child("MIX PLAYLIST // GABUNG SUMBER"),
+                                .text_size(theme::ts_title())
+                                .font_family(theme::font_display())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme::ink())
+                                .child(root.bi("Mix Playlist", "Mix Playlists")),
                         )
                         .child(ui::tombol_kb(
                             ui::ghost("mix-x", "×"),
@@ -309,9 +338,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .child(
                                     div()
                                         .text_xs()
-                                        .font_family(theme::font_mono())
+                                        .font_family(theme::font_body())
+                                        .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(theme::muted())
-                                        .child("NAMA PLAYLIST BARU"),
+                                        .child(root.bi("Nama playlist baru", "New playlist name")),
                                 )
                                 .child(
                                     div()
@@ -333,7 +363,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                             root.mix_caret,
                                             true,
                                             root.mix_tampil.clone(),
-                                            "Nama playlist…",
+                                            root.bi("Nama playlist…", "Playlist name…"),
                                             |r| match (&mut r.mix, &mut r.mix_caret) {
                                                 (Some(m), c) => Some((&mut m.nama, c)),
                                                 _ => None,
@@ -343,9 +373,12 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .child(
                                     div()
                                         .text_xs()
-                                        .font_family(theme::font_mono())
+                                        .font_family(theme::font_body())
                                         .text_color(theme::muted())
-                                        .child("KETIK UNTUK MENGUBAH // ENTER = BUAT"),
+                                        .child(root.bi(
+                                            "Ketik untuk mengubah · Enter untuk buat",
+                                            "Type to rename · Enter to create",
+                                        )),
                                 ),
                         )
                         .child(
@@ -356,9 +389,13 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .child(
                                     div()
                                         .text_xs()
-                                        .font_family(theme::font_mono())
+                                        .font_family(theme::font_body())
+                                        .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(theme::muted())
-                                        .child("SUMBER // CENTANG YANG DIGABUNG"),
+                                        .child(root.bi(
+                                            "Sumber · centang yang digabung",
+                                            "Sources · select playlists to merge",
+                                        )),
                                 )
                                 .child(daftar),
                         )
@@ -384,13 +421,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .child(
                                             div()
                                                 .text_xs()
-                                                .font_family(theme::font_mono())
+                                                .font_family(theme::font_body())
+                                                .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(if st.acak {
                                                     theme::accent_text()
                                                 } else {
                                                     theme::muted()
                                                 })
-                                                .child("ACAK URUTAN"),
+                                                .child(root.bi("Acak urutan", "Shuffle order")),
                                         ),
                                     root,
                                     ui::Lapisan::Modal,
@@ -412,9 +450,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                         .text_xs()
                                         .font_family(theme::font_mono())
                                         .text_color(theme::muted())
-                                        .child(SharedString::from(format!(
-                                            "ESTIMASI {unik} UNIK / {total_src} TOTAL"
-                                        ))),
+                                        .child(SharedString::from(match root.bahasa_aktif() {
+                                            kaset_core::i18n::Bahasa::Id => {
+                                                format!("Estimasi {unik} unik / {total_src} total")
+                                            }
+                                            kaset_core::i18n::Bahasa::En => {
+                                                format!("Est. {unik} unique / {total_src} total")
+                                            }
+                                        })),
                                 ),
                         )
                         .when_some(st.err.clone(), |el, err| {
@@ -433,7 +476,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .justify_end()
                                 .gap_2()
                                 .child(ui::tombol_kb(
-                                    ui::ghost("mix-batal", "BATAL"),
+                                    ui::ghost("mix-batal", root.bi("Batal", "Cancel")),
                                     root,
                                     ui::Lapisan::Modal,
                                     ui::Ukur::GHOST,
@@ -441,7 +484,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                     |this, _w, cx| this.mix_close(cx),
                                 ))
                                 .child(ui::tombol_kb(
-                                    ui::primary("mix-buat", "BUAT MIX"),
+                                    ui::primary("mix-buat", root.bi("Buat Mix", "Create Mix")),
                                     root,
                                     ui::Lapisan::Modal,
                                     ui::Ukur::PRIMARY,

@@ -104,12 +104,34 @@ impl ProgresPlaylist {
         }
     }
 
+    #[allow(dead_code)]
     pub fn label(&self) -> String {
         match self.status() {
             StatusPlaylist::Belum => "UNDUH".to_string(),
             StatusPlaylist::Mengunduh => format!("MENGUNDUH {}/{}", self.terunduh, self.total),
             StatusPlaylist::Selesai => "TERUNDUH".to_string(),
             StatusPlaylist::Parsial => format!("TERUNDUH {}/{}", self.terunduh, self.total),
+        }
+    }
+
+    pub fn label_lokal(&self, bahasa: kaset_core::i18n::Bahasa) -> String {
+        match (self.status(), bahasa) {
+            (StatusPlaylist::Belum, kaset_core::i18n::Bahasa::Id) => "Unduh".to_string(),
+            (StatusPlaylist::Belum, kaset_core::i18n::Bahasa::En) => "Download".to_string(),
+            (StatusPlaylist::Mengunduh, kaset_core::i18n::Bahasa::Id) => {
+                format!("Mengunduh {}/{}", self.terunduh, self.total)
+            }
+            (StatusPlaylist::Mengunduh, kaset_core::i18n::Bahasa::En) => {
+                format!("Downloading {}/{}", self.terunduh, self.total)
+            }
+            (StatusPlaylist::Selesai, kaset_core::i18n::Bahasa::Id) => "Terunduh".to_string(),
+            (StatusPlaylist::Selesai, kaset_core::i18n::Bahasa::En) => "Downloaded".to_string(),
+            (StatusPlaylist::Parsial, kaset_core::i18n::Bahasa::Id) => {
+                format!("Terunduh {}/{}", self.terunduh, self.total)
+            }
+            (StatusPlaylist::Parsial, kaset_core::i18n::Bahasa::En) => {
+                format!("Downloaded {}/{}", self.terunduh, self.total)
+            }
         }
     }
 }

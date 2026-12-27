@@ -69,7 +69,7 @@ impl Root {
         self.search_query.clear();
         self.search_note = None;
 
-        self.lyrics_open = false;
+        self.keluar_lirik_bersih();
         if self.view == ActiveView::Kaset && view != ActiveView::Kaset {
             self.sfx(SfxDek::TutupDek);
         }
@@ -93,8 +93,13 @@ impl Root {
                     None => {
                         self.selected_playlist = None;
                         self.tracks.clear();
-                        self.tracks_error =
-                            Some("Playlist tidak ditemukan (mungkin baru dihapus).".into());
+                        self.tracks_error = Some(
+                            self.bi(
+                                "Playlist tidak ditemukan (mungkin baru dihapus).",
+                                "Playlist not found (it may have been deleted).",
+                            )
+                            .into(),
+                        );
                         cx.notify();
                     }
                 }
@@ -116,7 +121,9 @@ impl Root {
             }
             ActiveView::Profile => {
                 self.selected_playlist = None;
+                self.profile_pin_picker_open = false;
                 crate::seasonal_ui::sinkron_hadiah_dev(self);
+                crate::seasonal_ui::muat_profil_cache(self);
                 self.ensure_anim_loop(cx);
                 cx.notify();
             }
@@ -180,7 +187,7 @@ impl Root {
             self.sfx(SfxDek::BukaDek);
         }
         // Lirik lebar menimpa area tengah; tutup supaya deknya kelihatan.
-        self.lyrics_open = false;
+        self.keluar_lirik_bersih();
         self.view = ActiveView::Kaset;
         self.search_state = SearchState::Idle;
         cx.notify();
@@ -201,10 +208,6 @@ impl Root {
         } else {
             format!("{:?}", self.view)
         }
-    }
-
-    pub(crate) fn open_collection(&mut self, view: ActiveView, cx: &mut Context<Self>) {
-        self.set_view(view, cx);
     }
 
     pub(crate) fn load_collection(&mut self, cx: &mut Context<Self>) {

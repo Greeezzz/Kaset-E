@@ -19,13 +19,14 @@ use crate::model::ActiveView;
 use crate::{border_draw, border_spec, theme, ui, Root};
 
 /// Katalog 6 event utama untuk pratinjau border & collectible di halaman Profil.
-const CATALOG_REWARDS: &[(&str, &str, &str)] = &[
-    ("winter", "2026", "18 Des – 31 Des"),
-    ("spring", "2026", "20 Mar – 2 Apr"),
-    ("summer", "2026", "21 Jun – 4 Jul"),
-    ("fall", "2026", "18 Okt – 31 Okt"),
-    ("ramadhan", "2026", "14 Hari · Indo"),
-    ("lebaran", "2026", "14 Hari · Indo"),
+/// `(kind, year, desc_id, desc_en)`
+const CATALOG_REWARDS: &[(&str, &str, &str, &str)] = &[
+    ("winter", "2026", "18 Des – 31 Des", "Dec 18 – Dec 31"),
+    ("spring", "2026", "20 Mar – 2 Apr", "Mar 20 – Apr 2"),
+    ("summer", "2026", "21 Jun – 4 Jul", "Jun 21 – Jul 4"),
+    ("fall", "2026", "18 Okt – 31 Okt", "Oct 18 – Oct 31"),
+    ("ramadhan", "2026", "14 Hari · Indo", "14 Days · ID"),
+    ("lebaran", "2026", "14 Hari · Indo", "14 Days · ID"),
 ];
 
 /// Warna aksen per jenis event (sesuai `SeasonalEventKind::accent_hex`).
@@ -172,23 +173,21 @@ pub fn avatar_with_border(
         })
 }
 
-/// Collectible badge / TapeStamp bertahun (mis. `WINTER '26`, `RAMADHAN '26`).
+/// Collectible badge / TapeStamp bertahun Clean Modern (mis. `Winter '26`, `Ramadhan '26`).
 pub fn tape_stamp(collectible_id: &str, unlocked: bool) -> impl IntoElement {
     let (kind, year) = parse_reward_id(collectible_id);
     let accent = event_accent_hsla(kind);
-    let label = if year.is_empty() {
-        kind.replace('_', " ").to_ascii_uppercase()
-    } else {
-        format!("{} {}", kind.to_ascii_uppercase(), short_year(year))
-    };
+    let label = label_title_bersih(kind, year);
 
     div()
-        .px(px(9.0))
-        .py(px(4.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(if unlocked { accent } else { theme::line() })
-        .bg(theme::panel_2())
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded(theme::r_pill())
+        .bg(if unlocked {
+            accent.opacity(0.14)
+        } else {
+            theme::panel_3()
+        })
         .flex()
         .flex_row()
         .items_center()
@@ -200,25 +199,49 @@ pub fn tape_stamp(collectible_id: &str, unlocked: bool) -> impl IntoElement {
         }))
         .child(
             div()
-                .text_xs()
-                .font_family(theme::font_mono())
-                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_size(theme::ts_label())
+                .font_family(theme::font_body())
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(if unlocked { theme::ink() } else { theme::dim() })
                 .child(label),
         )
 }
 
-/// Kartu Event Aktif Tactical/Industrial untuk layar Home Desktop:
-/// - Bar aksen kiri 3px (tanpa outline penuh yang mencolok)
-/// - Layout 2 kolom: kiri (Event + Progress + Milestone), kanan (3 Daily Quest)
-/// - Tombol cepat ke halaman Profil & Hadiah.
-pub fn seasonal_event_card(event: &ActiveSeasonalEvent, cx: &mut Context<Root>) -> Div {
+fn judul_misi_lokal(
+    q: &kaset_core::seasonal_event::DailyQuestStatus,
+    bahasa: kaset_core::i18n::Bahasa,
+) -> String {
+    match q.id.as_str() {
+        "listen_15m" => ui::bi(
+            bahasa,
+            "Dengerin musik 15 menit",
+            "Listen to music for 15 minutes",
+        )
+        .to_string(),
+        "play_3_tracks" => {
+            ui::bi(bahasa, "Putar 3 lagu berbeda", "Play 3 different tracks").to_string()
+        }
+        "interact_1" => ui::bi(
+            bahasa,
+            "Like atau tambah 1 lagu ke playlist",
+            "Like or add 1 track to a playlist",
+        )
+        .to_string(),
+        _ => q.title.clone(),
+    }
+}
+
+/// Kartu Event Aktif Clean Modern untuk layar Beranda Desktop.
+pub fn seasonal_event_card(
+    event: &ActiveSeasonalEvent,
+    bahasa: kaset_core::i18n::Bahasa,
+    cx: &mut Context<Root>,
+) -> Div {
     let accent = event_accent_hsla(event.kind.slug());
     let pct = ((event.points.min(MILESTONE_BORDER_POINTS) as f32)
         / (MILESTONE_BORDER_POINTS as f32))
         .clamp(0.0, 1.0);
 
-    // Kolom kiri: Header + Progress + Milestone pills
     let left_col = div()
         .flex_1()
         .min_w(px(240.0))
@@ -240,23 +263,31 @@ pub fn seasonal_event_card(event: &ActiveSeasonalEvent, cx: &mut Context<Root>) 
                         .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(accent))
                         .child(
                             div()
-                                .text_xs()
-                                .font_family(theme::font_mono())
-                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_size(theme::ts_label())
+                                .font_family(theme::font_body())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(accent)
-                                .child("EVENT AKTIF // SEASONAL"),
+                                .child(ui::bi(
+                                    bahasa,
+                                    "Event musiman aktif",
+                                    "Active seasonal event",
+                                )),
                         )
                         .when(event.clock_unverified, |el| {
                             el.child(
                                 div()
-                                    .px(px(6.0))
-                                    .py(px(1.0))
-                                    .rounded(px(3.0))
+                                    .px(px(8.0))
+                                    .py(px(2.0))
+                                    .rounded(theme::r_pill())
                                     .bg(theme::panel_3())
-                                    .text_xs()
-                                    .font_family(theme::font_mono())
+                                    .text_size(theme::ts_label())
+                                    .font_family(theme::font_body())
                                     .text_color(theme::muted())
-                                    .child("WAKTU PERLU SINKRON"),
+                                    .child(ui::bi(
+                                        bahasa,
+                                        "Waktu perlu sinkron",
+                                        "Clock needs sync",
+                                    )),
                             )
                         }),
                 )
@@ -273,14 +304,14 @@ pub fn seasonal_event_card(event: &ActiveSeasonalEvent, cx: &mut Context<Root>) 
                                 .font_family(theme::font_display())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::ink())
-                                .child(event.title.to_ascii_uppercase()),
+                                .child(event.title.clone()),
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .text_color(theme::muted())
-                                .child(format!("{} — {}", event.start_date, event.end_date)),
+                                .child(format!("{} – {}", event.start_date, event.end_date)),
                         ),
                 ),
         )
@@ -297,19 +328,19 @@ pub fn seasonal_event_card(event: &ActiveSeasonalEvent, cx: &mut Context<Root>) 
                         .justify_between()
                         .child(
                             div()
-                                .text_xs()
-                                .font_family(theme::font_mono())
+                                .text_size(theme::ts_label())
+                                .font_family(theme::font_body())
                                 .text_color(theme::muted())
-                                .child("PROGRES EVENT"),
+                                .child(ui::bi(bahasa, "Progres event", "Event progress")),
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(accent)
                                 .child(format!(
-                                    "{} / {} PTS",
+                                    "{} / {} pts",
                                     event.points, MILESTONE_BORDER_POINTS
                                 )),
                         ),
@@ -318,54 +349,60 @@ pub fn seasonal_event_card(event: &ActiveSeasonalEvent, cx: &mut Context<Root>) 
                     div()
                         .w_full()
                         .h(px(6.0))
-                        .rounded(px(3.0))
+                        .rounded_full()
                         .bg(theme::panel_3())
                         .overflow_hidden()
-                        .child(div().h_full().w(gpui::relative(pct)).bg(accent)),
+                        .child(
+                            div()
+                                .h_full()
+                                .w(gpui::relative(pct))
+                                .rounded_full()
+                                .bg(accent),
+                        ),
                 )
                 .child(
                     div()
                         .flex()
                         .flex_row()
                         .items_center()
-                        .justify_between()
-                        .gap(px(8.0))
+                        .flex_wrap()
+                        .gap(px(6.0))
                         .child(
                             div()
-                                .px(px(6.0))
-                                .py(px(2.0))
-                                .rounded(px(3.0))
-                                .bg(theme::panel_2())
-                                .text_xs()
-                                .font_family(theme::font_mono())
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(theme::r_pill())
+                                .bg(theme::panel_3())
+                                .text_size(theme::ts_label())
+                                .font_family(theme::font_body())
                                 .text_color(if event.collectible_unlocked {
                                     accent
                                 } else {
                                     theme::dim()
                                 })
                                 .child(if event.collectible_unlocked {
-                                    format!("{MILESTONE_COLLECTIBLE_POINTS} PTS · COLLECTIBLE ✓")
+                                    format!("{MILESTONE_COLLECTIBLE_POINTS} pts · Collectible ✓")
                                 } else {
-                                    format!("{MILESTONE_COLLECTIBLE_POINTS} PTS · COLLECTIBLE")
+                                    format!("{MILESTONE_COLLECTIBLE_POINTS} pts · Collectible")
                                 }),
                         )
                         .child(
                             div()
-                                .px(px(6.0))
-                                .py(px(2.0))
-                                .rounded(px(3.0))
-                                .bg(theme::panel_2())
-                                .text_xs()
-                                .font_family(theme::font_mono())
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(theme::r_pill())
+                                .bg(theme::panel_3())
+                                .text_size(theme::ts_label())
+                                .font_family(theme::font_body())
                                 .text_color(if event.border_unlocked {
                                     accent
                                 } else {
                                     theme::dim()
                                 })
                                 .child(if event.border_unlocked {
-                                    format!("{MILESTONE_BORDER_POINTS} PTS · BORDER ✓")
+                                    format!("{MILESTONE_BORDER_POINTS} pts · Border ✓")
                                 } else {
-                                    format!("{MILESTONE_BORDER_POINTS} PTS · BORDER")
+                                    format!("{MILESTONE_BORDER_POINTS} pts · Border")
                                 }),
                         ),
                 ),
@@ -374,18 +411,21 @@ pub fn seasonal_event_card(event: &ActiveSeasonalEvent, cx: &mut Context<Root>) 
             div()
                 .id("home-open-profile-rewards")
                 .cursor_pointer()
-                .text_xs()
-                .font_family(theme::font_mono())
+                .text_size(theme::ts_meta())
+                .font_family(theme::font_body())
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(accent)
-                .hover(|s| s.text_color(theme::ink()))
+                .hover(|s| s.opacity(0.8))
                 .on_click(cx.listener(|this, _, _w, cx| {
                     this.set_view(ActiveView::Profile, cx);
                 }))
-                .child("BUKA PROFIL & CUSTOM BORDER →"),
+                .child(ui::bi(
+                    bahasa,
+                    "Lihat profil & hadiah →",
+                    "View profile & rewards →",
+                )),
         );
 
-    // Kolom kanan: 3 Daily Quest dengan checkbox geometris + counter progres
     let mut right_col = div()
         .flex_1()
         .min_w(px(260.0))
@@ -394,10 +434,15 @@ pub fn seasonal_event_card(event: &ActiveSeasonalEvent, cx: &mut Context<Root>) 
         .gap(px(6.0))
         .child(
             div()
-                .text_xs()
-                .font_family(theme::font_mono())
+                .text_size(theme::ts_label())
+                .font_family(theme::font_body())
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme::muted())
-                .child("DAILY QUEST HARI INI"),
+                .child(ui::bi(
+                    bahasa,
+                    "Misi harian hari ini",
+                    "Today's daily quests",
+                )),
         );
 
     for q in &event.daily_quests {
@@ -410,11 +455,9 @@ pub fn seasonal_event_card(event: &ActiveSeasonalEvent, cx: &mut Context<Root>) 
                 .justify_between()
                 .gap(px(10.0))
                 .px(px(10.0))
-                .py(px(7.0))
-                .rounded(px(4.0))
-                .border_1()
-                .border_color(if q.completed { accent } else { theme::line() })
-                .bg(theme::panel_2())
+                .py(px(8.0))
+                .rounded(theme::r_md())
+                .bg(theme::panel())
                 .child(
                     div()
                         .flex()
@@ -425,10 +468,10 @@ pub fn seasonal_event_card(event: &ActiveSeasonalEvent, cx: &mut Context<Root>) 
                         .flex_1()
                         .child(
                             div()
-                                .w(px(14.0))
-                                .h(px(14.0))
+                                .w(px(16.0))
+                                .h(px(16.0))
                                 .flex_none()
-                                .rounded(px(3.0))
+                                .rounded(px(5.0))
                                 .border_1()
                                 .border_color(if q.completed {
                                     accent
@@ -449,14 +492,14 @@ pub fn seasonal_event_card(event: &ActiveSeasonalEvent, cx: &mut Context<Root>) 
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(theme::ts_meta())
                                 .font_family(theme::font_body())
                                 .text_color(if q.completed {
                                     theme::ink()
                                 } else {
                                     theme::muted()
                                 })
-                                .child(q.title.clone()),
+                                .child(judul_misi_lokal(q, bahasa)),
                         ),
                 )
                 .child(
@@ -468,18 +511,22 @@ pub fn seasonal_event_card(event: &ActiveSeasonalEvent, cx: &mut Context<Root>) 
                         .flex_none()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .text_color(theme::dim())
                                 .child(counter),
                         )
                         .child(
                             div()
-                                .px(px(6.0))
+                                .px(px(7.0))
                                 .py(px(2.0))
-                                .rounded(px(3.0))
-                                .bg(theme::panel_3())
-                                .text_xs()
+                                .rounded(theme::r_pill())
+                                .bg(if q.completed {
+                                    accent.opacity(0.16)
+                                } else {
+                                    theme::panel_3()
+                                })
+                                .text_size(theme::ts_label())
                                 .font_family(theme::font_mono())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(if q.completed { accent } else { theme::muted() })
@@ -492,19 +539,17 @@ pub fn seasonal_event_card(event: &ActiveSeasonalEvent, cx: &mut Context<Root>) 
     div()
         .w_full()
         .flex_none()
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(theme::line())
-        .bg(theme::panel())
+        .rounded(theme::r_panel())
+        .bg(theme::panel_2())
         .overflow_hidden()
         .flex()
         .flex_row()
-        .child(div().w(px(3.0)).flex_none().bg(accent))
+        .child(div().w(px(4.0)).flex_none().bg(accent))
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.0))
-                .p(px(14.0))
+                .p(px(16.0))
                 .flex()
                 .flex_row()
                 .flex_wrap()
@@ -514,14 +559,75 @@ pub fn seasonal_event_card(event: &ActiveSeasonalEvent, cx: &mut Context<Root>) 
         )
 }
 
-/// Nama tampilan: setelan `profile.display_name` → nama akun (bila masuk) → "KASET LISTENER".
-fn nama_tampil(root: &Root) -> String {
-    kaset_core::db::get_setting(&root.state.db, "profile.display_name")
+/// Nama tampilan dari cache `Root` (0 query SQLite per frame).
+fn nama_tampil_cached(root: &Root) -> String {
+    root.profile_display_name
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .or_else(|| root.auth.masuk().then(|| root.auth.nama().to_string()))
+        .unwrap_or_else(|| "Kaset Listener".to_string())
+}
+
+/// Muat seluruh cache Halaman Profil ke `Root` sekali saat masuk view Profil
+/// atau saat pengguna mengubah hadiah/title/pin — sehingga `render_profile_page`
+/// mengeksekusi 0 query SQLite per frame.
+pub fn muat_profil_cache(root: &mut Root) {
+    let db = &root.state.db;
+    root.profile_rewards = kaset_core::seasonal_event::get_profile_rewards(db);
+    root.profile_display_name = kaset_core::db::get_setting(db, "profile.display_name")
         .ok()
         .flatten()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| root.auth.masuk().then(|| root.auth.nama().to_string()))
-        .unwrap_or_else(|| "KASET LISTENER".to_string())
+        .filter(|s| !s.trim().is_empty());
+    root.profile_bio = kaset_core::db::get_setting(db, "profile.bio")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    root.profile_equipped_title = kaset_core::db::get_setting(db, "profile.equipped_title")
+        .ok()
+        .flatten()
+        .filter(|s| !s.trim().is_empty());
+    root.profile_pinned_playlists = kaset_core::db::get_setting(db, "profile.pinned_playlists")
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<Vec<i64>>(&s).ok())
+        .unwrap_or_default();
+
+    let sekarang_ms = kaset_core::clock::trusted_now_ms(db);
+    let tz_min = chrono::Local::now().offset().local_minus_utc() / 60;
+    root.profile_stats = kaset_core::db::stats::hitung(
+        db,
+        kaset_core::db::stats::Rentang::Semua,
+        tz_min,
+        sekarang_ms,
+        5,
+    )
+    .ok();
+}
+
+fn label_title_bersih(kind: &str, year: &str) -> String {
+    match kind {
+        "dev" | "dev_voyager" | "dev_plate" => "Dev Voyager".to_string(),
+        "dev_kaori" => "Dev Kaori".to_string(),
+        other => {
+            let mut chars = other.chars();
+            let cap = match chars.next() {
+                Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
+                None => String::new(),
+            };
+            if year.is_empty() {
+                cap
+            } else {
+                format!("{cap} {}", short_year(year))
+            }
+        }
+    }
+}
+
+fn simpan_pinned_playlists(root: &mut Root) {
+    if let Ok(json) = serde_json::to_string(&root.profile_pinned_playlists) {
+        let _ = kaset_core::db::set_setting(&root.state.db, "profile.pinned_playlists", &json);
+    }
 }
 
 type SlotEvent = OnceLock<Mutex<Option<(Instant, Option<ActiveSeasonalEvent>)>>>;
@@ -624,37 +730,37 @@ pub fn sinkron_hadiah_dev(root: &Root) {
     }
 }
 
-fn judul_seksi(nomor: &str, judul: &str, ket: &str) -> Div {
+fn judul_seksi(judul: &str, ket: &str) -> Div {
     div()
         .flex()
         .flex_col()
         .gap(px(2.0))
         .child(
             div()
-                .text_xs()
-                .font_family(theme::font_mono())
+                .text_size(theme::ts_title())
+                .font_family(theme::font_display())
                 .font_weight(gpui::FontWeight::BOLD)
-                .text_color(theme::accent_text())
-                .child(format!("{nomor} // {judul}")),
+                .text_color(theme::ink())
+                .child(judul.to_string()),
         )
         .child(
             div()
-                .text_xs()
+                .text_size(theme::ts_meta())
+                .font_family(theme::font_body())
                 .text_color(theme::muted())
                 .child(ket.to_string()),
         )
 }
 
-/// Kartu ringkas profil untuk Pengaturan: avatar + border bergerak, nama, dan
-/// satu tombol menuju halaman Profil (tempat foto, border, & badge diatur).
+/// Kartu ringkas profil untuk Setelan: avatar + border bergerak, nama, dan
+/// satu tombol menuju halaman Profil.
 pub fn profile_summary_card(root: &Root, cx: &mut Context<Root>) -> Div {
-    let rewards = kaset_core::seasonal_event::get_profile_rewards(&root.state.db);
-    let nama = nama_tampil(root);
-    let border = rewards
-        .equipped_border
+    let equipped = border_terpasang(root);
+    let nama = root.auth.nama().to_string();
+    let border = equipped
         .as_deref()
         .map(nama_border)
-        .unwrap_or_else(|| "DEFAULT".to_string());
+        .unwrap_or_else(|| "Default".to_string());
     div()
         .flex()
         .flex_row()
@@ -664,7 +770,7 @@ pub fn profile_summary_card(root: &Root, cx: &mut Context<Root>) -> Div {
         .child(avatar_with_border(
             &inisial(&nama),
             root.auth.avatar(),
-            rewards.equipped_border.as_deref(),
+            equipped.as_deref(),
             84.0,
             border_anim(root),
             false,
@@ -686,64 +792,53 @@ pub fn profile_summary_card(root: &Root, cx: &mut Context<Root>) -> Div {
                 )
                 .child(
                     div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
+                        .text_size(theme::ts_meta())
+                        .font_family(theme::font_body())
                         .text_color(theme::muted())
                         .child(format!(
-                            "BORDER: {border}  ·  {} BORDER  ·  {} COLLECTIBLE",
-                            rewards.unlocked_borders.len(),
-                            rewards.unlocked_collectibles.len()
+                            "{}: {border}",
+                            root.bi("Border aktif", "Active border")
                         )),
                 ),
         )
         .child(
-            ui::cta("set-atur-profil", "ATUR PROFIL")
+            ui::cta("set-atur-profil", root.bi("Buka Profil", "Open Profile"))
                 .on_click(cx.listener(|this, _, _w, cx| this.set_view(ActiveView::Profile, cx))),
         )
 }
 
-/// Halaman **Pengaturan Profil** (`ActiveView::Profile`) — satu tempat untuk
-/// foto profil, border, dan badge (collectible), Desktop & Android sama:
-/// - Hero: foto di dalam border bergerak
-/// - 01 Foto profil (ganti / pakai foto Google)
-/// - 02 Profile border (pratinjau di fotomu; terkunci = abu-abu + gembok)
-/// - 03 Collectible showcase (maks 3 badge dipajang).
+/// Halaman **Profil Pendengar** (`ActiveView::Profile`) Clean Modern:
+/// - Header Card (Avatar + Border, Display Name, Equipped Event Title, Bio, Edit Profil)
+/// - Listening Snapshot Strip (4 KPI dari cache `Root::profile_stats` — 0 query SQLite/frame)
+/// - Playlist Pilihan (hingga 4 playlist pin dengan kurator klik langsung)
+/// - Title Event, Profile Borders, & Collectibles.
 pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
-    let rewards = kaset_core::seasonal_event::get_profile_rewards(&root.state.db);
-    let nama = nama_tampil(root);
+    let bahasa = root.bahasa_aktif();
+    let rewards = &root.profile_rewards;
+    let nama = nama_tampil_cached(root);
     let initials = inisial(&nama);
     let foto = root.auth.avatar();
     let anim = border_anim(root);
     let equipped = rewards.equipped_border.clone();
+    let bio_teks = root.profile_bio.trim();
 
     let mut featured_row = div().flex().flex_row().flex_wrap().gap(px(6.0));
-    if rewards.featured_collectibles.is_empty() {
-        featured_row = featured_row.child(
-            div()
-                .text_xs()
-                .font_family(theme::font_mono())
-                .text_color(theme::muted())
-                .child("BELUM ADA COLLECTIBLE DIPAJANG (PILIH HINGGA 3 DI BAWAH)"),
-        );
-    } else {
-        for cid in &rewards.featured_collectibles {
-            featured_row = featured_row.child(tape_stamp(cid, true));
-        }
+    for cid in &rewards.featured_collectibles {
+        featured_row = featured_row.child(tape_stamp(cid, true));
     }
 
     let nama_edit = nama.clone();
+    let nama_edit_bio = nama.clone();
     let hero = div()
         .w_full()
-        .p(px(20.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(theme::line())
-        .bg(theme::panel())
+        .p_5()
+        .rounded(theme::r_panel())
+        .bg(theme::panel_2())
         .flex()
         .flex_row()
         .flex_wrap()
         .items_center()
-        .gap(px(24.0))
+        .gap_6()
         .child(
             div()
                 .id("prof-avatar-edit")
@@ -756,131 +851,419 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                     &initials,
                     foto.clone(),
                     equipped.as_deref(),
-                    144.0,
+                    124.0,
                     anim,
                     false,
                 ))
                 .child(
                     div()
                         .absolute()
-                        .right(px(0.0))
-                        .bottom(px(0.0))
-                        .w(px(32.0))
-                        .h(px(32.0))
+                        .right(px(2.0))
+                        .bottom(px(2.0))
+                        .w(px(30.0))
+                        .h(px(30.0))
                         .rounded_full()
-                        .bg(theme::panel_2())
+                        .bg(theme::panel())
                         .border_1()
-                        .border_color(theme::accent())
+                        .border_color(theme::line_strong())
                         .flex()
                         .items_center()
                         .justify_center()
                         .hover(|s| s.bg(theme::panel_3()))
-                        .child(crate::assets::icon("edit", 14.0, theme::ink())),
+                        .child(crate::assets::icon("edit", 13.0, theme::ink())),
                 ),
         )
         .child(
             div()
                 .flex_1()
-                .min_w(px(200.0))
+                .min_w(px(220.0))
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap_2()
                 .child(
                     div()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap_2()
                         .child(
                             div()
-                                .text_size(theme::ts_head())
+                                .text_size(px(24.0))
+                                .line_height(px(28.0))
                                 .font_family(theme::font_display())
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::ink())
                                 .child(nama.clone()),
                         )
-                        .child(
-                            div()
-                                .id("prof-edit-name-btn")
-                                .w(px(28.0))
-                                .h(px(28.0))
-                                .rounded(px(5.0))
-                                .cursor_pointer()
-                                .bg(theme::panel_2())
-                                .border_1()
-                                .border_color(theme::line())
-                                .hover(|s| s.border_color(theme::accent()))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.open_edit_profile_name(nama_edit.clone(), window, cx);
-                                }))
-                                .child(crate::assets::icon("edit", 13.0, theme::muted())),
-                        ),
+                        .when_some(root.profile_equipped_title.clone(), |el, title| {
+                            el.child(ui::badge("prof-equipped-title", title))
+                        }),
+                )
+                .child(
+                    div()
+                        .id("prof-bio-line")
+                        .cursor_pointer()
+                        .text_size(theme::ts_body())
+                        .font_family(theme::font_body())
+                        .text_color(if bio_teks.is_empty() {
+                            theme::dim()
+                        } else {
+                            theme::muted()
+                        })
+                        .hover(|s| s.text_color(theme::ink()))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_edit_profile_name(nama_edit_bio.clone(), window, cx);
+                        }))
+                        .child(if bio_teks.is_empty() {
+                            root.bi(
+                                "Tambahkan bio singkat tentang selera musikmu…",
+                                "Add a short bio about your music taste…",
+                            )
+                            .to_string()
+                        } else {
+                            bio_teks.to_string()
+                        }),
                 )
                 .when_some(root.auth.email().map(str::to_string), |el, e| {
                     el.child(
                         div()
-                            .text_xs()
-                            .font_family(theme::font_mono())
-                            .text_color(theme::muted())
+                            .text_size(theme::ts_label())
+                            .font_family(theme::font_body())
+                            .text_color(theme::dim())
                             .child(e),
                     )
                 })
+                .when(!rewards.featured_collectibles.is_empty(), |el| {
+                    el.child(featured_row)
+                })
                 .child(
                     div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::muted())
-                        .child(format!(
-                            "BORDER AKTIF: {}  ·  {} BORDER  ·  {} COLLECTIBLE",
-                            equipped
-                                .as_deref()
-                                .map(nama_border)
-                                .unwrap_or_else(|| "DEFAULT".to_string()),
-                            rewards.unlocked_borders.len(),
-                            rewards.unlocked_collectibles.len()
-                        )),
-                )
-                .child(featured_row),
+                        .pt_1()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            ui::primary("prof-edit-btn", root.bi("Edit Profil", "Edit Profile"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_edit_profile_name(nama_edit.clone(), window, cx);
+                                })),
+                        )
+                        .child(
+                            ui::ghost("prof-photo-btn", root.bi("Ganti Foto", "Change Photo"))
+                                .on_click(cx.listener(|this, _, _w, cx| {
+                                    this.open_profile_photo_menu(cx);
+                                })),
+                        ),
+                ),
         );
 
-    // 01 // PROFILE BORDERS — pratinjau di foto sendiri
+    // ---- Listening Snapshot Strip (100% dari cache `root.profile_stats`) ----
+    let (jam_dengar, streak_teks, top_artis_teks) = match &root.profile_stats {
+        Some(st) => (
+            crate::stats_view::fmt_durasi(st.total_ms, bahasa),
+            format!("{} {}", st.streak_hari, root.bi("hari", "days")),
+            st.artis_teratas
+                .first()
+                .map(|a| a.artis.clone())
+                .unwrap_or_else(|| root.bi("Belum ada", "None yet").to_string()),
+        ),
+        None => (
+            crate::stats_view::fmt_durasi(0, bahasa),
+            format!("0 {}", root.bi("hari", "days")),
+            root.bi("Belum ada", "None yet").to_string(),
+        ),
+    };
+    let hadiah_teks = format!(
+        "{} {} · {} {}",
+        rewards.unlocked_borders.len(),
+        root.bi("Border", "Borders"),
+        rewards.unlocked_collectibles.len(),
+        root.bi("Stempel", "Stamps")
+    );
+
+    let snap_tile = |lbl: &'static str, val: String| {
+        div()
+            .flex_1()
+            .min_w(px(150.0))
+            .p_3p5()
+            .rounded(theme::r_lg())
+            .bg(theme::panel_2())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .text_size(theme::ts_label())
+                    .font_family(theme::font_body())
+                    .text_color(theme::muted())
+                    .child(lbl),
+            )
+            .child(
+                div()
+                    .text_size(theme::ts_title())
+                    .font_family(theme::font_display())
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(theme::ink())
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .line_clamp(1)
+                    .child(SharedString::from(val)),
+            )
+    };
+
+    let snapshot_strip = div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap_3()
+        .child(snap_tile(
+            root.bi("Total dengar", "Listening time"),
+            jam_dengar,
+        ))
+        .child(snap_tile(
+            root.bi("Streak aktif", "Active streak"),
+            streak_teks,
+        ))
+        .child(snap_tile(
+            root.bi("Artis teratas", "Top artist"),
+            top_artis_teks,
+        ))
+        .child(snap_tile(root.bi("Koleksi hadiah", "Rewards"), hadiah_teks));
+
+    // ---- Playlist Pilihan (Pinned Playlists) ----
+    let pinned_rows: Vec<_> = if !root.profile_pinned_playlists.is_empty() {
+        root.profile_pinned_playlists
+            .iter()
+            .filter_map(|pid| root.load.playlists.iter().find(|p| p.id == *pid).cloned())
+            .take(4)
+            .collect()
+    } else {
+        let mut urut = root.load.playlists.clone();
+        if !root.last_played.is_empty() {
+            urut.sort_by(|a, b| {
+                let la = root.last_played.get(&a.id).copied().unwrap_or(0);
+                let lb = root.last_played.get(&b.id).copied().unwrap_or(0);
+                lb.cmp(&la).then_with(|| b.id.cmp(&a.id))
+            });
+        }
+        urut.truncate(4);
+        urut
+    };
+
+    let mut pinned_grid = div().w_full().flex().flex_row().flex_wrap().gap_3();
+    if pinned_rows.is_empty() {
+        pinned_grid = pinned_grid.child(
+            div()
+                .w_full()
+                .p_4()
+                .rounded(theme::r_lg())
+                .bg(theme::panel_2())
+                .text_size(theme::ts_meta())
+                .font_family(theme::font_body())
+                .text_color(theme::muted())
+                .child(root.bi(
+                    "Belum ada playlist. Buat playlist di sidebar untuk ditampilkan di sini.",
+                    "No playlists yet. Create one in the sidebar to feature it here.",
+                )),
+        );
+    } else {
+        for pl in pinned_rows {
+            let pl_open = pl.clone();
+            pinned_grid = pinned_grid.child(
+                div()
+                    .id(SharedString::from(format!("prof-pin-pl-{}", pl.id)))
+                    .cursor_pointer()
+                    .flex_1()
+                    .min_w(px(190.0))
+                    .max_w(px(280.0))
+                    .p_3()
+                    .rounded(theme::r_lg())
+                    .bg(theme::panel_2())
+                    .hover(|s| s.bg(theme::panel_3()))
+                    .on_click(cx.listener(move |this, _, _w, cx| {
+                        this.select_playlist(pl_open.clone(), cx);
+                    }))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_none()
+                            .rounded(theme::r_md())
+                            .overflow_hidden()
+                            .child(crate::covers::playlist_cover(
+                                48.0,
+                                pl.id,
+                                &pl.name,
+                                pl.cover_path.as_deref(),
+                                &pl.cover_ids,
+                                &pl.cover_mode,
+                                &root.covers,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_size(theme::ts_body())
+                                    .font_family(theme::font_display())
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme::ink())
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .line_clamp(1)
+                                    .child(SharedString::from(pl.name.clone())),
+                            )
+                            .child(
+                                div()
+                                    .text_size(theme::ts_label())
+                                    .font_family(theme::font_body())
+                                    .text_color(theme::muted())
+                                    .child(SharedString::from(format!(
+                                        "{} {}",
+                                        pl.track_count,
+                                        root.bi("lagu", "tracks")
+                                    ))),
+                            ),
+                    ),
+            );
+        }
+    }
+
+    let pin_curator = root.profile_pin_picker_open.then(|| {
+        let mut chips = div()
+            .w_full()
+            .p_3()
+            .rounded(theme::r_lg())
+            .bg(theme::panel_2())
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_1p5();
+        for pl in &root.load.playlists {
+            let pid = pl.id;
+            let on = root.profile_pinned_playlists.contains(&pid);
+            let lbl = if on {
+                format!("✓ {}", pl.name)
+            } else {
+                pl.name.clone()
+            };
+            chips = chips.child(
+                ui::pill(
+                    SharedString::from(format!("prof-pin-toggle-{pid}")),
+                    lbl,
+                    on,
+                )
+                .on_click(cx.listener(move |this, _, _w, cx| {
+                    if let Some(pos) = this.profile_pinned_playlists.iter().position(|x| *x == pid)
+                    {
+                        this.profile_pinned_playlists.remove(pos);
+                    } else if this.profile_pinned_playlists.len() < 4 {
+                        this.profile_pinned_playlists.push(pid);
+                    } else {
+                        this.show_toast(
+                            this.bi(
+                                "Maksimal 4 playlist pilihan di profil",
+                                "Up to 4 featured playlists on your profile",
+                            ),
+                            crate::model::ToastKind::Info,
+                        );
+                    }
+                    simpan_pinned_playlists(this);
+                    cx.notify();
+                })),
+            );
+        }
+        chips
+    });
+
+    // ---- Title Event (selectable chips dari collectible/border yang terbuka) ----
+    let mut title_opsi: Vec<String> = Vec::new();
+    for id in rewards
+        .unlocked_collectibles
+        .iter()
+        .chain(rewards.unlocked_borders.iter())
+    {
+        let (kind, year) = parse_reward_id(id);
+        let label = label_title_bersih(kind, year);
+        if !title_opsi.contains(&label) {
+            title_opsi.push(label);
+        }
+    }
+
+    let mut title_row = div().flex().flex_row().flex_wrap().gap_2().child(
+        ui::pill(
+            "prof-title-none",
+            root.bi("Tanpa Title", "No Title"),
+            root.profile_equipped_title.is_none(),
+        )
+        .on_click(cx.listener(|this, _, _w, cx| {
+            this.profile_equipped_title = None;
+            let _ = kaset_core::db::set_setting(&this.state.db, "profile.equipped_title", "");
+            cx.notify();
+        })),
+    );
+    for (idx, title_lbl) in title_opsi.iter().enumerate() {
+        let on = root.profile_equipped_title.as_deref() == Some(title_lbl.as_str());
+        let val = title_lbl.clone();
+        title_row = title_row.child(
+            ui::pill(
+                SharedString::from(format!("prof-title-{idx}")),
+                title_lbl.clone(),
+                on,
+            )
+            .on_click(cx.listener(move |this, _, _w, cx| {
+                this.profile_equipped_title = Some(val.clone());
+                let _ = kaset_core::db::set_setting(&this.state.db, "profile.equipped_title", &val);
+                cx.notify();
+            })),
+        );
+    }
+
+    // ---- Profile Borders ----
     let mut katalog: Vec<(String, String)> = CATALOG_REWARDS
         .iter()
-        .map(|&(kind, year, desc)| (format!("border_{kind}_{year}"), desc.to_string()))
+        .map(|&(kind, year, desc_id, desc_en)| {
+            (
+                format!("border_{kind}_{year}"),
+                ui::bi(bahasa, desc_id, desc_en).to_string(),
+            )
+        })
         .collect();
+    let dev_desc = root.bi("Border eksklusif Dev", "Dev exclusive border");
     for (bid, desc) in [
-        (
-            kaset_core::seasonal_event::BORDER_DEV_VOYAGER,
-            "Border Eksklusif Dev",
-        ),
-        (
-            kaset_core::seasonal_event::BORDER_DEV_KAORI,
-            "Border Eksklusif Dev",
-        ),
+        (kaset_core::seasonal_event::BORDER_DEV_VOYAGER, dev_desc),
+        (kaset_core::seasonal_event::BORDER_DEV_KAORI, dev_desc),
     ] {
         if rewards.unlocked_borders.iter().any(|b| b == bid) {
             katalog.push((bid.to_string(), desc.to_string()));
         }
     }
 
-    let mut borders_grid = div().flex().flex_row().flex_wrap().gap(px(10.0));
+    let mut borders_grid = div().flex().flex_row().flex_wrap().gap(px(12.0));
     let tanpa_aktif = equipped.is_none();
-    let status_none: String = (if tanpa_aktif {
-        "TERPASANG"
+    let status_none: String = if tanpa_aktif {
+        root.bi("Terpasang", "Equipped")
     } else {
-        "TANPA BORDER"
-    })
+        root.bi("Tanpa border", "No border")
+    }
     .to_string();
     borders_grid = borders_grid.child(
         kartu_border(
             "prof-border-none".into(),
-            avatar_with_border(&initials, foto.clone(), None, 96.0, BorderAnim::DIAM, false),
-            "DEFAULT".into(),
+            avatar_with_border(&initials, foto.clone(), None, 92.0, BorderAnim::DIAM, false),
+            "Default".into(),
             status_none,
-            "Cakram polos".into(),
+            root.bi("Cakram polos", "Plain disc").into(),
             tanpa_aktif,
             true,
             false,
@@ -890,6 +1273,8 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
             el.on_click(cx.listener(|this, _, _w, cx| {
                 let _ = kaset_core::seasonal_event::set_equipped_border(&this.state.db, None);
                 invalidasi_cache_seasonal();
+                this.profile_rewards =
+                    kaset_core::seasonal_event::get_profile_rewards(&this.state.db);
                 cx.notify();
             }))
         }),
@@ -897,14 +1282,14 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
     for (bid, desc) in katalog {
         let unlocked = rewards.unlocked_borders.iter().any(|b| b == &bid);
         let active = equipped.as_deref() == Some(bid.as_str());
-        let (kind, _) = parse_reward_id(&bid);
+        let (kind, year) = parse_reward_id(&bid);
         let accent = event_accent_hsla(kind);
         let status = if active {
-            "TERPASANG"
+            root.bi("Terpasang", "Equipped")
         } else if unlocked {
-            "KLIK PASANG"
+            root.bi("Pasang", "Equip")
         } else {
-            "TERKUNCI · 100 PTS"
+            root.bi("Terkunci · 100 pts", "Locked · 100 pts")
         };
         let bid_click = bid.clone();
         let kartu = kartu_border(
@@ -913,11 +1298,11 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                 &initials,
                 foto.clone(),
                 Some(&bid),
-                96.0,
+                92.0,
                 BorderAnim::DIAM,
                 !unlocked,
             ),
-            nama_border(&bid),
+            label_title_bersih(kind, year),
             status.into(),
             desc,
             active,
@@ -933,6 +1318,8 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                         Some(&bid_click),
                     );
                     invalidasi_cache_seasonal();
+                    this.profile_rewards =
+                        kaset_core::seasonal_event::get_profile_rewards(&this.state.db);
                     cx.notify();
                 }))
                 .into_any_element()
@@ -941,10 +1328,10 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
         });
     }
 
-    // 03 // COLLECTIBLE SHOWCASE
+    // ---- Collectible Showcase ----
     let mut koleksi: Vec<String> = CATALOG_REWARDS
         .iter()
-        .map(|&(kind, year, _)| format!("collectible_{kind}_{year}"))
+        .map(|&(kind, year, _, _)| format!("collectible_{kind}_{year}"))
         .collect();
     for cid in [
         kaset_core::seasonal_event::COLLECTIBLE_DEV_PLATE,
@@ -964,21 +1351,20 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
 
         let mut item = div()
             .id(SharedString::from(format!("prof-{cid}")))
-            .p(px(10.0))
-            .min_h(px(44.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(if featured { accent } else { theme::line() })
-            .bg(theme::panel())
+            .p_3()
+            .min_h(px(48.0))
+            .rounded(theme::r_lg())
+            .bg(theme::panel_2())
+            .when(featured, |el| el.border_2().border_color(accent))
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .opacity(if unlocked { 1.0 } else { 0.7 })
+            .opacity(if unlocked { 1.0 } else { 0.65 })
             .child(tape_stamp(&cid, unlocked))
             .child(
                 div()
-                    .text_xs()
-                    .font_family(theme::font_mono())
+                    .text_size(theme::ts_label())
+                    .font_family(theme::font_body())
                     .text_color(if featured {
                         accent
                     } else if unlocked {
@@ -987,20 +1373,20 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                         theme::dim()
                     })
                     .child(if featured {
-                        "DIPAJANG ✓"
+                        root.bi("Dipajang ✓", "Featured ✓")
                     } else if unlocked {
-                        "KLIK PAJANG"
+                        root.bi("Klik untuk pajang", "Click to feature")
                     } else {
-                        "TERKUNCI · 40 PTS"
+                        root.bi("Terkunci · 40 pts", "Locked · 40 pts")
                     }),
             );
 
         if unlocked {
             item = item
                 .cursor_pointer()
+                .hover(|s| s.bg(theme::panel_3()))
                 .on_click(cx.listener(move |this, _, _w, cx| {
-                    let mut cur = kaset_core::seasonal_event::get_profile_rewards(&this.state.db)
-                        .featured_collectibles;
+                    let mut cur = this.profile_rewards.featured_collectibles.clone();
                     if let Some(pos) = cur.iter().position(|x| x == &cid_click) {
                         cur.remove(pos);
                     } else if cur.len() < MAX_FEATURED_COLLECTIBLES {
@@ -1008,6 +1394,8 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                     }
                     let _ =
                         kaset_core::seasonal_event::set_featured_collectibles(&this.state.db, &cur);
+                    this.profile_rewards =
+                        kaset_core::seasonal_event::get_profile_rewards(&this.state.db);
                     cx.notify();
                 }));
         }
@@ -1020,20 +1408,81 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
         .flex_1()
         .h_full()
         .overflow_y_scroll()
-        .p_6()
+        .p_2()
+        .pb_8()
         .flex()
         .flex_col()
         .gap_6()
         .child(hero)
+        .child(snapshot_strip)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(judul_seksi(
+                            root.bi("Playlist pilihan", "Featured playlists"),
+                            root.bi(
+                                "Hingga 4 playlist yang dipajang di profilmu",
+                                "Up to 4 playlists showcased on your profile",
+                            ),
+                        ))
+                        .when(!root.load.playlists.is_empty(), |el| {
+                            el.child(
+                                ui::pill(
+                                    "prof-pin-curate",
+                                    if root.profile_pin_picker_open {
+                                        root.bi("Selesai", "Done")
+                                    } else {
+                                        root.bi("Pilih playlist", "Pick playlists")
+                                    },
+                                    root.profile_pin_picker_open,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _w, cx| {
+                                        this.profile_pin_picker_open =
+                                            !this.profile_pin_picker_open;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                        }),
+                )
+                .children(pin_curator)
+                .child(pinned_grid),
+        )
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap_3()
                 .child(judul_seksi(
-                    "01",
-                    "PROFILE BORDERS",
-                    "Pilih border — pratinjaunya langsung memakai fotomu",
+                    root.bi("Title event", "Event titles"),
+                    root.bi(
+                        "Pilih gelar dari event musiman atau hadiah Dev yang sudah terbuka",
+                        "Choose a title from your unlocked seasonal or Dev rewards",
+                    ),
+                ))
+                .child(title_row),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(judul_seksi(
+                    root.bi("Atur border", "Profile borders"),
+                    root.bi(
+                        "Pilih bingkai avatar — pratinjau langsung memakai fotomu",
+                        "Choose an avatar frame — live preview using your photo",
+                    ),
                 ))
                 .child(borders_grid),
         )
@@ -1043,16 +1492,17 @@ pub fn render_profile_page(root: &Root, cx: &mut Context<Root>) -> gpui::Statefu
                 .flex_col()
                 .gap_3()
                 .child(judul_seksi(
-                    "02",
-                    "COLLECTIBLE SHOWCASE",
-                    "Pajang hingga 3 TapeStamp bertahun di kartu profilmu",
+                    root.bi("Koleksi stempel pita", "Tape stamp collection"),
+                    root.bi(
+                        "Pajang hingga 3 stempel event di kartu profilmu",
+                        "Feature up to 3 event stamps on your profile card",
+                    ),
                 ))
                 .child(collectibles_grid),
         )
 }
 
-/// Kartu pilih border: pratinjau avatar di atas, nama + status + keterangan di bawah.
-/// Status ditulis sebagai teks (bukan hanya warna); terpasang = garis aksen 2px.
+/// Kartu pilih border Clean Modern: pratinjau avatar di atas, nama + status + keterangan.
 #[allow(clippy::too_many_arguments)]
 fn kartu_border(
     id: String,
@@ -1069,38 +1519,35 @@ fn kartu_border(
         .id(SharedString::from(id))
         .relative()
         .w(px(168.0))
-        .p(px(12.0))
-        .rounded(px(6.0))
-        .border_color(if active { accent } else { theme::line() })
-        .when(active, |el| el.border_2())
-        .when(!active, |el| el.border_1())
-        .bg(theme::panel())
+        .p(px(14.0))
+        .rounded(theme::r_lg())
+        .bg(theme::panel_2())
+        .when(active, |el| el.border_2().border_color(accent))
         .flex()
         .flex_col()
         .items_center()
         .gap(px(8.0))
         .when(unlocked && !active, |el| {
-            el.cursor_pointer().hover(|s| s.bg(theme::panel_2()))
+            el.cursor_pointer().hover(|s| s.bg(theme::panel_3()))
         })
         .when(is_dev, |el| {
             el.child(
                 div()
                     .absolute()
-                    .top(px(6.0))
-                    .right(px(6.0))
-                    .px(px(5.0))
-                    .py(px(1.0))
-                    .rounded(px(3.0))
-                    .border_1()
-                    .border_color(accent)
-                    .text_size(px(9.0))
-                    .font_family(theme::font_mono())
+                    .top(px(8.0))
+                    .right(px(8.0))
+                    .px(px(6.0))
+                    .py(px(2.0))
+                    .rounded(theme::r_pill())
+                    .bg(accent.opacity(0.18))
+                    .text_size(px(9.5))
+                    .font_family(theme::font_body())
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(accent)
                     .child("DEV"),
             )
         })
-        .child(div().py(px(10.0)).child(avatar))
+        .child(div().py(px(8.0)).child(avatar))
         .child(
             div()
                 .w_full()
@@ -1112,8 +1559,8 @@ fn kartu_border(
                     div()
                         .w_full()
                         .text_center()
-                        .text_xs()
-                        .font_family(theme::font_mono())
+                        .text_size(theme::ts_meta())
+                        .font_family(theme::font_display())
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::ink())
                         .whitespace_nowrap()
@@ -1124,8 +1571,9 @@ fn kartu_border(
                     div()
                         .w_full()
                         .text_center()
-                        .text_xs()
-                        .font_family(theme::font_mono())
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_body())
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(if active || unlocked {
                             accent
                         } else {
@@ -1139,8 +1587,9 @@ fn kartu_border(
                     div()
                         .w_full()
                         .text_center()
-                        .text_xs()
-                        .text_color(theme::muted())
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_body())
+                        .text_color(theme::dim())
                         .whitespace_nowrap()
                         .overflow_hidden()
                         .child(ket),

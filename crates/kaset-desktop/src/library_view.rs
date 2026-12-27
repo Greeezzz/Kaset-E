@@ -19,8 +19,8 @@ impl Root {
         let (label, title, subtitle) = match self.view {
             ActiveView::Playlist(_) | ActiveView::Standby => match &self.selected_playlist {
                 Some(pl) => (
-                    "01 // PLAYLIST  +".to_string(),
-                    pl.name.to_uppercase(),
+                    "Playlist".to_string(),
+                    pl.name.clone(),
                     pl.description.clone(),
                 ),
                 None => {
@@ -33,47 +33,75 @@ impl Root {
                         .justify_center()
                         .gap_3()
                         .child(ui::empty_state(
-                            "BELUM ADA DATA",
-                            "Pilih playlist di sidebar, atau tekan Ctrl+K untuk mencari lagu.",
+                            self.bi("Belum ada playlist terpilih", "No playlist selected"),
+                            self.bi(
+                                "Pilih playlist di sidebar, atau tekan Ctrl+K untuk mencari lagu.",
+                                "Pick a playlist from the sidebar, or press Ctrl+K to search tracks.",
+                            ),
                         ))
                         .child(
                             div()
-                                .text_xs()
-                                .font_family(theme::font_mono())
+                                .text_size(theme::ts_label())
+                                .font_family(theme::font_body())
                                 .text_color(theme::muted())
                                 .child(SharedString::from(format!(
-                                    "{} PLAYLIST",
-                                    self.load.playlists.len()
+                                    "{} {}",
+                                    self.load.playlists.len(),
+                                    self.bi("playlist tersimpan", "saved playlists")
                                 ))),
                         );
                 }
             },
             ActiveView::Favorites => (
-                "KOLEKSI // FAVORIT".to_string(),
-                "FAVORIT".to_string(),
+                self.bi("Koleksi", "Library").to_string(),
+                self.bi("Disukai", "Liked").to_string(),
                 None,
             ),
             ActiveView::History => (
-                "KOLEKSI // RIWAYAT".to_string(),
-                "RIWAYAT PUTAR".to_string(),
+                self.bi("Koleksi", "Library").to_string(),
+                self.bi("Riwayat Putar", "Play History").to_string(),
                 None,
             ),
             ActiveView::Offline => (
-                "KOLEKSI // UNDUHAN".to_string(),
-                "UNDUHAN".to_string(),
+                self.bi("Koleksi", "Library").to_string(),
+                self.bi("Unduhan Offline", "Offline Downloads").to_string(),
                 Some(format!(
-                    "{} LAGU · {}",
+                    "{} {} · {}",
                     self.offline_snap.jumlah(),
+                    self.bi("lagu", "tracks"),
                     offline_manager::format_ukuran(self.offline_snap.total_bytes)
                 )),
             ),
-            ActiveView::Home => ("BERANDA".to_string(), "BERANDA".to_string(), None),
-            // Halaman dengan render sendiri; ini hanya jaring aman.
-            ActiveView::Settings => ("PENGATURAN".to_string(), "PENGATURAN".to_string(), None),
-            ActiveView::Stats => ("STATISTIK".to_string(), "STATISTIK".to_string(), None),
-            ActiveView::Profile => ("PROFIL".to_string(), "PROFIL".to_string(), None),
-            ActiveView::Kaset => ("DEK KASET".to_string(), "DEK KASET".to_string(), None),
-            ActiveView::Artist => ("ARTIS".to_string(), "ARTIS".to_string(), None),
+            ActiveView::Home => (
+                self.bi("Beranda", "Home").to_string(),
+                self.bi("Beranda", "Home").to_string(),
+                None,
+            ),
+            ActiveView::Settings => (
+                self.bi("Setelan", "Settings").to_string(),
+                self.bi("Setelan", "Settings").to_string(),
+                None,
+            ),
+            ActiveView::Stats => (
+                self.bi("Statistik", "Statistics").to_string(),
+                self.bi("Statistik", "Statistics").to_string(),
+                None,
+            ),
+            ActiveView::Profile => (
+                self.bi("Profil", "Profile").to_string(),
+                self.bi("Profil", "Profile").to_string(),
+                None,
+            ),
+            ActiveView::Kaset => (
+                self.bi("Dek Kaset", "Tape Deck").to_string(),
+                self.bi("Dek Kaset", "Tape Deck").to_string(),
+                None,
+            ),
+            ActiveView::Artist => (
+                self.bi("Artis", "Artist").to_string(),
+                self.bi("Artis", "Artist").to_string(),
+                None,
+            ),
         };
 
         let mut container = div().flex_1().min_h(px(0.0)).flex().flex_col().gap_2();
@@ -98,9 +126,7 @@ impl Root {
             .flex_row()
             .items_end()
             .justify_between()
-            .pb_3()
-            .border_b_1()
-            .border_color(theme::line())
+            .pb_2()
             .child(
                 div()
                     .flex_1()
@@ -116,8 +142,9 @@ impl Root {
                             .gap_2()
                             .child(
                                 div()
-                                    .text_xs()
-                                    .font_family(theme::font_mono())
+                                    .text_size(theme::ts_label())
+                                    .font_family(theme::font_body())
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(theme::accent_text())
                                     .child(SharedString::from(label)),
                             )
@@ -126,25 +153,29 @@ impl Root {
                                     div()
                                         .id("pl-edit-icon")
                                         .cursor_pointer()
-                                        .px_1()
-                                        .text_xs()
-                                        .font_family(theme::font_mono())
+                                        .px_2()
+                                        .py(px(2.0))
+                                        .rounded(theme::r_pill())
+                                        .bg(theme::panel_2())
+                                        .text_size(theme::ts_label())
+                                        .font_family(theme::font_body())
                                         .text_color(theme::muted())
-                                        .hover(|s| s.text_color(theme::accent_text()))
+                                        .hover(|s| s.bg(theme::panel_3()).text_color(theme::ink()))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             if let Some(id) = pl_id {
                                                 this.open_edit_playlist(id, window, cx);
                                             }
                                         }))
-                                        .child("UBAH"),
+                                        .child(self.bi("Ubah", "Edit")),
                                 )
                             }),
                     )
                     .child(
                         div()
-                            .text_size(px(38.0))
-                            .line_height(px(44.0))
+                            .text_size(px(32.0))
+                            .line_height(px(38.0))
                             .font_family(theme::font_display())
+                            .font_weight(gpui::FontWeight::BOLD)
                             .text_color(theme::ink())
                             .overflow_hidden()
                             .whitespace_nowrap()
@@ -157,20 +188,24 @@ impl Root {
                                 .id("pl-bio")
                                 .max_w(px(560.0))
                                 .cursor_pointer()
-                                .rounded(theme::r_micro())
+                                .rounded(theme::r_sm())
                                 .px_1()
                                 .py_1()
-                                .text_sm()
+                                .text_size(theme::ts_body())
                                 .font_family(theme::font_body())
-                                .text_color(if kosong { theme::muted() } else { theme::ink() })
-                                .hover(|s| s.bg(theme::panel_2()))
+                                .text_color(if kosong { theme::dim() } else { theme::muted() })
+                                .hover(|s| s.bg(theme::panel_2()).text_color(theme::ink()))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     if let Some(id) = pl_id {
                                         this.open_edit_playlist(id, window, cx);
                                     }
                                 }))
                                 .child(SharedString::from(if kosong {
-                                    "+ Tambah bio / deskripsi...".to_string()
+                                    self.bi(
+                                        "+ Tambah deskripsi playlist…",
+                                        "+ Add playlist description…",
+                                    )
+                                    .to_string()
                                 } else {
                                     bio.clone()
                                 })),
@@ -183,15 +218,20 @@ impl Root {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap_3()
-                    .child(ui::badge("pl-count", format!("{} LAGU", self.tracks.len())))
+                    .gap_2()
+                    .child(ui::badge(
+                        "pl-count",
+                        format!("{} {}", self.tracks.len(), self.bi("lagu", "tracks")),
+                    ))
                     .when(self.view.is_history(), |el| {
-                        el.child(ui::ghost("hist-clear", "BERSIHKAN").on_click(cx.listener(
-                            |this, _, _window, cx| {
-                                this.overlay = Some(Overlay::ConfirmClearHistory);
-                                cx.notify();
-                            },
-                        )))
+                        el.child(
+                            ui::ghost("hist-clear", self.bi("Bersihkan", "Clear")).on_click(
+                                cx.listener(|this, _, _window, cx| {
+                                    this.overlay = Some(Overlay::ConfirmClearHistory);
+                                    cx.notify();
+                                }),
+                            ),
+                        )
                     })
                     .when_some(filter_ui, |el, f| el.child(f)),
             );
@@ -240,13 +280,14 @@ impl Root {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_4()
+                .gap_5()
                 .pb_2()
                 .child(
                     div()
                         .flex_none()
-                        .rounded(theme::r_micro())
+                        .rounded(theme::r_lg())
                         .overflow_hidden()
+                        .shadow_md()
                         .child(cover),
                 )
                 .child(div().flex_1().min_w(px(0.0)).child(head)),
@@ -277,18 +318,18 @@ impl Root {
                         .id("pl-play-all")
                         .cursor_pointer()
                         .h(px(38.0))
-                        .px_4()
+                        .px_5()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .rounded(px(3.0))
+                        .rounded(theme::r_pill())
                         .bg(theme::accent())
                         .text_color(theme::accent_ink())
-                        .text_size(theme::ts_label())
-                        .font_family(theme::font_mono())
+                        .text_size(theme::ts_body())
+                        .font_family(theme::font_display())
                         .font_weight(gpui::FontWeight::BOLD)
-                        .hover(|s| s.opacity(0.86))
+                        .hover(|s| s.opacity(0.88))
                         .on_click(cx.listener(|this, _, _w, cx| {
                             if this.klik_diblokir() {
                                 return;
@@ -297,28 +338,27 @@ impl Root {
                                 this.play_view_track(first, cx);
                             }
                         }))
-                        .child(assets::icon("play", 14.0, theme::accent_ink()))
-                        .child("PUTAR"),
+                        .child(assets::icon("play", 15.0, theme::accent_ink()))
+                        .child(self.bi("Putar semua", "Play all")),
                 )
                 .child(
                     div()
                         .id("pl-shuffle-all")
                         .flex_none()
                         .cursor_pointer()
-                        .w(px(40.0))
-                        .h(px(40.0))
-                        .rounded(theme::r_micro())
+                        .h(px(38.0))
+                        .px_3p5()
+                        .rounded(theme::r_pill())
                         .flex()
+                        .flex_row()
                         .items_center()
-                        .justify_center()
-                        .border_1()
-                        .border_color(if self.shuffle_on {
-                            theme::accent()
+                        .gap_1p5()
+                        .bg(if self.shuffle_on {
+                            theme::accent_soft()
                         } else {
-                            theme::line()
+                            theme::panel_2()
                         })
-                        .when(self.shuffle_on, |el| el.bg(theme::accent().opacity(0.15)))
-                        .hover(|s| s.bg(theme::panel_2()))
+                        .hover(|s| s.bg(theme::panel_3()))
                         .on_click(cx.listener(|this, _, _w, cx| {
                             if this.klik_diblokir() {
                                 return;
@@ -338,13 +378,25 @@ impl Root {
                         }))
                         .child(assets::icon(
                             "shuffle",
-                            16.0,
+                            15.0,
                             if self.shuffle_on {
                                 theme::accent_text()
                             } else {
                                 theme::muted()
                             },
-                        )),
+                        ))
+                        .child(
+                            div()
+                                .text_size(theme::ts_meta())
+                                .font_family(theme::font_body())
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(if self.shuffle_on {
+                                    theme::accent_text()
+                                } else {
+                                    theme::ink()
+                                })
+                                .child(self.bi("Acak", "Shuffle")),
+                        ),
                 )
                 .child(
                     div()
@@ -389,10 +441,18 @@ impl Root {
                             }
                         }))
                         .child(assets::icon("download", 13.0, theme::accent_text()))
-                        .child(SharedString::from(prog_unduh.label())),
+                        .child(SharedString::from(
+                            prog_unduh.label_lokal(self.bahasa_aktif()),
+                        )),
                 )
                 .child({
                     let slot = self.sort_bounds.clone();
+                    let sort_lbl = match self.track_sort {
+                        TrackSort::Original => self.bi("Asli", "Original"),
+                        TrackSort::Title => self.bi("Judul", "Title"),
+                        TrackSort::Artist => self.bi("Artis", "Artist"),
+                        TrackSort::Duration => self.bi("Durasi", "Duration"),
+                    };
                     div()
                         .relative()
                         .on_children_prepainted(move |b, _w, _cx| {
@@ -403,7 +463,7 @@ impl Root {
                         .child(
                             ui::pill(
                                 "sort-menu-btn",
-                                format!("URUTKAN: {}", self.track_sort.label()),
+                                format!("{}: {sort_lbl}", self.bi("Urutkan", "Sort")),
                                 self.sort_menu_open,
                             )
                             .h(px(34.0))
@@ -528,7 +588,7 @@ impl Root {
                                     self.track_filter_caret,
                                     filter_focused,
                                     self.track_filter_tampil.clone(),
-                                    "Cari di playlist ini…",
+                                    self.bi("Cari di playlist ini…", "Filter in this playlist…"),
                                     |r| Some((&mut r.track_filter, &mut r.track_filter_caret)),
                                 )),
                         )
@@ -567,17 +627,32 @@ impl Root {
         if self.tracks.is_empty() {
             let (t, h) = match self.view {
                 ActiveView::Favorites => (
-                    "BELUM ADA FAVORIT",
-                    "Tekan ikon hati pada baris lagu untuk menyimpannya di sini.",
+                    self.bi("Belum ada disukai", "No liked tracks yet"),
+                    self.bi(
+                        "Tekan ikon hati pada baris lagu untuk menyimpannya di sini.",
+                        "Click the heart icon on any track to save it here.",
+                    ),
                 ),
-                ActiveView::History => ("RIWAYAT KOSONG", "Lagu yang diputar akan muncul di sini."),
+                ActiveView::History => (
+                    self.bi("Riwayat kosong", "History is empty"),
+                    self.bi(
+                        "Lagu yang diputar akan muncul di sini.",
+                        "Tracks you play will appear here.",
+                    ),
+                ),
                 ActiveView::Offline => (
-                    "BELUM ADA UNDUHAN",
-                    "Unduh lagu dari menu titik tiga agar bisa diputar tanpa internet.",
+                    self.bi("Belum ada unduhan", "No downloads yet"),
+                    self.bi(
+                        "Unduh lagu dari menu titik tiga agar bisa diputar tanpa internet.",
+                        "Download tracks from the three-dot menu to listen offline.",
+                    ),
                 ),
                 _ => (
-                    "BELUM ADA LAGU",
-                    "Playlist ini masih kosong. Cari lagu (Ctrl+K) lalu tambahkan.",
+                    self.bi("Belum ada lagu", "No tracks yet"),
+                    self.bi(
+                        "Playlist ini masih kosong. Cari lagu (Ctrl+K) lalu tambahkan.",
+                        "This playlist is empty. Press Ctrl+K to search and add tracks.",
+                    ),
                 ),
             };
             return container.child(ui::empty_state(t, h));
@@ -608,10 +683,19 @@ impl Root {
                 .text_color(theme::muted())
                 .gap_3()
                 .child(div().w(px(32.0)).child("#"))
-                .child(div().flex_1().child("JUDUL / ARTIS"))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(self.bi("Judul / Artis", "Title / Artist")),
+                )
                 .child(div().w(px(28.0)))
                 .child(div().w(px(28.0)))
-                .child(div().w(px(56.0)).text_right().child("DURASI")),
+                .child(
+                    div()
+                        .w(px(56.0))
+                        .text_right()
+                        .child(self.bi("Durasi", "Duration")),
+                ),
         );
 
         let tampil = self.track_indices();
@@ -822,10 +906,26 @@ impl Root {
 
     pub(crate) fn render_sort_menu(&self, cx: &mut Context<Self>) -> Div {
         let opsi = [
-            ("sort-menu-asli", "Urutan Asli", TrackSort::Original),
-            ("sort-menu-judul", "Judul (A–Z)", TrackSort::Title),
-            ("sort-menu-artis", "Artis (A–Z)", TrackSort::Artist),
-            ("sort-menu-durasi", "Durasi", TrackSort::Duration),
+            (
+                "sort-menu-asli",
+                self.bi("Urutan Asli", "Original Order"),
+                TrackSort::Original,
+            ),
+            (
+                "sort-menu-judul",
+                self.bi("Judul (A–Z)", "Title (A–Z)"),
+                TrackSort::Title,
+            ),
+            (
+                "sort-menu-artis",
+                self.bi("Artis (A–Z)", "Artist (A–Z)"),
+                TrackSort::Artist,
+            ),
+            (
+                "sort-menu-durasi",
+                self.bi("Durasi", "Duration"),
+                TrackSort::Duration,
+            ),
         ];
         let mut menu = div()
             .p_1()
@@ -874,7 +974,7 @@ impl Root {
                             this.simpan_sort_lagu();
                             cx.notify();
                         }))
-                        .child("Naik")
+                        .child(self.bi("Naik", "Asc"))
                         .child(assets::icon(
                             "arrow-up",
                             11.0,
@@ -910,7 +1010,7 @@ impl Root {
                             this.simpan_sort_lagu();
                             cx.notify();
                         }))
-                        .child("Turun")
+                        .child(self.bi("Turun", "Desc"))
                         .child(assets::icon(
                             "arrow-down",
                             11.0,

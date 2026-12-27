@@ -23,8 +23,545 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
-use crate::db::{now_ms, Db};
+use crate::db::{get_setting, now_ms, set_setting, Db};
 use crate::error::{AppError, AppResult};
+
+/// Kunci pengaturan SQLite untuk mode terjemahan lirik.
+pub const SETTINGS_KEY_LYRICS_TRANSLATE_MODE: &str = "lyrics.translate_mode";
+
+/// Mode terjemahan lirik:
+/// - `Off`: tidak menampilkan terjemahan.
+/// - `Auto`: deteksi otomatis (EN → ID, CJK/KR/CN & Latin asing → EN, ID → skip).
+/// - `Id`: paksa terjemahkan ke Bahasa Indonesia.
+/// - `En`: paksa terjemahkan ke Bahasa Inggris.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TranslationMode {
+    #[default]
+    Off,
+    Auto,
+    Id,
+    En,
+}
+
+impl TranslationMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Auto => "auto",
+            Self::Id => "id",
+            Self::En => "en",
+        }
+    }
+
+    /// Parse longgar agar tetap kompatibel dengan nilai setting lama (`true`/`false`/`id`/`en`).
+    pub fn from_str_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "auto" | "true" | "1" => Self::Auto,
+            "id" | "in" | "indonesian" => Self::Id,
+            "en" | "english" => Self::En,
+            _ => Self::Off,
+        }
+    }
+
+    /// Siklus pilihan tombol: `Off -> Auto -> Id -> En -> Off`.
+    pub fn cycle(self) -> Self {
+        match self {
+            Self::Off => Self::Auto,
+            Self::Auto => Self::Id,
+            Self::Id => Self::En,
+            Self::En => Self::Off,
+        }
+    }
+
+    pub fn is_enabled(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    /// Tentukan kode bahasa target (`Some("id")`, `Some("en")`, atau `None` jika dimatikan / skip).
+    pub fn resolve_target(self, lines: &[&str]) -> Option<&'static str> {
+        match self {
+            Self::Off => None,
+            Self::Auto => detect_lyrics_auto_target(lines),
+            Self::Id => Some("id"),
+            Self::En => Some("en"),
+        }
+    }
+}
+
+/// Muat mode terjemahan lirik dari SQLite (backward-compatible dengan setting lama).
+pub fn load_translation_mode(db: &Db) -> TranslationMode {
+    if let Ok(Some(raw)) = get_setting(db, SETTINGS_KEY_LYRICS_TRANSLATE_MODE) {
+        return TranslationMode::from_str_lossy(&raw);
+    }
+    // Kompatibilitas dengan kunci boolean/bahasa lama bila pernah tersimpan.
+    if let Ok(Some(old_on)) = get_setting(db, "lyrics.translate") {
+        let on = matches!(old_on.trim().to_ascii_lowercase().as_str(), "1" | "true");
+        if on {
+            if let Ok(Some(lang)) = get_setting(db, "lyrics.lang") {
+                let parsed = TranslationMode::from_str_lossy(&lang);
+                return if parsed.is_enabled() {
+                    parsed
+                } else {
+                    TranslationMode::Auto
+                };
+            }
+            return TranslationMode::Auto;
+        }
+    }
+    TranslationMode::Off
+}
+
+/// Simpan mode terjemahan lirik ke SQLite.
+pub fn save_translation_mode(db: &Db, mode: TranslationMode) -> AppResult<()> {
+    set_setting(db, SETTINGS_KEY_LYRICS_TRANSLATE_MODE, mode.as_str())
+}
+
+fn is_cjk_or_hangul(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3040..=0x309F // Hiragana
+        | 0x30A0..=0x30FF // Katakana
+        | 0x31F0..=0x31FF // Katakana Phonetic Extensions
+        | 0xFF65..=0xFF9F // Halfwidth Katakana
+        | 0x3400..=0x4DBF // CJK Unified Ideographs Ext A
+        | 0x4E00..=0x9FFF // CJK Unified Ideographs
+        | 0xAC00..=0xD7AF // Hangul Syllables
+        | 0x1100..=0x11FF // Hangul Jamo
+        | 0x3130..=0x318F // Hangul Compatibility Jamo
+    )
+}
+
+const STOPWORDS_ID: &[&str] = &[
+    "aku",
+    "kamu",
+    "kau",
+    "engkau",
+    "kita",
+    "kami",
+    "mereka",
+    "dia",
+    "yang",
+    "dan",
+    "di",
+    "ke",
+    "dari",
+    "untuk",
+    "dengan",
+    "pada",
+    "dalam",
+    "tidak",
+    "tak",
+    "bukan",
+    "jangan",
+    "akan",
+    "sudah",
+    "telah",
+    "sedang",
+    "masih",
+    "belum",
+    "bisa",
+    "dapat",
+    "ingin",
+    "mau",
+    "harus",
+    "pernah",
+    "selalu",
+    "hanya",
+    "cuma",
+    "saja",
+    "lagi",
+    "juga",
+    "tapi",
+    "tetapi",
+    "namun",
+    "karena",
+    "kalau",
+    "jika",
+    "bila",
+    "ketika",
+    "saat",
+    "waktu",
+    "hari",
+    "malam",
+    "pagi",
+    "hati",
+    "cinta",
+    "rindu",
+    "kasih",
+    "sayang",
+    "jiwa",
+    "rasa",
+    "luka",
+    "air",
+    "mata",
+    "senyum",
+    "tangan",
+    "langkah",
+    "jalan",
+    "dunia",
+    "hidup",
+    "mati",
+    "semua",
+    "segala",
+    "satu",
+    "dua",
+    "tiada",
+    "tanpa",
+    "bersama",
+    "sendiri",
+    "ini",
+    "itu",
+    "sini",
+    "sana",
+    "apa",
+    "siapa",
+    "mengapa",
+    "kenapa",
+    "bagaimana",
+    "dimana",
+    "pergi",
+    "datang",
+    "pulang",
+    "tinggal",
+    "hilang",
+    "kembali",
+    "tetap",
+    "sampai",
+    "hingga",
+    "selamanya",
+    "ku",
+    "mu",
+    "kini",
+    "nanti",
+    "dulu",
+    "esok",
+    "biar",
+    "biarkan",
+    "ingat",
+    "lupa",
+    "percaya",
+    "tahu",
+    "lihat",
+    "dengar",
+    "bilang",
+    "kata",
+    "cerita",
+    "mimpi",
+    "bahagia",
+    "sedih",
+    "menangis",
+    "tertawa",
+    "jatuh",
+    "bangkit",
+    "peluk",
+    "genggam",
+    "lepaskan",
+    "maaf",
+    "terima",
+    "seperti",
+    "bagai",
+    "lebih",
+    "paling",
+    "sangat",
+    "terlalu",
+    "sungguh",
+    "memang",
+    "mungkin",
+    "pasti",
+    "walau",
+    "walaupun",
+    "meski",
+    "meskipun",
+    "agar",
+    "supaya",
+    "demi",
+    "oleh",
+    "tentang",
+    "antara",
+    "sebelum",
+    "sesudah",
+    "setelah",
+    "sejak",
+    "selama",
+    "takkan",
+    "kan",
+    "tuk",
+    "gak",
+    "nggak",
+    "udah",
+    "aja",
+    "banget",
+    "sama",
+    "buat",
+    "punya",
+    "jadi",
+    "ada",
+    "untukmu",
+    "bersamamu",
+    "dirimu",
+    "diriku",
+    "hatiku",
+    "hatimu",
+    "cintaku",
+    "cintamu",
+];
+
+const STOPWORDS_EN: &[&str] = &[
+    "the",
+    "and",
+    "you",
+    "your",
+    "yours",
+    "you're",
+    "you've",
+    "you'll",
+    "i'm",
+    "i've",
+    "i'll",
+    "i'd",
+    "don't",
+    "can't",
+    "won't",
+    "didn't",
+    "doesn't",
+    "isn't",
+    "aren't",
+    "wasn't",
+    "weren't",
+    "ain't",
+    "it's",
+    "that's",
+    "there's",
+    "we're",
+    "they're",
+    "he's",
+    "she's",
+    "with",
+    "that",
+    "this",
+    "these",
+    "those",
+    "for",
+    "from",
+    "have",
+    "has",
+    "had",
+    "was",
+    "were",
+    "are",
+    "been",
+    "being",
+    "will",
+    "would",
+    "could",
+    "should",
+    "shall",
+    "might",
+    "must",
+    "not",
+    "but",
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "whom",
+    "why",
+    "how",
+    "all",
+    "every",
+    "each",
+    "some",
+    "any",
+    "none",
+    "nothing",
+    "everything",
+    "something",
+    "anything",
+    "never",
+    "ever",
+    "always",
+    "still",
+    "just",
+    "only",
+    "even",
+    "now",
+    "then",
+    "here",
+    "there",
+    "out",
+    "into",
+    "onto",
+    "over",
+    "under",
+    "through",
+    "around",
+    "about",
+    "after",
+    "before",
+    "between",
+    "without",
+    "within",
+    "because",
+    "while",
+    "until",
+    "though",
+    "although",
+    "if",
+    "unless",
+    "like",
+    "love",
+    "heart",
+    "night",
+    "day",
+    "time",
+    "life",
+    "world",
+    "eyes",
+    "hand",
+    "hands",
+    "mind",
+    "soul",
+    "dream",
+    "dreams",
+    "away",
+    "back",
+    "down",
+    "again",
+    "more",
+    "much",
+    "many",
+    "very",
+    "too",
+    "know",
+    "think",
+    "feel",
+    "want",
+    "need",
+    "make",
+    "take",
+    "give",
+    "come",
+    "going",
+    "gone",
+    "keep",
+    "hold",
+    "let",
+    "tell",
+    "said",
+    "say",
+    "see",
+    "look",
+    "hear",
+    "find",
+    "found",
+    "lost",
+    "stay",
+    "leave",
+    "wait",
+    "waiting",
+    "fall",
+    "falling",
+    "my",
+    "our",
+    "their",
+    "his",
+    "her",
+    "its",
+    "she",
+    "they",
+    "them",
+    "him",
+    "us",
+    "we",
+];
+
+/// Deteksi otomatis target bahasa terjemahan untuk mode `Auto`:
+/// - CJK / Hangul (JP, KR, CN) — termasuk campuran JP + sedikit EN → `Some("en")`.
+/// - Latin dominan Bahasa Indonesia → `None` (skip otomatis).
+/// - Latin dominan Bahasa Inggris → `Some("id")`.
+/// - Bahasa Latin asing lain (ES/FR/DE/dll.) → `Some("en")`.
+/// - Kosong / simbol musik saja (`♪`) → `None`.
+pub fn detect_lyrics_auto_target(lines: &[&str]) -> Option<&'static str> {
+    let mut cjk_chars: usize = 0;
+    let mut non_latin_other: usize = 0;
+    let mut latin_chars: usize = 0;
+
+    for line in lines {
+        for ch in line.chars() {
+            if is_cjk_or_hangul(ch) {
+                cjk_chars += 1;
+            } else if ch.is_alphabetic() {
+                if ch.is_ascii_alphabetic() || ('\u{00C0}'..='\u{024F}').contains(&ch) {
+                    latin_chars += 1;
+                } else {
+                    non_latin_other += 1;
+                }
+            }
+        }
+    }
+
+    let total_alpha = cjk_chars + non_latin_other + latin_chars;
+    if total_alpha == 0 {
+        return None;
+    }
+
+    // CJK/Hangul (JP/KR/CN), termasuk lagu anime/J-Pop campur lirik Inggris.
+    if cjk_chars >= 6 || (cjk_chars >= 3 && cjk_chars * 10 >= total_alpha) {
+        return Some("en");
+    }
+    if cjk_chars > 0 && latin_chars == 0 {
+        return Some("en");
+    }
+    // Aksara non-Latin lain (Cyrillic, Arab, Thai, dll.) → EN.
+    if non_latin_other >= 4 && non_latin_other * 4 >= total_alpha {
+        return Some("en");
+    }
+
+    // Analisis kata fungsi untuk teks Latin.
+    let mut id_score: usize = 0;
+    let mut en_score: usize = 0;
+    let mut total_words: usize = 0;
+
+    for line in lines {
+        let mut cur = String::new();
+        for ch in line.chars().chain(std::iter::once(' ')) {
+            let norm_ap = if ch == '’' || ch == '‘' { '\'' } else { ch };
+            if norm_ap.is_alphabetic() || norm_ap == '\'' {
+                for lc in norm_ap.to_lowercase() {
+                    cur.push(lc);
+                }
+            } else if !cur.is_empty() {
+                let tok = cur.trim_matches('\'');
+                if !tok.is_empty() {
+                    total_words += 1;
+                    if STOPWORDS_ID.contains(&tok) {
+                        id_score += 1;
+                    }
+                    if STOPWORDS_EN.contains(&tok) {
+                        en_score += 1;
+                    }
+                }
+                cur.clear();
+            }
+        }
+    }
+
+    if total_words == 0 {
+        return None;
+    }
+
+    if id_score > en_score && (id_score >= 2 || (id_score >= 1 && total_words <= 6)) {
+        None
+    } else if (en_score > id_score && (en_score >= 2 || (en_score >= 1 && total_words <= 6)))
+        || (id_score > 0 && id_score == en_score)
+    {
+        Some("id")
+    } else {
+        Some("en")
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TranslationResult {
@@ -366,7 +903,12 @@ pub async fn translate_lyrics_lines(
 
 #[cfg(test)]
 mod tests {
-    use super::{pesan_endpoint_gagal, validasi_target_lang};
+    use super::{
+        calculate_lyrics_hash, detect_lyrics_auto_target, get_cached_translation,
+        load_translation_mode, pesan_endpoint_gagal, save_cached_translation,
+        save_translation_mode, validasi_target_lang, TranslationMode, TranslationResult,
+    };
+    use crate::db::Db;
 
     #[test]
     fn validasi_kode_bahasa_target() {
@@ -384,5 +926,103 @@ mod tests {
         assert!(pesan.contains("HTTP 429"));
         assert!(pesan.contains("tidak resmi"));
         assert!(pesan.contains("bukan berarti internetmu rusak"));
+    }
+
+    #[test]
+    fn detect_lyrics_auto_target_jp_kr_cn_en_id_dan_campuran() {
+        // JP -> en
+        assert_eq!(
+            detect_lyrics_auto_target(&["隠された真実は 衝撃の嚆矢だ", "夜に駆ける"]),
+            Some("en")
+        );
+        // KR -> en
+        assert_eq!(
+            detect_lyrics_auto_target(&["사랑해 너를 기억해", "우리 함께 걸어가자"]),
+            Some("en")
+        );
+        // CN -> en
+        assert_eq!(
+            detect_lyrics_auto_target(&["月亮代表我的心", "你问我爱你有多深"]),
+            Some("en")
+        );
+        // EN -> id
+        assert_eq!(
+            detect_lyrics_auto_target(&[
+                "Pink like dawn, soft like you",
+                "Did I catch a twinkle in your eyes?",
+                "I don't want to let you go tonight"
+            ]),
+            Some("id")
+        );
+        // ID -> None (skip)
+        assert_eq!(
+            detect_lyrics_auto_target(&[
+                "Aku hanya ingin bersama denganmu",
+                "Jangan pernah pergi dari hatiku yang selalu rindu"
+            ]),
+            None
+        );
+        // Campur JP + sedikit EN (anime / J-Pop) -> tetap en
+        assert_eq!(
+            detect_lyrics_auto_target(&[
+                "Don't stop believing in the light tonight",
+                "其れでも尚「自由」へ進め",
+                "We will never fall down again",
+                "崩れ然る固定観念 迷いを抱きながら"
+            ]),
+            Some("en")
+        );
+        // Latin asing lain (Spanyol / Jerman) -> en
+        assert_eq!(
+            detect_lyrics_auto_target(&[
+                "Linker Weg? Rechter Weg?",
+                "Der Freund? Der Feind?",
+                "Wir sind die Jäger"
+            ]),
+            Some("en")
+        );
+        // Pendek / simbol musik saja -> aman tanpa panic
+        assert_eq!(detect_lyrics_auto_target(&[]), None);
+        assert_eq!(detect_lyrics_auto_target(&["♪", "  ", "♬"]), None);
+        assert_eq!(detect_lyrics_auto_target(&["♪ ♪ ♪"]), None);
+    }
+
+    #[test]
+    fn mode_terjemahan_persist_dan_cache_terpisah_per_bahasa() {
+        let db = Db::open_in_memory().expect("db in-memory");
+        assert_eq!(load_translation_mode(&db), TranslationMode::Off);
+        save_translation_mode(&db, TranslationMode::Auto).expect("save auto");
+        assert_eq!(load_translation_mode(&db), TranslationMode::Auto);
+        assert_eq!(TranslationMode::Off.cycle(), TranslationMode::Auto);
+        assert_eq!(TranslationMode::Auto.cycle(), TranslationMode::Id);
+        assert_eq!(TranslationMode::Id.cycle(), TranslationMode::En);
+        assert_eq!(TranslationMode::En.cycle(), TranslationMode::Off);
+
+        // Cache id dan en untuk video_id & hash sama tidak saling menimpa.
+        let lines = vec!["Hello world".to_string()];
+        let hash = calculate_lyrics_hash(&lines);
+        let res_id = TranslationResult {
+            source_lang: "en".into(),
+            target_lang: "id".into(),
+            same_language: false,
+            lines: vec![Some("Halo dunia".into())],
+        };
+        let res_en = TranslationResult {
+            source_lang: "ja".into(),
+            target_lang: "en".into(),
+            same_language: false,
+            lines: vec![Some("Hello world EN".into())],
+        };
+        save_cached_translation(&db, "vid1", "id", &hash, &res_id).expect("save id");
+        save_cached_translation(&db, "vid1", "en", &hash, &res_en).expect("save en");
+
+        let got_id = get_cached_translation(&db, "vid1", "id", &hash)
+            .expect("get id")
+            .expect("id cached");
+        let got_en = get_cached_translation(&db, "vid1", "en", &hash)
+            .expect("get en")
+            .expect("en cached");
+        assert_eq!(got_id.lines, vec![Some("Halo dunia".into())]);
+        assert_eq!(got_en.lines, vec![Some("Hello world EN".into())]);
     }
 }

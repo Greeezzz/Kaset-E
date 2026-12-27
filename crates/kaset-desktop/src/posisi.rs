@@ -183,7 +183,10 @@ impl Root {
         self.prefetch_siap_pada = None;
         self.prefetch_gen.fetch_add(1, Ordering::SeqCst);
         self.show_toast(
-            "Perangkat audio terputus — pemutaran dijeda. Tekan putar untuk lanjut di perangkat yang aktif.",
+            self.bi(
+                "Perangkat audio terputus — pemutaran dijeda. Tekan putar untuk lanjut di perangkat yang aktif.",
+                "Audio device disconnected — playback paused. Press play to resume on the active device.",
+            ),
             crate::model::ToastKind::Info,
         );
         cx.notify();

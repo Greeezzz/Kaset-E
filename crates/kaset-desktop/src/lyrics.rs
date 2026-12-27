@@ -17,8 +17,8 @@ use kaset_core::lyrics::lrc::{parse_lrc, ParsedLyrics};
 use kaset_core::lyrics::lrclib::{cari_lrclib, fetch_lrclib, KandidatLirik};
 use kaset_core::lyrics::romanize::{detect_script, romanize_line};
 use kaset_core::lyrics::translate::{
-    calculate_lyrics_hash, get_cached_translation, save_cached_translation, translate_lyrics_lines,
-    TranslationResult,
+    calculate_lyrics_hash, get_cached_translation, save_cached_translation, save_translation_mode,
+    translate_lyrics_lines, TranslationMode, TranslationResult,
 };
 use kaset_core::state::AppState;
 
@@ -58,6 +58,7 @@ pub async fn muat(
     title: &str,
     artist: &str,
     durasi_secs: Option<f64>,
+    bahasa: kaset_core::i18n::Bahasa,
 ) -> LyricsState {
     if let Ok(Some(item)) = db_lyrics::get_lyrics(&state.db, video_id) {
         let parsed = parse_lrc(&item.lrc);
@@ -70,7 +71,14 @@ pub async fn muat(
         Ok(Some(teks)) => {
             let parsed = parse_lrc(&teks);
             if parsed.lines.is_empty() {
-                return LyricsState::Empty("Lirik ditemukan tapi kosong.".into());
+                return LyricsState::Empty(
+                    ui::bi(
+                        bahasa,
+                        "Lirik ditemukan tapi kosong.",
+                        "Lyrics found but empty.",
+                    )
+                    .into(),
+                );
             }
             if let Err(e) = db_lyrics::set_lyrics_text(&state.db, video_id, &teks, "lrclib", None) {
                 tracing::warn!(error = %e, "gagal menyimpan lirik ke cache");
@@ -83,10 +91,20 @@ pub async fn muat(
             );
             LyricsState::Ready(parsed)
         }
-        Ok(None) => LyricsState::Empty("Lirik tidak ditemukan di LRCLIB.".into()),
+        Ok(None) => LyricsState::Empty(
+            ui::bi(
+                bahasa,
+                "Lirik tidak ditemukan di LRCLIB.",
+                "No lyrics found on LRCLIB.",
+            )
+            .into(),
+        ),
         Err(e) => {
             tracing::warn!(error = %e, "LRCLIB gagal");
-            LyricsState::Empty(format!("Gagal mengambil lirik: {e}"))
+            LyricsState::Empty(format!(
+                "{}: {e}",
+                ui::bi(bahasa, "Gagal mengambil lirik", "Failed to fetch lyrics")
+            ))
         }
     }
 }
@@ -167,15 +185,25 @@ pub(crate) fn has_non_latin_script(parsed: &ParsedLyrics) -> bool {
 
 /// Banner jeda instrumental tinggi tetap (`34px`) agar tidak memicu lompatan scroll.
 pub(crate) fn render_interlude_banner(
+    bahasa: kaset_core::i18n::Bahasa,
     pal: theme::LirikPalette,
     is_intro: bool,
     remain_secs: f32,
     lit: usize,
 ) -> Div {
+    let unit = ui::bi(bahasa, "dtk", "s");
     let label = if is_intro {
-        format!("INTRO INSTRUMENTAL · MASUK {remain_secs:.1} DTK")
+        format!(
+            "{} · {} {remain_secs:.1} {unit}",
+            ui::bi(bahasa, "Intro instrumental", "Instrumental intro"),
+            ui::bi(bahasa, "masuk", "starts in")
+        )
     } else {
-        format!("JEDA INSTRUMENTAL · MASUK {remain_secs:.1} DTK")
+        format!(
+            "{} · {} {remain_secs:.1} {unit}",
+            ui::bi(bahasa, "Jeda instrumental", "Instrumental break"),
+            ui::bi(bahasa, "masuk", "resumes in")
+        )
     };
     div()
         .w_full()
@@ -227,42 +255,46 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
     }
 
     match &root.lyrics_state {
-        LyricsState::Idle => body.child(
-            div()
-                .p_3()
-                .text_sm()
-                .text_color(pal.ink_far)
-                .child("Putar lagu untuk melihat lirik."),
-        ),
+        LyricsState::Idle => {
+            body.child(div().p_3().text_sm().text_color(pal.ink_far).child(root.bi(
+                "Putar lagu untuk melihat lirik.",
+                "Play a track to view lyrics.",
+            )))
+        }
         LyricsState::Loading => body.child(
             div()
                 .p_3()
                 .text_sm()
                 .text_color(pal.accent_text)
-                .child("Memuat lirik…"),
+                .child(root.bi("Memuat lirik…", "Loading lyrics…")),
         ),
         LyricsState::Empty(pesan) => {
             let mut kartu = div()
                 .mx_auto()
                 .my_auto()
                 .w_full()
-                .max_w(px(460.0))
-                .p_4()
+                .max_w(px(440.0))
+                .p_5()
+                .rounded(theme::r_lg())
                 .flex()
                 .flex_col()
                 .items_center()
                 .gap_3()
-                .bg(pal.panel)
-                .border_1()
-                .border_color(pal.line)
+                .bg(theme::panel_2())
                 .text_center();
             if let Some(trk) = &root.selected_track {
                 kartu = kartu
-                    .child(covers::art(40.0, &trk.video_id, &trk.title, &root.covers))
                     .child(
                         div()
-                            .text_sm()
-                            .font_family(theme::font_body())
+                            .rounded(theme::r_md())
+                            .overflow_hidden()
+                            .child(covers::art(48.0, &trk.video_id, &trk.title, &root.covers)),
+                    )
+                    .child(
+                        div()
+                            .text_size(theme::ts_body())
+                            .font_family(theme::font_display())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(pal.ink)
                             .child(SharedString::from(trk.title.clone())),
                     );
@@ -271,15 +303,15 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                 kartu
                     .child(
                         div()
-                            .text_xs()
-                            .font_family(theme::font_mono())
+                            .text_size(theme::ts_title())
+                            .font_family(theme::font_display())
                             .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(pal.accent_text)
-                            .child("LIRIK TIDAK ADA"),
+                            .text_color(pal.ink)
+                            .child(root.bi("Lirik belum tersedia", "Lyrics unavailable")),
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(theme::ts_meta())
                             .font_family(theme::font_body())
                             .text_color(pal.ink_far)
                             .child(SharedString::from(pesan.clone())),
@@ -288,19 +320,21 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                         div()
                             .w_full()
                             .flex()
-                            .flex_col()
+                            .flex_row()
                             .items_center()
+                            .justify_center()
                             .gap_2()
                             .child(
-                                ui::primary("lyr-open-search", "CARI LIRIK")
-                                    .min_w(px(240.0))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.buka_cari_lirik(window, cx)
-                                    })),
+                                ui::primary(
+                                    "lyr-open-search",
+                                    root.bi("Cari LRCLIB", "Search LRCLIB"),
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| this.buka_cari_lirik(window, cx),
+                                )),
                             )
                             .child(
-                                ui::ghost("lyr-open-import", "IMPOR .LRC")
-                                    .min_w(px(240.0))
+                                ui::ghost("lyr-open-import", root.bi("Impor .LRC", "Import .LRC"))
                                     .on_click(cx.listener(|this, _, _window, cx| {
                                         this.pick_lyrics_file(cx)
                                     })),
@@ -395,7 +429,13 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
             if let Some(first) = parsed.lines.first() {
                 if active.is_none() {
                     if let Some((remain, lit)) = interlude_state(eff_pos, 0, first.time_ms, true) {
-                        list = list.child(render_interlude_banner(pal, true, remain, lit));
+                        list = list.child(render_interlude_banner(
+                            root.bahasa_aktif(),
+                            pal,
+                            true,
+                            remain,
+                            lit,
+                        ));
                     }
                 }
             }
@@ -406,7 +446,7 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                 } else {
                     None
                 };
-                let terjemah = if root.lyrics_trans {
+                let terjemah = if root.lyrics_trans_aktif() {
                     root.lyrics_trans_lines.get(idx).cloned().flatten()
                 } else {
                     None
@@ -442,7 +482,13 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                         if let Some((remain, lit)) =
                             interlude_state(eff_pos, line.time_ms, next_line.time_ms, false)
                         {
-                            list = list.child(render_interlude_banner(pal, false, remain, lit));
+                            list = list.child(render_interlude_banner(
+                                root.bahasa_aktif(),
+                                pal,
+                                false,
+                                remain,
+                                lit,
+                            ));
                         }
                     }
                 }
@@ -482,13 +528,11 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .rounded(theme::r_micro())
+                                    .rounded(theme::r_pill())
                                     .bg(pal.accent)
-                                    .border_1()
-                                    .border_color(pal.accent_ink)
-                                    .text_size(theme::ts_label())
-                                    .font_family(theme::font_mono())
-                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_size(theme::ts_meta())
+                                    .font_family(theme::font_body())
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(pal.accent_ink)
                                     .shadow_lg()
                                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
@@ -508,7 +552,7 @@ pub fn render_lines(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div
                                             .rounded_full()
                                             .bg(pal.accent_ink),
                                     )
-                                    .child("IKUTI LIRIK"),
+                                    .child(root.bi("Ikuti lirik", "Follow lyrics")),
                             ),
                     )
                 });
@@ -535,10 +579,13 @@ fn render_line(
     };
 
     let aksara = root.lyrics_aksara;
-    let fs = match root.lyrics_fs_size {
-        0 => 15.0,
-        2 => 20.5,
-        _ => 17.5,
+    let fs = match (root.lyrics_fs_size, is_active) {
+        (0, true) => 20.0,
+        (0, false) => 16.0,
+        (2, true) => 28.0,
+        (2, false) => 22.0,
+        (_, true) => 24.0,
+        (_, false) => 19.0,
     };
     let teks_utama = if !aksara {
         roman.clone().unwrap_or_else(|| text.clone())
@@ -583,9 +630,13 @@ fn render_line(
         .flex_col()
         .gap_1()
         .text_size(px(fs))
-        .font_family(theme::font_body())
+        .font_family(if is_active {
+            theme::font_display()
+        } else {
+            theme::font_body()
+        })
         .font_weight(primary_weight)
-        .line_height(px(fs * 1.45))
+        .line_height(px(fs * 1.42))
         .text_color(primary_color)
         .when(!is_active, |el| el.hover(|s| s.text_color(pal.ink)))
         .child(
@@ -631,22 +682,23 @@ fn render_line(
 
     let grp = SharedString::from(format!("lyr-grp-{idx}"));
 
-    // Baris bersih tanpa border 4 sisi dan tanpa chamfer: hanya rel progres
-    // kiri 4px, wash latar tipis saat aktif, dan timecode tipis saat hover.
-    // `flex_shrink_0()` mencegah Taffy menekan tinggi baris saat lirik wrap 2-3 baris.
+    // Baris bersih tanpa border 4 sisi: bilah progres kiri 3px bulat, wash latar
+    // lembut saat aktif, dan sudut rounded 12px. `flex_shrink_0()` mencegah overlap.
     let mut row = div()
         .id(SharedString::from(format!("lyr-{idx}")))
         .group(grp.clone())
         .relative()
         .w_full()
-        .min_h(px(fs * 1.45 + 20.0))
+        .min_h(px(fs * 1.42 + 20.0))
         .flex_shrink_0()
+        .rounded(px(12.0))
+        .overflow_hidden()
         .flex()
         .flex_row()
         .items_start()
         .gap_3()
-        .pl(px(16.0))
-        .pr(px(10.0))
+        .pl(px(18.0))
+        .pr(px(12.0))
         .py(px(10.0))
         .when(is_active, |el| el.bg(pal.accent_soft))
         .when(!is_active, |el| el.hover(|s| s.bg(pal.hover)));
@@ -663,17 +715,18 @@ fn render_line(
 
     let rail = div()
         .absolute()
-        .top_0()
-        .left_0()
-        .bottom_0()
-        .w(px(4.0))
+        .top(px(8.0))
+        .left(px(0.0))
+        .bottom(px(8.0))
+        .w(px(3.0))
+        .rounded(theme::r_pill())
         .overflow_hidden()
         .bg(if is_active {
             pal.seg_empty
         } else {
-            pal.line.opacity(0.45)
+            gpui::rgba(0x00000000).into()
         })
-        .when(progress > 0.0, |el| {
+        .when(is_active && progress > 0.0, |el| {
             el.child(
                 div()
                     .w_full()
@@ -787,15 +840,18 @@ pub(crate) fn render_search(root: &Root, window: &Window, cx: &mut Context<Root>
                         root.lyrics_search_caret,
                         focused,
                         root.lyrics_search_tampil.clone(),
-                        "Judul / artis untuk dicari di LRCLIB",
+                        root.bi(
+                            "Judul / artis untuk dicari di LRCLIB",
+                            "Track title / artist to search on LRCLIB",
+                        ),
                         |r| Some((&mut r.lyrics_search_input, &mut r.lyrics_search_caret)),
                     )),
             )
             .child(
-                ui::primary("lyr-search-run", "CARI")
+                ui::primary("lyr-search-run", root.bi("Cari", "Search"))
                     .on_click(cx.listener(|this, _, _w, cx| this.jalankan_cari_lirik(cx))),
             )
-            .child(ui::ghost("lyr-search-close", "x").on_click(cx.listener(
+            .child(ui::ghost("lyr-search-close", "×").on_click(cx.listener(
                 |this, _, window, cx| {
                     this.tutup_cari_lirik(window, cx);
                 },
@@ -807,7 +863,7 @@ pub(crate) fn render_search(root: &Root, window: &Window, cx: &mut Context<Root>
             div()
                 .text_xs()
                 .text_color(theme::accent_text())
-                .child("Mencari kandidat..."),
+                .child(root.bi("Mencari kandidat…", "Searching candidates…")),
         );
     }
     if let Some(msg) = &root.lyrics_search_msg {
@@ -825,7 +881,11 @@ pub(crate) fn render_search(root: &Root, window: &Window, cx: &mut Context<Root>
             .duration
             .map(|d| format!("{}:{:02}", (d as u64) / 60, (d as u64) % 60))
             .unwrap_or_else(|| "--:--".into());
-        let tag = if k.synced { "TERSINKRON" } else { "TEKS BIASA" };
+        let tag = if k.synced {
+            root.bi("Tersinkron", "Synced")
+        } else {
+            root.bi("Teks biasa", "Plain text")
+        };
         let tag_color = if k.synced {
             theme::accent_text()
         } else {
@@ -884,6 +944,7 @@ impl Root {
         self.lyrics_state = state;
         self.lyrics_roman_lines.clear();
         self.lyrics_trans_lines.clear();
+        self.lyrics_resolved_target = None;
         self.lyrics_trans_loading = false;
         if let LyricsState::Ready(p) = &self.lyrics_state {
             self.lyrics_roman_lines = if self.lyrics_roman {
@@ -893,7 +954,7 @@ impl Root {
             };
             self.recompute_active(cx);
         }
-        if self.lyrics_trans {
+        if self.lyrics_trans_aktif() {
             self.muat_terjemahan(cx);
         }
         cx.notify();
@@ -1129,30 +1190,59 @@ impl Root {
         cx.notify();
     }
 
-    pub(crate) fn toggle_terjemahan(&mut self, cx: &mut Context<Self>) {
-        self.lyrics_trans = !self.lyrics_trans;
-        if self.lyrics_trans && self.lyrics_trans_lines.is_empty() {
-            self.muat_terjemahan(cx);
-        }
-        cx.notify();
+    pub(crate) fn lyrics_trans_aktif(&self) -> bool {
+        self.lyrics_trans_mode.is_enabled()
     }
 
-    /// Ganti bahasa terjemahan; muat ulang bila panel terjemahan aktif.
-    pub(crate) fn set_lyrics_lang(&mut self, lang: &str, cx: &mut Context<Self>) {
-        let lang = if lang == "en" { "en" } else { "id" };
-        if self.lyrics_lang == lang {
+    /// Label ringkas tombol terjemahan sesuai mode aktif (`Auto → ID`, `Auto → EN`, `Auto (ID)`, dll.).
+    pub(crate) fn label_tombol_terjemah(&self) -> String {
+        if self.lyrics_trans_loading {
+            return self.bi("Menerjemahkan…", "Translating…").to_string();
+        }
+        match self.lyrics_trans_mode {
+            TranslationMode::Off => self.bi("Terjemah", "Translate").to_string(),
+            TranslationMode::Auto => match self.lyrics_resolved_target {
+                Some("id") => "Auto → ID".to_string(),
+                Some("en") => "Auto → EN".to_string(),
+                Some(other) => format!("Auto → {}", other.to_uppercase()),
+                None => {
+                    if matches!(self.lyrics_state, LyricsState::Ready(_)) {
+                        "Auto (ID)".to_string()
+                    } else {
+                        "Auto".to_string()
+                    }
+                }
+            },
+            TranslationMode::Id => self.bi("Terjemah ID", "Translate ID").to_string(),
+            TranslationMode::En => self.bi("Terjemah EN", "Translate EN").to_string(),
+        }
+    }
+
+    /// Siklus mode terjemahan: `Off -> Auto -> ID -> EN -> Off`.
+    pub(crate) fn siklus_terjemahan(&mut self, cx: &mut Context<Self>) {
+        self.set_lyrics_trans_mode(self.lyrics_trans_mode.cycle(), cx);
+    }
+
+    /// Atur mode terjemahan secara langsung, simpan ke SQLite, dan muat ulang bila aktif.
+    pub(crate) fn set_lyrics_trans_mode(&mut self, mode: TranslationMode, cx: &mut Context<Self>) {
+        if self.lyrics_trans_mode == mode {
             return;
         }
-        self.lyrics_lang = lang.to_string();
+        self.lyrics_trans_mode = mode;
+        if let Err(e) = save_translation_mode(&self.state.db, mode) {
+            tracing::warn!(error = %e, "gagal menyimpan mode terjemahan lirik");
+        }
         gen_naik(&self.lyrics_gen);
         self.lyrics_trans_lines.clear();
-        if self.lyrics_trans {
+        self.lyrics_resolved_target = None;
+        self.lyrics_trans_loading = false;
+        if mode.is_enabled() {
             self.muat_terjemahan(cx);
         }
         cx.notify();
     }
 
-    /// Terjemahan per baris: cache SQLite -> Google Translate (async).
+    /// Terjemahan per baris: evaluasi target (Auto/ID/EN) -> cache SQLite -> Google Translate (async).
     pub(crate) fn muat_terjemahan(&mut self, cx: &mut Context<Self>) {
         let LyricsState::Ready(p) = &self.lyrics_state else {
             return;
@@ -1164,8 +1254,20 @@ impl Root {
         if lines.is_empty() {
             return;
         }
+        let line_refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let target = self.lyrics_trans_mode.resolve_target(&line_refs);
+        self.lyrics_resolved_target = target;
+
+        let Some(lang_str) = target else {
+            // Mode Off atau Auto mendeteksi lagu sudah berbahasa Indonesia (skip otomatis).
+            self.lyrics_trans_lines.clear();
+            self.lyrics_trans_loading = false;
+            cx.notify();
+            return;
+        };
+
         let hash = calculate_lyrics_hash(&lines);
-        let lang = self.lyrics_lang.clone();
+        let lang = lang_str.to_string();
 
         if let Ok(Some(cached)) =
             get_cached_translation(&self.state.db, &track.video_id, &lang, &hash)
@@ -1222,7 +1324,10 @@ impl Root {
     pub(crate) fn jalankan_cari_lirik(&mut self, cx: &mut Context<Self>) {
         let q = self.lyrics_search_input.trim().to_string();
         if q.is_empty() {
-            self.lyrics_search_msg = Some("Isi judul/artis dulu.".into());
+            self.lyrics_search_msg = Some(
+                self.bi("Isi judul/artis dulu.", "Enter a title or artist first.")
+                    .into(),
+            );
             cx.notify();
             return;
         }
@@ -1253,7 +1358,10 @@ impl Root {
         };
         let parsed = parse_lrc(&lrc);
         if parsed.lines.is_empty() {
-            self.show_toast("Lirik kandidat kosong", crate::model::ToastKind::Danger);
+            self.show_toast(
+                self.bi("Lirik kandidat kosong", "Candidate lyrics are empty"),
+                crate::model::ToastKind::Danger,
+            );
             cx.notify();
             return;
         }
@@ -1265,7 +1373,10 @@ impl Root {
             Some(self.lyrics_offset),
         ) {
             self.show_toast(
-                format!("Gagal menyimpan lirik: {e}"),
+                format!(
+                    "{}: {e}",
+                    self.bi("Gagal menyimpan lirik", "Failed to save lyrics")
+                ),
                 crate::model::ToastKind::Danger,
             );
             cx.notify();
@@ -1274,7 +1385,10 @@ impl Root {
         gen_naik(&self.lyrics_gen);
         self.lyrics_search_open = false;
         self.apply_lyrics(LyricsState::Ready(parsed), cx);
-        self.show_toast("Lirik manual diterapkan", crate::model::ToastKind::Ok);
+        self.show_toast(
+            self.bi("Lirik manual diterapkan", "Manual lyrics applied"),
+            crate::model::ToastKind::Ok,
+        );
     }
 
     /// Dialog impor `.lrc` (diproses di thread sendiri, lihat `files.rs`).
@@ -1285,7 +1399,10 @@ impl Root {
 
     pub(crate) fn impor_lrc_path(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         let Some(track) = self.selected_track.clone() else {
-            self.show_toast("Putar lagu dulu", crate::model::ToastKind::Danger);
+            self.show_toast(
+                self.bi("Putar lagu dulu", "Play a track first"),
+                crate::model::ToastKind::Danger,
+            );
             cx.notify();
             return;
         };
@@ -1293,7 +1410,10 @@ impl Root {
             Ok(m) => m,
             Err(e) => {
                 self.show_toast(
-                    format!("Tidak bisa membuka berkas: {e}"),
+                    format!(
+                        "{}: {e}",
+                        self.bi("Tidak bisa membuka berkas", "Cannot open file")
+                    ),
                     crate::model::ToastKind::Danger,
                 );
                 cx.notify();
@@ -1302,7 +1422,7 @@ impl Root {
         };
         if meta.len() > 1024 * 1024 {
             self.show_toast(
-                "Berkas lirik lebih dari 1 MB",
+                self.bi("Berkas lirik lebih dari 1 MB", "Lyrics file exceeds 1 MB"),
                 crate::model::ToastKind::Danger,
             );
             cx.notify();
@@ -1312,7 +1432,10 @@ impl Root {
             Ok(t) => t,
             Err(e) => {
                 self.show_toast(
-                    format!("Gagal membaca lirik: {e}"),
+                    format!(
+                        "{}: {e}",
+                        self.bi("Gagal membaca lirik", "Failed to read lyrics")
+                    ),
                     crate::model::ToastKind::Danger,
                 );
                 cx.notify();
@@ -1321,7 +1444,10 @@ impl Root {
         };
         let parsed = parse_lrc(&teks);
         if parsed.lines.is_empty() {
-            self.show_toast("Berkas tidak berisi lirik", crate::model::ToastKind::Danger);
+            self.show_toast(
+                self.bi("Berkas tidak berisi lirik", "File contains no lyrics"),
+                crate::model::ToastKind::Danger,
+            );
             cx.notify();
             return;
         }
@@ -1333,7 +1459,10 @@ impl Root {
             Some(self.lyrics_offset),
         ) {
             self.show_toast(
-                format!("Gagal menyimpan lirik: {e}"),
+                format!(
+                    "{}: {e}",
+                    self.bi("Gagal menyimpan lirik", "Failed to save lyrics")
+                ),
                 crate::model::ToastKind::Danger,
             );
             cx.notify();
@@ -1341,7 +1470,10 @@ impl Root {
         }
         gen_naik(&self.lyrics_gen);
         self.apply_lyrics(LyricsState::Ready(parsed), cx);
-        self.show_toast("Lirik diimpor", crate::model::ToastKind::Ok);
+        self.show_toast(
+            self.bi("Lirik diimpor", "Lyrics imported"),
+            crate::model::ToastKind::Ok,
+        );
     }
 
     pub(crate) fn hapus_lirik(&mut self, cx: &mut Context<Self>) {
@@ -1351,16 +1483,26 @@ impl Root {
         match db_lyrics::delete_lyrics(&self.state.db, &track.video_id) {
             Ok(true) => {
                 gen_naik(&self.lyrics_gen);
-                self.apply_lyrics(LyricsState::Empty("Lirik dihapus.".into()), cx);
-                self.show_toast("Lirik dihapus", crate::model::ToastKind::Info);
+                let empty_msg = self.bi("Lirik dihapus.", "Lyrics deleted.").to_string();
+                self.apply_lyrics(LyricsState::Empty(empty_msg), cx);
+                self.show_toast(
+                    self.bi("Lirik dihapus", "Lyrics deleted"),
+                    crate::model::ToastKind::Info,
+                );
             }
             Ok(false) => {
-                self.show_toast("Tidak ada lirik tersimpan", crate::model::ToastKind::Info);
+                self.show_toast(
+                    self.bi("Tidak ada lirik tersimpan", "No saved lyrics"),
+                    crate::model::ToastKind::Info,
+                );
                 cx.notify();
             }
             Err(e) => {
                 self.show_toast(
-                    format!("Gagal menghapus lirik: {e}"),
+                    format!(
+                        "{}: {e}",
+                        self.bi("Gagal menghapus lirik", "Failed to delete lyrics")
+                    ),
                     crate::model::ToastKind::Danger,
                 );
                 cx.notify();

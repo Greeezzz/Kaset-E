@@ -114,7 +114,13 @@ pub fn buka(root: &mut Root, path: PathBuf, cx: &mut Context<Root>) {
     let isi = match std::fs::read_to_string(&path) {
         Ok(s) => s,
         Err(e) => {
-            root.show_toast(format!("Tidak bisa membaca berkas: {e}"), ToastKind::Danger);
+            root.show_toast(
+                format!(
+                    "{}: {e}",
+                    root.bi("Tidak bisa membaca berkas", "Cannot read file")
+                ),
+                ToastKind::Danger,
+            );
             cx.notify();
             return;
         }
@@ -122,13 +128,20 @@ pub fn buka(root: &mut Root, path: PathBuf, cx: &mut Context<Root>) {
     let lagu = match import::parse_otomatis(&isi) {
         Ok(l) => import::dedupe(l),
         Err(e) => {
-            root.show_toast(format!("CSV tidak dikenali: {e}"), ToastKind::Danger);
+            root.show_toast(
+                format!("{}: {e}", root.bi("CSV tidak dikenali", "Unrecognized CSV")),
+                ToastKind::Danger,
+            );
             cx.notify();
             return;
         }
     };
     if lagu.is_empty() {
-        root.show_toast("Tidak ada lagu di berkas itu.", ToastKind::Danger);
+        let msg = root.bi(
+            "Tidak ada lagu di berkas itu.",
+            "No tracks found in that file.",
+        );
+        root.show_toast(msg, ToastKind::Danger);
         cx.notify();
         return;
     }
@@ -214,15 +227,16 @@ impl Root {
         let abort = Arc::clone(&job.abort);
         let state = Arc::clone(&self.state);
 
+        let bahasa = self.bahasa_aktif();
         if let Some(job) = &mut self.import {
             job.stage = Stage::Mencocok;
             job.nama = if nama.is_empty() {
-                "Hasil impor".to_string()
+                ui::bi(bahasa, "Hasil impor", "Imported playlist").to_string()
             } else {
                 nama
             };
             job.done = 0;
-            job.current = "Menyiapkan pencarian…".to_string();
+            job.current = ui::bi(bahasa, "Menyiapkan pencarian…", "Preparing search…").to_string();
             job.message = None;
         }
         if let Ok(mut p) = progress.lock() {
@@ -381,17 +395,18 @@ impl Root {
             n += 1;
         }
         if n == 0 {
-            self.show_toast(
+            let msg = self.bi(
                 "Semua lagu masuk — tidak ada yang perlu diekspor",
-                ToastKind::Info,
+                "All tracks matched — nothing to export",
             );
+            self.show_toast(msg, ToastKind::Info);
             cx.notify();
             return;
         }
         files::save_text(
             Arc::clone(&self.pick_queue),
-            "Simpan lagu yang tidak masuk",
-            "kaset-tidak-masuk.csv",
+            self.bi("Simpan lagu yang tidak masuk", "Save unmatched tracks"),
+            "kaset-unmatched.csv",
             out,
         );
         cx.notify();
@@ -408,7 +423,8 @@ impl Root {
             .filter_map(|r| r.track.clone())
             .collect();
         if pilihan.is_empty() {
-            self.show_toast("Belum ada lagu yang dipilih", ToastKind::Danger);
+            let msg = self.bi("Belum ada lagu yang dipilih", "No tracks selected");
+            self.show_toast(msg, ToastKind::Danger);
             cx.notify();
             return;
         }
@@ -429,12 +445,19 @@ impl Root {
                     job.saved = Some((hasil.playlist_id, hasil.ditambahkan, hasil.dobel));
                 }
                 self.show_toast(
-                    format!("{} lagu disimpan ke playlist", hasil.ditambahkan),
+                    format!(
+                        "{} {}",
+                        hasil.ditambahkan,
+                        self.bi("lagu disimpan ke playlist", "tracks saved to playlist")
+                    ),
                     ToastKind::Ok,
                 );
                 self.set_view(ActiveView::Playlist(hasil.playlist_id), cx);
             }
-            Err(e) => self.show_toast(format!("Gagal menyimpan: {e}"), ToastKind::Danger),
+            Err(e) => self.show_toast(
+                format!("{}: {e}", self.bi("Gagal menyimpan", "Failed to save")),
+                ToastKind::Danger,
+            ),
         }
         cx.notify();
     }
@@ -475,9 +498,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .child(
                     div()
                         .text_xs()
-                        .font_family(theme::font_mono())
+                        .font_family(theme::font_body())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme::accent_text())
-                        .child("IMPOR CSV // REVIEW"),
+                        .child(root.bi("Impor CSV · Review", "Import CSV · Review")),
                 )
                 .child(
                     div()
@@ -488,7 +512,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                             job.path
                                 .file_name()
                                 .and_then(|s| s.to_str())
-                                .unwrap_or("berkas")
+                                .unwrap_or(root.bi("berkas", "file"))
                                 .to_string(),
                         )),
                 ),
@@ -500,20 +524,23 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
 
     let body = match job.stage {
         Stage::Ringkasan => render_ringkasan(job, root, cx),
-        Stage::Mencocok => render_mencocok(job, cx),
-        Stage::Review => render_review(job, cx),
-        Stage::Selesai => render_selesai(job, cx),
+        Stage::Mencocok => render_mencocok(job, root, cx),
+        Stage::Review => render_review(job, root, cx),
+        Stage::Selesai => render_selesai(job, root, cx),
     };
 
     let card = div()
         .id("import-card")
         .w(px(760.0))
         .max_h(px(640.0))
+        .rounded(theme::r_panel())
+        .overflow_hidden()
         .flex()
         .flex_col()
-        .bg(theme::panel())
+        .bg(theme::panel_2())
         .border_1()
         .border_color(theme::line())
+        .shadow_lg()
         .child(head)
         .child(body);
 
@@ -546,18 +573,22 @@ fn render_ringkasan(job: &ImportJob, root: &Root, cx: &mut Context<Root>) -> Div
         .child(
             div()
                 .text_xs()
-                .font_family(theme::font_mono())
+                .font_family(theme::font_body())
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme::muted())
-                .child("TAHAP 1 // RINGKASAN"),
+                .child(root.bi("Tahap 1 · Ringkasan", "Step 1 · Summary")),
         )
         .child(
             div()
                 .flex()
                 .flex_row()
                 .gap_4()
-                .child(info_kolom("BARIS TERDETEKSI", format!("{}", job.total)))
                 .child(info_kolom(
-                    "PLAYLIST TARGET",
+                    root.bi("Baris terdeteksi", "Rows detected"),
+                    format!("{}", job.total),
+                ))
+                .child(info_kolom(
+                    root.bi("Playlist target", "Target playlist"),
                     if job.nama.is_empty() {
                         "-".into()
                     } else {
@@ -565,7 +596,9 @@ fn render_ringkasan(job: &ImportJob, root: &Root, cx: &mut Context<Root>) -> Div
                     },
                 )),
         )
-        .child(ui::label("NAMA PLAYLIST (BISA DIEDIT)"))
+        .child(ui::label(
+            root.bi("Nama playlist (bisa diedit)", "Playlist name (editable)"),
+        ))
         .child(
             div()
                 .id("import-nama")
@@ -620,7 +653,7 @@ fn render_ringkasan(job: &ImportJob, root: &Root, cx: &mut Context<Root>) -> Div
                     job.nama_caret,
                     focused,
                     root.import_nama_tampil.clone(),
-                    "Nama playlist",
+                    root.bi("Nama playlist", "Playlist name"),
                     |r| r.import.as_mut().map(|j| (&mut j.nama, &mut j.nama_caret)),
                 )),
         )
@@ -632,17 +665,17 @@ fn render_ringkasan(job: &ImportJob, root: &Root, cx: &mut Context<Root>) -> Div
                 .gap_2()
                 .pt_2()
                 .child(
-                    ui::ghost("imp-cancel", "BATAL")
+                    ui::ghost("imp-cancel", root.bi("Batal", "Cancel"))
                         .on_click(cx.listener(|this, _, _w, cx| this.import_close(cx))),
                 )
                 .child(
-                    ui::primary("imp-start", "MULAI COCOKKAN")
+                    ui::primary("imp-start", root.bi("Mulai cocokkan", "Start matching"))
                         .on_click(cx.listener(|this, _, _w, cx| this.import_mulai(cx))),
                 ),
         )
 }
 
-fn render_mencocok(job: &ImportJob, cx: &mut Context<Root>) -> Div {
+fn render_mencocok(job: &ImportJob, root: &Root, cx: &mut Context<Root>) -> Div {
     let total = job.total.max(1);
     let frac = job.done as f64 / total as f64;
     let mut bar = div().w_full().h(px(8.0)).flex().flex_row();
@@ -664,9 +697,10 @@ fn render_mencocok(job: &ImportJob, cx: &mut Context<Root>) -> Div {
         .child(
             div()
                 .text_xs()
-                .font_family(theme::font_mono())
+                .font_family(theme::font_body())
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme::muted())
-                .child("TAHAP 2 // MENCOCOKKAN"),
+                .child(root.bi("Tahap 2 · Mencocokkan", "Step 2 · Matching")),
         )
         .child(
             div()
@@ -685,13 +719,13 @@ fn render_mencocok(job: &ImportJob, cx: &mut Context<Root>) -> Div {
         )
         .child(
             div().flex().flex_row().justify_end().child(
-                ui::ghost("imp-abort", "BATAL")
+                ui::ghost("imp-abort", root.bi("Batal", "Cancel"))
                     .on_click(cx.listener(|this, _, _w, cx| this.import_close(cx))),
             ),
         )
 }
 
-fn render_review(job: &ImportJob, cx: &mut Context<Root>) -> Div {
+fn render_review(job: &ImportJob, root: &Root, cx: &mut Context<Root>) -> Div {
     let (auto, review, tidak) = (
         job.jumlah_otomatis(),
         job.jumlah_review(),
@@ -706,30 +740,41 @@ fn render_review(job: &ImportJob, cx: &mut Context<Root>) -> Div {
         .child(
             div()
                 .text_xs()
-                .font_family(theme::font_mono())
+                .font_family(theme::font_body())
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme::accent_text())
-                .child("TAHAP 3 // REVIEW MANUAL"),
+                .child(root.bi("Tahap 3 · Review manual", "Step 3 · Manual review")),
         )
         .child(
             div()
                 .flex()
                 .flex_row()
                 .gap_3()
-                .child(info_kolom("OTOMATIS", format!("{auto}")))
-                .child(info_kolom("PERLU REVIEW", format!("{review}")))
-                .child(info_kolom("TIDAK DITEMUKAN", format!("{tidak}"))),
+                .child(info_kolom(root.bi("Otomatis", "Auto"), format!("{auto}")))
+                .child(info_kolom(
+                    root.bi("Perlu review", "Needs review"),
+                    format!("{review}"),
+                ))
+                .child(info_kolom(
+                    root.bi("Tidak ditemukan", "Not found"),
+                    format!("{tidak}"),
+                )),
         );
 
     // Filter tab.
     let mut tabs = div().flex().flex_row().gap_1().pt_1();
-    for (f, label) in [
-        (Filter::Semua, "SEMUA"),
-        (Filter::Review, "REVIEW"),
-        (Filter::Tidak, "TIDAK DITEMUKAN"),
+    for (f, key, label) in [
+        (Filter::Semua, "semua", root.bi("Semua", "All")),
+        (Filter::Review, "review", "Review"),
+        (
+            Filter::Tidak,
+            "tidak",
+            root.bi("Tidak ditemukan", "Not found"),
+        ),
     ] {
         tabs = tabs.child(
             ui::toggle(
-                SharedString::from(format!("imp-f-{}", label.replace(' ', "-"))),
+                SharedString::from(format!("imp-f-{key}")),
                 label,
                 job.filter == f,
             )
@@ -762,9 +807,9 @@ fn render_review(job: &ImportJob, cx: &mut Context<Root>) -> Div {
             Keputusan::TidakAda => theme::danger(),
         };
         let label = match r.keputusan {
-            Keputusan::Otomatis => "OTOMATIS",
-            Keputusan::Review => "REVIEW",
-            Keputusan::TidakAda => "TIDAK",
+            Keputusan::Otomatis => root.bi("Otomatis", "Auto"),
+            Keputusan::Review => "Review",
+            Keputusan::TidakAda => root.bi("Tidak", "None"),
         };
         list = list.child(
             div()
@@ -817,7 +862,9 @@ fn render_review(job: &ImportJob, cx: &mut Context<Root>) -> Div {
                             r.track
                                 .as_ref()
                                 .map(|t| format!("→ {} — {}", t.title, t.artist))
-                                .unwrap_or_else(|| "→ tidak ada kandidat".into()),
+                                .unwrap_or_else(|| {
+                                    root.bi("→ tidak ada kandidat", "→ no candidate").into()
+                                }),
                         )),
                 )
                 .child(
@@ -830,7 +877,10 @@ fn render_review(job: &ImportJob, cx: &mut Context<Root>) -> Div {
         );
     }
     if tampil == 0 {
-        list = list.child(ui::empty_state("TIDAK ADA BARIS", "Coba filter lain."));
+        list = list.child(ui::empty_state(
+            root.bi("Tidak ada baris", "No rows"),
+            root.bi("Coba filter lain.", "Try another filter."),
+        ));
     }
     body = body.child(list);
 
@@ -848,7 +898,10 @@ fn render_review(job: &ImportJob, cx: &mut Context<Root>) -> Div {
                     .text_xs()
                     .font_family(theme::font_mono())
                     .text_color(theme::muted())
-                    .child(SharedString::from(format!("{dipilih} DIPILIH"))),
+                    .child(SharedString::from(format!(
+                        "{dipilih} {}",
+                        root.bi("dipilih", "selected")
+                    ))),
             )
             .child(
                 div()
@@ -856,24 +909,35 @@ fn render_review(job: &ImportJob, cx: &mut Context<Root>) -> Div {
                     .flex_row()
                     .gap_2()
                     .child(
-                        tombol_kecil("imp-all-review", "PILIH SEMUA REVIEW").on_click(
+                        tombol_kecil(
+                            "imp-all-review",
+                            root.bi("Pilih semua review", "Select all review"),
+                        )
+                        .on_click(
                             cx.listener(|this, _, _w, cx| this.import_pilih_semua_review(cx)),
                         ),
                     )
                     .child(
-                        tombol_kecil("imp-export-miss", "EKSPOR TIDAK MASUK").on_click(
+                        tombol_kecil(
+                            "imp-export-miss",
+                            root.bi("Ekspor tidak masuk", "Export unmatched"),
+                        )
+                        .on_click(
                             cx.listener(|this, _, _w, cx| this.import_ekspor_tidak_masuk(cx)),
                         ),
                     )
                     .child(
-                        ui::primary("imp-save", "SIMPAN KE PLAYLIST")
-                            .on_click(cx.listener(|this, _, _w, cx| this.import_simpan(cx))),
+                        ui::primary(
+                            "imp-save",
+                            root.bi("Simpan ke playlist", "Save to playlist"),
+                        )
+                        .on_click(cx.listener(|this, _, _w, cx| this.import_simpan(cx))),
                     ),
             ),
     )
 }
 
-fn render_selesai(job: &ImportJob, cx: &mut Context<Root>) -> Div {
+fn render_selesai(job: &ImportJob, root: &Root, cx: &mut Context<Root>) -> Div {
     let (pid, ditambah, dobel) = job.saved.unwrap_or((0, 0, 0));
     div()
         .flex()
@@ -883,22 +947,32 @@ fn render_selesai(job: &ImportJob, cx: &mut Context<Root>) -> Div {
         .child(
             div()
                 .text_xs()
-                .font_family(theme::font_mono())
+                .font_family(theme::font_body())
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme::ok())
-                .child("TAHAP 4 // SELESAI"),
+                .child(root.bi("Tahap 4 · Selesai", "Step 4 · Complete")),
         )
         .child(
             div()
                 .text_sm()
                 .font_family(theme::font_body())
                 .text_color(theme::ink())
-                .child(SharedString::from(format!(
-                    "Playlist #{pid}: {ditambah} lagu ditambahkan, {dobel} dobel dilewati."
-                ))),
+                .child(SharedString::from(match root.bahasa_aktif() {
+                    kaset_core::i18n::Bahasa::Id => {
+                        format!(
+                            "Playlist #{pid}: {ditambah} lagu ditambahkan, {dobel} dobel dilewati."
+                        )
+                    }
+                    kaset_core::i18n::Bahasa::En => {
+                        format!(
+                            "Playlist #{pid}: {ditambah} tracks added, {dobel} duplicates skipped."
+                        )
+                    }
+                })),
         )
         .child(
             div().flex().flex_row().justify_end().gap_2().child(
-                ui::primary("imp-done", "TUTUP")
+                ui::primary("imp-done", root.bi("Tutup", "Close"))
                     .on_click(cx.listener(|this, _, _w, cx| this.import_close(cx))),
             ),
         )

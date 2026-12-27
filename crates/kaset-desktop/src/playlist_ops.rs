@@ -40,7 +40,13 @@ impl Root {
             })
             .unwrap_or_default();
         if daftar.is_empty() {
-            self.show_toast("Belum ada top lagu untuk disimpan", ToastKind::Danger);
+            self.show_toast(
+                self.bi(
+                    "Belum ada top lagu untuk disimpan",
+                    "No top tracks to save yet",
+                ),
+                ToastKind::Danger,
+            );
             cx.notify();
             return;
         }
@@ -59,14 +65,25 @@ impl Root {
                 self.load = muat_playlist(&self.state);
                 self.saved_dirty = true;
                 self.jadwalkan_auto_sync();
-                self.show_toast(
-                    format!("Playlist \"{nama}\" disimpan ({masuk} lagu)"),
-                    ToastKind::Ok,
-                );
+                let msg = match self.bahasa_aktif() {
+                    kaset_core::i18n::Bahasa::Id => {
+                        format!("Playlist \"{nama}\" disimpan ({masuk} lagu)")
+                    }
+                    kaset_core::i18n::Bahasa::En => {
+                        format!("Playlist \"{nama}\" saved ({masuk} tracks)")
+                    }
+                };
+                self.show_toast(msg, ToastKind::Ok);
                 cx.notify();
             }
             Err(e) => {
-                self.show_toast(format!("Gagal membuat playlist: {e}"), ToastKind::Danger);
+                self.show_toast(
+                    format!(
+                        "{}: {e}",
+                        self.bi("Gagal membuat playlist", "Failed to create playlist")
+                    ),
+                    ToastKind::Danger,
+                );
                 cx.notify();
             }
         }
@@ -83,9 +100,15 @@ impl Root {
                     self.tracks.clear();
                     self.view = ActiveView::Standby;
                 }
-                self.show_toast("Playlist dihapus", ToastKind::Ok);
+                self.show_toast(
+                    self.bi("Playlist dihapus", "Playlist deleted"),
+                    ToastKind::Ok,
+                );
             }
-            Err(e) => self.show_toast(format!("Gagal menghapus: {e}"), ToastKind::Danger),
+            Err(e) => self.show_toast(
+                format!("{}: {e}", self.bi("Gagal menghapus", "Failed to delete")),
+                ToastKind::Danger,
+            ),
         }
         self.close_overlay(cx);
     }
@@ -109,10 +132,16 @@ impl Root {
                 if now_fav {
                     crate::seasonal_ui::catat_interaksi_harian(&self.state.db);
                     self.fav_ids.insert(trk.video_id.clone());
-                    self.show_toast("Ditambahkan ke favorit", ToastKind::Ok);
+                    self.show_toast(
+                        self.bi("Ditambahkan ke favorit", "Added to liked songs"),
+                        ToastKind::Ok,
+                    );
                 } else {
                     self.fav_ids.remove(&trk.video_id);
-                    self.show_toast("Dihapus dari favorit", ToastKind::Info);
+                    self.show_toast(
+                        self.bi("Dihapus dari favorit", "Removed from liked songs"),
+                        ToastKind::Info,
+                    );
                 }
                 if self.view.is_favorites() {
                     self.load_collection(cx);
@@ -121,7 +150,13 @@ impl Root {
                 }
             }
             Err(e) => {
-                self.show_toast(format!("Gagal favorit: {e}"), ToastKind::Danger);
+                self.show_toast(
+                    format!(
+                        "{}: {e}",
+                        self.bi("Gagal memperbarui favorit", "Failed to update liked status")
+                    ),
+                    ToastKind::Danger,
+                );
                 cx.notify();
             }
         }
@@ -131,7 +166,11 @@ impl Root {
         let sesi = self.auth.session.clone();
         match db::library::clear_history_dan_stats(&self.state.db) {
             Ok((n, _)) => {
-                self.show_toast(format!("{n} riwayat dihapus"), ToastKind::Ok);
+                let msg = match self.bahasa_aktif() {
+                    kaset_core::i18n::Bahasa::Id => format!("{n} riwayat dihapus"),
+                    kaset_core::i18n::Bahasa::En => format!("{n} history entries cleared"),
+                };
+                self.show_toast(msg, ToastKind::Ok);
                 self.home_recent.clear();
                 if self.view.is_history() {
                     self.load_collection(cx);
@@ -144,7 +183,10 @@ impl Root {
                     auth_sync::mulai_hapus_riwayat_cloud(sesi, tx);
                 }
             }
-            Err(e) => self.show_toast(format!("Gagal: {e}"), ToastKind::Danger),
+            Err(e) => self.show_toast(
+                format!("{}: {e}", self.bi("Gagal", "Failed")),
+                ToastKind::Danger,
+            ),
         }
         self.close_overlay(cx);
     }
@@ -167,20 +209,25 @@ impl Root {
                 self.saved_dirty = true;
                 self.jadwalkan_auto_sync();
                 self.load_collection(cx);
+                let removed_msg =
+                    self.bi("Lagu dihapus dari playlist", "Track removed from playlist");
                 match posisi {
                     Some(posisi) => self.show_toast_urungkan(
-                        "Lagu dihapus dari playlist",
+                        removed_msg,
                         Urungkan::Playlist {
                             pid,
                             track: Box::new(trk.to_track()),
                             posisi,
                         },
                     ),
-                    None => self.show_toast("Lagu dihapus dari playlist", ToastKind::Ok),
+                    None => self.show_toast(removed_msg, ToastKind::Ok),
                 }
             }
             Err(e) => {
-                self.show_toast(format!("Gagal: {e}"), ToastKind::Danger);
+                self.show_toast(
+                    format!("{}: {e}", self.bi("Gagal", "Failed")),
+                    ToastKind::Danger,
+                );
                 cx.notify();
             }
         }

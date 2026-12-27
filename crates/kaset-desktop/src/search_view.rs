@@ -23,7 +23,7 @@ impl Root {
 
         // Hasil cari harus terlihat: tutup lirik, dan keluar dari halaman yang
         // tidak pernah menampilkan hasil (dek kaset, statistik, pengaturan).
-        self.lyrics_open = false;
+        self.keluar_lirik_bersih();
         if matches!(
             self.view,
             ActiveView::Kaset | ActiveView::Stats | ActiveView::Profile | ActiveView::Settings
@@ -71,7 +71,10 @@ impl Root {
 
     pub(crate) fn render_search(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let focused = self.search_focus.is_focused(window);
-        let placeholder = "[CTRL+K] Cari lagu di YouTube Music…";
+        let placeholder = self.bi(
+            "Cari lagu, artis, atau album… (Ctrl+K)",
+            "Search tracks, artists, or albums… (Ctrl+K)",
+        );
 
         let mut isi = div()
             .flex()
@@ -100,18 +103,13 @@ impl Root {
             .flex_row()
             .items_center()
             .gap_2()
-            .px_3()
+            .px_3p5()
             .text_size(theme::ts_body())
             .font_family(theme::font_body())
             .cursor_text()
-            .rounded(theme::r_micro())
+            .rounded(theme::r_pill())
             .bg(theme::panel_2())
-            .border_1()
-            .border_color(if focused {
-                theme::accent()
-            } else {
-                theme::line()
-            })
+            .when(focused, |el| el.border_1().border_color(theme::accent()))
             .overflow_hidden()
             .on_mouse_down(
                 MouseButton::Left,
@@ -214,12 +212,20 @@ impl Root {
             .items_center()
             .gap_2()
             .child(input)
-            .child(ui::cta("search-submit", "CARI").on_click(cx.listener(
-                |this, _, window, cx| {
-                    this.run_search(cx);
-                    this.root_focus.focus(window);
-                },
-            )));
+            .child(
+                ui::ghost("search-submit", self.bi("Cari", "Search"))
+                    .h(px(36.0))
+                    .px_4()
+                    .py_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(theme::r_pill())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.run_search(cx);
+                        this.root_focus.focus(window);
+                    })),
+            );
 
         let slot = self.search_bounds.clone();
         div()
@@ -296,26 +302,27 @@ impl Root {
 
         match &self.search_state {
             SearchState::Idle => {
-                return list.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::muted())
-                        .child("Ketik judul/artis lalu tekan Enter untuk mencari."),
-                );
+                return list.child(div().text_xs().text_color(theme::muted()).child(self.bi(
+                    "Ketik judul/artis lalu tekan Enter untuk mencari.",
+                    "Type a title or artist and press Enter to search.",
+                )));
             }
             SearchState::Loading => {
                 return self.render_search_skeleton();
             }
             SearchState::Error(err) => {
-                return list.child(
-                    div()
-                        .text_sm()
-                        .text_color(theme::danger())
-                        .child(SharedString::from(format!("Pencarian gagal: {err}"))),
-                );
+                return list.child(div().text_sm().text_color(theme::danger()).child(
+                    SharedString::from(format!(
+                        "{}: {err}",
+                        self.bi("Pencarian gagal", "Search failed")
+                    )),
+                ));
             }
             SearchState::Ready(items) if items.is_empty() => {
-                return list.child(ui::empty_state("TIDAK ADA HASIL", "Coba kata kunci lain."));
+                return list.child(ui::empty_state(
+                    self.bi("Tidak ada hasil", "No results found"),
+                    self.bi("Coba kata kunci lain.", "Try a different keyword."),
+                ));
             }
             SearchState::Ready(items) => {
                 list = list.child(
@@ -332,9 +339,10 @@ impl Root {
                         .child(
                             div()
                                 .text_xs()
-                                .font_family(theme::font_mono())
+                                .font_family(theme::font_body())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme::accent_text())
-                                .child("HASIL PENCARIAN"),
+                                .child(self.bi("Hasil pencarian", "Search results")),
                         )
                         .child(
                             div()
@@ -346,9 +354,10 @@ impl Root {
                                 .whitespace_nowrap()
                                 .line_clamp(1)
                                 .child(SharedString::from(format!(
-                                    "“{}” · {} lagu",
+                                    "“{}” · {} {}",
                                     self.hasil_untuk,
-                                    items.len()
+                                    items.len(),
+                                    self.bi("lagu", "tracks")
                                 ))),
                         ),
                 );
@@ -504,7 +513,7 @@ impl Root {
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.open_picker(pick_row.clone(), window, cx)
                                     }))
-                                    .child("+ PLAYLIST"),
+                                    .child("+ Playlist"),
                             )
                             .child(
                                 div()

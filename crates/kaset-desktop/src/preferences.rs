@@ -43,6 +43,7 @@ impl Root {
         cx.notify();
     }
 
+    #[allow(dead_code)]
     pub(crate) fn toggle_grid(&mut self, cx: &mut Context<Self>) {
         self.grid_bg = !self.grid_bg;
         let nilai = if self.grid_bg { "1" } else { "0" };

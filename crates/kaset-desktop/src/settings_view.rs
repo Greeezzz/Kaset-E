@@ -29,9 +29,12 @@ pub struct Diag {
 }
 
 pub const KEY_TEMA: &str = "tema";
+#[allow(dead_code)]
 pub const KEY_AKSEN: &str = "aksen_visual";
 pub const KEY_ANIM: &str = "animasi_ui";
+#[allow(dead_code)]
 pub const KEY_GRID: &str = "latar_grid";
+#[allow(dead_code)]
 pub const KEY_GARIS: &str = "garis_aksen";
 /// `DISCORD RICH PRESENCE`: tampilkan lagu aktif di profil Discord.
 pub const KEY_RPC: &str = "discord_rpc";
@@ -53,62 +56,57 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .flex()
         .flex_col()
         .gap_4()
-        .p_6()
+        .p_2()
         .pb_8();
 
-    // Header halaman.
+    // Header halaman Clean Modern.
     page = page.child(
         div()
             .flex()
-            .flex_row()
-            .items_end()
-            .justify_between()
-            .gap_3()
+            .flex_col()
+            .gap_0p5()
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .when(root.accent_lines, |el| el.child(ui::hairline()))
-                    .child(
-                        div()
-                            .text_size(theme::ts_label())
-                            .font_family(theme::font_mono())
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(theme::muted())
-                            .child("03 // SISTEM"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(22.0))
-                            .line_height(px(26.0))
-                            .font_family(theme::font_display())
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(theme::ink())
-                            .child(match root.bahasa {
-                                kaset_core::i18n::Bahasa::Id => "PENGATURAN",
-                                kaset_core::i18n::Bahasa::En => "SETTINGS",
-                            }),
-                    ),
+                    .text_size(px(24.0))
+                    .line_height(px(28.0))
+                    .font_family(theme::font_display())
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(theme::ink())
+                    .child(match root.bahasa {
+                        kaset_core::i18n::Bahasa::Id => "Setelan",
+                        kaset_core::i18n::Bahasa::En => "Settings",
+                    }),
             )
             .child(
                 div()
-                    .text_size(theme::ts_label())
-                    .font_family(theme::font_mono())
+                    .text_size(theme::ts_meta())
+                    .font_family(theme::font_body())
                     .text_color(theme::muted())
-                    .child("ENDFIELD // CONTROL ROOM"),
+                    .child(root.bi(
+                        "Tema, tampilan lirik, suara, cadangan, dan diagnostik lokal",
+                        "Theme, lyrics display, audio, backups, and local diagnostics",
+                    )),
             ),
     );
 
     // ---- TAMPILAN
-    page = page.child(group_label("TAMPILAN", "Tema, bahasa, & aksen antarmuka"));
+    page = page.child(group_label(
+        root.bi("Tampilan", "Appearance"),
+        root.bi(
+            "Tema, bahasa, dan perilaku antarmuka",
+            "Theme, language, and interface behavior",
+        ),
+    ));
     page = page.child(
         ui::surface_card()
             .gap_0()
             .p_0()
             .child(pref_row(
-                "TEMA",
-                "Terminal Malam untuk gelap, Terminal Kertas untuk terang.",
+                root.bi("Tema", "Theme"),
+                root.bi(
+                    "Clean Dark untuk gelap, Kertas untuk tampilan terang yang hangat.",
+                    "Clean Dark for dark mode, Paper for a warm light look.",
+                ),
                 div()
                     .flex()
                     .flex_row()
@@ -116,7 +114,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     .child(
                         ui::toggle(
                             "set-dark",
-                            "TERMINAL MALAM",
+                            "Clean Dark",
                             root.theme_mode == theme::Mode::Dark,
                         )
                         .on_click(
@@ -128,7 +126,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     .child(
                         ui::toggle(
                             "set-light",
-                            "TERMINAL KERTAS",
+                            root.bi("Kertas", "Paper"),
                             root.theme_mode == theme::Mode::Light,
                         )
                         .on_click(cx.listener(|this, _, _window, cx| {
@@ -138,8 +136,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             ))
             .child(ui::card_rule())
             .child(pref_row(
-                root.t(kaset_core::i18n::Kunci::Bahasa),
-                "Bahasa label antarmuka. Tidak mengubah judul lagu.",
+                &ui::sentence_case(root.t(kaset_core::i18n::Kunci::Bahasa)),
+                root.bi(
+                    "Bahasa label antarmuka. Tidak mengubah judul lagu.",
+                    "Interface label language. Does not alter track titles.",
+                ),
                 div()
                     .flex()
                     .flex_row()
@@ -147,7 +148,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     .child(
                         ui::toggle(
                             "set-bahasa-id",
-                            "INDONESIA",
+                            "Indonesia",
                             root.bahasa_aktif() == kaset_core::i18n::Bahasa::Id,
                         )
                         .on_click(cx.listener(|this, _, _window, cx| {
@@ -157,7 +158,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     .child(
                         ui::toggle(
                             "set-bahasa-en",
-                            "ENGLISH",
+                            "English",
                             root.bahasa_aktif() == kaset_core::i18n::Bahasa::En,
                         )
                         .on_click(cx.listener(|this, _, _window, cx| {
@@ -167,36 +168,35 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             ))
             .child(ui::card_rule())
             .child(pref_row(
-                root.t(kaset_core::i18n::Kunci::LatarGrid),
-                "Pola garis 32 px di latar aplikasi. Aman di dua tema.",
-                ui::switch("set-grid", root.grid_bg_aktif())
-                    .on_click(cx.listener(|this, _, _window, cx| this.toggle_grid(cx))),
+                root.bi(
+                    "Sembunyikan panel kanan saat Lirik",
+                    "Hide right panel during Lyrics",
+                ),
+                root.bi(
+                    "Berikan ruang baca lirik penuh secara otomatis ketika membuka tampilan Lirik.",
+                    "Automatically maximize lyrics reading space when opening Lyrics view.",
+                ),
+                ui::switch("set-lyrics-autohide", root.lyrics_autohide_right).on_click(
+                    cx.listener(|this, _, _window, cx| this.toggle_lyrics_autohide_right(cx)),
+                ),
             ))
             .child(ui::card_rule())
             .child(pref_row(
-                "GARIS AKSEN",
-                "Garis tipis warna aksen di atas judul halaman & penanda aktif.",
-                ui::switch("set-garis", root.accent_lines)
-                    .on_click(cx.listener(|this, _, _window, cx| this.toggle_accent_lines(cx))),
-            ))
-            .child(ui::card_rule())
-            .child(pref_row(
-                "ANIMASI TAKTIS",
-                "Equalizer, scanner, dan transisi halus. Matikan untuk UI statis.",
+                root.bi("Animasi antarmuka", "Interface animations"),
+                root.bi(
+                    "Equalizer, border profil, dan transisi halus. Matikan untuk UI statis.",
+                    "Equalizer, profile borders, and smooth transitions. Turn off for static UI.",
+                ),
                 ui::switch("set-anim", root.animations_enabled)
                     .on_click(cx.listener(|this, _, _window, cx| this.toggle_animations(cx))),
             ))
             .child(ui::card_rule())
             .child(pref_row(
-                "GARIS SUDUT COVER",
-                "Corner brackets pada cover & panel mode kaset.",
-                ui::switch("set-aksen", root.accent_visual)
-                    .on_click(cx.listener(|this, _, _window, cx| this.toggle_accent_visual(cx))),
-            ))
-            .child(ui::card_rule())
-            .child(pref_row(
-                "DISCORD RICH PRESENCE",
-                "Tampilkan lagu yang diputar di profil Discord (Listening to Kaset).",
+                "Discord Rich Presence",
+                root.bi(
+                    "Tampilkan lagu yang diputar di profil Discord (Listening to Kaset).",
+                    "Show the currently playing track on your Discord profile (Listening to Kaset).",
+                ),
                 ui::switch("set-rpc", root.rpc_enabled)
                     .on_click(cx.listener(|this, _, _window, cx| this.toggle_discord_rpc(cx))),
             )),
@@ -205,14 +205,19 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     // ---- SEASONAL EVENTS & HADIAH PROFIL
     let seasonal_cfg = kaset_core::seasonal_event::load_seasonal_settings(&root.state.db);
     let id_mode_label = match seasonal_cfg.include_id_events {
-        kaset_core::seasonal_event::RegionalEventMode::Auto => "AUTO (INDO)",
-        kaset_core::seasonal_event::RegionalEventMode::Always => "SELALU AKTIF",
-        kaset_core::seasonal_event::RegionalEventMode::Off => "NONAKTIF",
+        kaset_core::seasonal_event::RegionalEventMode::Auto => root.bi("Auto (Indo)", "Auto (ID)"),
+        kaset_core::seasonal_event::RegionalEventMode::Always => {
+            root.bi("Selalu aktif", "Always on")
+        }
+        kaset_core::seasonal_event::RegionalEventMode::Off => root.bi("Nonaktif", "Off"),
     };
 
     page = page.child(group_label(
-        "SEASONAL EVENTS & PROFIL",
-        "Daily quest & event musiman. Foto, border, dan badge diatur di halaman Profil",
+        root.bi("Seasonal events & profil", "Seasonal events & profile"),
+        root.bi(
+            "Daily quest & event musiman. Foto, border, dan badge diatur di halaman Profil",
+            "Daily quests & seasonal events. Manage photo, borders, and badges on Profile",
+        ),
     ));
     page = page.child(
         ui::surface_card()
@@ -225,8 +230,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             )
             .child(ui::card_rule())
             .child(pref_row(
-                "AKTIFKAN SEASONAL EVENTS",
-                "Munculkan event musiman & daily quest otomatis sesuai tanggal.",
+                root.bi("Aktifkan seasonal events", "Enable seasonal events"),
+                root.bi(
+                    "Munculkan event musiman & daily quest otomatis sesuai tanggal.",
+                    "Show seasonal events & daily quests automatically by date.",
+                ),
                 ui::switch("set-seasonal-enabled", seasonal_cfg.enabled).on_click(cx.listener(
                     |this, _, w, cx| {
                         let mut cfg =
@@ -244,16 +252,18 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             ))
             .child(ui::card_rule())
             .child(pref_row(
-                "EVENT RAMADHAN & LEBARAN",
-                "Mode deteksi event regional Indonesia (Auto / Selalu / Mati).",
+                root.bi("Event Ramadhan & Lebaran", "Ramadan & Eid events"),
+                root.bi(
+                    "Mode deteksi event regional Indonesia (Auto / Selalu / Mati).",
+                    "Regional Indonesia event detection mode (Auto / Always / Off).",
+                ),
                 div()
                     .id("set-seasonal-id-mode")
                     .px(px(10.0))
                     .py(px(4.0))
-                    .rounded(px(4.0))
+                    .rounded(theme::r_pill())
                     .cursor_pointer()
-                    .border_1()
-                    .border_color(theme::line())
+                    .bg(theme::panel_3())
                     .text_xs()
                     .text_color(theme::ink())
                     .on_click(cx.listener(|this, _, w, cx| {
@@ -283,32 +293,54 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     );
 
     // ---- AUDIO ENGINE
-    page = page.child(group_label("SUARA", "Volume, EQ, transisi, & suara dek"));
+    let eq_lbl = if root.audio_cfg.eq.enabled {
+        kaset_core::audio_dsp::preset(&root.audio_cfg.eq.preset)
+            .map_or("Custom", |p| p.label)
+            .to_string()
+    } else {
+        root.bi("Nonaktif", "Off").to_string()
+    };
+    let trans_lbl = match root.audio_cfg.transisi {
+        kaset_core::audio_transisi::ModeTransisi::Crossfade => format!(
+            "Crossfade {} {}",
+            root.audio_cfg.crossfade_dtk,
+            root.bi("dtk", "s")
+        ),
+        kaset_core::audio_transisi::ModeTransisi::Gapless => "Gapless".to_string(),
+        kaset_core::audio_transisi::ModeTransisi::Mati => root.bi("Mati", "Off").to_string(),
+    };
+    let sfx_lbl = if root.audio_cfg.deck_sfx {
+        root.bi("Nyala", "On")
+    } else {
+        root.bi("Mati", "Off")
+    };
+    page = page.child(group_label(
+        root.bi("Suara", "Audio"),
+        root.bi(
+            "Volume, EQ, transisi, & suara dek",
+            "Volume, EQ, transitions, & deck SFX",
+        ),
+    ));
     page = page.child(ui::surface_card().gap_0().p_0().child(pref_row(
-        "VOLUME RATA · EQ · TRANSISI · SUARA DEK",
+        root.bi(
+            "Volume rata · EQ · Transisi · Suara dek",
+            "Normalization · EQ · Transitions · Deck SFX",
+        ),
         &format!(
-            "Normalisasi {} · EQ {} · Transisi {} · Suara mekanik dek {}.",
+            "{} {} · EQ {} · {} {} · {} {}.",
+            root.bi("Normalisasi", "Normalization"),
             root.info_normalisasi(),
-            if root.audio_cfg.eq.enabled {
-                kaset_core::audio_dsp::preset(&root.audio_cfg.eq.preset)
-                    .map_or("CUSTOM", |p| p.label)
-            } else {
-                "NONAKTIF"
-            },
-            match root.audio_cfg.transisi {
-                kaset_core::audio_transisi::ModeTransisi::Crossfade => {
-                    format!("CROSSFADE {} DTK", root.audio_cfg.crossfade_dtk)
-                }
-                m => m.label().to_string(),
-            },
-            if root.audio_cfg.deck_sfx {
-                "NYALA"
-            } else {
-                "MATI"
-            },
+            eq_lbl,
+            root.bi("Transisi", "Transition"),
+            trans_lbl,
+            root.bi("Suara dek", "Deck SFX"),
+            sfx_lbl,
         ),
         ui::tombol_kb(
-            ui::ghost("set-audio", "BUKA PENGATURAN SUARA"),
+            ui::ghost(
+                "set-audio",
+                root.bi("Buka Pengaturan Suara", "Open Audio Settings"),
+            ),
             root,
             ui::Lapisan::Dasar,
             ui::Ukur::GHOST,
@@ -319,34 +351,49 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
 
     // ---- DATA & BACKUP
     page = page.child(group_label(
-        "DATA & BACKUP",
-        "Favorit, playlist, & YouTube Liked",
+        root.bi("Data & cadangan", "Data & backup"),
+        root.bi(
+            "Favorit, playlist, & YouTube Liked",
+            "Liked tracks, playlists, & YouTube Liked",
+        ),
     ));
     page = page.child(
         ui::surface_card()
             .gap_0()
             .p_0()
             .child(pref_row_bawah(
-                "BACKUP JSON",
-                "Ekspor seluruh library, impor kembali dari berkas .json.",
+                "Backup JSON",
+                root.bi(
+                    "Ekspor seluruh koleksi, impor kembali dari berkas .json.",
+                    "Export your full library or restore from a .json backup file.",
+                ),
                 div()
                     .flex()
                     .flex_row()
                     .flex_wrap()
                     .gap_2()
                     .child(
-                        ui::ghost("set-export", "EKSPOR BACKUP (.JSON)")
-                            .on_click(cx.listener(|this, _, _window, cx| this.ekspor_backup(cx))),
+                        ui::ghost(
+                            "set-export",
+                            root.bi("Ekspor Backup (.JSON)", "Export Backup (.JSON)"),
+                        )
+                        .on_click(cx.listener(|this, _, _window, cx| this.ekspor_backup(cx))),
                     )
                     .child(
-                        ui::ghost("set-import", "IMPOR BACKUP (.JSON)")
-                            .on_click(cx.listener(|this, _, _window, cx| this.impor_backup(cx))),
+                        ui::ghost(
+                            "set-import",
+                            root.bi("Impor Backup (.JSON)", "Import Backup (.JSON)"),
+                        )
+                        .on_click(cx.listener(|this, _, _window, cx| this.impor_backup(cx))),
                     ),
             ))
             .child(ui::card_rule())
             .child(pref_row_bawah(
-                "SINKRON YOUTUBE LIKED",
-                "Tarik video yang kamu Like di YouTube ke playlist khusus \"YouTube Liked\". Filter: klik untuk memutar MATI / SEIMBANG / KETAT; BERSIHKAN NON-MUSIK memindai ulang entri yang sudah tersimpan.",
+                root.bi("Sinkron YouTube Liked", "Sync YouTube Liked"),
+                root.bi(
+                    "Tarik video yang kamu Like di YouTube ke playlist khusus \"YouTube Liked\". Filter: klik untuk memutar Mati / Seimbang / Ketat; Bersihkan non-musik memindai ulang entri yang tersimpan.",
+                    "Pull videos you liked on YouTube into a dedicated \"YouTube Liked\" playlist. Click Filter to cycle Off / Balanced / Strict; Clean non-music rescans existing entries.",
+                ),
                 div()
                     .flex()
                     .flex_row()
@@ -356,7 +403,13 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     .child(
                         ui::toggle(
                             "set-yt-liked-music",
-                            format!("FILTER: {}", root.yt_liked_mode.label()),
+                            format!(
+                                "Filter: {}",
+                                crate::liked_filter::label_mode_lokal(
+                                    root.yt_liked_mode,
+                                    root.bahasa_aktif()
+                                )
+                            ),
                             root.yt_liked_mode.aktif(),
                         )
                         .on_click(cx.listener(|this, _, _window, cx| {
@@ -364,19 +417,21 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         })),
                     )
                     .child(
-                        ui::ghost("set-yt-liked-bersih", "BERSIHKAN NON-MUSIK").on_click(
-                            cx.listener(|this, _, _window, cx| {
-                                this.pindai_non_musik_liked(None, cx)
-                            }),
-                        ),
+                        ui::ghost(
+                            "set-yt-liked-bersih",
+                            root.bi("Bersihkan non-musik", "Clean non-music"),
+                        )
+                        .on_click(cx.listener(|this, _, _window, cx| {
+                            this.pindai_non_musik_liked(None, cx)
+                        })),
                     )
                     .child(
                         ui::primary(
                             "set-yt-liked-sync",
                             if root.yt_liked_syncing {
-                                "MENYINKRONKAN…"
+                                root.bi("Menyinkronkan…", "Syncing…")
                             } else {
-                                "SINKRONKAN SEKARANG"
+                                root.bi("Sinkronkan sekarang", "Sync now")
                             },
                         )
                         .on_click(cx.listener(|this, _, _window, cx| {
@@ -411,12 +466,22 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     // ---- PEMBARUAN
     page = page.child(group_label(
         root.t(kaset_core::i18n::Kunci::Pembaruan),
-        "Rilis GitHub resmi + verifikasi SHA-256",
+        root.bi(
+            "Rilis GitHub resmi + verifikasi SHA-256",
+            "Official GitHub releases + SHA-256 verification",
+        ),
     ));
     page = page.child(
         ui::surface_card().gap_0().p_0().child(pref_row_bawah(
-            &format!("VERSI {}", env!("CARGO_PKG_VERSION")),
-            "Pemeriksaan pembaruan hanya dari repo resmi.",
+            &format!(
+                "{} {}",
+                root.bi("Versi", "Version"),
+                env!("CARGO_PKG_VERSION")
+            ),
+            root.bi(
+                "Pemeriksaan pembaruan hanya dari repo resmi.",
+                "Update checks only contact the official repository.",
+            ),
             div()
                 .flex()
                 .flex_row()
@@ -425,13 +490,16 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .child(
                     ui::ghost(
                         "set-cek-update",
-                        root.t(kaset_core::i18n::Kunci::CekPembaruan),
+                        ui::sentence_case(root.t(kaset_core::i18n::Kunci::CekPembaruan)),
                     )
                     .on_click(cx.listener(|this, _, _window, cx| this.cek_pembaruan(cx))),
                 )
                 .child(
-                    ui::ghost("set-buka-rilis", root.t(kaset_core::i18n::Kunci::BukaRilis))
-                        .on_click(cx.listener(|this, _, _window, cx| this.buka_halaman_rilis(cx))),
+                    ui::ghost(
+                        "set-buka-rilis",
+                        ui::sentence_case(root.t(kaset_core::i18n::Kunci::BukaRilis)),
+                    )
+                    .on_click(cx.listener(|this, _, _window, cx| this.buka_halaman_rilis(cx))),
                 ),
         )),
     );
@@ -441,51 +509,80 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
 
     // ---- PENYIMPANAN OFFLINE
     page = page.child(group_label(
-        "PENYIMPANAN OFFLINE",
-        "Bisa diputar tanpa internet",
+        root.bi("Penyimpanan offline", "Offline storage"),
+        root.bi("Bisa diputar tanpa internet", "Playable without internet"),
     ));
-    page =
-        page.child(ui::surface_card().gap_0().p_0().child(pref_row(
+    page = page.child(
+        ui::surface_card().gap_0().p_0().child(pref_row(
             &format!(
-                "{} LAGU · {}",
+                "{} {} · {}",
                 root.offline_snap_ref().jumlah(),
+                root.bi("lagu", "tracks"),
                 crate::offline_manager::format_ukuran(root.offline_snap_ref().total_bytes)
             ),
-            "Hapus semua menghapus file audio + baris database sekaligus.",
-            ui::ghost("set-offline-clear", "HAPUS SEMUA UNDUHAN").on_click(
-                cx.listener(|this, _, _window, cx| this.hapus_semua_unduhan_konfirmasi(cx)),
+            root.bi(
+                "Hapus semua menghapus file audio + baris database sekaligus.",
+                "Delete all removes both audio files and database entries.",
             ),
-        )));
+            ui::ghost(
+                "set-offline-clear",
+                root.bi("Hapus semua unduhan", "Delete all downloads"),
+            )
+            .on_click(cx.listener(|this, _, _window, cx| this.hapus_semua_unduhan_konfirmasi(cx))),
+        )),
+    );
 
     // ---- DIAGNOSTIK
     page = page.child(group_label(
-        "DIAGNOSTIK",
-        "Angka aktual dari database lokal",
+        root.bi("Diagnostik", "Diagnostics"),
+        root.bi(
+            "Angka aktual dari database lokal",
+            "Live counts from your local database",
+        ),
     ));
     page = page.child(
         ui::surface_card()
             .gap_0()
             .p_0()
-            .child(diag_line("PLAYLIST", format!("{}", diag.playlists)))
+            .child(diag_line(
+                root.bi("Playlist", "Playlists"),
+                format!("{}", diag.playlists),
+            ))
             .child(ui::card_rule())
             .child(diag_line(
-                "TOTAL LAGU TERSIMPAN",
+                root.bi("Total lagu tersimpan", "Total saved tracks"),
                 format!("{}", diag.tracks),
             ))
             .child(ui::card_rule())
-            .child(diag_line("FAVORIT", format!("{}", diag.favorites)))
-            .child(ui::card_rule())
-            .child(diag_line("RIWAYAT PUTAR", format!("{}", diag.history)))
-            .child(ui::card_rule())
-            .child(diag_line("DATABASE", diag.db_path))
-            .child(ui::card_rule())
-            .child(diag_line("FOLDER DATA", diag.data_dir))
-            .child(ui::card_rule())
-            .child(diag_line("CACHE COVER", diag.covers_dir))
+            .child(diag_line(
+                root.bi("Disukai", "Liked"),
+                format!("{}", diag.favorites),
+            ))
             .child(ui::card_rule())
             .child(diag_line(
-                "RESOLVER",
-                "yt-dlp eksternal + circuit breaker".into(),
+                root.bi("Riwayat putar", "Play history"),
+                format!("{}", diag.history),
+            ))
+            .child(ui::card_rule())
+            .child(diag_line("Database", diag.db_path))
+            .child(ui::card_rule())
+            .child(diag_line(
+                root.bi("Folder data", "Data folder"),
+                diag.data_dir,
+            ))
+            .child(ui::card_rule())
+            .child(diag_line(
+                root.bi("Cache cover", "Cover cache"),
+                diag.covers_dir,
+            ))
+            .child(ui::card_rule())
+            .child(diag_line(
+                "Resolver",
+                root.bi(
+                    "yt-dlp eksternal + circuit breaker",
+                    "external yt-dlp + circuit breaker",
+                )
+                .into(),
             )),
     );
 
@@ -548,12 +645,18 @@ fn update_card(root: &Root, cx: &mut Context<Root>) -> Div {
                 .flex_row()
                 .gap_2()
                 .child(
-                    ui::ghost("update-unduh", root.t(kaset_core::i18n::Kunci::UnduhPasang))
-                        .on_click(cx.listener(|this, _, _window, cx| this.unduh_pembaruan(cx))),
+                    ui::ghost(
+                        "update-unduh",
+                        ui::sentence_case(root.t(kaset_core::i18n::Kunci::UnduhPasang)),
+                    )
+                    .on_click(cx.listener(|this, _, _window, cx| this.unduh_pembaruan(cx))),
                 )
                 .child(
-                    ui::ghost("update-rilis", root.t(kaset_core::i18n::Kunci::BukaRilis))
-                        .on_click(cx.listener(|this, _, _window, cx| this.buka_halaman_rilis(cx))),
+                    ui::ghost(
+                        "update-rilis",
+                        ui::sentence_case(root.t(kaset_core::i18n::Kunci::BukaRilis)),
+                    )
+                    .on_click(cx.listener(|this, _, _window, cx| this.buka_halaman_rilis(cx))),
                 ),
         );
         if i.checksum.is_none() {
@@ -562,7 +665,10 @@ fn update_card(root: &Root, cx: &mut Context<Root>) -> Div {
                     .text_xs()
                     .font_family(theme::font_mono())
                     .text_color(theme::danger())
-                    .child("Checksum SHA-256 tidak tersedia — unduhan dinonaktifkan."),
+                    .child(root.bi(
+                        "Checksum SHA-256 tidak tersedia — unduhan dinonaktifkan.",
+                        "SHA-256 checksum unavailable — download disabled.",
+                    )),
             );
         }
     }
@@ -582,25 +688,25 @@ fn group_label(title: &str, hint: &str) -> Div {
     div()
         .flex()
         .flex_row()
-        .items_center()
+        .items_baseline()
+        .justify_between()
         .gap_3()
-        .pt_1()
+        .pt_2()
         .child(
             div()
                 .flex_none()
-                .text_size(theme::ts_label())
-                .font_family(theme::font_mono())
+                .text_size(theme::ts_title())
+                .font_family(theme::font_display())
                 .font_weight(gpui::FontWeight::BOLD)
-                .text_color(theme::accent_text())
-                .child(SharedString::from(title.to_string())),
+                .text_color(theme::ink())
+                .child(SharedString::from(ui::sentence_case(title))),
         )
-        .child(div().flex_1().min_w(px(24.0)).h(px(1.0)).bg(theme::line()))
         .child(
             div()
                 .min_w(px(0.0))
                 .text_right()
                 .text_size(theme::ts_label())
-                .font_family(theme::font_mono())
+                .font_family(theme::font_body())
                 .text_color(theme::muted())
                 .child(SharedString::from(hint.to_string())),
         )
@@ -738,6 +844,13 @@ impl Root {
         self.bahasa
     }
 
+    /// Pilih teks Indonesia atau Inggris mengikuti bahasa aplikasi aktif.
+    #[inline]
+    pub(crate) fn bi(&self, id: &'static str, en: &'static str) -> &'static str {
+        crate::ui::bi(self.bahasa_aktif(), id, en)
+    }
+
+    #[allow(dead_code)]
     pub(crate) fn grid_bg_aktif(&self) -> bool {
         self.grid_bg
     }
@@ -746,11 +859,12 @@ impl Root {
     pub(crate) fn set_theme(&mut self, m: theme::Mode, cx: &mut Context<Self>) {
         theme::set_mode(m);
         self.theme_mode = m;
-        crate::covers::set_ticks(self.accent_visual);
+        crate::covers::set_ticks(false);
         self.simpan_pref(KEY_TEMA, mode_key(m));
         cx.notify();
     }
 
+    #[allow(dead_code)]
     pub(crate) fn toggle_accent_visual(&mut self, cx: &mut Context<Self>) {
         self.accent_visual = !self.accent_visual;
         crate::covers::set_ticks(self.accent_visual);
@@ -759,7 +873,7 @@ impl Root {
         cx.notify();
     }
 
-    /// `GARIS AKSEN`: hairline kuning + penanda aktif di judul halaman.
+    #[allow(dead_code)]
     pub(crate) fn toggle_accent_lines(&mut self, cx: &mut Context<Self>) {
         self.accent_lines = !self.accent_lines;
         let v = if self.accent_lines { "1" } else { "0" };

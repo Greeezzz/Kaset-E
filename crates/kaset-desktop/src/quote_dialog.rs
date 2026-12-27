@@ -94,7 +94,7 @@ impl Root {
                 .get(idx)
                 .and_then(|r| r.as_ref())
                 .filter(|s| !s.trim().is_empty());
-            let trans = if self.lyrics_trans {
+            let trans = if self.lyrics_trans_aktif() {
                 self.lyrics_trans_lines
                     .get(idx)
                     .and_then(|t| t.as_ref())
@@ -138,7 +138,11 @@ impl Root {
         };
         let payload = format_quote_clipboard(&spec);
         cx.write_to_clipboard(ClipboardItem::new_string(payload));
-        self.show_toast("Kutipan lirik disalin ke clipboard", ToastKind::Ok);
+        let msg = self.bi(
+            "Kutipan lirik disalin ke clipboard",
+            "Lyrics quote copied to clipboard",
+        );
+        self.show_toast(msg, ToastKind::Ok);
         cx.notify();
     }
 
@@ -147,7 +151,11 @@ impl Root {
             return;
         };
         files::export_quote_png(self.pick_queue.clone(), spec);
-        self.show_toast("Menyiapkan dialog simpan PNG…", ToastKind::Info);
+        let msg = self.bi(
+            "Menyiapkan dialog simpan PNG…",
+            "Preparing PNG save dialog…",
+        );
+        self.show_toast(msg, ToastKind::Info);
         cx.notify();
     }
 }
@@ -440,12 +448,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .w(px(580.0))
                 .max_w_full()
                 .p_5()
+                .rounded(theme::r_panel())
                 .flex()
                 .flex_col()
                 .gap_3p5()
-                .bg(theme::panel())
-                .border_2()
-                .border_color(theme::focus_ring())
+                .bg(theme::panel_2())
+                .border_1()
+                .border_color(theme::line())
+                .shadow_lg()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()
@@ -457,17 +467,21 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .child(
                             div()
                                 .font_family(theme::font_display())
-                                .text_size(px(22.0))
+                                .text_size(px(20.0))
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::ink())
-                                .child("STIKER KUTIPAN LIRIK // C-60"),
+                                .child(
+                                    root.bi(
+                                        "Stiker Kutipan Lirik C-60",
+                                        "C-60 Lyrics Quote Sticker",
+                                    ),
+                                ),
                         )
                         .child(
-                            act_btn("quote-close", "TUTUP [ESC]", false).on_click(cx.listener(
-                                |this, _, _w, cx| {
+                            act_btn("quote-close", root.bi("Tutup [Esc]", "Close [Esc]"), false)
+                                .on_click(cx.listener(|this, _, _w, cx| {
                                     this.close_quote_dialog(cx);
-                                },
-                            )),
+                                })),
                         ),
                 )
                 .child(
@@ -482,28 +496,42 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .font_family(theme::font_mono())
                                 .text_size(theme::ts_label())
                                 .text_color(theme::muted())
-                                .child(SharedString::from(format!(
-                                    "PILIH 1-{} BARIS ({}/{})",
-                                    MAX_QUOTE_LINES,
-                                    dlg.selected.len(),
-                                    MAX_QUOTE_LINES
-                                ))),
+                                .child(SharedString::from(match root.bahasa_aktif() {
+                                    kaset_core::i18n::Bahasa::Id => format!(
+                                        "Pilih 1–{MAX_QUOTE_LINES} baris ({}/{})",
+                                        dlg.selected.len(),
+                                        MAX_QUOTE_LINES
+                                    ),
+                                    kaset_core::i18n::Bahasa::En => format!(
+                                        "Select 1–{MAX_QUOTE_LINES} lines ({}/{})",
+                                        dlg.selected.len(),
+                                        MAX_QUOTE_LINES
+                                    ),
+                                })),
                         )
                         .child(
                             div()
                                 .flex()
                                 .flex_row()
                                 .gap_1p5()
-                                .child(act_btn("quote-theme-dark", "MALAM", dlg.dark).on_click(
-                                    cx.listener(|this, _, _w, cx| {
-                                        this.quote_toggle_theme(true, cx);
-                                    }),
-                                ))
-                                .child(act_btn("quote-theme-light", "KERTAS", !dlg.dark).on_click(
-                                    cx.listener(|this, _, _w, cx| {
-                                        this.quote_toggle_theme(false, cx);
-                                    }),
-                                )),
+                                .child(
+                                    act_btn("quote-theme-dark", root.bi("Gelap", "Dark"), dlg.dark)
+                                        .on_click(cx.listener(|this, _, _w, cx| {
+                                            this.quote_toggle_theme(true, cx);
+                                        })),
+                                )
+                                .child(
+                                    act_btn(
+                                        "quote-theme-light",
+                                        root.bi("Kertas", "Paper"),
+                                        !dlg.dark,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _w, cx| {
+                                            this.quote_toggle_theme(false, cx);
+                                        },
+                                    )),
+                                ),
                         ),
                 )
                 .child(picker)
@@ -517,18 +545,22 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .justify_end()
                         .gap_2()
                         .child(
-                            act_btn("quote-copy", "SALIN TEKS", false).on_click(cx.listener(
-                                |this, _, _w, cx| {
+                            act_btn("quote-copy", root.bi("Salin Teks", "Copy Text"), false)
+                                .on_click(cx.listener(|this, _, _w, cx| {
                                     this.quote_copy_text(cx);
-                                },
-                            )),
+                                })),
                         )
                         .child(
-                            act_btn("quote-export", "SIMPAN PNG (1080PX)", true).on_click(
-                                cx.listener(|this, _, _w, cx| {
+                            act_btn(
+                                "quote-export",
+                                root.bi("Simpan PNG (1080px)", "Save PNG (1080px)"),
+                                true,
+                            )
+                            .on_click(cx.listener(
+                                |this, _, _w, cx| {
                                     this.quote_export_png(cx);
-                                }),
-                            ),
+                                },
+                            )),
                         ),
                 ),
         )

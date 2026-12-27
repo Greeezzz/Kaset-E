@@ -17,7 +17,13 @@ impl Root {
     pub(crate) fn pick_csv_file(&mut self, cx: &mut Context<Self>) {
         files::pick_csv(Arc::clone(&self.pick_queue));
         self.form_ok = true;
-        self.form_status = Some("Pilih berkas CSV/JSON di jendela dialog...".into());
+        self.form_status = Some(
+            self.bi(
+                "Pilih berkas CSV/JSON di jendela dialog...",
+                "Choose a CSV/JSON file in the dialog window...",
+            )
+            .into(),
+        );
         cx.notify();
     }
 
@@ -29,7 +35,10 @@ impl Root {
             files::PickResult::Lrc(Some(path)) => self.impor_lrc_path(path, cx),
             files::PickResult::Lrc(None) => {}
             files::PickResult::SavedText(hasil) => match hasil {
-                Ok(path) => self.show_toast(format!("Disimpan: {}", path.display()), ToastKind::Ok),
+                Ok(path) => self.show_toast(
+                    format!("{}: {}", self.bi("Disimpan", "Saved"), path.display()),
+                    ToastKind::Ok,
+                ),
                 Err(e) => self.show_toast(e, ToastKind::Danger),
             },
             files::PickResult::OpenedText { path, content } => {
@@ -82,7 +91,13 @@ impl Root {
                 cx.notify();
             }
             files::PickResult::CropError(err) => {
-                self.show_toast(format!("Gambar gagal dibuka: {err}"), ToastKind::Danger);
+                self.show_toast(
+                    format!(
+                        "{}: {err}",
+                        self.bi("Gambar gagal dibuka", "Failed to open image")
+                    ),
+                    ToastKind::Danger,
+                );
                 cx.notify();
             }
             files::PickResult::Cover {
@@ -92,7 +107,10 @@ impl Root {
             } => match (name, error) {
                 (Some(name), _) => self.terapkan_cover_playlist(playlist_id, name, cx),
                 (None, Some(err)) => {
-                    self.show_toast(format!("Cover gagal: {err}"), ToastKind::Danger);
+                    self.show_toast(
+                        format!("{}: {err}", self.bi("Cover gagal", "Cover failed")),
+                        ToastKind::Danger,
+                    );
                     cx.notify();
                 }
                 _ => {}
@@ -100,19 +118,31 @@ impl Root {
             files::PickResult::Avatar(hasil) => match hasil {
                 Ok(jpeg_bytes) => {
                     if let Err(e) = auth_sync::simpan_avatar_lokal(&jpeg_bytes) {
-                        self.show_toast(format!("Gagal simpan avatar: {e}"), ToastKind::Danger);
+                        self.show_toast(
+                            format!(
+                                "{}: {e}",
+                                self.bi("Gagal simpan avatar", "Failed to save avatar")
+                            ),
+                            ToastKind::Danger,
+                        );
                     } else {
                         let _ =
                             db::set_setting(&self.state.db, "profil_avatar_pending_upload", "1");
                         let _ = db::set_setting(&self.state.db, "profil_avatar_reset_google", "0");
                         self.jadwalkan_auto_sync();
-                        self.show_toast("Foto profil berhasil diperbarui", ToastKind::Ok);
+                        self.show_toast(
+                            self.bi("Foto profil berhasil diperbarui", "Profile photo updated"),
+                            ToastKind::Ok,
+                        );
                     }
                     cx.notify();
                 }
                 Err(err) => {
                     if !err.is_empty() {
-                        self.show_toast(format!("Avatar gagal: {err}"), ToastKind::Danger);
+                        self.show_toast(
+                            format!("{}: {err}", self.bi("Avatar gagal", "Avatar failed")),
+                            ToastKind::Danger,
+                        );
                         cx.notify();
                     }
                 }
@@ -151,22 +181,39 @@ impl Root {
                             "membatalkan simpan avatar karena sesi akun telah berubah"
                         );
                     } else if let Err(e) = auth_sync::simpan_avatar_lokal(&jpeg_bytes) {
-                        self.show_toast(format!("Gagal simpan avatar: {e}"), ToastKind::Danger);
+                        self.show_toast(
+                            format!(
+                                "{}: {e}",
+                                self.bi("Gagal simpan avatar", "Failed to save avatar")
+                            ),
+                            ToastKind::Danger,
+                        );
                     } else {
                         let _ =
                             db::set_setting(&self.state.db, "profil_avatar_pending_upload", "1");
                         let _ = db::set_setting(&self.state.db, "profil_avatar_reset_google", "0");
                         self.jadwalkan_auto_sync();
-                        self.show_toast("Foto profil berhasil diperbarui", ToastKind::Ok);
+                        self.show_toast(
+                            self.bi("Foto profil berhasil diperbarui", "Profile photo updated"),
+                            ToastKind::Ok,
+                        );
                     }
                 }
                 files::CropTarget::PlaylistCover(playlist_id) => {
                     let saved = (|| -> Result<String, String> {
-                        let dir = kaset_core::paths::playlist_covers_dir()
-                            .ok_or_else(|| "folder data tidak tersedia".to_string())?;
+                        let dir = kaset_core::paths::playlist_covers_dir().ok_or_else(|| {
+                            self.bi("Folder data tidak tersedia", "Data directory unavailable")
+                                .to_string()
+                        })?;
                         let name = kaset_core::playlist_cover::file_name_for(playlist_id);
-                        kaset_core::playlist_cover::write(&dir, &name, &jpeg_bytes)
-                            .map_err(|e| format!("gagal menyimpan cover: {e}"))?;
+                        kaset_core::playlist_cover::write(&dir, &name, &jpeg_bytes).map_err(
+                            |e| {
+                                format!(
+                                    "{}: {e}",
+                                    self.bi("Gagal menyimpan cover", "Failed to save cover")
+                                )
+                            },
+                        )?;
                         Ok(name)
                     })();
                     match saved {
@@ -175,7 +222,10 @@ impl Root {
                     }
                 }
             },
-            Err(e) => self.show_toast(format!("Crop gagal: {e}"), ToastKind::Danger),
+            Err(e) => self.show_toast(
+                format!("{}: {e}", self.bi("Crop gagal", "Crop failed")),
+                ToastKind::Danger,
+            ),
         }
         self.tahan_klik();
         cx.notify();
@@ -190,9 +240,12 @@ impl Root {
         self.jadwalkan_auto_sync();
         self.show_toast(
             if self.auth.masuk() {
-                "Foto profil direset ke Google"
+                self.bi(
+                    "Foto profil direset ke Google",
+                    "Profile photo reset to Google",
+                )
             } else {
-                "Foto profil dihapus"
+                self.bi("Foto profil dihapus", "Profile photo removed")
             },
             ToastKind::Info,
         );
@@ -216,7 +269,13 @@ impl Root {
             Some("custom"),
             Some(Some(&name)),
         ) {
-            self.show_toast(format!("Gagal menyimpan cover: {e}"), ToastKind::Danger);
+            self.show_toast(
+                format!(
+                    "{}: {e}",
+                    self.bi("Gagal menyimpan cover", "Failed to save cover")
+                ),
+                ToastKind::Danger,
+            );
             cx.notify();
             return;
         }
@@ -229,7 +288,13 @@ impl Root {
         }
         self.selesaikan_cover(id, cx);
         self.jadwalkan_auto_sync();
-        self.show_toast("Cover playlist berhasil diperbarui", ToastKind::Ok);
+        self.show_toast(
+            self.bi(
+                "Cover playlist berhasil diperbarui",
+                "Playlist cover updated",
+            ),
+            ToastKind::Ok,
+        );
     }
 
     /// Tombol `PILIH COVER` di modal edit: dialog gambar native.
@@ -249,7 +314,13 @@ impl Root {
         if let Err(e) =
             db::playlist::update_details(&self.state.db, id, None, None, Some("auto"), Some(None))
         {
-            self.show_toast(format!("Gagal menghapus cover: {e}"), ToastKind::Danger);
+            self.show_toast(
+                format!(
+                    "{}: {e}",
+                    self.bi("Gagal menghapus cover", "Failed to remove cover")
+                ),
+                ToastKind::Danger,
+            );
             cx.notify();
             return;
         }
@@ -258,7 +329,10 @@ impl Root {
         }
         self.selesaikan_cover(id, cx);
         self.jadwalkan_auto_sync();
-        self.show_toast("Cover playlist dihapus", ToastKind::Info);
+        self.show_toast(
+            self.bi("Cover playlist dihapus", "Playlist cover removed"),
+            ToastKind::Info,
+        );
     }
 
     fn selesaikan_cover(&mut self, id: i64, cx: &mut Context<Self>) {

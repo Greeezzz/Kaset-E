@@ -64,11 +64,15 @@ pub enum Overlay {
     ConfirmClearHistory,
     /// Menu ringkas ubah/hapus foto profil (dibuka dari tombol pensil di avatar Profil).
     ProfilePhotoMenu,
-    /// Modal ubah nama tampilan profil (dibuka dari tombol pensil di sebelah nama).
+    /// Modal ubah nama tampilan & bio profil.
     EditProfileName {
         name: String,
         caret: text_input::Caret,
         focus: FocusHandle,
+        bio: String,
+        bio_caret: text_input::Caret,
+        bio_focus: FocusHandle,
+        field: EditField,
     },
     /// Modal Crop 1:1 interaktif untuk foto profil (lingkaran) & cover playlist (kotak).
     CropImage {
@@ -121,15 +125,15 @@ pub fn card() -> Stateful<Div> {
     div()
         .id("overlay-card")
         .w(px(460.0))
-        .max_h(px(520.0))
+        .max_h(px(540.0))
         .flex()
         .flex_col()
         .gap_3()
         .p_5()
-        .rounded(theme::r_micro())
-        .bg(theme::panel())
+        .rounded(theme::r_panel())
+        .bg(theme::panel_2())
         .border_1()
-        .border_color(theme::line_strong())
+        .border_color(theme::line())
         .shadow_lg()
         .overflow_hidden()
         .on_mouse_down(MouseButton::Left, |_, _, cx| {
@@ -209,11 +213,11 @@ fn context_menu_card(id: &'static str) -> Stateful<Div> {
         .w(px(CONTEXT_MENU_WIDTH))
         .flex()
         .flex_col()
-        .py_1()
-        .rounded(theme::r_micro())
-        .bg(theme::panel())
+        .py_1p5()
+        .rounded(theme::r_lg())
+        .bg(theme::panel_2())
         .border_1()
-        .border_color(theme::line_strong())
+        .border_color(theme::line())
         .shadow_lg()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -224,7 +228,7 @@ fn context_menu_card(id: &'static str) -> Stateful<Div> {
 fn context_header(category: &str, target: &str) -> Div {
     div()
         .px_3()
-        .pt_1p5()
+        .pt_1()
         .pb_1p5()
         .flex()
         .flex_col()
@@ -232,21 +236,20 @@ fn context_header(category: &str, target: &str) -> Div {
         .child(
             div()
                 .text_size(theme::ts_label())
-                .font_family(theme::font_mono())
-                .font_weight(gpui::FontWeight::BOLD)
+                .font_family(theme::font_body())
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme::accent_text())
-                .child(SharedString::from(category.to_string())),
+                .child(SharedString::from(ui::sentence_case(category))),
         )
         .child(
             div()
                 .w_full()
                 .min_w(px(0.0))
-                .text_xs()
+                .text_size(theme::ts_label())
                 .font_family(theme::font_body())
                 .text_color(theme::muted())
                 .whitespace_nowrap()
                 .overflow_hidden()
-                .whitespace_nowrap()
                 .child(SharedString::from(target.to_string())),
         )
 }
@@ -261,10 +264,10 @@ pub fn menu_item(
     div()
         .id(id.into())
         .cursor_pointer()
-        .mx_1()
+        .mx_1p5()
         .px_2()
         .py(px(7.0))
-        .rounded(theme::r_micro())
+        .rounded(theme::r_md())
         .flex()
         .flex_row()
         .items_center()
@@ -276,7 +279,7 @@ pub fn menu_item(
         } else {
             theme::ink()
         })
-        .hover(|s| s.bg(theme::panel_2()))
+        .hover(|s| s.bg(theme::panel_3()))
         .child(crate::assets::icon(
             icon_name,
             13.0,
@@ -292,7 +295,6 @@ pub fn menu_item(
                 .min_w(px(0.0))
                 .whitespace_nowrap()
                 .overflow_hidden()
-                .whitespace_nowrap()
                 .child(SharedString::from(label.to_string())),
         )
 }
@@ -383,9 +385,17 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Stateful<
         Overlay::ConfirmDelete { id, name } => render_confirm_delete(root, *id, name, cx),
         Overlay::ConfirmClearHistory => render_confirm_history(root, cx),
         Overlay::ProfilePhotoMenu => render_profile_photo_menu(root, cx),
-        Overlay::EditProfileName { name, caret, focus } => {
-            render_edit_profile_name(root, name, caret, focus, window, cx)
-        }
+        Overlay::EditProfileName {
+            name,
+            caret,
+            focus,
+            bio,
+            bio_caret,
+            bio_focus,
+            field,
+        } => render_edit_profile_name(
+            root, name, caret, focus, bio, bio_caret, bio_focus, *field, window, cx,
+        ),
         Overlay::CropImage {
             target,
             preview_path,
@@ -428,18 +438,19 @@ fn header(title: &str, hint: &str) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap_1()
+        .gap_0p5()
         .child(
             div()
-                .text_xs()
-                .font_family(theme::font_mono())
-                .text_color(theme::accent_text())
-                .child(SharedString::from(title.to_string())),
+                .text_size(theme::ts_title())
+                .font_family(theme::font_display())
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(theme::ink())
+                .child(SharedString::from(ui::sentence_case(title))),
         )
         .child(
             div()
-                .text_xs()
-                .font_family(theme::font_mono())
+                .text_size(theme::ts_meta())
+                .font_family(theme::font_body())
                 .text_color(theme::muted())
                 .child(SharedString::from(hint.to_string())),
         )
@@ -447,10 +458,18 @@ fn header(title: &str, hint: &str) -> Div {
 
 fn render_playlist_menu(root: &Root, id: i64, name: &str, cx: &mut Context<Root>) -> Stateful<Div> {
     context_menu_card("playlist-context-menu")
-        .child(context_header("PLAYLIST // AKSI", name))
+        .child(context_header(
+            root.bi("Aksi playlist", "Playlist actions"),
+            name,
+        ))
         .child(ui::divider())
         .child(div().pt_1().flex().flex_col().child(ui::tombol_kb(
-            menu_item("menu-edit", "settings", "Ubah Detail", false),
+            menu_item(
+                "menu-edit",
+                "settings",
+                root.bi("Ubah Detail", "Edit Details"),
+                false,
+            ),
             root,
             ui::Lapisan::Modal,
             ui::Ukur::MENU,
@@ -459,7 +478,12 @@ fn render_playlist_menu(root: &Root, id: i64, name: &str, cx: &mut Context<Root>
         )))
         .child(div().my_1().child(ui::divider()))
         .child(ui::tombol_kb(
-            menu_item("menu-delete", "close", "Hapus Playlist", true),
+            menu_item(
+                "menu-delete",
+                "close",
+                root.bi("Hapus Playlist", "Delete Playlist"),
+                true,
+            ),
             root,
             ui::Lapisan::Modal,
             ui::Ukur::MENU,
@@ -481,7 +505,10 @@ fn render_track_menu(
     let artis_menu = track.artist.clone();
     let title = track.title.clone();
     let mut c = context_menu_card("track-context-menu")
-        .child(context_header("LAGU // AKSI", &title))
+        .child(context_header(
+            root.bi("Aksi lagu", "Track actions"),
+            &title,
+        ))
         .child(ui::divider())
         .child(
             div()
@@ -489,7 +516,12 @@ fn render_track_menu(
                 .flex()
                 .flex_col()
                 .child(ui::tombol_kb(
-                    menu_item("tm-next", "play", "Putar Berikutnya", false),
+                    menu_item(
+                        "tm-next",
+                        "play",
+                        root.bi("Putar Berikutnya", "Play Next"),
+                        false,
+                    ),
                     root,
                     ui::Lapisan::Modal,
                     ui::Ukur::MENU,
@@ -500,7 +532,12 @@ fn render_track_menu(
                     },
                 ))
                 .child(ui::tombol_kb(
-                    menu_item("tm-add", "queue", "Tambah ke Antrean", false),
+                    menu_item(
+                        "tm-add",
+                        "queue",
+                        root.bi("Tambah ke Antrean", "Add to Queue"),
+                        false,
+                    ),
                     root,
                     ui::Lapisan::Modal,
                     ui::Ukur::MENU,
@@ -511,7 +548,12 @@ fn render_track_menu(
                     },
                 ))
                 .child(ui::tombol_kb(
-                    menu_item("tm-picker", "plus", "Tambah ke Playlist…", false),
+                    menu_item(
+                        "tm-picker",
+                        "plus",
+                        root.bi("Tambah ke Playlist…", "Add to Playlist…"),
+                        false,
+                    ),
                     root,
                     ui::Lapisan::Modal,
                     ui::Ukur::MENU,
@@ -519,7 +561,12 @@ fn render_track_menu(
                     move |this, window, cx| this.open_picker(t3.clone(), window, cx),
                 ))
                 .child(ui::tombol_kb(
-                    menu_item("tm-artis", "user", "Lihat Artis", false),
+                    menu_item(
+                        "tm-artis",
+                        "user",
+                        root.bi("Lihat Artis", "View Artist"),
+                        false,
+                    ),
                     root,
                     ui::Lapisan::Modal,
                     ui::Ukur::MENU,
@@ -535,7 +582,12 @@ fn render_track_menu(
     match status {
         crate::offline_manager::StatusTrack::Mengunduh => {
             c = c.child(ui::tombol_kb(
-                menu_item("tm-unduh", "close", "Batalkan Unduhan", false),
+                menu_item(
+                    "tm-unduh",
+                    "close",
+                    root.bi("Batalkan Unduhan", "Cancel Download"),
+                    false,
+                ),
                 root,
                 ui::Lapisan::Modal,
                 ui::Ukur::MENU,
@@ -550,7 +602,12 @@ fn render_track_menu(
             c = c
                 .child(div().my_1().child(ui::divider()))
                 .child(ui::tombol_kb(
-                    menu_item("tm-unduh", "close", "Hapus Unduhan", true),
+                    menu_item(
+                        "tm-unduh",
+                        "close",
+                        root.bi("Hapus Unduhan", "Remove Download"),
+                        true,
+                    ),
                     root,
                     ui::Lapisan::Modal,
                     ui::Ukur::MENU,
@@ -563,7 +620,12 @@ fn render_track_menu(
         }
         crate::offline_manager::StatusTrack::Belum => {
             c = c.child(ui::tombol_kb(
-                menu_item("tm-unduh", "download", "Unduh Offline", false),
+                menu_item(
+                    "tm-unduh",
+                    "download",
+                    root.bi("Unduh Offline", "Download Offline"),
+                    false,
+                ),
                 root,
                 ui::Lapisan::Modal,
                 ui::Ukur::MENU,
@@ -582,7 +644,12 @@ fn render_track_menu(
             c = c.child(div().my_1().child(ui::divider()));
         }
         c = c.child(ui::tombol_kb(
-            menu_item("tm-remove", "close", "Hapus dari Playlist", true),
+            menu_item(
+                "tm-remove",
+                "close",
+                root.bi("Hapus dari Playlist", "Remove from Playlist"),
+                true,
+            ),
             root,
             ui::Lapisan::Modal,
             ui::Ukur::MENU,
@@ -608,11 +675,16 @@ fn render_picker(
 ) -> Stateful<Div> {
     let title = track.title.clone();
     let mut c = card()
-        .child(header("TAMBAH KE PLAYLIST", &title))
+        .child(header(
+            root.bi("Tambah ke playlist", "Add to playlist"),
+            &title,
+        ))
         .child(ui::divider());
 
     if root.load.playlists.is_empty() {
-        c = c.child(ui::label("Belum ada playlist."));
+        c = c.child(ui::label(
+            root.bi("Belum ada playlist.", "No playlists yet."),
+        ));
     }
 
     for pl in &root.load.playlists {
@@ -639,7 +711,10 @@ fn render_picker(
                         .text_xs()
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
-                        .child(SharedString::from(format!("{count} LAGU"))),
+                        .child(SharedString::from(format!(
+                            "{count} {}",
+                            root.bi("lagu", "tracks")
+                        ))),
                 ),
             root,
             ui::Lapisan::Modal,
@@ -690,7 +765,7 @@ fn render_picker(
                     *new_caret,
                     true,
                     root.picker_tampil.clone(),
-                    "Nama playlist baru…",
+                    root.bi("Nama playlist baru…", "New playlist name…"),
                     akses_picker,
                 )),
         );
@@ -700,7 +775,7 @@ fn render_picker(
                 .flex_row()
                 .gap_2()
                 .child(ui::tombol_kb(
-                    ui::primary("picker-create", "BUAT & TAMBAH"),
+                    ui::primary("picker-create", root.bi("Buat & tambah", "Create & add")),
                     root,
                     ui::Lapisan::Modal,
                     ui::Ukur::PRIMARY,
@@ -708,7 +783,7 @@ fn render_picker(
                     |this, _w, cx| this.picker_create(cx),
                 ))
                 .child(ui::tombol_kb(
-                    ui::ghost("picker-cancel", "BATAL"),
+                    ui::ghost("picker-cancel", root.bi("Batal", "Cancel")),
                     root,
                     ui::Lapisan::Modal,
                     ui::Ukur::GHOST,
@@ -723,7 +798,7 @@ fn render_picker(
                 .flex_row()
                 .gap_2()
                 .child(ui::tombol_kb(
-                    ui::ghost("picker-new", "+ PLAYLIST BARU"),
+                    ui::ghost("picker-new", root.bi("+ Playlist baru", "+ New playlist")),
                     root,
                     ui::Lapisan::Modal,
                     ui::Ukur::GHOST,
@@ -731,7 +806,7 @@ fn render_picker(
                     |this, window, cx| this.picker_start_new(window, cx),
                 ))
                 .child(ui::tombol_kb(
-                    ui::ghost("picker-close", "TUTUP"),
+                    ui::ghost("picker-close", root.bi("Tutup", "Close")),
                     root,
                     ui::Lapisan::Modal,
                     ui::Ukur::GHOST,
@@ -820,6 +895,13 @@ fn akses_edit_profil_nama(r: &mut Root) -> Option<(&mut String, &mut text_input:
     }
 }
 
+fn akses_edit_profil_bio(r: &mut Root) -> Option<(&mut String, &mut text_input::Caret)> {
+    match r.overlay.as_mut() {
+        Some(Overlay::EditProfileName { bio, bio_caret, .. }) => Some((bio, bio_caret)),
+        _ => None,
+    }
+}
+
 fn akses_edit_nama(r: &mut Root) -> Option<(&mut String, &mut text_input::Caret)> {
     match r.overlay.as_mut() {
         Some(Overlay::EditPlaylist {
@@ -882,7 +964,10 @@ pub fn set_cover_mode(root: &mut Root, id: i64, mode: &str, cx: &mut Context<Roo
     let path = if mode == "custom" { None } else { Some(None) };
     if let Err(e) = db::playlist::update_details(&root.state.db, id, None, None, Some(mode), path) {
         root.show_toast(
-            format!("Gagal mengganti mode cover: {e}"),
+            format!(
+                "{}: {e}",
+                root.bi("Gagal mengganti mode cover", "Failed to change cover mode")
+            ),
             ToastKind::Danger,
         );
         cx.notify();
@@ -904,14 +989,12 @@ pub fn set_cover_mode(root: &mut Root, id: i64, mode: &str, cx: &mut Context<Roo
         *m = mode.to_string();
     }
     root.jadwalkan_auto_sync();
-    root.show_toast(
-        match mode {
-            "generative" => "Cover generatif aktif",
-            "custom" => "Pilih file cover",
-            _ => "Cover mosaik otomatis",
-        },
-        ToastKind::Info,
-    );
+    let msg = match mode {
+        "generative" => root.bi("Cover generatif aktif", "Generative cover enabled"),
+        "custom" => root.bi("Pilih file cover", "Pick a cover image"),
+        _ => root.bi("Cover mosaik otomatis", "Auto mosaic cover enabled"),
+    };
+    root.show_toast(msg, ToastKind::Info);
     cx.notify();
 }
 
@@ -957,7 +1040,10 @@ fn render_edit(
     let df = desc_focus.clone();
 
     card()
-        .child(header("UBAH PLAYLIST", "Nama wajib, bio opsional"))
+        .child(header(
+            root.bi("Ubah playlist", "Edit playlist"),
+            root.bi("Nama wajib, bio opsional", "Name required, bio optional"),
+        ))
         .child(ui::divider())
         .child(
             div()
@@ -966,7 +1052,7 @@ fn render_edit(
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(ui::label("NAMA PLAYLIST"))
+                .child(ui::label(root.bi("Nama playlist", "Playlist name")))
                 .child(
                     div()
                         .text_xs()
@@ -979,7 +1065,7 @@ fn render_edit(
             "edit-name",
             name,
             name_caret,
-            "Nama playlist…",
+            root.bi("Nama playlist…", "Playlist name…"),
             name_focused,
             name_focus.clone(),
             root.edit_nama_tampil.clone(),
@@ -995,7 +1081,7 @@ fn render_edit(
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(ui::label("BIO / DESKRIPSI"))
+                .child(ui::label(root.bi("Bio / deskripsi", "Bio / description")))
                 .child(
                     div()
                         .text_xs()
@@ -1008,7 +1094,7 @@ fn render_edit(
             "edit-desc",
             desc,
             desc_caret,
-            "Tambahkan bio atau deskripsi…",
+            root.bi("Tambahkan bio atau deskripsi…", "Add a bio or description…"),
             desc_focused,
             desc_focus.clone(),
             root.edit_desc_tampil.clone(),
@@ -1018,7 +1104,7 @@ fn render_edit(
             |this, ev, window, cx| this.edit_key(EditField::Desc, ev, window, cx),
         ))
         .child(ui::divider())
-        .child(ui::label("COVER PLAYLIST"))
+        .child(ui::label(root.bi("Cover playlist", "Playlist cover")))
         .child(
             div()
                 .w_full()
@@ -1029,7 +1115,7 @@ fn render_edit(
                 .child(mode_chip(
                     root,
                     "edit-mode-auto",
-                    "AUTO (MOSAIK)",
+                    root.bi("Auto (Mosaik)", "Auto (Mosaic)"),
                     mode == "auto",
                     cx,
                     move |this, cx| set_cover_mode(this, id, "auto", cx),
@@ -1037,7 +1123,7 @@ fn render_edit(
                 .child(mode_chip(
                     root,
                     "edit-mode-custom",
-                    "CUSTOM (FILE)",
+                    root.bi("Custom (File)", "Custom (File)"),
                     mode == "custom",
                     cx,
                     move |this, cx| {
@@ -1048,7 +1134,7 @@ fn render_edit(
                 .child(mode_chip(
                     root,
                     "edit-mode-gen",
-                    "GENERATIF (POLA)",
+                    root.bi("Generatif (Pola)", "Generative (Pattern)"),
                     mode == "generative",
                     cx,
                     move |this, cx| set_cover_mode(this, id, "generative", cx),
@@ -1067,7 +1153,7 @@ fn render_edit(
                         .items_center()
                         .gap_2()
                         .child(ui::tombol_kb(
-                            ui::ghost("edit-cover-pick", "PILIH COVER"),
+                            ui::ghost("edit-cover-pick", root.bi("Pilih cover", "Choose cover")),
                             root,
                             ui::Lapisan::Modal,
                             ui::Ukur::GHOST,
@@ -1078,7 +1164,7 @@ fn render_edit(
                             },
                         ))
                         .child(ui::tombol_kb(
-                            ui::ghost("edit-cover-clear", "HAPUS COVER"),
+                            ui::ghost("edit-cover-clear", root.bi("Hapus cover", "Remove cover")),
                             root,
                             ui::Lapisan::Modal,
                             ui::Ukur::GHOST,
@@ -1096,7 +1182,10 @@ fn render_edit(
                         .text_xs()
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
-                        .child("PNG/JPG/WEBP · 512x512 · GENERATIF OTOMATIS"),
+                        .child(root.bi(
+                            "PNG/JPG/WEBP · 512×512 · Generatif otomatis",
+                            "PNG/JPG/WEBP · 512×512 · Auto generative",
+                        )),
                 ),
         )
         .child(
@@ -1107,7 +1196,7 @@ fn render_edit(
                 .gap_2()
                 .pt_2()
                 .child(ui::tombol_kb(
-                    ui::cta("edit-save", "SIMPAN"),
+                    ui::cta("edit-save", root.bi("Simpan", "Save")),
                     root,
                     ui::Lapisan::Modal,
                     ui::Ukur::CTA,
@@ -1115,12 +1204,12 @@ fn render_edit(
                     move |this, _window, cx| this.save_edit_playlist(id, cx),
                 ))
                 .child(ui::tombol_kb(
-                    ui::ghost("edit-cancel", "BATAL")
+                    ui::ghost("edit-cancel", root.bi("Batal", "Cancel"))
                         .flex_none()
                         .h(px(36.0))
                         .px_4()
                         .py_0()
-                        .rounded(px(3.0))
+                        .rounded(theme::r_pill())
                         .flex()
                         .items_center()
                         .justify_center(),
@@ -1145,13 +1234,16 @@ fn render_confirm_delete(
     cx: &mut Context<Root>,
 ) -> Stateful<Div> {
     card()
-        .child(header("HAPUS PLAYLIST", name))
+        .child(header(root.bi("Hapus playlist", "Delete playlist"), name))
         .child(
             div()
                 .text_sm()
                 .font_family(theme::font_body())
                 .text_color(theme::ink())
-                .child("Playlist dan daftar lagunya akan dihapus. Lagu tetap ada di library."),
+                .child(root.bi(
+                    "Playlist dan daftar lagunya akan dihapus. Lagu tetap ada di library.",
+                    "This playlist and its track list will be deleted. Tracks stay in your library.",
+                )),
         )
         .child(ui::divider())
         .child(
@@ -1161,7 +1253,7 @@ fn render_confirm_delete(
                 .justify_end()
                 .gap_2()
                 .child(ui::tombol_kb(
-                    ui::ghost("del-cancel", "BATAL"),
+                    ui::ghost("del-cancel", root.bi("Batal", "Cancel")),
                     root,
                     ui::Lapisan::Modal,
                     ui::Ukur::GHOST,
@@ -1173,13 +1265,15 @@ fn render_confirm_delete(
                         .id("del-confirm")
                         .cursor_pointer()
                         .px_4()
-                        .py_1()
-                        .text_xs()
-                        .font_family(theme::font_mono())
+                        .py_1p5()
+                        .rounded(theme::r_pill())
+                        .text_size(theme::ts_meta())
+                        .font_family(theme::font_body())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .bg(theme::danger())
                         .text_color(theme::accent_ink())
                         .hover(|s| s.opacity(0.85))
-                        .child("HAPUS"),
+                        .child(root.bi("Hapus", "Delete")),
                     root,
                     ui::Lapisan::Modal,
                     ui::Ukur::PRIMARY,
@@ -1192,8 +1286,11 @@ fn render_confirm_delete(
 fn render_confirm_history(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     card()
         .child(header(
-            "BERSIHKAN RIWAYAT",
-            "Semua riwayat putar dan statistik akan dihapus dari perangkat dan cloud",
+            root.bi("Bersihkan riwayat", "Clear history"),
+            root.bi(
+                "Semua riwayat putar dan statistik akan dihapus dari perangkat dan cloud",
+                "All play history and statistics will be removed from this device and cloud",
+            ),
         ))
         .child(ui::divider())
         .child(
@@ -1203,7 +1300,7 @@ fn render_confirm_history(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> 
                 .justify_end()
                 .gap_2()
                 .child(ui::tombol_kb(
-                    ui::ghost("hist-cancel", "BATAL"),
+                    ui::ghost("hist-cancel", root.bi("Batal", "Cancel")),
                     root,
                     ui::Lapisan::Modal,
                     ui::Ukur::GHOST,
@@ -1215,13 +1312,15 @@ fn render_confirm_history(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> 
                         .id("hist-confirm")
                         .cursor_pointer()
                         .px_4()
-                        .py_1()
-                        .text_xs()
-                        .font_family(theme::font_mono())
+                        .py_1p5()
+                        .rounded(theme::r_pill())
+                        .text_size(theme::ts_meta())
+                        .font_family(theme::font_body())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .bg(theme::danger())
                         .text_color(theme::accent_ink())
                         .hover(|s| s.opacity(0.85))
-                        .child("HAPUS"),
+                        .child(root.bi("Hapus", "Delete")),
                     root,
                     ui::Lapisan::Modal,
                     ui::Ukur::PRIMARY,
@@ -1236,8 +1335,11 @@ fn render_profile_photo_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Di
     let masuk = root.auth.masuk();
     card()
         .child(header(
-            "FOTO PROFIL",
-            "Pilih foto baru atau hapus foto kustom yang terpasang.",
+            root.bi("Foto profil", "Profile photo"),
+            root.bi(
+                "Pilih foto baru atau hapus foto kustom yang terpasang.",
+                "Choose a new photo or remove your custom profile photo.",
+            ),
         ))
         .child(ui::divider())
         .child(
@@ -1249,9 +1351,9 @@ fn render_profile_photo_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Di
                     ui::cta(
                         "prof-menu-ganti",
                         if has_custom {
-                            "GANTI FOTO"
+                            root.bi("Ganti foto", "Change photo")
                         } else {
-                            "PILIH FOTO"
+                            root.bi("Pilih foto", "Choose photo")
                         },
                     )
                     .on_click(cx.listener(|this, _, _w, cx| {
@@ -1267,9 +1369,12 @@ fn render_profile_photo_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Di
                         ui::ghost(
                             "prof-menu-hapus",
                             if masuk {
-                                "HAPUS FOTO (PAKAI FOTO GOOGLE)"
+                                root.bi(
+                                    "Hapus foto (pakai foto Google)",
+                                    "Remove photo (use Google photo)",
+                                )
                             } else {
-                                "HAPUS FOTO"
+                                root.bi("Hapus foto", "Remove photo")
                             },
                         )
                         .on_click(cx.listener(|this, _, _w, cx| {
@@ -1280,7 +1385,7 @@ fn render_profile_photo_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Di
                 }),
         )
         .child(div().flex().flex_row().justify_end().child(ui::tombol_kb(
-            ui::ghost("prof-menu-tutup", "TUTUP"),
+            ui::ghost("prof-menu-tutup", root.bi("Tutup", "Close")),
             root,
             ui::Lapisan::Modal,
             ui::Ukur::GHOST,
@@ -1289,74 +1394,126 @@ fn render_profile_photo_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Di
         )))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_edit_profile_name(
     root: &Root,
     name: &str,
     caret: &text_input::Caret,
     focus: &FocusHandle,
+    bio: &str,
+    bio_caret: &text_input::Caret,
+    bio_focus: &FocusHandle,
+    field: EditField,
     window: &Window,
     cx: &mut Context<Root>,
 ) -> Stateful<Div> {
-    let focused = focus.is_focused(window);
+    let kb = root.fokus_kb;
+    let name_focused = focus.is_focused(window)
+        || (!kb && !bio_focus.is_focused(window) && field == EditField::Name);
+    let bio_focused = bio_focus.is_focused(window)
+        || (!kb && !focus.is_focused(window) && field == EditField::Desc);
     let trimmed = name.trim();
-    let valid = !trimmed.is_empty() && trimmed.len() <= 60;
+    let valid = !trimmed.is_empty() && trimmed.chars().count() <= 60;
     let nf = focus.clone();
+    let bf = bio_focus.clone();
+
     card()
         .child(header(
-            "UBAH NAMA TAMPILAN",
-            "Nama ini tampil di Beranda, Profil, Pengaturan, dan saat Mabar.",
+            root.bi("Edit profil", "Edit profile"),
+            root.bi(
+                "Ubah nama tampilan dan bio singkat di halaman profilmu.",
+                "Update your display name and short bio on your profile page.",
+            ),
         ))
         .child(ui::divider())
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(ui::label(root.bi("Nama tampilan", "Display name")))
+                .child(
+                    div()
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_mono())
+                        .text_color(if valid {
+                            theme::muted()
+                        } else {
+                            theme::danger()
+                        })
+                        .child(SharedString::from(format!(
+                            "{}/60",
+                            trimmed.chars().count()
+                        ))),
+                ),
+        )
         .child(input_box(
             "prof-name-input",
             name,
             caret,
-            "Nama tampilan…",
-            focused,
+            root.bi("Nama tampilan…", "Display name…"),
+            name_focused,
             focus.clone(),
             root.edit_nama_tampil.clone(),
             akses_edit_profil_nama,
             cx,
-            move |_this, window, cx| {
-                nf.focus(window);
-                cx.notify();
-            },
-            |this, ev, _window, cx| this.profile_name_key(ev, cx),
+            move |this, window, cx| this.profile_edit_focus(EditField::Name, &nf, window, cx),
+            |this, ev, window, cx| this.profile_name_key(EditField::Name, ev, window, cx),
         ))
         .child(
             div()
-                .text_xs()
-                .font_family(theme::font_mono())
-                .text_color(if valid {
-                    theme::muted()
-                } else {
-                    theme::danger()
-                })
-                .child(if trimmed.is_empty() {
-                    "Nama tampilan tidak boleh kosong".to_string()
-                } else {
-                    format!("{}/60 karakter", trimmed.chars().count())
-                }),
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(ui::label(root.bi("Bio singkat", "Short bio")))
+                .child(
+                    div()
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_mono())
+                        .text_color(theme::muted())
+                        .child(SharedString::from(format!("{}/120", bio.chars().count()))),
+                ),
         )
+        .child(input_box(
+            "prof-bio-input",
+            bio,
+            bio_caret,
+            root.bi(
+                "Ceritakan sedikit selera musikmu…",
+                "Tell us a bit about your music taste…",
+            ),
+            bio_focused,
+            bio_focus.clone(),
+            root.edit_desc_tampil.clone(),
+            akses_edit_profil_bio,
+            cx,
+            move |this, window, cx| this.profile_edit_focus(EditField::Desc, &bf, window, cx),
+            |this, ev, window, cx| this.profile_name_key(EditField::Desc, ev, window, cx),
+        ))
         .child(
             div()
                 .flex()
                 .flex_row()
                 .justify_end()
                 .gap_2()
+                .pt_1()
                 .child(ui::tombol_kb(
-                    ui::ghost("prof-name-cancel", "BATAL"),
+                    ui::ghost("prof-name-cancel", root.bi("Batal", "Cancel")),
                     root,
                     ui::Lapisan::Modal,
                     ui::Ukur::GHOST,
                     cx,
                     |this, _w, cx| this.close_overlay(cx),
                 ))
-                .child(ui::cta("prof-name-save", "SIMPAN").on_click(cx.listener(
-                    |this, _, _w, cx| {
-                        this.save_profile_name(cx);
-                    },
-                ))),
+                .child(
+                    ui::cta("prof-name-save", root.bi("Simpan", "Save")).on_click(cx.listener(
+                        |this, _, _w, cx| {
+                            this.save_profile_name(cx);
+                        },
+                    )),
+                ),
         )
 }
 
@@ -1604,11 +1761,14 @@ fn render_crop_image(
     card()
         .child(header(
             if is_avatar {
-                "CROP FOTO PROFIL 1:1"
+                root.bi("Crop foto profil 1:1", "Crop profile photo 1:1")
             } else {
-                "CROP COVER PLAYLIST 1:1"
+                root.bi("Crop cover playlist 1:1", "Crop playlist cover 1:1")
             },
-            "Seret untuk geser posisi · scroll atau tombol −/+ untuk zoom.",
+            root.bi(
+                "Seret untuk geser posisi · scroll atau tombol −/+ untuk zoom.",
+                "Drag to reposition · scroll or −/+ buttons to zoom.",
+            ),
         ))
         .child(ui::divider())
         .child(
@@ -1628,7 +1788,7 @@ fn render_crop_image(
                 .justify_end()
                 .gap_2()
                 .child(ui::tombol_kb(
-                    ui::ghost("crop-cancel", "BATAL"),
+                    ui::ghost("crop-cancel", root.bi("Batal", "Cancel")),
                     root,
                     ui::Lapisan::Modal,
                     ui::Ukur::GHOST,
@@ -1636,7 +1796,7 @@ fn render_crop_image(
                     |this, _w, cx| this.close_overlay(cx),
                 ))
                 .child(
-                    ui::cta("crop-save", "SIMPAN")
+                    ui::cta("crop-save", root.bi("Simpan", "Save"))
                         .on_click(cx.listener(|this, _, _w, cx| this.terapkan_crop_aktif(cx))),
                 ),
         )
@@ -1651,13 +1811,19 @@ fn render_bersih_liked(
     contoh: &[(String, String)],
     cx: &mut Context<Root>,
 ) -> Stateful<Div> {
+    let mode_lbl = crate::liked_filter::label_mode_lokal(mode, root.bahasa_aktif());
+    let sub = match root.bahasa_aktif() {
+        kaset_core::i18n::Bahasa::Id => {
+            format!("{jumlah} dari {total} entri YouTube Liked tertangkap · filter {mode_lbl}")
+        }
+        kaset_core::i18n::Bahasa::En => {
+            format!("{jumlah} of {total} YouTube Liked entries flagged · {mode_lbl} filter")
+        }
+    };
     let mut c = card()
         .child(header(
-            "BERSIHKAN NON-MUSIK",
-            &format!(
-                "{jumlah} dari {total} entri YouTube Liked tertangkap · filter {}",
-                mode.label()
-            ),
+            root.bi("Bersihkan non-musik", "Clean non-music"),
+            &sub,
         ))
         .child(ui::divider());
     for (i, (judul, alasan)) in contoh.iter().enumerate() {
@@ -1692,8 +1858,9 @@ fn render_bersih_liked(
     }
     if jumlah > contoh.len() {
         c = c.child(ui::label(format!(
-            "+ {} entri lainnya",
-            jumlah - contoh.len()
+            "+ {} {}",
+            jumlah - contoh.len(),
+            root.bi("entri lainnya", "more entries")
         )));
     }
     c = c.child(ui::divider()).child(
@@ -1701,10 +1868,10 @@ fn render_bersih_liked(
             .text_xs()
             .font_family(theme::font_body())
             .text_color(theme::muted())
-            .child(
-                "Hanya dihapus dari playlist ini, bukan dari akun YouTube. \
-                     Bisa diurungkan lewat tombol URUNGKAN atau Ctrl+Z.",
-            ),
+            .child(root.bi(
+                "Hanya dihapus dari playlist ini, bukan dari akun YouTube. Bisa diurungkan lewat tombol Urungkan atau Ctrl+Z.",
+                "Only removed from this playlist, not your YouTube account. Can be undone via Undo or Ctrl+Z.",
+            )),
     );
     c.child(
         div()
@@ -1713,7 +1880,7 @@ fn render_bersih_liked(
             .justify_end()
             .gap_2()
             .child(ui::tombol_kb(
-                ui::ghost("bersih-batal", "BATAL"),
+                ui::ghost("bersih-batal", root.bi("Batal", "Cancel")),
                 root,
                 ui::Lapisan::Modal,
                 ui::Ukur::GHOST,
@@ -1725,13 +1892,18 @@ fn render_bersih_liked(
                     .id("bersih-konfirmasi")
                     .cursor_pointer()
                     .px_4()
-                    .py_1()
-                    .text_xs()
-                    .font_family(theme::font_mono())
+                    .py_1p5()
+                    .rounded(theme::r_pill())
+                    .text_size(theme::ts_meta())
+                    .font_family(theme::font_body())
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .bg(theme::danger())
                     .text_color(theme::accent_ink())
                     .hover(|s| s.opacity(0.85))
-                    .child(SharedString::from(format!("HAPUS {jumlah} ENTRI"))),
+                    .child(SharedString::from(match root.bahasa_aktif() {
+                        kaset_core::i18n::Bahasa::Id => format!("Hapus {jumlah} entri"),
+                        kaset_core::i18n::Bahasa::En => format!("Remove {jumlah} entries"),
+                    })),
                 root,
                 ui::Lapisan::Modal,
                 ui::Ukur::PRIMARY,

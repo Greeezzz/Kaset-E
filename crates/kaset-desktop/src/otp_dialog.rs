@@ -67,19 +67,27 @@ impl Root {
 
     /// Minta kode ke Supabase; berjalan di thread terpisah.
     pub fn otp_kirim(&mut self, cx: &mut Context<Self>) {
+        let bahasa = self.bahasa_aktif();
         let Some(st) = self.otp.as_mut() else { return };
         if st.busy {
             return;
         }
         let email = st.email.trim().to_string();
         if !core_auth::email_valid(&email) {
-            st.error = Some("Email tidak valid. Periksa lagi penulisannya.".into());
+            st.error = Some(
+                ui::bi(
+                    bahasa,
+                    "Email tidak valid. Periksa lagi penulisannya.",
+                    "Invalid email address. Please double-check.",
+                )
+                .into(),
+            );
             cx.notify();
             return;
         }
         st.busy = true;
         st.error = None;
-        st.notice = Some("Mengirim kode…".into());
+        st.notice = Some(ui::bi(bahasa, "Mengirim kode…", "Sending code…").into());
         let (tx, rx) = mpsc::channel();
         self.auth_rx = Some(rx);
         let gen = auth_sync::auth_gen_sekarang();
@@ -105,6 +113,7 @@ impl Root {
 
     /// Tukar kode 6 digit menjadi sesi Supabase standar.
     pub fn otp_verifikasi(&mut self, cx: &mut Context<Self>) {
+        let bahasa = self.bahasa_aktif();
         let Some(st) = self.otp.as_mut() else { return };
         if st.busy {
             return;
@@ -112,18 +121,25 @@ impl Root {
         let email = st.email.trim().to_string();
         let kode = core_auth::normalisasi_kode(&st.kode);
         if !core_auth::email_valid(&email) {
-            st.error = Some("Email tidak valid.".into());
+            st.error = Some(ui::bi(bahasa, "Email tidak valid.", "Invalid email address.").into());
             cx.notify();
             return;
         }
         if !core_auth::kode_valid(&kode) {
-            st.error = Some("Kode harus 6 digit angka.".into());
+            st.error = Some(
+                ui::bi(
+                    bahasa,
+                    "Kode harus 6 digit angka.",
+                    "Code must be 6 digits.",
+                )
+                .into(),
+            );
             cx.notify();
             return;
         }
         st.busy = true;
         st.error = None;
-        st.notice = Some("Memverifikasi kode…".into());
+        st.notice = Some(ui::bi(bahasa, "Memverifikasi kode…", "Verifying code…").into());
         let (tx, rx) = mpsc::channel();
         self.auth_rx = Some(rx);
         let gen = auth_sync::auth_gen_naik();
@@ -287,12 +303,15 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .font_family(theme::font_mono())
                 .text_color(theme::muted())
                 .child(match st.tahap {
-                    Tahap::Email => "01 // MASUKKAN EMAIL",
-                    Tahap::Kode => "02 // MASUKKAN KODE 6 DIGIT",
+                    Tahap::Email => root.bi("Langkah 1 · Masukkan email", "Step 1 · Enter email"),
+                    Tahap::Kode => root.bi(
+                        "Langkah 2 · Masukkan kode 6 digit",
+                        "Step 2 · Enter 6-digit code",
+                    ),
                 }),
         )
         .child(match st.tahap {
-            Tahap::Email => input(&st.email, "nama@email.com"),
+            Tahap::Email => input(&st.email, root.bi("nama@email.com", "name@email.com")),
             Tahap::Kode => div()
                 .flex()
                 .flex_col()
@@ -300,9 +319,13 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .child(
                     div()
                         .text_xs()
-                        .font_family(theme::font_mono())
+                        .font_family(theme::font_body())
                         .text_color(theme::muted())
-                        .child(SharedString::from(format!("KODE DIKIRIM KE {}", st.email))),
+                        .child(SharedString::from(format!(
+                            "{} {}",
+                            root.bi("Kode dikirim ke", "Code sent to"),
+                            st.email
+                        ))),
                 )
                 .child(
                     div()
@@ -324,9 +347,12 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .child(
                             div()
                                 .text_xs()
-                                .font_family(theme::font_mono())
+                                .font_family(theme::font_body())
                                 .text_color(theme::muted())
-                                .child("6 ANGKA · ENTER UNTUK VERIFIKASI"),
+                                .child(root.bi(
+                                    "6 angka · Enter untuk verifikasi",
+                                    "6 digits · Enter to verify",
+                                )),
                         ),
                 ),
         });
@@ -354,7 +380,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         Tahap::Email => div().flex().flex_row().gap_2().child(ui::tombol_kb(
             ui::primary(
                 "otp-kirim",
-                if st.busy { "MENGIRIM…" } else { "KIRIM KODE" },
+                if st.busy {
+                    root.bi("Mengirim…", "Sending…")
+                } else {
+                    root.bi("Kirim kode", "Send code")
+                },
             ),
             root,
             ui::Lapisan::Modal,
@@ -371,9 +401,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 ui::primary(
                     "otp-verif",
                     if st.busy {
-                        "MEMERIKSA…"
+                        root.bi("Memeriksa…", "Verifying…")
                     } else {
-                        "VERIFIKASI"
+                        root.bi("Verifikasi", "Verify")
                     },
                 ),
                 root,
@@ -386,9 +416,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 ui::ghost(
                     "otp-ulang",
                     if sisa > 0 {
-                        format!("KIRIM ULANG ({sisa}s)")
+                        format!("{} ({sisa}s)", root.bi("Kirim ulang", "Resend"))
                     } else {
-                        "KIRIM ULANG".to_string()
+                        root.bi("Kirim ulang", "Resend").to_string()
                     },
                 ),
                 root,
@@ -407,7 +437,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 },
             ))
             .child(ui::tombol_kb(
-                ui::ghost("otp-ganti", "GANTI EMAIL"),
+                ui::ghost("otp-ganti", root.bi("Ganti email", "Change email")),
                 root,
                 ui::Lapisan::Modal,
                 ui::Ukur::GHOST,
@@ -431,11 +461,14 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             div()
                 .id("otp-card")
                 .w(px(420.0))
+                .rounded(theme::r_panel())
+                .overflow_hidden()
                 .flex()
                 .flex_col()
-                .bg(theme::panel())
+                .bg(theme::panel_2())
                 .border_1()
                 .border_color(theme::line())
+                .shadow_lg()
                 .child(
                     div()
                         .px_4()
@@ -448,10 +481,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .border_color(theme::line())
                         .child(
                             div()
-                                .text_xs()
-                                .font_family(theme::font_mono())
-                                .text_color(theme::accent_text())
-                                .child("MASUK VIA EMAIL // SUPABASE OTP"),
+                                .text_size(theme::ts_title())
+                                .font_family(theme::font_display())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme::ink())
+                                .child(root.bi("Masuk via Email (OTP)", "Sign in with Email (OTP)")),
                         )
                         .child(ui::tombol_kb(
                             ui::ghost("otp-x", "×"),
@@ -474,9 +508,12 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         .child(
                             div()
                                 .text_xs()
-                                .font_family(theme::font_mono())
+                                .font_family(theme::font_body())
                                 .text_color(theme::muted())
-                                .child("Kode berlaku ±1 jam. Cek folder spam bila belum masuk."),
+                                .child(root.bi(
+                                    "Kode berlaku ±1 jam. Cek folder spam bila belum masuk.",
+                                    "Code valid for ~1 hour. Check your spam folder if not received.",
+                                )),
                         ),
                 ),
         )

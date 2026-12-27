@@ -204,7 +204,8 @@ struct Root {
     lyrics_offset: i64,
     lyrics_tools: bool,
     lyrics_roman: bool,
-    lyrics_trans: bool,
+    lyrics_trans_mode: kaset_core::lyrics::translate::TranslationMode,
+    lyrics_resolved_target: Option<&'static str>,
     lyrics_trans_loading: bool,
     lyrics_roman_lines: Vec<Option<String>>,
     lyrics_trans_lines: Vec<Option<String>>,
@@ -252,6 +253,14 @@ struct Root {
     stats_bulan_aktif: Option<String>,
     stats_rekap: Option<kaset_core::db::stats::RekapBulanan>,
     recap_remote_cfg: kaset_core::remote_config::RecapRemoteConfig,
+    /// Cache data Halaman Profil (dimuat saat masuk Profil / ubah profil; 0 query SQLite per frame).
+    profile_stats: Option<kaset_core::db::stats::Statistik>,
+    profile_rewards: kaset_core::seasonal_event::ProfileRewards,
+    profile_display_name: Option<String>,
+    profile_bio: String,
+    profile_equipped_title: Option<String>,
+    profile_pinned_playlists: Vec<i64>,
+    profile_pin_picker_open: bool,
     /// Modal mix playlist aktif.
     mix: Option<mix_dialog::MixState>,
     /// View sebelum DEK KASET (untuk Esc/TUTUP).
@@ -309,8 +318,12 @@ struct Root {
     search_force_closed: bool,
     /// Popover create di header sidebar.
     create_menu: bool,
-    /// Mode Lirik Lebar mengambil alih sidebar + area tengah.
+    /// Mode Lirik Lebar mengambil alih area Main Stage edge-to-edge.
     lyrics_open: bool,
+    /// Otomatis sembunyikan panel kanan saat masuk tampilan Lirik (default `true`).
+    lyrics_autohide_right: bool,
+    /// Status `panel_open` sebelum masuk Lirik, dipulihkan saat keluar.
+    lyrics_prev_panel_open: Option<bool>,
     /// Drag volume aktif (dipantau handler root).
     vol_drag: bool,
     /// Preferensi audio engine (normalisasi, EQ, SFX dek).
@@ -324,6 +337,8 @@ struct Root {
     eq_bounds: audio_panel::BatasRel,
     /// Lebar sidebar kiri (px), di-persist di SQLite settings (`ui.sidebar_width`).
     sidebar_width: f32,
+    /// Mode sidebar ringkas (icon rail 68 px).
+    sidebar_collapsed: bool,
     sidebar_resizing: bool,
     sidebar_handle_hover: bool,
     /// Rekomendasi Home (cache sesi).
@@ -374,8 +389,7 @@ struct Root {
     suppress_click_until: Option<Instant>,
     /// Toast sementara khusus fullscreen lirik (bukan toast global).
     lyrics_fs_toast: Option<(String, Instant)>,
-    /// Bahasa terjemahan lirik (id/en) dan menu ⋯ lirik.
-    lyrics_lang: String,
+    /// Menu ⋯ lirik.
     lyrics_menu_open: bool,
     /// Ukuran teks fullscreen (0=S, 1=M, 2=L) dan mode redup.
     lyrics_fs_size: usize,
@@ -465,13 +479,18 @@ impl Render for Root {
                 .into_any_element();
         }
 
+        let tampil_panel_kanan =
+            self.panel_open && !(self.dek_terlihat() && self.right_now_playing);
+
         let mut root = div()
             .id("root")
             .relative()
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme::bg())
+            .p(px(10.0))
+            .gap(px(10.0))
+            .bg(theme::canvas())
             .text_color(theme::ink())
             .track_focus(&self.root_focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
@@ -494,7 +513,6 @@ impl Render for Root {
                 MouseButton::Left,
                 cx.listener(|this, _, _w, cx| this.lepas_mouse(cx)),
             )
-            .child(latar_grid(self.grid_bg))
             .child(top_bar::render(self, window, cx))
             .child(
                 div()
@@ -512,18 +530,18 @@ impl Render for Root {
                             }
                         }),
                     )
-                    .child(if self.lyrics_open {
-                        div().into_any_element()
-                    } else {
-                        self.render_sidebar(window, cx).into_any_element()
-                    })
-                    .child(if self.lyrics_open {
-                        div().into_any_element()
+                    .child(self.render_sidebar(window, cx))
+                    .child(if self.sidebar_collapsed {
+                        div()
+                            .w(px(10.0))
+                            .h_full()
+                            .flex_shrink_0()
+                            .into_any_element()
                     } else {
                         let menyala = self.sidebar_resizing || self.sidebar_handle_hover;
                         div()
                             .id("sidebar-resize-handle")
-                            .w(px(6.0))
+                            .w(px(10.0))
                             .h_full()
                             .flex_shrink_0()
                             .cursor_col_resize()
@@ -550,25 +568,28 @@ impl Render for Root {
                                     cx.notify();
                                 }),
                             )
-                            .child(div().w(px(if menyala { 2.0 } else { 1.0 })).h_full().bg(
-                                if menyala {
-                                    theme::accent()
-                                } else {
-                                    theme::line()
-                                },
-                            ))
+                            .when(menyala, |el| {
+                                el.child(
+                                    div()
+                                        .w(px(3.0))
+                                        .h(px(48.0))
+                                        .rounded(theme::r_pill())
+                                        .bg(theme::accent()),
+                                )
+                            })
                             .into_any_element()
                     })
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.0))
+                            .h_full()
+                            .rounded(theme::r_panel())
+                            .bg(theme::panel())
+                            .overflow_hidden()
                             .flex()
                             .flex_col()
-                            .px_4()
-                            .pt_3()
-                            .pb_2()
-                            .gap_3()
+                            .when(!self.lyrics_open, |el| el.px_5().pt_4().pb_3().gap_3())
                             .child(anim::enter(
                                 div()
                                     .w_full()
@@ -626,8 +647,9 @@ impl Render for Root {
                                 6.0,
                             )),
                     )
-                    .when(self.panel_open, |el| {
-                        el.child(right_panel::render(self, window, cx))
+                    .when(tampil_panel_kanan, |el| {
+                        el.child(div().w(px(10.0)).h_full().flex_shrink_0())
+                            .child(right_panel::render(self, window, cx))
                     }),
             )
             .child(player_bar::render(
@@ -675,8 +697,8 @@ impl Render for Root {
                     div()
                         .id("profile-popover")
                         .absolute()
-                        .top(px(54.0))
-                        .left(px(12.0))
+                        .top(px(70.0))
+                        .right(px(14.0))
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -689,8 +711,8 @@ impl Render for Root {
                     div()
                         .id("create-popover")
                         .absolute()
-                        .top(px(150.0))
-                        .left(px(16.0))
+                        .top(px(270.0))
+                        .left(px(18.0))
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -841,9 +863,9 @@ impl Render for Root {
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(theme::accent_text())
                             .hover(|s| s.bg(theme::accent()).text_color(theme::accent_ink()))
-                            .tooltip(ui::tip("URUNGKAN", Some("CTRL+Z")))
+                            .tooltip(ui::tip(self.bi("Urungkan", "Undo"), Some("Ctrl+Z")))
                             .on_click(cx.listener(|this, _, _w, cx| this.jalankan_urungkan(cx)))
-                            .child("URUNGKAN"),
+                            .child(self.bi("Urungkan", "Undo")),
                     )
                 })
                 .relative()
@@ -856,8 +878,8 @@ impl Render for Root {
                         .w(gpui::relative(sisa))
                         .bg(color),
                 );
-            // Di atas player bar, supaya tidak menutupi volume & tombol panel.
-            root = root.child(div().absolute().bottom(px(88.0)).right(px(12.0)).child(
+            // Di atas player bar melayang, supaya tidak menutupi volume & tombol panel.
+            root = root.child(div().absolute().bottom(px(96.0)).right(px(16.0)).child(
                 anim::enter(
                     kartu,
                     SharedString::from("toast-in"),
@@ -872,8 +894,8 @@ impl Render for Root {
     }
 }
 
-/// Latar grid taktis dengan *soft top-fade*: garis hanya di 260 px atas dan
-/// memudar lewat gradien warna `bg`, bukan garis yang menabrak teks.
+/// Latar grid taktis Endfield (dihapus di desain Clean Modern).
+#[allow(dead_code)]
 fn latar_grid(aktif: bool) -> Div {
     let mut g = div()
         .absolute()
@@ -1053,7 +1075,14 @@ fn main() {
         if !state.catalog_is_live() {
             rt.block_on(state.upgrade_catalog());
         }
-        match rt.block_on(lyrics::muat(&state, &video_id, &judul, &artis, None)) {
+        match rt.block_on(lyrics::muat(
+            &state,
+            &video_id,
+            &judul,
+            &artis,
+            None,
+            kaset_core::i18n::Bahasa::Id,
+        )) {
             lyrics::LyricsState::Ready(p) => {
                 println!(
                     "siap synced={} baris={} offset={}",

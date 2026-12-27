@@ -55,9 +55,11 @@ impl Render for DragGhost {
             .flex_row()
             .items_center()
             .gap_2()
-            .bg(theme::panel())
+            .rounded(theme::r_md())
+            .bg(theme::panel_2())
             .border_1()
             .border_color(theme::accent())
+            .shadow_md()
             .child(img)
             .child(
                 div()
@@ -93,6 +95,7 @@ impl Render for DragGhost {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PanelTab {
     Queue,
+    #[allow(dead_code)]
     Lyrics,
 }
 
@@ -115,7 +118,7 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
         .py_3()
         .gap_2();
 
-    // Header aksi cepat: tombol KOSONGKAN selalu jelas saat ada antrean.
+    // Header aksi cepat: tombol Kosongkan tonal saat ada antrean.
     if count > 0 || user_count > 0 {
         body = body.child(
             div()
@@ -127,33 +130,29 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                 .child(
                     div()
                         .text_size(theme::ts_label())
-                        .font_family(theme::font_mono())
-                        .font_weight(gpui::FontWeight::BOLD)
+                        .font_family(theme::font_body())
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme::muted())
                         .child(SharedString::from(format!(
-                            "{} LAGU DI ANTREAN",
-                            user_count + count
+                            "{} {}",
+                            user_count + count,
+                            root.bi("lagu di antrean", "tracks in queue")
                         ))),
                 )
                 .child(
                     div()
                         .id("btn-reset-queue")
-                        .px_2()
+                        .px_2p5()
                         .py_1()
-                        .rounded(theme::r_micro())
-                        .border_1()
-                        .border_color(theme::line_strong())
-                        .bg(theme::panel())
+                        .rounded(theme::r_pill())
+                        .bg(theme::panel_2())
                         .cursor_pointer()
-                        .hover(|s| {
-                            s.border_color(theme::accent())
-                                .text_color(theme::accent_text())
-                        })
+                        .hover(|s| s.bg(theme::panel_3()).text_color(theme::ink()))
                         .text_size(theme::ts_label())
-                        .font_family(theme::font_mono())
-                        .font_weight(gpui::FontWeight::BOLD)
+                        .font_family(theme::font_body())
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme::muted())
-                        .child("KOSONGKAN")
+                        .child(root.bi("Bersihkan", "Clear"))
                         .on_click(cx.listener(|this, _, _w, cx| {
                             this.queue_clear(cx);
                         })),
@@ -161,46 +160,51 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
         );
     }
 
-    // SEDANG DIPUTAR: kartu beraksen kiri.
+    // Sedang diputar: kartu lembut dengan bilah aksen kiri.
     if let Some(trk) = &root.selected_track {
         body = body.child(
             div()
                 .relative()
                 .w_full()
                 .p_2p5()
-                .rounded(theme::r_micro())
+                .rounded(theme::r_lg())
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_3()
                 .overflow_hidden()
                 .bg(theme::accent_soft())
-                .border_1()
-                .border_color(theme::line_strong())
                 .child(
                     div()
                         .absolute()
                         .left(px(0.0))
-                        .top(px(0.0))
-                        .bottom(px(0.0))
+                        .top(px(8.0))
+                        .bottom(px(8.0))
                         .w(px(3.0))
+                        .rounded(theme::r_pill())
                         .bg(theme::accent()),
                 )
-                .child(covers::art(44.0, &trk.video_id, &trk.title, &root.covers))
+                .child(
+                    div()
+                        .flex_none()
+                        .rounded(theme::r_sm())
+                        .overflow_hidden()
+                        .child(covers::art(44.0, &trk.video_id, &trk.title, &root.covers)),
+                )
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.0))
                         .flex()
                         .flex_col()
-                        .gap_1()
+                        .gap_0p5()
                         .child(
                             div()
                                 .text_size(theme::ts_label())
-                                .font_family(theme::font_mono())
-                                .font_weight(gpui::FontWeight::BOLD)
+                                .font_family(theme::font_body())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme::accent_text())
-                                .child("SEDANG DIPUTAR"),
+                                .child(root.bi("Sedang diputar", "Now playing")),
                         )
                         .child(
                             div()
@@ -229,68 +233,68 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
 
     if count == 0 && user_count == 0 {
         return body.child(ui::empty_state(
-            "ANTREAN KOSONG",
-            "Putar playlist atau tambah lagu.",
+            root.bi("Antrean kosong", "Queue is empty"),
+            root.bi(
+                "Putar playlist atau tambah lagu ke antrean.",
+                "Play a playlist or add tracks to the queue.",
+            ),
         ));
     }
 
-    // Seksi 1: ANTREAN SPESIAL (NEXT UP) — persisten saat ganti playlist/search.
+    // Seksi 1: Diputar duluan — persisten saat ganti playlist/search.
     if user_count > 0 {
-        let mut special_box = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .pb_2()
-            .border_b_1()
-            .border_color(theme::line())
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(theme::ts_label())
-                            .font_family(theme::font_mono())
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(theme::accent_text())
-                            .child(SharedString::from(format!("DIPUTAR DULUAN · {user_count}"))),
-                    )
-                    .child(
-                        div()
-                            .id("btn-clear-user-queue")
-                            .px_1p5()
-                            .py(px(2.0))
-                            .rounded(theme::r_micro())
-                            .cursor_pointer()
-                            .hover(|s| s.text_color(theme::accent_text()))
-                            .text_size(theme::ts_label())
-                            .font_family(theme::font_mono())
-                            .text_color(theme::muted())
-                            .child("HAPUS")
-                            .on_click(cx.listener(|this, _, _w, cx| {
-                                this.queue_clear_user(cx);
-                            })),
-                    ),
-            );
+        let mut special_box = div().w_full().flex().flex_col().gap_1().pb_2().child(
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_body())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme::accent_text())
+                        .child(SharedString::from(format!(
+                            "{} · {user_count}",
+                            root.bi("Diputar duluan", "Up next")
+                        ))),
+                )
+                .child(
+                    div()
+                        .id("btn-clear-user-queue")
+                        .px_2()
+                        .py(px(2.0))
+                        .rounded(theme::r_pill())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme::panel_2()).text_color(theme::ink()))
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_body())
+                        .text_color(theme::muted())
+                        .child(root.bi("Hapus", "Clear"))
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            this.queue_clear_user(cx);
+                        })),
+                ),
+        );
 
         for (idx, trk) in root.user_queue_items.iter().enumerate() {
             let title = trk.title.clone();
             let artist = root.artis_dengan_penanda(trk);
-            let cover = covers::art(34.0, &trk.video_id, &trk.title, &root.covers);
+            let cover = div()
+                .flex_none()
+                .rounded(theme::r_sm())
+                .overflow_hidden()
+                .child(covers::art(34.0, &trk.video_id, &trk.title, &root.covers));
             special_box = special_box.child(
                 div()
                     .id(SharedString::from(format!("uq-{idx}")))
                     .w_full()
                     .h(px(46.0))
                     .px_2()
-                    .rounded(theme::r_micro())
-                    .bg(theme::panel())
-                    .border_1()
-                    .border_color(theme::line())
+                    .rounded(theme::r_md())
+                    .bg(theme::panel_2())
                     .flex()
                     .flex_row()
                     .items_center()
@@ -327,13 +331,16 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                     .child(
                         div()
                             .id(SharedString::from(format!("uq-del-{idx}")))
-                            .px_1p5()
-                            .py_1()
-                            .rounded(theme::r_micro())
+                            .w(px(24.0))
+                            .h(px(24.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(theme::r_sm())
                             .cursor_pointer()
-                            .hover(|s| s.bg(theme::line()).text_color(theme::ink()))
+                            .hover(|s| s.bg(theme::panel_3()).text_color(theme::ink()))
                             .text_size(theme::ts_label())
-                            .font_family(theme::font_mono())
+                            .font_family(theme::font_body())
                             .text_color(theme::muted())
                             .child("×")
                             .on_click(cx.listener(move |this, _, _w, cx| {
@@ -352,10 +359,10 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
         div()
             .pt_1()
             .text_size(theme::ts_label())
-            .font_family(theme::font_mono())
-            .font_weight(gpui::FontWeight::BOLD)
+            .font_family(theme::font_body())
+            .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme::muted())
-            .child("SELANJUTNYA"),
+            .child(root.bi("Selanjutnya", "Next up")),
     );
     if sisa == 0 {
         return body.child(
@@ -364,179 +371,178 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
                 .text_xs()
                 .font_family(theme::font_body())
                 .text_color(theme::muted())
-                .child("Tidak ada lagu berikutnya."),
+                .child(root.bi("Tidak ada lagu berikutnya.", "No upcoming tracks.")),
         );
     }
 
     let handle = root.queue_scroll.clone();
     let atas = root.queue_window.0.saturating_sub(start);
     root.queue_scroll_model.atur_total(sisa, atas);
-    let list =
-        uniform_list(
-            "queue-list",
-            sisa,
-            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
-                this.queue_window = (start + range.start, start + range.end);
-                let mut rows = Vec::with_capacity(range.len());
-                for slot in range {
-                    let pos = start + slot;
-                    let Some(trk) = this.queue_items.get(pos) else {
-                        continue;
-                    };
-                    let is_active = active == Some(pos);
-                    let is_saran = this.saran_ids.contains(&trk.video_id);
-                    let trk_del = trk.clone();
-                    let trk_menu = trk.clone();
-                    let drag = QueueDrag {
-                        from: pos,
-                        title: trk.title.clone(),
-                        artist: trk.artist.clone(),
-                        cover: this.covers.path_thumb(&trk.video_id),
-                    };
+    let list = uniform_list(
+        "queue-list",
+        sisa,
+        cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+            this.queue_window = (start + range.start, start + range.end);
+            let mut rows = Vec::with_capacity(range.len());
+            for slot in range {
+                let pos = start + slot;
+                let Some(trk) = this.queue_items.get(pos) else {
+                    continue;
+                };
+                let is_active = active == Some(pos);
+                let is_saran = this.saran_ids.contains(&trk.video_id);
+                let trk_del = trk.clone();
+                let trk_menu = trk.clone();
+                let drag = QueueDrag {
+                    from: pos,
+                    title: trk.title.clone(),
+                    artist: trk.artist.clone(),
+                    cover: this.covers.path_thumb(&trk.video_id),
+                };
 
-                    rows.push(
-                        div()
-                            .id(SharedString::from(format!("q-{pos}")))
-                            .on_mouse_down(
-                                gpui::MouseButton::Right,
-                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _w, cx| {
-                                    let pos = (f32::from(ev.position.x), f32::from(ev.position.y));
-                                    this.open_track_menu_at(&trk_menu, None, pos, cx);
-                                }),
-                            )
-                            .w_full()
-                            .h(px(50.0))
-                            .mx_1()
-                            .rounded(theme::r_micro())
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .pl_1()
-                            .pr_2()
-                            .border_l(px(3.0))
-                            .border_color(if is_active {
-                                theme::accent()
-                            } else {
-                                theme::panel()
+                rows.push(
+                    div()
+                        .id(SharedString::from(format!("q-{pos}")))
+                        .on_mouse_down(
+                            gpui::MouseButton::Right,
+                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _w, cx| {
+                                let pos = (f32::from(ev.position.x), f32::from(ev.position.y));
+                                this.open_track_menu_at(&trk_menu, None, pos, cx);
+                            }),
+                        )
+                        .w_full()
+                        .h(px(50.0))
+                        .rounded(theme::r_md())
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .when(is_active, |el| el.bg(theme::accent_soft()))
+                        .when(!is_active, |el| el.hover(|s| s.bg(theme::panel_2())))
+                        .on_drag(drag, move |v: &QueueDrag, _p, _w, cx| {
+                            let title = v.title.clone();
+                            let artist = v.artist.clone();
+                            let cover = v.cover.clone();
+                            cx.new(|_| DragGhost {
+                                title,
+                                artist,
+                                cover,
                             })
-                            .when(is_active, |el| el.bg(theme::accent_soft()))
-                            .when(!is_active, |el| el.hover(|s| s.bg(theme::panel_2())))
-                            .on_drag(drag, move |v: &QueueDrag, _p, _w, cx| {
-                                let title = v.title.clone();
-                                let artist = v.artist.clone();
-                                let cover = v.cover.clone();
-                                cx.new(|_| DragGhost {
-                                    title,
-                                    artist,
-                                    cover,
-                                })
-                            })
-                            .drag_over::<QueueDrag>(|s, _v, _w, _cx| {
-                                s.border_t(px(2.0)).border_color(theme::accent())
-                            })
-                            .on_drop(cx.listener(move |this, d: &QueueDrag, _w, cx| {
-                                this.queue_reorder(d.from, pos, cx)
-                            }))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_size(theme::ts_label())
-                                    .font_family(theme::font_mono())
-                                    .text_color(theme::dim())
-                                    .child("⋮⋮"),
-                            )
-                            .child(covers::art(36.0, &trk.video_id, &trk.title, &this.covers))
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("q-play-{pos}")))
-                                    .cursor_pointer()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .overflow_hidden()
-                                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        })
+                        .drag_over::<QueueDrag>(|s, _v, _w, _cx| {
+                            s.border_t(px(2.0)).border_color(theme::accent())
+                        })
+                        .on_drop(cx.listener(move |this, d: &QueueDrag, _w, cx| {
+                            this.queue_reorder(d.from, pos, cx)
+                        }))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(theme::ts_label())
+                                .font_family(theme::font_mono())
+                                .text_color(theme::dim())
+                                .child("⋮⋮"),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .rounded(theme::r_sm())
+                                .overflow_hidden()
+                                .child(covers::art(36.0, &trk.video_id, &trk.title, &this.covers)),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("q-play-{pos}")))
+                                .cursor_pointer()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .overflow_hidden()
+                                .on_click(
+                                    cx.listener(move |this, _, _window, cx| {
                                         this.queue_play(pos, cx)
-                                    }))
-                                    .child(
-                                        div()
-                                            .text_size(theme::ts_meta())
-                                            .font_family(theme::font_body())
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .line_clamp(1)
-                                            .text_color(if is_active {
-                                                theme::accent_text()
-                                            } else {
-                                                theme::ink()
-                                            })
-                                            .child(SharedString::from(trk.title.clone())),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_1()
-                                            .child(
+                                    }),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(theme::ts_meta())
+                                        .font_family(theme::font_body())
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .line_clamp(1)
+                                        .text_color(if is_active {
+                                            theme::accent_text()
+                                        } else {
+                                            theme::ink()
+                                        })
+                                        .child(SharedString::from(trk.title.clone())),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_size(theme::ts_label())
+                                                .font_family(theme::font_body())
+                                                .text_color(theme::muted())
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .line_clamp(1)
+                                                .child(this.artis_dengan_penanda(trk)),
+                                        )
+                                        .when(is_saran, |el| {
+                                            el.child(
                                                 div()
                                                     .text_size(theme::ts_label())
-                                                    .font_family(theme::font_body())
-                                                    .text_color(theme::muted())
-                                                    .overflow_hidden()
-                                                    .whitespace_nowrap()
-                                                    .line_clamp(1)
-                                                    .child(this.artis_dengan_penanda(trk)),
+                                                    .font_family(theme::font_mono())
+                                                    .font_weight(gpui::FontWeight::BOLD)
+                                                    .text_color(theme::accent_text())
+                                                    .child(this.bi("Saran", "Pick")),
                                             )
-                                            .when(is_saran, |el| {
-                                                el.child(
-                                                    div()
-                                                        .text_size(theme::ts_label())
-                                                        .font_family(theme::font_mono())
-                                                        .font_weight(gpui::FontWeight::BOLD)
-                                                        .text_color(theme::accent_text())
-                                                        .child("[SARAN]"),
-                                                )
-                                            }),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_size(theme::ts_label())
-                                    .font_family(theme::font_mono())
-                                    .text_color(theme::muted())
-                                    .child(SharedString::from(format_duration(trk.duration_ms))),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("q-del-{pos}")))
-                                    .cursor_pointer()
-                                    .w(px(22.0))
-                                    .h(px(22.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(theme::r_micro())
-                                    .hover(|s| s.bg(theme::panel_3()))
-                                    .on_click(cx.listener(move |this, _, _window, cx| {
-                                        let _ = &trk_del;
-                                        this.queue_remove(pos, cx)
-                                    }))
-                                    .child(assets::icon("close", 13.0, theme::muted())),
-                            ),
-                    );
-                }
-                rows
-            }),
-        )
-        .track_scroll(handle)
-        .flex_1()
-        .min_h(px(0.0))
-        .w_full();
+                                        }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(theme::ts_label())
+                                .font_family(theme::font_mono())
+                                .text_color(theme::muted())
+                                .child(SharedString::from(format_duration(trk.duration_ms))),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("q-del-{pos}")))
+                                .cursor_pointer()
+                                .w(px(22.0))
+                                .h(px(22.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(theme::r_micro())
+                                .hover(|s| s.bg(theme::panel_3()))
+                                .on_click(cx.listener(move |this, _, _window, cx| {
+                                    let _ = &trk_del;
+                                    this.queue_remove(pos, cx)
+                                }))
+                                .child(assets::icon("close", 13.0, theme::muted())),
+                        ),
+                );
+            }
+            rows
+        }),
+    )
+    .track_scroll(handle)
+    .flex_1()
+    .min_h(px(0.0))
+    .w_full();
 
     let stage = div()
         .relative()
@@ -642,7 +648,8 @@ impl Root {
         if ok {
             self.simpan_queue();
             self.refresh_queue();
-            self.show_toast_urungkan("Lagu dihapus dari antrean", undo);
+            let msg = self.bi("Lagu dihapus dari antrean", "Track removed from queue");
+            self.show_toast_urungkan(msg, undo);
             cx.notify();
         }
     }
@@ -653,7 +660,8 @@ impl Root {
         if ok {
             self.simpan_queue();
             self.refresh_queue();
-            self.show_toast_urungkan("Lagu dihapus dari antrean", undo);
+            let msg = self.bi("Lagu dihapus dari antrean", "Track removed from queue");
+            self.show_toast_urungkan(msg, undo);
             cx.notify();
         }
     }
@@ -663,7 +671,8 @@ impl Root {
         self.state.with_queue(|q| q.clear_user_queue());
         self.simpan_queue();
         self.refresh_queue();
-        self.show_toast_urungkan("Daftar diputar duluan dikosongkan", undo);
+        let msg = self.bi("Daftar diputar duluan dikosongkan", "Up next queue cleared");
+        self.show_toast_urungkan(msg, undo);
         cx.notify();
     }
 
@@ -672,7 +681,8 @@ impl Root {
         self.state.with_queue(|q| q.reset_queue());
         let _ = db::queue::clear(&self.state.db);
         self.refresh_queue();
-        self.show_toast_urungkan("Antrean dikosongkan", undo);
+        let msg = self.bi("Antrean dikosongkan", "Queue cleared");
+        self.show_toast_urungkan(msg, undo);
         cx.notify();
     }
 
@@ -682,7 +692,8 @@ impl Root {
         self.state.with_queue(|q| q.enqueue(t));
         self.simpan_queue();
         self.refresh_queue();
-        self.show_toast("Ditambahkan ke antrean", ToastKind::Ok);
+        let msg = self.bi("Ditambahkan ke antrean", "Added to queue");
+        self.show_toast(msg, ToastKind::Ok);
         cx.notify();
     }
 
@@ -692,7 +703,8 @@ impl Root {
         self.state.with_queue(|q| q.play_next(t));
         self.simpan_queue();
         self.refresh_queue();
-        self.show_toast("Diputar berikutnya", ToastKind::Ok);
+        let msg = self.bi("Diputar berikutnya", "Playing next");
+        self.show_toast(msg, ToastKind::Ok);
         cx.notify();
     }
 }

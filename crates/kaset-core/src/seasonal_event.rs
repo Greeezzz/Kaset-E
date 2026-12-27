@@ -295,6 +295,17 @@ fn format_ymd(y: i32, m: u32, d: u32) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+fn parse_ymd_to_day(ymd: &str) -> Option<i64> {
+    let mut parts = ymd.split('-');
+    let y = parts.next()?.parse::<i64>().ok()?;
+    let m = parts.next()?.parse::<u32>().ok()?;
+    let d = parts.next()?.parse::<u32>().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    Some(days_from_civil(y, m, d))
+}
+
 /// Deteksi apakah perangkat berada dalam konteks Indonesia (locale `id*` atau zona waktu WIB/WITA/WIT).
 pub fn is_indonesia_context(lang: &str, tz_offset_min: i32) -> bool {
     let lower = lang.trim().to_ascii_lowercase();
@@ -871,6 +882,65 @@ fn query_today_listen_summary(db: &Db, now_ms: i64, tz_offset_min: i32) -> AppRe
     })
 }
 
+/// Agregasi `(total_ms, distinct_tracks)` per hari lokal `YYYY-MM-DD` pada
+/// rentang inklusif `[start_ymd, end_ymd]` dari `listen_events` (termasuk
+/// riwayat dengar yang baru disinkronkan dari perangkat lain via Supabase).
+fn query_window_listen_summaries(
+    db: &Db,
+    start_ymd: &str,
+    end_ymd: &str,
+    tz_offset_min: i32,
+) -> AppResult<std::collections::BTreeMap<String, (i64, i64)>> {
+    let (Some(start_day), Some(end_day)) = (parse_ymd_to_day(start_ymd), parse_ymd_to_day(end_ymd))
+    else {
+        return Ok(std::collections::BTreeMap::new());
+    };
+    if end_day < start_day {
+        return Ok(std::collections::BTreeMap::new());
+    }
+
+    let tz_offset_ms = i64::from(tz_offset_min) * 60_000;
+    let start_utc = start_day * 86_400_000 - tz_offset_ms;
+    let end_utc = (end_day + 1) * 86_400_000 - tz_offset_ms;
+
+    let mut per_hari: std::collections::BTreeMap<i64, (i64, std::collections::HashSet<String>)> =
+        std::collections::BTreeMap::new();
+
+    db.with(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT video_id, started_at, delta_ms
+             FROM listen_events
+             WHERE started_at >= ?1 AND started_at < ?2",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![start_utc, end_utc], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (vid, started_at, delta_ms) = row?;
+            let day = hari_lokal_ms(started_at, tz_offset_ms);
+            if day < start_day || day > end_day {
+                continue;
+            }
+            let entry = per_hari.entry(day).or_default();
+            entry.0 = entry.0.saturating_add(delta_ms.max(0));
+            entry.1.insert(vid);
+        }
+        Ok(())
+    })?;
+
+    Ok(per_hari
+        .into_iter()
+        .map(|(day, (ms, vids))| {
+            let (y, m, d) = sipil_dari_hari(day);
+            (format_ymd(y as i32, m, d), (ms, vids.len() as i64))
+        })
+        .collect())
+}
+
 fn progress_key(event_key: &str) -> String {
     format!("seasonal.progress.{event_key}")
 }
@@ -938,8 +1008,48 @@ fn evaluate_seasonal_events_internal(
 
     for win in windows {
         let mut prog = load_event_progress(db, &win.event_key);
-        let claimed_today = prog.claimed_quests.entry(today_ymd.clone()).or_default();
         let mut dirty = false;
+
+        // Backfill hari-hari sebelumnya di dalam jendela event aktif dari
+        // `listen_events` (mis. riwayat dengar Android yang baru tersinkron)
+        // secara idempoten. Tetap tunduk pada `clock_trusted` dan batas `today_ymd`.
+        if clock_trusted && win.start_date.as_str() < today_ymd.as_str() {
+            let window_summaries =
+                query_window_listen_summaries(db, &win.start_date, &today_ymd, tz_offset_min)?;
+            for (ymd, (listen_ms, tracks)) in window_summaries {
+                if ymd.as_str() >= today_ymd.as_str() {
+                    continue;
+                }
+                let past_interactions = load_daily_interactions(db, &ymd);
+                let claimed_day = prog.claimed_quests.entry(ymd).or_default();
+                let past_checks = [
+                    (
+                        QUEST_LISTEN_15M_ID,
+                        QUEST_LISTEN_15M_POINTS,
+                        listen_ms >= QUEST_LISTEN_15M_TARGET_MS,
+                    ),
+                    (
+                        QUEST_PLAY_3_TRACKS_ID,
+                        QUEST_PLAY_3_TRACKS_POINTS,
+                        tracks >= QUEST_PLAY_3_TRACKS_TARGET,
+                    ),
+                    (
+                        QUEST_INTERACT_1_ID,
+                        QUEST_INTERACT_1_POINTS,
+                        past_interactions >= QUEST_INTERACT_1_TARGET,
+                    ),
+                ];
+                for (qid, pts, met) in past_checks {
+                    if met && !claimed_day.iter().any(|c| c == qid) {
+                        claimed_day.push(qid.to_string());
+                        prog.points = prog.points.saturating_add(pts);
+                        dirty = true;
+                    }
+                }
+            }
+        }
+
+        let claimed_today = prog.claimed_quests.entry(today_ymd.clone()).or_default();
 
         let quests_spec = [
             (
@@ -1058,15 +1168,7 @@ mod tests {
 
     /// Helper: konversi `YYYY-MM-DD` (jam 12:00 UTC) ke epoch ms.
     fn ymd_to_ms(y: i32, m: u32, d: u32) -> i64 {
-        // Algoritma civil-from-days kebalikan (Howard Hinnant)
-        let y_adj = if m <= 2 { y - 1 } else { y };
-        let era = y_adj.div_euclid(400);
-        let yoe = (y_adj - era * 400) as u32;
-        let m_adj = if m > 2 { m - 3 } else { m + 9 };
-        let doy = (153 * m_adj + 2) / 5 + d - 1;
-        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-        let days = i64::from(era) * 146_097 + i64::from(doe) - 719_468;
-        days * 86_400_000 + 12 * 3_600_000
+        days_from_civil(i64::from(y), m, d) * 86_400_000 + 12 * 3_600_000
     }
 
     fn insert_listen(db: &Db, video_id: &str, started_at: i64, delta_ms: i64) {
@@ -1367,5 +1469,47 @@ mod tests {
         assert!(load_i64_setting(&db, SETTINGS_KEY_CLOCK_HIGH_WATER) >= day1);
         // Progres poin winter_2026 akun A tidak bocor ke akun B
         assert_eq!(load_event_progress(&db, "winter_2026").points, 0);
+    }
+
+    #[test]
+    fn backfill_event_dari_listen_events_hari_sebelumnya_membuka_border() {
+        let db = Db::open_in_memory().expect("db in-memory");
+        let tz_wib = 420;
+
+        // Simulasikan 4 hari riwayat dengar yang disinkronkan dari Android
+        // (18–21 Des 2026), masing-masing >= 15 menit & >= 3 lagu berbeda (25 pts/hari).
+        for day in 18..=21 {
+            let t = ymd_to_ms(2026, 12, day);
+            insert_listen(&db, "a1", t, 15 * 60_000);
+            insert_listen(&db, "a2", t + 1000, 1000);
+            insert_listen(&db, "a3", t + 2000, 1000);
+        }
+        // Riwayat sebelum event (10 Des) tidak boleh ikut dihitung.
+        let before = ymd_to_ms(2026, 12, 10);
+        insert_listen(&db, "old1", before, 20 * 60_000);
+        insert_listen(&db, "old2", before + 1000, 1000);
+        insert_listen(&db, "old3", before + 2000, 1000);
+
+        // Baru buka Desktop pada 27 Des 2026 -> 4 hari × 25 pts = 100 pts!
+        let today = ymd_to_ms(2026, 12, 27);
+        sync_server_time_ms(&db, today);
+        let res = evaluate_seasonal_events(&db, today, tz_wib, "id").expect("eval backfill");
+        assert!(!res.clock_unverified);
+        let ev = &res.active_events[0];
+        assert_eq!(ev.event_key, "winter_2026");
+        assert_eq!(ev.points, 100);
+        assert!(ev.collectible_unlocked);
+        assert!(ev.border_unlocked);
+        assert_eq!(
+            res.newly_unlocked_collectibles,
+            vec!["collectible_winter_2026"]
+        );
+        assert_eq!(res.newly_unlocked_borders, vec!["border_winter_2026"]);
+
+        // Evaluasi ulang tetap idempoten (tidak menggandakan poin).
+        let res2 = evaluate_seasonal_events(&db, today + 5000, tz_wib, "id").expect("eval 2");
+        assert_eq!(res2.active_events[0].points, 100);
+        assert!(res2.newly_unlocked_collectibles.is_empty());
+        assert!(res2.newly_unlocked_borders.is_empty());
     }
 }

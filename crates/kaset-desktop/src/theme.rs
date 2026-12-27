@@ -1,19 +1,20 @@
-//! Token visual runtime Kaset (Tahap 5A, arah `DESIGN-ENDFIELD`).
+//! Token visual runtime Kaset Desktop (Clean Modern — Dark & Kertas).
 //!
-//! Dua tema dengan nilai identik `src/styles/tokens.css`:
-//! - `Mode::Dark`  = "Terminal Malam" (default)
-//! - `Mode::Light` = "Terminal Kertas"
+//! Dua tema yang seluruh pasangan teksnya telah diverifikasi WCAG 2.2 AA
+//! (>= 4.5:1 teks normal, >= 3:1 teks besar & cincin fokus):
+//! - `Mode::Dark`  = "Clean Dark" (default)
+//! - `Mode::Light` = "Kertas Clean"
 //!
-//! Warna disimpan di `Theme` (struct biasa), mode aktif di `AtomicU8` supaya
+//! Warna disimpan di `Theme` (struct `Copy`), mode aktif di `AtomicU8` supaya
 //! tombol tema mengganti seluruh UI tanpa restart dan tanpa meneruskan
-//! `&Theme` ke setiap fungsi render. Accessor lama (`theme::bg()`,
-//! `accent()`, …) tetap ada sebagai pembungkus tipis agar diff kecil.
+//! `&Theme` ke setiap fungsi render.
 //!
 //! ## Font
 //!
-//! Font Endfield ditanam langsung di binary (`include_bytes!`) supaya tidak
-//! bergantung pada file disk atau fallback Segoe UI / Consolas. Kalau
-//! registrasi gagal, accessor tetap jatuh ke font sistem agar UI tidak rusak.
+//! Font Clean Modern (`Plus Jakarta Sans`, `Inter`, serta `IBM Plex Mono` untuk
+//! angka tabular dan `IBM Plex Sans` sebagai cadangan) ditanam langsung di
+//! binary (`include_bytes!`). DirectWrite menangani fallback aksara CJK dan
+//! Emoji ke font sistem secara otomatis saat glyph tidak tersedia di font utama.
 
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -40,6 +41,8 @@ impl Mode {
 /// Token warna satu tema. Semua permukaan UI mengambil warna dari sini.
 #[derive(Clone, Copy)]
 pub struct Theme {
+    /// Kanvas terluar di belakang panel-panel melayang.
+    pub canvas: Hsla,
     pub bg: Hsla,
     pub panel: Hsla,
     pub panel_2: Hsla,
@@ -53,7 +56,7 @@ pub struct Theme {
     pub accent_soft: Hsla,
     pub accent_ink: Hsla,
     /// Warna teks/ikon aksen di atas permukaan netral (`bg`/`panel`/`panel_2`).
-    /// Dark: kuning. Light: hitam pekat — kuning `accent` tidak terbaca di kertas.
+    /// Dark: kuning `#F2C900`. Light: amber gelap `#7A5C00` agar terbaca di kertas.
     pub accent_text: Hsla,
     /// Ikon hati favorit aktif (di Light dibedakan merah agar beda dari `♡`).
     pub heart: Hsla,
@@ -67,55 +70,57 @@ fn warna(hex: u32) -> Hsla {
     rgb(hex).into()
 }
 
-/// `0xRRGGBBAA` — dipakai untuk `line`/`seg_empty` yang butuh alpha.
+/// `0xRRGGBBAA` — dipakai untuk token transparan (`line`, `accent_soft`, `seg_empty`).
 fn warna_a(hex: u32) -> Hsla {
     rgba(hex).into()
 }
 
 fn tema_gelap() -> Theme {
     Theme {
-        bg: warna(0x0C0D10),
-        panel: warna(0x14161B),
-        panel_2: warna(0x1B1E25),
-        panel_3: warna(0x232730),
-        ink: warna(0xF2F3F6),
-        ink_muted: warna(0x949BA6),
-        ink_dim: warna(0x5C626E),
-        line: warna_a(0xFFFFFF12),
-        line_strong: warna_a(0xFFFFFF24),
-        accent: warna(0xF2DA24),
-        accent_soft: warna_a(0xF2DA241F),
-        accent_ink: warna(0x0C0D10),
-        accent_text: warna(0xF2DA24),
-        heart: warna(0xF2DA24),
-        danger: warna(0xF05252),
+        canvas: warna(0x08090C),
+        bg: warna(0x14161C),
+        panel: warna(0x14161C),
+        panel_2: warna(0x1D2029),
+        panel_3: warna(0x252936),
+        ink: warna(0xF4F5F8),
+        ink_muted: warna(0x9DA4B4),
+        ink_dim: warna(0x8B92A3),
+        line: warna_a(0xF4F5F814),
+        line_strong: warna_a(0xF4F5F829),
+        accent: warna(0xF2C900),
+        accent_soft: warna_a(0xF2C90029),
+        accent_ink: warna(0x121317),
+        accent_text: warna(0xF2C900),
+        heart: warna(0xF2C900),
+        danger: warna(0xFCA5A5),
         ok: warna(0x4ADE80),
-        seg_fill: warna(0xF2DA24),
-        seg_empty: warna_a(0xFFFFFF1A),
+        seg_fill: warna(0xF2C900),
+        seg_empty: warna_a(0xF4F5F81A),
     }
 }
 
 fn tema_terang() -> Theme {
     Theme {
-        bg: warna(0xF3F2EC),
+        canvas: warna(0xE9E7E0),
+        bg: warna(0xFFFFFF),
         panel: warna(0xFFFFFF),
-        panel_2: warna(0xE8E6DD),
-        panel_3: warna(0xDFDDD2),
-        ink: warna(0x12141A),
-        ink_muted: warna(0x535865),
-        ink_dim: warna(0x858B97),
-        line: warna_a(0x0C0D1014),
-        line_strong: warna_a(0x0C0D1029),
-        accent: warna(0xE2C200),
-        accent_soft: warna_a(0xE2C20029),
-        accent_ink: warna(0x111318),
-        // Amber gelap: tetap terbaca sebagai "aksen" di kertas (≥ 5.4:1 di semua panel).
-        accent_text: warna(0x6B5300),
+        panel_2: warna(0xEFECE4),
+        panel_3: warna(0xE5E1D6),
+        ink: warna(0x14161A),
+        ink_muted: warna(0x525866),
+        ink_dim: warna(0x5C6270),
+        line: warna_a(0x14161A14),
+        line_strong: warna_a(0x14161A29),
+        accent: warna(0xF2C900),
+        accent_soft: warna_a(0xC9970029),
+        accent_ink: warna(0x14161A),
+        // Amber gelap: kontras 6.25:1 di #FFFFFF dan 5.30:1 di #EFECE4.
+        accent_text: warna(0x7A5C00),
         heart: warna(0xD93838),
-        danger: warna(0xD93838),
-        ok: warna(0x2F8F4E),
-        seg_fill: warna(0x12141A),
-        seg_empty: warna_a(0x0C0D1014),
+        danger: warna(0xB91C1C),
+        ok: warna(0x15803D),
+        seg_fill: warna(0x14161A),
+        seg_empty: warna_a(0x14161A14),
     }
 }
 
@@ -156,7 +161,12 @@ pub fn current() -> Theme {
     }
 }
 
-// ---------- Accessor lama (dipertahankan agar diff kecil) ----------
+// ---------- Accessor warna ----------
+/// Kanvas terluar di belakang panel-panel melayang.
+#[allow(dead_code)]
+pub fn canvas() -> Hsla {
+    current().canvas
+}
 pub fn bg() -> Hsla {
     current().bg
 }
@@ -166,7 +176,7 @@ pub fn panel() -> Hsla {
 pub fn panel_2() -> Hsla {
     current().panel_2
 }
-/// Permukaan tingkat ketiga (chip, input pasif, badge).
+/// Permukaan tingkat ketiga (hover, chip, input pasif, badge).
 pub fn panel_3() -> Hsla {
     current().panel_3
 }
@@ -189,7 +199,7 @@ pub fn ink() -> Hsla {
 pub fn muted() -> Hsla {
     current().ink_muted
 }
-/// Teks paling redup (nomor urut, metadata, placeholder sekunder).
+/// Teks sekunder paling redup (tetap >= 5.18:1 WCAG AA).
 pub fn dim() -> Hsla {
     current().ink_dim
 }
@@ -212,14 +222,12 @@ pub fn ok() -> Hsla {
 pub fn seg_fill() -> Hsla {
     current().seg_fill
 }
-/// Cincin fokus keyboard (B6). Sengaja memakai `ink`, bukan `line_strong`:
-/// `line_strong` hanya ±1.5:1 terhadap `panel` di kedua tema (di bawah 3:1
-/// untuk indikator fokus), sedangkan `ink` ≥ 16:1 di panel gelap maupun kertas.
-/// Kuning `accent` juga dihindari karena sudah berarti "aktif/terpilih".
+/// Cincin fokus keyboard (B6). Memakai `ink` (>= 16:1 di kedua tema), bukan
+/// `line_strong` yang terlalu rendah kontrasnya atau `accent` yang berarti aktif.
 pub fn focus_ring() -> Hsla {
     current().ink
 }
-/// Latar panel LCD monokrom kaset (Endfield: gelap pekat di kedua tema).
+/// Latar panel LCD monokrom kaset (gelap pekat di kedua tema).
 pub fn lcd_bg() -> Hsla {
     match mode() {
         Mode::Dark => gpui::rgb(0x0A0B0C).into(),
@@ -233,9 +241,8 @@ pub fn lcd_ink() -> Hsla {
 }
 
 // ------------------------------------------------- lirik ambient (dua tema)
-// Token permukaan lirik semantik penuh untuk kedua tema (Terminal Malam &
-// Terminal Kertas) serta Mode Redup (dark room) khusus layar penuh Desktop.
-// Seluruh pasangan teks >= 5.30:1 (WCAG 2.2 AA).
+// Token permukaan lirik semantik penuh untuk Clean Dark, Kertas Clean, dan
+// Mode Redup (dark room) layar penuh. Seluruh pasangan teks >= 5.56:1 (AA).
 
 /// Palet warna permukaan lirik untuk satu konteks tampilan.
 #[derive(Clone, Copy)]
@@ -258,58 +265,58 @@ pub struct LirikPalette {
 
 fn lirik_gelap() -> LirikPalette {
     LirikPalette {
-        bg: warna(0x0C0D10),
-        tint: warna(0x1D222B),
-        panel: warna(0x14161B),
+        bg: warna(0x0E1016),
+        tint: warna(0x1D2029),
+        panel: warna(0x14161C),
         ink: warna(0xF4F5F8),
-        ink_near: warna(0xB8BEC8),
-        ink_far: warna(0x8E95A2),
-        accent: warna(0xFFE600),
-        accent_ink: warna(0x0C0D10),
-        accent_text: warna(0xFFE600),
-        accent_soft: warna_a(0xFFE60021),
-        seg_fill: warna(0xFFE600),
+        ink_near: warna(0xC3C8D4),
+        ink_far: warna(0x8B92A3),
+        accent: warna(0xF2C900),
+        accent_ink: warna(0x121317),
+        accent_text: warna(0xF2C900),
+        accent_soft: warna_a(0xF2C90029),
+        seg_fill: warna(0xF2C900),
         seg_empty: warna(0x2F3542),
-        line: warna_a(0xFFFFFF18),
-        hover: warna_a(0xFFFFFF0D),
+        line: warna_a(0xF4F5F814),
+        hover: warna_a(0xF4F5F80F),
     }
 }
 
 fn lirik_terang() -> LirikPalette {
     LirikPalette {
-        bg: warna(0xF3F2EC),
-        tint: warna(0xE5E2D7),
+        bg: warna(0xF5F4F0),
+        tint: warna(0xE9E7E0),
         panel: warna(0xFFFFFF),
-        ink: warna(0x121417),
-        ink_near: warna(0x383C44),
-        ink_far: warna(0x525761),
-        accent: warna(0xFFE600),
-        accent_ink: warna(0x121417),
-        accent_text: warna(0x6B5300),
-        accent_soft: warna_a(0xFFE60047),
-        seg_fill: warna(0x121417),
+        ink: warna(0x14161A),
+        ink_near: warna(0x383D49),
+        ink_far: warna(0x59606E),
+        accent: warna(0xF2C900),
+        accent_ink: warna(0x14161A),
+        accent_text: warna(0x7A5C00),
+        accent_soft: warna_a(0xC9970029),
+        seg_fill: warna(0x14161A),
         seg_empty: warna(0xC9C5B9),
-        line: warna_a(0x0C0D101E),
-        hover: warna_a(0x0C0D100F),
+        line: warna_a(0x14161A14),
+        hover: warna_a(0x14161A0D),
     }
 }
 
 fn lirik_redup_malam() -> LirikPalette {
     LirikPalette {
-        bg: warna(0x07080A),
-        tint: warna(0x101319),
-        panel: warna(0x0D0F13),
+        bg: warna(0x07080C),
+        tint: warna(0x11141C),
+        panel: warna(0x0D0F15),
         ink: warna(0xE8EBF0),
-        ink_near: warna(0x9EA6B4),
-        ink_far: warna(0x7C8492),
-        accent: warna(0xFFE600),
-        accent_ink: warna(0x07080A),
-        accent_text: warna(0xFFE600),
-        accent_soft: warna_a(0xFFE6001A),
-        seg_fill: warna(0xFFE600),
+        ink_near: warna(0xA4ACBE),
+        ink_far: warna(0x7F879A),
+        accent: warna(0xF2C900),
+        accent_ink: warna(0x07080C),
+        accent_text: warna(0xF2C900),
+        accent_soft: warna_a(0xF2C9001F),
+        seg_fill: warna(0xF2C900),
         seg_empty: warna(0x232833),
-        line: warna_a(0xFFFFFF14),
-        hover: warna_a(0xFFFFFF0D),
+        line: warna_a(0xF4F5F814),
+        hover: warna_a(0xF4F5F80D),
     }
 }
 
@@ -323,6 +330,18 @@ pub fn lirik_palette(dim_room: bool) -> LirikPalette {
             Mode::Light => lirik_terang(),
         }
     }
+}
+
+/// Teks lirik baris dekat (delegasi ke `lirik_palette(false)`).
+#[allow(dead_code)]
+pub fn lyric_near() -> Hsla {
+    lirik_palette(false).ink_near
+}
+
+/// Teks lirik baris jauh (delegasi ke `lirik_palette(false)`).
+#[allow(dead_code)]
+pub fn lyric_far() -> Hsla {
+    lirik_palette(false).ink_far
 }
 
 /// Dasar panel lirik (delegasi ke `lirik_palette(false)`).
@@ -368,67 +387,101 @@ pub fn seg_empty() -> Hsla {
     current().seg_empty
 }
 
-/// Garis grid latar (soft top-fade tactical grid).
+/// Garis grid latar (dipertahankan sementara untuk kompatibilitas Layer 1;
+/// dihapus bersama toggle grid di Layer 2).
 pub fn grid_line() -> Hsla {
     match mode() {
-        Mode::Dark => gpui::rgba(0xFFFFFF0E).into(),
-        Mode::Light => gpui::rgba(0x0C0D1011).into(),
+        Mode::Dark => gpui::rgba(0xF4F5F80D).into(),
+        Mode::Light => gpui::rgba(0x14161A0E).into(),
     }
 }
 
-// ---------- Skala tipografi (POLISH-UIUX B1) ----------
-// Skala tetap 11 / 12 / 13 / 15 / 20 / 28. Komponen memakai helper ini, bukan
-// `text_size(px(..))` mentah. 11 px = batas bawah (label mono teknis,
-// metadata); di bawah itu tidak terbaca di layar HiDPI dengan scaling.
-// Angka display besar (KPI, judul hero >= 16 px) sengaja bebas.
+// ---------- Skala tipografi (Clean Modern) ----------
+// Skala tetap 11.5 / 12.5 / 13.5 / 16 / 22 / 28 px.
 
-/// 11 px — label mono teknis, metadata, badge.
+/// 11.5 px — label kecil, metadata, badge.
 pub fn ts_label() -> Pixels {
-    px(11.0)
+    px(11.5)
 }
-/// 12 px — meta sekunder, artis, keterangan.
+/// 12.5 px — meta sekunder, artis, keterangan.
 pub fn ts_meta() -> Pixels {
-    px(12.0)
+    px(12.5)
 }
-/// 13 px — teks isi kecil, judul baris.
+/// 13.5 px — teks isi utama, judul baris.
 pub fn ts_body() -> Pixels {
-    px(13.0)
+    px(13.5)
 }
-/// 15 px — judul kartu / seksi kecil.
+/// 16 px — judul kartu / seksi kecil.
 pub fn ts_title() -> Pixels {
-    px(15.0)
+    px(16.0)
 }
-/// 20 px — judul seksi.
+/// 22 px — judul seksi.
 #[allow(dead_code)]
 pub fn ts_head() -> Pixels {
-    px(20.0)
+    px(22.0)
 }
 /// 28 px — display.
 pub fn ts_display() -> Pixels {
     px(28.0)
 }
 
-// ---------- Sudut (POLISH-UIUX B3) ----------
-// GPUI tidak punya clip-path, jadi chamfer Endfield didekati dengan sudut
-// nyaris siku (0–3 px) + corner bracket (`ui::bracketed`). Lingkaran penuh
-// hanya untuk titik indikator, thumb seek, dan gulungan pita (bentuk fisik).
+// ---------- Skala radius (Clean Modern) ----------
 
-/// 2 px — radius standar kartu, tombol, pill, badge, chip.
+/// 8 px — thumbnail, pill ringkas, badge.
+#[allow(dead_code)]
+pub fn r_sm() -> Pixels {
+    px(8.0)
+}
+/// 10 px — tombol, item navigasi, input, baris daftar.
+pub fn r_md() -> Pixels {
+    px(10.0)
+}
+/// 14 px — kartu bersarang, ubin KPI, cover art besar.
+pub fn r_lg() -> Pixels {
+    px(14.0)
+}
+/// 16 px — panel shell melayang (Top Bar, Sidebar, Main Stage, Right Panel, Player Bar, modal).
+#[allow(dead_code)]
+pub fn r_panel() -> Pixels {
+    px(16.0)
+}
+/// 999 px — CTA utama, search bar, tombol putar bulat, switch, pill.
+pub fn r_pill() -> Pixels {
+    px(999.0)
+}
+/// 8 px — alias transisi untuk call site lama hingga migrasi Layer 2–3 selesai.
+/// (`kaset_deck.rs` tidak memanggil `r_micro()` sehingga geometri mekanik kaset aman.)
 pub fn r_micro() -> Pixels {
-    px(2.0)
+    px(8.0)
 }
 
 // ---------- Font ----------
+
+const BIT_JAKARTA: u8 = 1 << 0;
+const BIT_INTER: u8 = 1 << 1;
+const BIT_PLEX_SANS: u8 = 1 << 2;
+const BIT_PLEX_MONO: u8 = 1 << 3;
+
+static FONTS_BITS: AtomicU8 = AtomicU8::new(0);
+
 pub fn font_display() -> &'static str {
-    if fonts_registered() {
-        "Barlow Condensed"
+    let bits = FONTS_BITS.load(Ordering::Relaxed);
+    if bits & BIT_JAKARTA != 0 {
+        "Plus Jakarta Sans"
+    } else if bits & BIT_INTER != 0 {
+        "Inter"
+    } else if bits & BIT_PLEX_SANS != 0 {
+        "IBM Plex Sans"
     } else {
         "Segoe UI Semibold"
     }
 }
 
 pub fn font_body() -> &'static str {
-    if fonts_registered() {
+    let bits = FONTS_BITS.load(Ordering::Relaxed);
+    if bits & BIT_INTER != 0 {
+        "Inter"
+    } else if bits & BIT_PLEX_SANS != 0 {
         "IBM Plex Sans"
     } else {
         "Segoe UI"
@@ -436,22 +489,31 @@ pub fn font_body() -> &'static str {
 }
 
 pub fn font_mono() -> &'static str {
-    if fonts_registered() {
+    if FONTS_BITS.load(Ordering::Relaxed) & BIT_PLEX_MONO != 0 {
         "IBM Plex Mono"
     } else {
         "Consolas"
     }
 }
 
-static FONTS_OK: AtomicU8 = AtomicU8::new(0);
-
+#[allow(dead_code)]
 pub fn fonts_registered() -> bool {
-    FONTS_OK.load(Ordering::Relaxed) == 1
+    let req = BIT_JAKARTA | BIT_INTER | BIT_PLEX_MONO;
+    (FONTS_BITS.load(Ordering::Relaxed) & req) == req
 }
 
-/// Font Endfield yang ditanam di binary (bukan dibaca dari disk).
-const FONT_BARLOW_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/BarlowCondensed-SemiBold.ttf");
-const FONT_BARLOW_BOLD: &[u8] = include_bytes!("../assets/fonts/BarlowCondensed-Bold.ttf");
+/// Font Clean Modern (static TTF) + cadangan yang ditanam di binary.
+/// File `BarlowCondensed-*.ttf` tetap di disk untuk renderer PNG `kaset-core`.
+const FONT_JAKARTA_REGULAR: &[u8] = include_bytes!("../assets/fonts/PlusJakartaSans-Regular.ttf");
+const FONT_JAKARTA_MEDIUM: &[u8] = include_bytes!("../assets/fonts/PlusJakartaSans-Medium.ttf");
+const FONT_JAKARTA_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/PlusJakartaSans-SemiBold.ttf");
+const FONT_JAKARTA_BOLD: &[u8] = include_bytes!("../assets/fonts/PlusJakartaSans-Bold.ttf");
+
+const FONT_INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+const FONT_INTER_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.ttf");
+const FONT_INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
+const FONT_INTER_BOLD: &[u8] = include_bytes!("../assets/fonts/Inter-Bold.ttf");
+
 const FONT_PLEX_SANS: &[u8] = include_bytes!("../assets/fonts/IBMPlexSans-Variable.ttf");
 const FONT_PLEX_MONO_REGULAR: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf");
 const FONT_PLEX_MONO_MEDIUM: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-Medium.ttf");
@@ -460,8 +522,14 @@ const FONT_PLEX_MONO_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/IBMPlexMo
 /// Daftarkan font self-host yang tertanam di binary.
 pub fn register_fonts(cx: &mut App) {
     let fonts: Vec<Cow<'static, [u8]>> = vec![
-        Cow::Borrowed(FONT_BARLOW_SEMIBOLD),
-        Cow::Borrowed(FONT_BARLOW_BOLD),
+        Cow::Borrowed(FONT_JAKARTA_REGULAR),
+        Cow::Borrowed(FONT_JAKARTA_MEDIUM),
+        Cow::Borrowed(FONT_JAKARTA_SEMIBOLD),
+        Cow::Borrowed(FONT_JAKARTA_BOLD),
+        Cow::Borrowed(FONT_INTER_REGULAR),
+        Cow::Borrowed(FONT_INTER_MEDIUM),
+        Cow::Borrowed(FONT_INTER_SEMIBOLD),
+        Cow::Borrowed(FONT_INTER_BOLD),
         Cow::Borrowed(FONT_PLEX_SANS),
         Cow::Borrowed(FONT_PLEX_MONO_REGULAR),
         Cow::Borrowed(FONT_PLEX_MONO_MEDIUM),
@@ -470,23 +538,38 @@ pub fn register_fonts(cx: &mut App) {
     let jumlah = fonts.len();
     match cx.text_system().add_fonts(fonts) {
         Ok(()) => {
-            // DirectWrite bisa "berhasil" mendaftarkan file tetapi family-nya
-            // tetap tak dikenali (mis. name table Windows mencatat
-            // "Barlow Condensed SemiBold"). Verifikasi nama nyata dulu.
+            // Verifikasi nama family nyata yang dikenali DirectWrite (nameID 16).
             let tersedia = cx.text_system().all_font_names();
             let punya = |nama: &str| tersedia.iter().any(|n| n.eq_ignore_ascii_case(nama));
-            let barlow = punya("Barlow Condensed");
+            let jakarta = punya("Plus Jakarta Sans");
+            let inter = punya("Inter");
             let plex = punya("IBM Plex Sans");
             let mono = punya("IBM Plex Mono");
-            if barlow && plex && mono {
-                FONTS_OK.store(1, Ordering::Relaxed);
-                tracing::info!(jumlah, "font Endfield tertanam terdaftar");
+
+            let mut bits = 0u8;
+            if jakarta {
+                bits |= BIT_JAKARTA;
+            }
+            if inter {
+                bits |= BIT_INTER;
+            }
+            if plex {
+                bits |= BIT_PLEX_SANS;
+            }
+            if mono {
+                bits |= BIT_PLEX_MONO;
+            }
+            FONTS_BITS.store(bits, Ordering::Relaxed);
+
+            if jakarta && inter && mono {
+                tracing::info!(jumlah, "font Clean Modern tertanam terdaftar");
             } else {
                 tracing::warn!(
-                    barlow,
+                    jakarta,
+                    inter,
                     plex,
                     mono,
-                    "family font tertanam tidak dikenali DirectWrite"
+                    "sebagian family font tertanam tidak dikenali DirectWrite"
                 );
             }
         }

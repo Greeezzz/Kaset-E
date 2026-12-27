@@ -23,14 +23,21 @@ impl Root {
 
     pub(crate) fn unduh_track(&mut self, trk: &TrackRow, cx: &mut Context<Self>) {
         self.offline.unduh(Self::permintaan_unduh(trk));
-        self.show_toast(format!("Mengunduh: {}", trk.title), ToastKind::Info);
+        self.show_toast(
+            format!("{}: {}", self.bi("Mengunduh", "Downloading"), trk.title),
+            ToastKind::Info,
+        );
         cx.notify();
     }
 
     pub(crate) fn batal_unduh_track(&mut self, trk: &TrackRow, cx: &mut Context<Self>) {
         self.offline.batal(&trk.video_id);
         self.show_toast(
-            format!("Unduhan dibatalkan: {}", trk.title),
+            format!(
+                "{}: {}",
+                self.bi("Unduhan dibatalkan", "Download cancelled"),
+                trk.title
+            ),
             ToastKind::Info,
         );
         cx.notify();
@@ -38,7 +45,14 @@ impl Root {
 
     pub(crate) fn hapus_unduhan_track(&mut self, trk: &TrackRow, cx: &mut Context<Self>) {
         self.offline.hapus(&trk.video_id);
-        self.show_toast(format!("Unduhan dihapus: {}", trk.title), ToastKind::Info);
+        self.show_toast(
+            format!(
+                "{}: {}",
+                self.bi("Unduhan dihapus", "Download removed"),
+                trk.title
+            ),
+            ToastKind::Info,
+        );
         cx.notify();
     }
 
@@ -49,7 +63,13 @@ impl Root {
                 self.offline.unduh(Self::permintaan_unduh(trk));
             }
         }
-        self.show_toast("Antrean unduhan playlist dimulai", ToastKind::Info);
+        self.show_toast(
+            self.bi(
+                "Antrean unduhan playlist dimulai",
+                "Playlist download queue started",
+            ),
+            ToastKind::Info,
+        );
         cx.notify();
     }
 
@@ -62,7 +82,13 @@ impl Root {
                 .collect::<Vec<_>>(),
         );
         self.offline.batal_banyak(&ids);
-        self.show_toast("Antrean unduhan playlist dibatalkan", ToastKind::Info);
+        self.show_toast(
+            self.bi(
+                "Antrean unduhan playlist dibatalkan",
+                "Playlist download queue cancelled",
+            ),
+            ToastKind::Info,
+        );
         cx.notify();
     }
 
@@ -78,11 +104,17 @@ impl Root {
         if lanjut {
             self.offline_confirm = None;
             self.offline.hapus_semua();
-            self.show_toast("Semua unduhan dihapus", ToastKind::Ok);
+            self.show_toast(
+                self.bi("Semua unduhan dihapus", "All downloads deleted"),
+                ToastKind::Ok,
+            );
         } else {
             self.offline_confirm = Some(kini);
             self.show_toast(
-                "Tekan HAPUS SEMUA UNDUHAN sekali lagi untuk konfirmasi",
+                self.bi(
+                    "Tekan Hapus semua unduhan sekali lagi untuk konfirmasi",
+                    "Click Delete all downloads again to confirm",
+                ),
                 ToastKind::Danger,
             );
         }

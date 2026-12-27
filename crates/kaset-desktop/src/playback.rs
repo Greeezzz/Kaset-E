@@ -20,7 +20,7 @@ impl Root {
         if self.audio_snap.volume > 0.001 {
             self.mute_last = self.audio_snap.volume;
             self.audio.set_volume(0.0);
-            self.show_toast("Audio di-mute", ToastKind::Info);
+            self.show_toast(self.bi("Audio di-mute", "Audio muted"), ToastKind::Info);
         } else {
             let v = if self.mute_last > 0.001 {
                 self.mute_last
@@ -28,7 +28,10 @@ impl Root {
                 0.8
             };
             self.audio.set_volume(v);
-            self.show_toast("Audio aktif kembali", ToastKind::Info);
+            self.show_toast(
+                self.bi("Audio aktif kembali", "Audio unmuted"),
+                ToastKind::Info,
+            );
         }
         self.audio_snap = self.audio.snapshot();
         cx.notify();
@@ -159,13 +162,22 @@ impl Root {
             });
             self.shuffle_on = true;
             self.shuffle_pintar = false;
-            self.show_toast("Shuffle: acak rata", ToastKind::Info);
+            self.show_toast(
+                self.bi("Shuffle: acak rata", "Shuffle: uniform random"),
+                ToastKind::Info,
+            );
         } else if !pintar {
             // SHUF -> SMART
             self.siapkan_riwayat_shuffle();
             self.state.with_queue(|q| q.set_shuffle_pintar(true));
             self.shuffle_pintar = true;
-            self.show_toast("Smart shuffle aktif (berbobot riwayat)", ToastKind::Ok);
+            self.show_toast(
+                self.bi(
+                    "Smart shuffle aktif (berbobot riwayat)",
+                    "Smart shuffle on (weighted by history)",
+                ),
+                ToastKind::Ok,
+            );
         } else {
             // SMART -> OFF
             self.state.with_queue(|q| {
@@ -174,7 +186,7 @@ impl Root {
             });
             self.shuffle_on = false;
             self.shuffle_pintar = false;
-            self.show_toast("Shuffle mati", ToastKind::Info);
+            self.show_toast(self.bi("Shuffle mati", "Shuffle off"), ToastKind::Info);
         }
         self.simpan_queue();
         self.refresh_queue();
@@ -257,7 +269,10 @@ impl Root {
                 self.start_playback(row, cx);
                 cx.notify();
             }
-            None => self.show_toast("Lagu tidak ditemukan", ToastKind::Danger),
+            None => self.show_toast(
+                self.bi("Lagu tidak ditemukan", "Track not found"),
+                ToastKind::Danger,
+            ),
         }
     }
 
@@ -282,7 +297,13 @@ impl Root {
             })
             .unwrap_or_default();
         if daftar.is_empty() {
-            self.show_toast("Belum ada top lagu di bulan ini", ToastKind::Danger);
+            self.show_toast(
+                self.bi(
+                    "Belum ada top lagu di bulan ini",
+                    "No top tracks for this month yet",
+                ),
+                ToastKind::Danger,
+            );
             cx.notify();
             return;
         }

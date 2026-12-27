@@ -76,6 +76,7 @@ impl ArtisState {
 }
 
 /// "3 J 12 M" / "45 MENIT" / "20 DTK" — durasi mendengar untuk badge.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn format_dengar(ms: i64) -> String {
     let detik = (ms.max(0) / 1000) as u64;
     if detik >= 3600 {
@@ -87,6 +88,30 @@ pub(crate) fn format_dengar(ms: i64) -> String {
     }
 }
 
+fn format_dengar_lokal(ms: i64, bahasa: kaset_core::i18n::Bahasa) -> String {
+    let detik = (ms.max(0) / 1000) as u64;
+    match bahasa {
+        kaset_core::i18n::Bahasa::Id => {
+            if detik >= 3600 {
+                format!("{}j {}m", detik / 3600, (detik % 3600) / 60)
+            } else if detik >= 60 {
+                format!("{} menit", detik / 60)
+            } else {
+                format!("{detik} dtk")
+            }
+        }
+        kaset_core::i18n::Bahasa::En => {
+            if detik >= 3600 {
+                format!("{}h {}m", detik / 3600, (detik % 3600) / 60)
+            } else if detik >= 60 {
+                format!("{} min", detik / 60)
+            } else {
+                format!("{detik}s")
+            }
+        }
+    }
+}
+
 impl Root {
     /// Buka halaman artis. `mentah` boleh berupa kolom artis lagu apa adanya
     /// ("A, B & C"); artis utamanya yang dibuka. Pemanggil yang berasal dari
@@ -94,7 +119,8 @@ impl Root {
     pub(crate) fn buka_artis(&mut self, mentah: &str, cx: &mut Context<Self>) {
         let nama = artist::artis_utama(mentah);
         if artist::normal_nama(&nama).is_empty() {
-            self.show_toast("Artis lagu ini tidak diketahui", ToastKind::Info);
+            let msg = self.bi("Artis lagu ini tidak diketahui", "Unknown artist");
+            self.show_toast(msg, ToastKind::Info);
             cx.notify();
             return;
         }
@@ -227,7 +253,11 @@ impl Root {
         }
         let order = self.full_sorted_indices();
         if order.is_empty() {
-            self.show_toast("Belum ada lagu untuk diputar", ToastKind::Info);
+            let msg = self.bi(
+                "Belum ada lagu untuk diputar",
+                "No tracks available to play",
+            );
+            self.show_toast(msg, ToastKind::Info);
             cx.notify();
             return;
         }
@@ -288,13 +318,14 @@ impl Root {
         let denyut = if self.pulse_tick % 2 == 0 { 0.55 } else { 0.95 };
 
         // ---- baris kembali + label
+        let bahasa = self.bahasa_aktif();
         let baris_atas = div()
             .flex()
             .flex_row()
             .items_center()
             .gap_3()
             .child(ui::tombol_kb(
-                ui::ghost("artis-kembali", "< KEMBALI"),
+                ui::ghost("artis-kembali", self.bi("← Kembali", "← Back")),
                 self,
                 Lapisan::Dasar,
                 Ukur::GHOST,
@@ -304,33 +335,38 @@ impl Root {
             .child(
                 div()
                     .text_xs()
-                    .font_family(theme::font_mono())
+                    .font_family(theme::font_body())
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme::accent_text())
-                    .child("ARTIS // PROFIL"),
+                    .child(self.bi("Profil artis", "Artist profile")),
             );
 
         // ---- badge ringkasan
         let mut badge = div().flex().flex_row().flex_wrap().items_center().gap_2();
         if let Some(p) = pelanggan {
-            badge = badge.child(ui::badge("artis-pelanggan", p.to_uppercase()));
+            badge = badge.child(ui::badge("artis-pelanggan", p));
         }
         badge = badge
             .child(ui::badge(
                 "artis-putaran",
-                format!("{} PUTARAN", stat.total_putaran),
+                format!("{} {}", stat.total_putaran, self.bi("putaran", "plays")),
             ))
             .child(ui::badge(
                 "artis-dengar",
-                format!("{} DIDENGAR", format_dengar(stat.total_ms)),
+                format!(
+                    "{} {}",
+                    format_dengar_lokal(stat.total_ms, bahasa),
+                    self.bi("didengar", "listened")
+                ),
             ))
             .child(ui::badge(
                 "artis-simpan",
-                format!("{} TERSIMPAN", stat.lagu_tersimpan),
+                format!("{} {}", stat.lagu_tersimpan, self.bi("tersimpan", "saved")),
             ));
         if stat.offline > 0 {
             badge = badge.child(ui::badge(
                 "artis-offline",
-                format!("{} OFFLINE", stat.offline),
+                format!("{} offline", stat.offline),
             ));
         }
         if memuat {
@@ -338,9 +374,9 @@ impl Root {
                 div()
                     .opacity(denyut)
                     .text_xs()
-                    .font_family(theme::font_mono())
+                    .font_family(theme::font_body())
                     .text_color(theme::muted())
-                    .child("MEMUAT DATA ONLINE…"),
+                    .child(self.bi("Memuat data online…", "Loading online data…")),
             );
         }
 
@@ -352,14 +388,15 @@ impl Root {
             .gap_2()
             .child(
                 div()
-                    .text_size(px(38.0))
-                    .line_height(px(44.0))
+                    .text_size(px(34.0))
+                    .line_height(px(40.0))
                     .font_family(theme::font_display())
+                    .font_weight(gpui::FontWeight::BOLD)
                     .text_color(theme::ink())
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .line_clamp(1)
-                    .child(SharedString::from(nama.to_uppercase())),
+                    .child(SharedString::from(nama.clone())),
             )
             .child(badge);
         if let Some(d) = deskripsi {
@@ -386,9 +423,12 @@ impl Root {
             info = info.child(
                 div()
                     .text_xs()
-                    .font_family(theme::font_mono())
+                    .font_family(theme::font_body())
                     .text_color(theme::accent_text())
-                    .child("MODE LOKAL // DATA ONLINE TIDAK TERSEDIA"),
+                    .child(self.bi(
+                        "Mode lokal · data online tidak tersedia",
+                        "Local mode · online data unavailable",
+                    )),
             );
         }
 
@@ -401,7 +441,7 @@ impl Root {
             .child(
                 div()
                     .flex_none()
-                    .rounded(theme::r_micro())
+                    .rounded(theme::r_lg())
                     .overflow_hidden()
                     .child(covers::placeholder(132.0, &nama)),
             )
@@ -416,7 +456,7 @@ impl Root {
             .items_center()
             .gap_2()
             .child(ui::tombol_kb(
-                ui::cta("artis-putar", "PUTAR SEMUA"),
+                ui::cta("artis-putar", self.bi("Putar semua", "Play all")),
                 self,
                 Lapisan::Dasar,
                 Ukur::CTA,
@@ -424,7 +464,7 @@ impl Root {
                 |this, _w, cx| this.artis_putar(false, cx),
             ))
             .child(ui::tombol_kb(
-                ui::ghost("artis-acak", "ACAK"),
+                ui::ghost("artis-acak", self.bi("Acak", "Shuffle")),
                 self,
                 Lapisan::Dasar,
                 Ukur::GHOST,
@@ -434,7 +474,7 @@ impl Root {
             .child(div().w_full().h(px(0.0)))
             .child(pill_tab(
                 "artis-tab-pop",
-                format!("LAGU POPULER · {n_pop}"),
+                format!("{} · {n_pop}", self.bi("Lagu populer", "Popular tracks")),
                 tab == TabArtis::Populer,
                 TabArtis::Populer,
                 self,
@@ -442,7 +482,7 @@ impl Root {
             ))
             .child(pill_tab(
                 "artis-tab-kol",
-                format!("KOLEKSI LOKAL · {n_kol}"),
+                format!("{} · {n_kol}", self.bi("Koleksi lokal", "Local library")),
                 tab == TabArtis::Koleksi,
                 TabArtis::Koleksi,
                 self,
@@ -450,7 +490,7 @@ impl Root {
             ))
             .child(pill_tab(
                 "artis-tab-ril",
-                format!("RILISAN · {n_ril}"),
+                format!("{} · {n_ril}", self.bi("Rilisan", "Releases")),
                 tab == TabArtis::Rilisan,
                 TabArtis::Rilisan,
                 self,
@@ -477,13 +517,25 @@ impl Root {
             }
             let (t, h) = match tab {
                 TabArtis::Koleksi => (
-                    "KOLEKSI LOKAL KOSONG",
-                    "Belum ada lagu artis ini di favorit, playlist, atau unduhan.",
+                    self.bi("Koleksi lokal kosong", "Local library is empty"),
+                    self.bi(
+                        "Belum ada lagu artis ini di favorit, playlist, atau unduhan.",
+                        "No tracks by this artist in your likes, playlists, or downloads yet.",
+                    ),
                 ),
-                _ if memuat => ("MEMUAT…", "Mengambil lagu populer dari YouTube Music."),
+                _ if memuat => (
+                    self.bi("Memuat…", "Loading…"),
+                    self.bi(
+                        "Mengambil lagu populer dari YouTube Music.",
+                        "Fetching popular tracks from YouTube Music.",
+                    ),
+                ),
                 _ => (
-                    "TIDAK ADA LAGU POPULER",
-                    "Data online tidak tersedia. Lihat tab KOLEKSI LOKAL atau coba lagi nanti.",
+                    self.bi("Tidak ada lagu populer", "No popular tracks"),
+                    self.bi(
+                        "Data online tidak tersedia. Lihat tab Koleksi lokal atau coba lagi nanti.",
+                        "Online data unavailable. Check Local library or try again later.",
+                    ),
                 ),
             };
             halaman = halaman.child(ui::empty_state(t, h));
@@ -523,16 +575,19 @@ impl Root {
                 skeleton_baris(denyut)
             } else {
                 ui::empty_state(
-                    "TIDAK ADA RILISAN",
-                    "YouTube Music tidak mengirim daftar album/single untuk artis ini.",
+                    self.bi("Tidak ada rilisan", "No releases"),
+                    self.bi(
+                        "YouTube Music tidak mengirim daftar album/single untuk artis ini.",
+                        "YouTube Music did not return albums or singles for this artist.",
+                    ),
                 )
             });
         }
         for (i, r) in rilisan.into_iter().enumerate() {
             let judul = r.judul.clone();
             let jenis = match r.jenis {
-                JenisRilisan::Album => "ALBUM",
-                JenisRilisan::Single => "SINGLE/EP",
+                JenisRilisan::Album => "Album",
+                JenisRilisan::Single => "Single/EP",
             };
             let ket = match &r.tahun {
                 Some(t) => format!("{jenis} · {t}"),
@@ -596,7 +651,7 @@ impl Root {
                                     .text_xs()
                                     .font_family(theme::font_mono())
                                     .text_color(theme::muted())
-                                    .child("CARI"),
+                                    .child(self.bi("Cari", "Search")),
                             ),
                     ),
             );

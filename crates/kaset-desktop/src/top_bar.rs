@@ -1,13 +1,36 @@
-//! Top bar: profil (kiri), Home + Search (tengah), ruang kosong (kanan).
+//! Floating Top Bar Clean Modern: sidebar toggle & brand (kiri), search pill (tengah),
+//! panel kanan + tema + profil pill (kanan).
 
-use gpui::{div, prelude::*, px, Context, Div, SharedString, Stateful, Window};
+use gpui::{div, prelude::*, px, Context, Div, FontWeight, SharedString, Stateful, Window};
 
 use crate::model::{ActiveView, SidebarForm};
 use crate::{anim, assets, theme, ui, Root};
 
+/// Tombol ikon 34×34 tonal di Top Bar.
+fn top_icon_btn(
+    id: &'static str,
+    aktif: bool,
+    tip: &'static str,
+    kunci: Option<&'static str>,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .w(px(34.0))
+        .h(px(34.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(theme::r_md())
+        .cursor_pointer()
+        .when(aktif, |el| el.bg(theme::accent_soft()))
+        .when(!aktif, |el| el.bg(theme::panel_2()))
+        .hover(|s| s.bg(theme::panel_3()))
+        .tooltip(ui::tip(tip, kunci))
+}
+
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     let gelap = theme::mode() == theme::Mode::Dark;
-    let _ = gelap;
 
     let kiri = div()
         .flex()
@@ -15,7 +38,29 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
         .items_center()
         .gap_2p5()
         .flex_none()
-        .min_w(px(180.0))
+        .min_w(px(148.0))
+        .child(
+            top_icon_btn(
+                "top-sidebar-toggle",
+                root.sidebar_collapsed,
+                if root.sidebar_collapsed {
+                    root.bi("Perluas sidebar", "Expand sidebar")
+                } else {
+                    root.bi("Ringkas sidebar", "Collapse sidebar")
+                },
+                None,
+            )
+            .on_click(cx.listener(|this, _, _w, cx| this.toggle_sidebar_collapsed(cx)))
+            .child(assets::icon(
+                "panel-left",
+                16.0,
+                if root.sidebar_collapsed {
+                    theme::accent_text()
+                } else {
+                    theme::muted()
+                },
+            )),
+        )
         .child(
             div()
                 .id("brand-home-btn")
@@ -34,24 +79,88 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(3.0))
+                        .rounded(theme::r_sm())
                         .bg(theme::accent())
                         .text_color(theme::accent_ink())
                         .text_size(theme::ts_title())
                         .font_family(theme::font_display())
-                        .font_weight(gpui::FontWeight::BOLD)
+                        .font_weight(FontWeight::BOLD)
                         .child("K"),
                 )
                 .child(
                     div()
                         .text_size(theme::ts_title())
-                        .font_family(theme::font_body())
-                        .font_weight(gpui::FontWeight::BOLD)
+                        .font_family(theme::font_display())
+                        .font_weight(FontWeight::BOLD)
                         .text_color(theme::ink())
                         .child("Kaset"),
                 ),
+        );
+
+    let tengah = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .w_full()
+                .max_w(px(480.0))
+                .child(root.render_search(window, cx)),
+        );
+
+    let kanan = div()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap_2()
+        .child(
+            top_icon_btn(
+                "top-right-panel-btn",
+                root.panel_open,
+                if root.panel_open {
+                    root.bi("Sembunyikan panel kanan", "Hide right panel")
+                } else {
+                    root.bi("Tampilkan panel kanan", "Show right panel")
+                },
+                None,
+            )
+            .on_click(cx.listener(|this, _, _w, cx| {
+                this.panel_open = !this.panel_open;
+                cx.notify();
+            }))
+            .child(assets::icon(
+                "panel-right",
+                16.0,
+                if root.panel_open {
+                    theme::accent_text()
+                } else {
+                    theme::muted()
+                },
+            )),
         )
-        .child(div().h(px(16.0)).w(px(1.0)).bg(theme::line_strong()))
+        .child(
+            top_icon_btn(
+                "top-theme-btn",
+                false,
+                if gelap {
+                    root.bi("Ganti ke Kertas (Terang)", "Switch to Light (Paper)")
+                } else {
+                    root.bi("Ganti ke Clean Dark", "Switch to Clean Dark")
+                },
+                None,
+            )
+            .on_click(cx.listener(|this, _, _w, cx| this.toggle_theme(cx)))
+            .child(assets::icon(
+                if gelap { "sun" } else { "moon" },
+                15.0,
+                theme::muted(),
+            )),
+        )
         .child(
             div()
                 .id("profile-btn")
@@ -61,18 +170,16 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .pl(px(6.0))
-                .pr(px(10.0))
-                .rounded(theme::r_micro())
-                .when(root.profile_menu, |el| el.bg(theme::panel_2()))
-                .border_1()
-                .border_color(if root.profile_menu {
-                    theme::accent()
+                .pl(px(4.0))
+                .pr(px(12.0))
+                .rounded(theme::r_pill())
+                .bg(if root.profile_menu {
+                    theme::panel_3()
                 } else {
-                    gpui::rgba(0x00000000).into()
+                    theme::panel_2()
                 })
                 .cursor_pointer()
-                .hover(|s| s.bg(theme::panel_2()))
+                .hover(|s| s.bg(theme::panel_3()))
                 .on_click(cx.listener(|this, _, _w, cx| {
                     this.profile_menu = !this.profile_menu;
                     if this.profile_menu {
@@ -82,8 +189,6 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                     cx.notify();
                 }))
                 .child({
-                    // Ukuran luar ring 30px di dalam tombol 36px (napas vertikal 3px atas-bawah)
-                    // supaya ornamen border (Voyager/Kaori) utuh dan tidak menabrak tepi tombol.
                     let terpasang = crate::seasonal_ui::border_terpasang(root);
                     div()
                         .w(px(30.0))
@@ -103,10 +208,10 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 })
                 .child(
                     div()
-                        .max_w(px(100.0))
-                        .text_xs()
+                        .max_w(px(110.0))
+                        .text_size(theme::ts_meta())
                         .font_family(theme::font_body())
-                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(theme::ink())
                         .whitespace_nowrap()
                         .overflow_hidden()
@@ -122,8 +227,6 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                     },
                 ))
                 .when(root.auth.syncing, |el| {
-                    // Indikator sinkron: bar scan taktis mini (bukan glyph
-                    // ◐◓◑◒ yang bentuknya bergantung font fallback).
                     el.child(
                         div()
                             .flex_none()
@@ -136,131 +239,17 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 }),
         );
 
-    let home_aktif = root.view == ActiveView::Home;
-    let tengah = div()
-        .flex_1()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .child(
-            div()
-                .id("home-btn")
-                .flex_none()
-                .w(px(36.0))
-                .h(px(36.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme::r_micro())
-                .bg(theme::panel())
-                .border_1()
-                .border_color(if home_aktif {
-                    theme::accent()
-                } else {
-                    theme::line()
-                })
-                .cursor_pointer()
-                .hover(|s| s.bg(theme::panel_2()))
-                .on_click(cx.listener(|this, _, _w, cx| this.set_view(ActiveView::Home, cx)))
-                .child(assets::icon(
-                    "home",
-                    16.0,
-                    if home_aktif {
-                        theme::accent_text()
-                    } else {
-                        theme::muted()
-                    },
-                )),
-        )
-        .child(
-            div()
-                .w_full()
-                .max_w(px(560.0))
-                .child(root.render_search(window, cx)),
-        );
-
-    let stats_aktif = root.view == ActiveView::Stats;
-    let settings_aktif = root.view == ActiveView::Settings;
-    let kanan = div()
-        .flex_none()
-        .min_w(px(120.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_end()
-        .gap_1p5()
-        .child(
-            div()
-                .id("top-stats-btn")
-                .w(px(32.0))
-                .h(px(32.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme::r_micro())
-                .bg(theme::panel())
-                .border_1()
-                .border_color(if stats_aktif {
-                    theme::accent()
-                } else {
-                    theme::line()
-                })
-                .cursor_pointer()
-                .hover(|s| s.bg(theme::panel_2()))
-                .on_click(cx.listener(|this, _, _w, cx| this.set_view(ActiveView::Stats, cx)))
-                .child(assets::icon(
-                    "stats",
-                    15.0,
-                    if stats_aktif {
-                        theme::accent_text()
-                    } else {
-                        theme::muted()
-                    },
-                )),
-        )
-        .child(
-            div()
-                .id("top-settings-btn")
-                .w(px(32.0))
-                .h(px(32.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme::r_micro())
-                .bg(theme::panel())
-                .border_1()
-                .border_color(if settings_aktif {
-                    theme::accent()
-                } else {
-                    theme::line()
-                })
-                .cursor_pointer()
-                .hover(|s| s.bg(theme::panel_2()))
-                .on_click(cx.listener(|this, _, _w, cx| this.set_view(ActiveView::Settings, cx)))
-                .child(assets::icon(
-                    "settings",
-                    15.0,
-                    if settings_aktif {
-                        theme::accent_text()
-                    } else {
-                        theme::muted()
-                    },
-                )),
-        );
-
     div()
         .w_full()
         .h(px(54.0))
+        .flex_shrink_0()
         .flex()
         .flex_row()
         .items_center()
         .gap_3()
         .px_3p5()
-        .bg(theme::bg())
-        .border_b_1()
-        .border_color(theme::line())
+        .rounded(theme::r_panel())
+        .bg(theme::panel())
         .child(kiri)
         .child(tengah)
         .child(kanan)
@@ -278,59 +267,60 @@ fn baris(
         .flex()
         .flex_row()
         .items_center()
-        .gap_2()
-        .px_2()
+        .gap_2p5()
+        .px_2p5()
         .py_2()
-        .rounded(theme::r_micro())
+        .rounded(theme::r_md())
         .cursor_pointer()
-        .hover(|s| s.bg(theme::panel_2()))
+        .hover(|s| s.bg(theme::panel_3()))
         .on_click(cx.listener(move |this, _, _w, cx| aksi(this, cx)))
         .child(assets::icon(nama, 15.0, theme::muted()).flex_none())
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.0))
-                .text_sm()
+                .text_size(theme::ts_body())
                 .font_family(theme::font_body())
                 .text_color(theme::ink())
                 .child(label),
         )
 }
 
-/// Tombol create popover di header sidebar (dipakai sidebar).
-/// Isi dropdown profil; diposisikan oleh layer overlay di `Root::render`.
+/// Isi dropdown profil kanan atas; diposisikan oleh layer overlay di `Root::render`.
 pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     let gelap = theme::mode() == theme::Mode::Dark;
     let masuk = root.auth.masuk();
     let mut head = div()
-        .px_2()
+        .px_2p5()
         .py_2()
         .flex()
         .flex_col()
         .gap_1()
         .child(
             div()
-                .text_xs()
-                .font_family(theme::font_mono())
+                .text_size(theme::ts_label())
+                .font_family(theme::font_body())
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::accent_text())
                 .child(if masuk {
-                    "PROFIL // GOOGLE"
+                    root.bi("Akun Google", "Google Account")
                 } else {
-                    "PROFIL // KASET"
+                    root.bi("Profil lokal", "Local profile")
                 }),
         )
         .child(
             div()
-                .text_sm()
-                .font_family(theme::font_body())
+                .text_size(theme::ts_title())
+                .font_family(theme::font_display())
+                .font_weight(FontWeight::BOLD)
                 .text_color(theme::ink())
                 .child(SharedString::from(root.auth.nama().to_string())),
         );
     if let Some(email) = root.auth.email() {
         head = head.child(
             div()
-                .text_xs()
-                .font_family(theme::font_mono())
+                .text_size(theme::ts_label())
+                .font_family(theme::font_body())
                 .text_color(theme::muted())
                 .whitespace_nowrap()
                 .overflow_hidden()
@@ -339,38 +329,49 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
     }
     head = head.child(
         div()
-            .text_xs()
-            .font_family(theme::font_mono())
-            .text_color(if let Some(e) = root.auth.error.as_deref() {
-                let _ = e;
+            .text_size(theme::ts_label())
+            .font_family(theme::font_body())
+            .text_color(if root.auth.error.is_some() {
                 theme::danger()
             } else {
-                theme::muted()
+                theme::dim()
             })
             .child(SharedString::from(if root.auth.syncing {
-                "SINKRONISASI…".to_string()
+                root.bi("Menyinkronkan…", "Syncing…").to_string()
             } else if let Some(t) = &root.auth.last_sync {
-                format!("TERSINKRON {t}")
+                format!("{} · {t}", root.bi("Tersinkron", "Synced"))
             } else if let Some(n) = &root.auth.notice {
                 n.clone()
             } else {
-                "BELUM SINKRON".to_string()
+                root.bi("Belum tersinkron", "Not synced yet").to_string()
             })),
     );
 
     div()
         .id("profile-menu")
-        .w(px(260.0))
+        .w(px(268.0))
         .flex()
         .flex_col()
-        .p_1()
-        .bg(theme::panel())
+        .gap_0p5()
+        .p_2()
+        .rounded(theme::r_panel())
+        .bg(theme::panel_2())
         .border_1()
         .border_color(theme::line())
         .shadow_lg()
         .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(head)
-        .child(ui::divider())
+        .child(div().py_1().child(ui::divider()))
+        .child(baris(
+            "pm-profile",
+            "user",
+            root.bi("Buka Profil", "Open Profile"),
+            cx,
+            |this, cx| {
+                this.profile_menu = false;
+                this.set_view(ActiveView::Profile, cx);
+            },
+        ))
         .child(if masuk {
             div()
                 .flex()
@@ -378,7 +379,7 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 .child(baris(
                     "pm-sync",
                     "history",
-                    "Sinkronkan Sekarang",
+                    root.bi("Sinkron Sekarang", "Sync Now"),
                     cx,
                     |this, cx| {
                         this.sinkron_sekarang(cx);
@@ -392,7 +393,7 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 .child(baris(
                     "pm-login",
                     "user",
-                    "Masuk dengan Google",
+                    root.bi("Masuk dengan Google", "Sign in with Google"),
                     cx,
                     |this, cx| {
                         this.mulai_login_google(cx);
@@ -401,7 +402,7 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 .child(baris(
                     "pm-otp",
                     "mail",
-                    "Masuk dengan Email (OTP)",
+                    root.bi("Masuk dengan Email (OTP)", "Sign in with Email (OTP)"),
                     cx,
                     |this, cx| {
                         cx.stop_propagation();
@@ -411,23 +412,19 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
                 .into_any_element()
         })
         .child(baris(
-            "pm-profile",
-            "user",
-            "Pengaturan Profil",
+            "pm-stats",
+            "stats",
+            root.bi("Statistik", "Statistics"),
             cx,
             |this, cx| {
                 this.profile_menu = false;
-                this.set_view(ActiveView::Profile, cx);
+                this.set_view(ActiveView::Stats, cx);
             },
         ))
-        .child(baris("pm-stats", "stats", "Statistik", cx, |this, cx| {
-            this.profile_menu = false;
-            this.set_view(ActiveView::Stats, cx);
-        }))
         .child(baris(
             "pm-hist",
             "history",
-            "Riwayat Putar",
+            root.bi("Riwayat Putar", "Play History"),
             cx,
             |this, cx| {
                 this.profile_menu = false;
@@ -437,25 +434,31 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
         .child(baris(
             "pm-offline",
             "download",
-            "Unduhan Offline",
+            root.bi("Unduhan Offline", "Offline Downloads"),
             cx,
             |this, cx| {
                 this.profile_menu = false;
                 this.set_view(ActiveView::Offline, cx);
             },
         ))
-        .child(baris("pm-set", "settings", "Pengaturan", cx, |this, cx| {
-            this.profile_menu = false;
-            this.set_view(ActiveView::Settings, cx);
-        }))
-        .child(ui::divider())
+        .child(baris(
+            "pm-set",
+            "settings",
+            root.bi("Setelan", "Settings"),
+            cx,
+            |this, cx| {
+                this.profile_menu = false;
+                this.set_view(ActiveView::Settings, cx);
+            },
+        ))
+        .child(div().py_1().child(ui::divider()))
         .child(baris(
             "pm-tema",
             if gelap { "sun" } else { "moon" },
             if gelap {
-                "Tema: Terminal Kertas"
+                root.bi("Ganti ke Kertas (Terang)", "Switch to Light (Paper)")
             } else {
-                "Tema: Terminal Malam"
+                root.bi("Ganti ke Clean Dark", "Switch to Clean Dark")
             },
             cx,
             |this, cx| this.toggle_theme(cx),
@@ -464,7 +467,7 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
             el.child(baris(
                 "pm-logout",
                 "close",
-                "Keluar Akun",
+                root.bi("Keluar Akun", "Sign Out"),
                 cx,
                 |this, cx| {
                     this.keluar_akun(cx);
@@ -474,54 +477,65 @@ pub fn profile_menu(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
 }
 
 pub fn menu_buat(root: &Root, cx: &mut Context<Root>) -> Stateful<Div> {
-    let _ = root;
     div()
         .id("pl-create-menu")
-        .w(px(220.0))
+        .w(px(228.0))
         .flex()
         .flex_col()
-        .p_1()
-        .bg(theme::panel())
+        .gap_0p5()
+        .p_2()
+        .rounded(theme::r_lg())
+        .bg(theme::panel_2())
         .border_1()
         .border_color(theme::line())
         .shadow_lg()
         .child(
             div()
-                .px_2()
-                .py_2()
-                .text_xs()
-                .font_family(theme::font_mono())
-                .text_color(theme::accent_text())
-                .child("BUAT // AKSI"),
+                .px_2p5()
+                .py_1p5()
+                .text_size(theme::ts_label())
+                .font_family(theme::font_body())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::muted())
+                .child(root.bi("Buat & impor", "Create & import")),
         )
-        .child(ui::divider())
         .child(aksi_buat(
             "pc-baru",
-            "Buat Playlist Baru",
+            root.bi("Buat Playlist Baru", "Create New Playlist"),
             cx,
             |this, cx| {
                 this.create_menu = false;
                 this.open_form(SidebarForm::NewPlaylist, cx);
             },
         ))
-        .child(aksi_buat("pc-mix", "Mix Playlist", cx, |this, cx| {
-            this.create_menu = false;
-            crate::mix_dialog::buka(this);
-            cx.notify();
-        }))
+        .child(aksi_buat(
+            "pc-mix",
+            root.bi("Mix Playlist", "Mix Playlists"),
+            cx,
+            |this, cx| {
+                this.create_menu = false;
+                crate::mix_dialog::buka(this);
+                cx.notify();
+            },
+        ))
         .child(aksi_buat(
             "pc-yt",
-            "Impor Tautan YouTube",
+            root.bi("Impor Tautan YouTube", "Import YouTube Link"),
             cx,
             |this, cx| {
                 this.create_menu = false;
                 this.open_form(SidebarForm::ImportYt, cx);
             },
         ))
-        .child(aksi_buat("pc-csv", "Impor CSV / JSON", cx, |this, cx| {
-            this.create_menu = false;
-            this.pick_csv_file(cx);
-        }))
+        .child(aksi_buat(
+            "pc-csv",
+            root.bi("Impor CSV / JSON", "Import CSV / JSON"),
+            cx,
+            |this, cx| {
+                this.create_menu = false;
+                this.pick_csv_file(cx);
+            },
+        ))
 }
 
 fn aksi_buat(
@@ -532,15 +546,15 @@ fn aksi_buat(
 ) -> Stateful<Div> {
     div()
         .id(id)
-        .px_2()
+        .px_2p5()
         .py_2()
-        .rounded(theme::r_micro())
+        .rounded(theme::r_md())
         .cursor_pointer()
-        .hover(|s| s.bg(theme::panel_2()))
+        .hover(|s| s.bg(theme::panel_3()))
         .on_click(cx.listener(move |this, _, _w, cx| aksi(this, cx)))
         .child(
             div()
-                .text_sm()
+                .text_size(theme::ts_body())
                 .font_family(theme::font_body())
                 .text_color(theme::ink())
                 .child(label),

@@ -21,9 +21,11 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Option<St
         .w_full()
         .flex()
         .flex_col()
-        .bg(theme::panel())
+        .p_1p5()
+        .rounded(theme::r_lg())
+        .bg(theme::panel_2())
         .border_1()
-        .border_color(theme::line_strong())
+        .border_color(theme::line())
         .shadow_lg()
         .overflow_hidden();
 
@@ -33,27 +35,26 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Option<St
         }
         card = card.child(
             div()
-                .px_3()
-                .py_2()
+                .px_2p5()
+                .py_1p5()
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .border_b_1()
-                .border_color(theme::line())
                 .child(
                     div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::accent_text())
-                        .child("RIWAYAT // PENCARIAN"),
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_body())
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme::muted())
+                        .child(root.bi("Riwayat pencarian", "Search history")),
                 )
                 .child(
                     div()
                         .id("hist-bersihkan")
                         .cursor_pointer()
-                        .text_xs()
-                        .font_family(theme::font_mono())
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_body())
                         .text_color(theme::muted())
                         .hover(|s| s.text_color(theme::danger()))
                         .on_click(cx.listener(|this, _, _w, cx| {
@@ -64,7 +65,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Option<St
                             this.muat_riwayat_cari();
                             cx.notify();
                         }))
-                        .child("BERSIHKAN"),
+                        .child(root.bi("Bersihkan", "Clear")),
                 ),
         );
 
@@ -125,18 +126,14 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Option<St
     }
 
     card = card.child(
-        div()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(theme::line())
-            .child(
-                div()
-                    .text_xs()
-                    .font_family(theme::font_mono())
-                    .text_color(theme::accent_text())
-                    .child("SARAN // PENCARIAN"),
-            ),
+        div().px_2p5().py_1p5().child(
+            div()
+                .text_size(theme::ts_label())
+                .font_family(theme::font_body())
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme::muted())
+                .child(root.bi("Saran pencarian", "Suggestions")),
+        ),
     );
 
     for (i, q) in root.suggest_items.iter().enumerate() {

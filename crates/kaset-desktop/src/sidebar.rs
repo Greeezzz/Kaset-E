@@ -31,7 +31,13 @@ impl Root {
                 let name = self.form_input.trim().to_string();
                 if name.is_empty() {
                     self.form_ok = false;
-                    self.form_status = Some("Nama playlist belum diisi.".into());
+                    self.form_status = Some(
+                        self.bi(
+                            "Nama playlist belum diisi.",
+                            "Please enter a playlist name.",
+                        )
+                        .into(),
+                    );
                     cx.notify();
                     return;
                 }
@@ -42,7 +48,11 @@ impl Root {
                         self.saved_dirty = true;
                         self.jadwalkan_auto_sync();
                         let row = self.load.playlists.iter().find(|p| p.id == pl.id).cloned();
-                        self.form_status = Some(format!("Playlist \"{}\" dibuat.", pl.name));
+                        self.form_status = Some(format!(
+                            "Playlist \"{}\" {}.",
+                            pl.name,
+                            self.bi("dibuat", "created")
+                        ));
                         self.form_ok = true;
                         self.form_mode = SidebarForm::None;
                         self.form_input.clear();
@@ -53,7 +63,10 @@ impl Root {
                     Err(e) => {
                         tracing::warn!(error = %e, "gagal membuat playlist");
                         self.form_ok = false;
-                        self.form_status = Some(format!("Gagal membuat playlist: {e}"));
+                        self.form_status = Some(format!(
+                            "{}: {e}",
+                            self.bi("Gagal membuat playlist", "Failed to create playlist")
+                        ));
                     }
                 }
                 cx.notify();
@@ -62,7 +75,13 @@ impl Root {
                 let input = self.form_input.trim().to_string();
                 if input.is_empty() {
                     self.form_ok = false;
-                    self.form_status = Some("Tempel tautan playlist YouTube dulu.".into());
+                    self.form_status = Some(
+                        self.bi(
+                            "Tempel tautan playlist YouTube dulu.",
+                            "Paste a YouTube playlist link first.",
+                        )
+                        .into(),
+                    );
                     cx.notify();
                     return;
                 }
@@ -79,22 +98,31 @@ impl Root {
 
                 self.form_loading = true;
                 self.form_ok = true;
-                self.form_status = Some("Mengambil daftar lagu dari YouTube…".into());
+                self.form_status = Some(
+                    self.bi(
+                        "Mengambil daftar lagu dari YouTube…",
+                        "Fetching tracks from YouTube…",
+                    )
+                    .into(),
+                );
                 cx.notify();
 
                 let state = Arc::clone(&self.state);
                 let slot = Arc::clone(&self.form_result);
+                let bahasa = self.bahasa_aktif();
                 self.rt.spawn(async move {
                     let outcome = async {
                         let hasil = import::ytplaylist::ambil(&tautan.url).await?;
                         if hasil.lagu.is_empty() {
-                            return Err(kaset_core::error::AppError::invalid(
+                            return Err(kaset_core::error::AppError::invalid(ui::bi(
+                                bahasa,
                                 "playlist itu tidak berisi lagu yang bisa diimpor",
-                            ));
+                                "that playlist has no importable tracks",
+                            )));
                         }
                         let nama = hasil.judul.trim();
                         let nama = if nama.is_empty() {
-                            "Playlist YouTube"
+                            ui::bi(bahasa, "Playlist YouTube", "YouTube Playlist")
                         } else {
                             nama
                         };
@@ -108,12 +136,20 @@ impl Root {
                             db::playlist::impor_lagu(&state.db, target, nama, &hasil.lagu)?;
                         Ok::<_, kaset_core::error::AppError>((
                             simpan.playlist_id,
-                            format!(
-                                "\"{nama}\" diimpor: {} lagu ({} dobel, {} dilewati).",
-                                simpan.ditambahkan,
-                                simpan.dobel + hasil.dobel,
-                                hasil.dilewati
-                            ),
+                            match bahasa {
+                                kaset_core::i18n::Bahasa::Id => format!(
+                                    "\"{nama}\" diimpor: {} lagu ({} dobel, {} dilewati).",
+                                    simpan.ditambahkan,
+                                    simpan.dobel + hasil.dobel,
+                                    hasil.dilewati
+                                ),
+                                kaset_core::i18n::Bahasa::En => format!(
+                                    "Imported \"{nama}\": {} tracks ({} duplicates, {} skipped).",
+                                    simpan.ditambahkan,
+                                    simpan.dobel + hasil.dobel,
+                                    hasil.dilewati
+                                ),
+                            },
                         ))
                     }
                     .await;
@@ -131,7 +167,10 @@ impl Root {
                             tracing::warn!(error = %e, "impor playlist YouTube gagal");
                             FormOutcome {
                                 ok: false,
-                                message: format!("Impor gagal: {e}"),
+                                message: format!(
+                                    "{}: {e}",
+                                    ui::bi(bahasa, "Impor gagal", "Import failed")
+                                ),
                                 playlist_id: None,
                             }
                         }
@@ -146,19 +185,24 @@ impl Root {
 
     fn render_sidebar_form(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let placeholder = match self.form_mode {
-            SidebarForm::ImportYt => "Tempel tautan YouTube (Ctrl+V)",
-            _ => "Nama playlist baru",
+            SidebarForm::ImportYt => self.bi(
+                "Tempel tautan YouTube (Ctrl+V)",
+                "Paste YouTube link (Ctrl+V)",
+            ),
+            _ => self.bi("Nama playlist baru", "New playlist name"),
         };
         let focused = self.form_focus.is_focused(window);
         let submit_label = match self.form_mode {
-            SidebarForm::ImportYt => "IMPOR",
-            _ => "BUAT",
+            SidebarForm::ImportYt => self.bi("Impor", "Import"),
+            _ => self.bi("Buat", "Create"),
         };
 
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap_1p5()
+            .px_3()
+            .py_2()
             .w_full()
             .min_w(px(0.0))
             .overflow_hidden()
@@ -171,18 +215,13 @@ impl Root {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .px_2()
+                    .px_2p5()
                     .gap_1()
-                    .text_xs()
+                    .text_size(theme::ts_meta())
                     .cursor_text()
-                    .rounded(theme::r_micro())
+                    .rounded(theme::r_md())
                     .bg(theme::panel_2())
-                    .border_1()
-                    .border_color(if focused {
-                        theme::accent()
-                    } else {
-                        theme::line()
-                    })
+                    .when(focused, |el| el.border_1().border_color(theme::accent()))
                     .overflow_hidden()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -250,17 +289,21 @@ impl Root {
                 div()
                     .flex()
                     .flex_row()
-                    .gap_1()
+                    .gap_1p5()
                     .child(
                         div()
                             .id("sidebar-form-submit")
                             .cursor_pointer()
                             .flex_1()
-                            .py_1()
-                            .text_xs()
+                            .py_1p5()
+                            .rounded(theme::r_pill())
+                            .text_size(theme::ts_meta())
+                            .font_family(theme::font_body())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_center()
                             .bg(theme::accent())
                             .text_color(theme::accent_ink())
+                            .hover(|s| s.opacity(0.88))
                             .on_click(cx.listener(|this, _, _window, cx| this.submit_form(cx)))
                             .child(submit_label),
                     )
@@ -268,18 +311,20 @@ impl Root {
                         div()
                             .id("sidebar-form-cancel")
                             .cursor_pointer()
-                            .px_2()
-                            .py_1()
-                            .text_xs()
-                            .border_1()
-                            .border_color(theme::line())
+                            .px_3()
+                            .py_1p5()
+                            .rounded(theme::r_pill())
+                            .bg(theme::panel_2())
+                            .text_size(theme::ts_meta())
+                            .font_family(theme::font_body())
                             .text_color(theme::muted())
+                            .hover(|s| s.bg(theme::panel_3()).text_color(theme::ink()))
                             .on_click(cx.listener(|this, _, _window, cx| {
                                 this.form_mode = SidebarForm::None;
                                 this.form_input.clear();
                                 cx.notify();
                             }))
-                            .child("BATAL"),
+                            .child(self.bi("Batal", "Cancel")),
                     ),
             )
             .when(self.form_mode == SidebarForm::ImportYt, |el| {
@@ -296,22 +341,26 @@ impl Root {
                                 .id("sidebar-yt-liked-sync")
                                 .cursor_pointer()
                                 .w_full()
-                                .py_1()
+                                .py_1p5()
                                 .px_2()
-                                .text_xs()
-                                .font_family(theme::font_mono())
+                                .rounded(theme::r_md())
+                                .bg(theme::accent_soft())
+                                .text_size(theme::ts_label())
+                                .font_family(theme::font_body())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_center()
-                                .border_1()
-                                .border_color(theme::accent())
                                 .text_color(theme::accent_text())
-                                .hover(|s| s.bg(theme::panel_2()))
+                                .hover(|s| s.opacity(0.88))
                                 .on_click(cx.listener(|this, _, _w, cx| {
                                     this.mulai_sync_youtube_liked(cx);
                                 }))
                                 .child(if busy {
-                                    "MENYINKRONKAN LIKED…"
+                                    self.bi(
+                                        "Menyinkronkan YouTube Liked…",
+                                        "Syncing YouTube Liked…",
+                                    )
                                 } else {
-                                    "SINKRONKAN YOUTUBE LIKED"
+                                    self.bi("Sinkronkan YouTube Liked", "Sync YouTube Liked")
                                 }),
                         )
                         .child(
@@ -320,340 +369,562 @@ impl Root {
                                 .cursor_pointer()
                                 .w_full()
                                 .px_2()
-                                .py_1()
-                                .text_xs()
-                                .font_family(theme::font_mono())
-                                .text_center()
-                                .border_1()
-                                .border_color(if mode.aktif() {
-                                    theme::accent()
+                                .py_1p5()
+                                .rounded(theme::r_md())
+                                .bg(if mode.aktif() {
+                                    theme::accent_soft()
                                 } else {
-                                    theme::line()
+                                    theme::panel_2()
                                 })
+                                .text_size(theme::ts_label())
+                                .font_family(theme::font_body())
+                                .text_center()
                                 .text_color(if mode.aktif() {
                                     theme::accent_text()
                                 } else {
                                     theme::muted()
                                 })
-                                .hover(|s| s.bg(theme::panel_2()))
+                                .hover(|s| s.bg(theme::panel_3()))
                                 .on_click(cx.listener(|this, _, _w, cx| {
                                     this.siklus_filter_yt_liked(cx);
                                 }))
-                                .child(SharedString::from(format!("FILTER: {}", mode.label()))),
+                                .child(SharedString::from(format!(
+                                    "Filter: {}",
+                                    crate::liked_filter::label_mode_lokal(
+                                        mode,
+                                        self.bahasa_aktif()
+                                    )
+                                ))),
                         ),
                 )
             })
     }
 
     pub(crate) fn render_sidebar(&self, _window: &Window, cx: &mut Context<Self>) -> Div {
-        if self.lyrics_open {
-            return div().w(px(0.0)).h_full();
-        }
+        let collapsed = self.sidebar_collapsed;
+        let width = if collapsed { 68.0 } else { self.sidebar_width };
+
+        let nav_item = |id: &'static str,
+                        ikon: &'static str,
+                        label: &'static str,
+                        aktif: bool,
+                        badge: Option<String>,
+                        target: ActiveView,
+                        cx: &mut Context<Self>| {
+            let aktif = aktif && !self.lyrics_open;
+            if collapsed {
+                div()
+                    .id(id)
+                    .cursor_pointer()
+                    .mx_auto()
+                    .relative()
+                    .w(px(44.0))
+                    .h(px(38.0))
+                    .rounded(theme::r_md())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(aktif, |el| el.bg(theme::panel_2()))
+                    .when(!aktif, |el| el.hover(|s| s.bg(theme::panel_2())))
+                    .when(aktif, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .left(px(0.0))
+                                .top(px(8.0))
+                                .bottom(px(8.0))
+                                .w(px(3.0))
+                                .rounded(theme::r_pill())
+                                .bg(theme::accent()),
+                        )
+                    })
+                    .tooltip(ui::tip(label, None))
+                    .on_click(cx.listener(move |this, _, _w, cx| this.set_view(target, cx)))
+                    .child(assets::icon(
+                        ikon,
+                        16.0,
+                        if aktif {
+                            theme::accent_text()
+                        } else {
+                            theme::muted()
+                        },
+                    ))
+            } else {
+                div()
+                    .id(id)
+                    .cursor_pointer()
+                    .mx_2()
+                    .relative()
+                    .h(px(36.0))
+                    .px_3()
+                    .rounded(theme::r_md())
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2p5()
+                    .when(aktif, |el| el.bg(theme::panel_2()))
+                    .when(!aktif, |el| el.hover(|s| s.bg(theme::panel_2())))
+                    .when(aktif, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .left(px(0.0))
+                                .top(px(8.0))
+                                .bottom(px(8.0))
+                                .w(px(3.0))
+                                .rounded(theme::r_pill())
+                                .bg(theme::accent()),
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _, _w, cx| this.set_view(target, cx)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2p5()
+                            .child(assets::icon(
+                                ikon,
+                                15.0,
+                                if aktif {
+                                    theme::accent_text()
+                                } else {
+                                    theme::muted()
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_size(theme::ts_body())
+                                    .font_family(theme::font_body())
+                                    .font_weight(if aktif {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::NORMAL
+                                    })
+                                    .text_color(if aktif { theme::ink() } else { theme::muted() })
+                                    .child(label),
+                            ),
+                    )
+                    .when_some(badge, |el, teks| {
+                        el.child(
+                            div()
+                                .flex_none()
+                                .text_size(theme::ts_label())
+                                .font_family(theme::font_mono())
+                                .text_color(theme::dim())
+                                .child(SharedString::from(teks)),
+                        )
+                    })
+            }
+        };
+
         let mut panel = div()
-            .w(px(self.sidebar_width))
+            .w(px(width))
             .flex_shrink_0()
             .min_w(px(0.0))
             .h_full()
+            .rounded(theme::r_panel())
             .overflow_hidden()
             .flex()
             .flex_col()
             .bg(theme::panel());
 
+        // Grup navigasi utama.
+        let fav_badge = (!self.fav_ids.is_empty()).then(|| self.fav_ids.len().to_string());
+        let off_count = self.offline_snap.tracks.len();
+        let off_badge = (off_count > 0).then(|| off_count.to_string());
+
         panel = panel.child(
             div()
                 .w_full()
-                .min_w(px(0.0))
-                .px_3()
-                .pt_3()
-                .pb_2()
+                .pt_2p5()
+                .pb_1p5()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .min_w(px(0.0))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_xs()
-                                .font_family(theme::font_mono())
-                                .text_color(theme::accent_text())
-                                .child("KOLEKSI"),
-                        )
-                        .child(
-                            div()
-                                .relative()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .id("pl-filter-btn")
-                                        .w(px(26.0))
-                                        .h(px(26.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(theme::r_micro())
-                                        .cursor_pointer()
-                                        .when(self.pl_filter_open, |el| el.bg(theme::panel_2()))
-                                        .hover(|s| s.bg(theme::panel_2()))
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation();
-                                        })
-                                        .on_click(cx.listener(|this, _, _w, cx| {
-                                            this.pl_filter_open = !this.pl_filter_open;
-                                            if !this.pl_filter_open {
-                                                this.pl_filter.clear();
-                                            }
-                                            cx.notify();
-                                        }))
-                                        .child(assets::icon(
-                                            "search",
-                                            15.0,
-                                            if self.pl_filter_open {
-                                                theme::accent_text()
-                                            } else {
-                                                theme::muted()
-                                            },
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .id("pl-sort-btn")
-                                        .h(px(26.0))
-                                        .px_2()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .gap_1()
-                                        .rounded(theme::r_micro())
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(theme::panel_2()))
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation();
-                                        })
-                                        .on_click(cx.listener(|this, _, _w, cx| {
-                                            this.sort_recent = !this.sort_recent;
-                                            let _ = db::set_setting(
-                                                &this.state.db,
-                                                "ui.sidebar_sort_mode",
-                                                if this.sort_recent { "terbaru" } else { "az" },
-                                            );
-                                            this.simpan_preferensi_koleksi();
-                                            cx.notify();
-                                        }))
-                                        .child(assets::icon(
-                                            "sort",
-                                            13.0,
-                                            if self.sort_recent {
-                                                theme::accent_text()
-                                            } else {
-                                                theme::muted()
-                                            },
-                                        ))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_family(theme::font_mono())
-                                                .text_color(if self.sort_recent {
-                                                    theme::accent_text()
-                                                } else {
-                                                    theme::muted()
-                                                })
-                                                .child(if self.sort_recent {
-                                                    "TERBARU"
-                                                } else {
-                                                    "A–Z"
-                                                }),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .id("pl-plus-btn")
-                                        .w(px(26.0))
-                                        .h(px(26.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(theme::r_micro())
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(theme::panel_2()))
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation();
-                                        })
-                                        .on_click(cx.listener(|this, _, _w, cx| {
-                                            this.create_menu = !this.create_menu;
-                                            cx.notify();
-                                        }))
-                                        .child(assets::icon("plus", 15.0, theme::accent_text())),
-                                ),
-                        ),
-                )
-                .when(self.pl_filter_open, |el| {
-                    el.child(
+                .gap_0p5()
+                .child(nav_item(
+                    "nav-home",
+                    "home",
+                    self.bi("Beranda", "Home"),
+                    self.view == ActiveView::Home,
+                    None,
+                    ActiveView::Home,
+                    cx,
+                ))
+                .child(nav_item(
+                    "nav-favorites",
+                    "heart-filled",
+                    self.bi("Disukai", "Liked"),
+                    self.view.is_favorites(),
+                    fav_badge,
+                    ActiveView::Favorites,
+                    cx,
+                ))
+                .child(nav_item(
+                    "nav-history",
+                    "history",
+                    self.bi("Riwayat", "History"),
+                    self.view == ActiveView::History,
+                    None,
+                    ActiveView::History,
+                    cx,
+                ))
+                .child(nav_item(
+                    "nav-offline",
+                    "download",
+                    self.bi("Unduhan", "Downloads"),
+                    self.view == ActiveView::Offline,
+                    off_badge,
+                    ActiveView::Offline,
+                    cx,
+                ))
+                .child(nav_item(
+                    "nav-stats",
+                    "stats",
+                    self.bi("Statistik", "Statistics"),
+                    self.view == ActiveView::Stats,
+                    None,
+                    ActiveView::Stats,
+                    cx,
+                ))
+                .child(nav_item(
+                    "nav-kaset",
+                    "cassette",
+                    self.bi("Dek Kaset", "Tape Deck"),
+                    self.view == ActiveView::Kaset,
+                    None,
+                    ActiveView::Kaset,
+                    cx,
+                ))
+                .child(nav_item(
+                    "nav-settings",
+                    "settings",
+                    self.bi("Setelan", "Settings"),
+                    self.view == ActiveView::Settings,
+                    None,
+                    ActiveView::Settings,
+                    cx,
+                )),
+        );
+
+        panel = panel.child(div().px_3().py_1().child(ui::divider()));
+
+        if !collapsed {
+            // Header playlist + pill aksi ringkas (+ Baru, Impor, Mix).
+            panel = panel.child(
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .px_3()
+                    .pt_1p5()
+                    .pb_2()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
                         div()
-                            .px_2()
-                            .py_1()
+                            .w_full()
+                            .min_w(px(0.0))
                             .flex()
                             .flex_row()
                             .items_center()
-                            .overflow_hidden()
-                            .cursor_text()
-                            .bg(theme::bg())
-                            .border_1()
-                            .border_color(theme::line())
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation();
-                            })
-                            .text_sm()
-                            .font_family(theme::font_body())
-                            .text_color(if self.pl_filter.is_empty() {
-                                theme::muted()
-                            } else {
-                                theme::ink()
-                            })
-                            .child(crate::bidang_teks::isi(
-                                cx.entity(),
-                                &self.pl_filter,
-                                self.pl_filter_caret,
-                                true,
-                                self.pl_filter_tampil.clone(),
-                                "Filter playlist…",
-                                |r| Some((&mut r.pl_filter, &mut r.pl_filter_caret)),
-                            )),
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_size(theme::ts_label())
+                                    .font_family(theme::font_body())
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme::muted())
+                                    .child(SharedString::from(format!(
+                                        "{} · {}",
+                                        self.bi("Playlist", "Playlists"),
+                                        self.load.playlists.len()
+                                    ))),
+                            )
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id("pl-filter-btn")
+                                            .w(px(26.0))
+                                            .h(px(26.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(theme::r_sm())
+                                            .cursor_pointer()
+                                            .when(self.pl_filter_open, |el| el.bg(theme::panel_2()))
+                                            .hover(|s| s.bg(theme::panel_2()))
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation();
+                                            })
+                                            .on_click(cx.listener(|this, _, _w, cx| {
+                                                this.pl_filter_open = !this.pl_filter_open;
+                                                if !this.pl_filter_open {
+                                                    this.pl_filter.clear();
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child(assets::icon(
+                                                "search",
+                                                14.0,
+                                                if self.pl_filter_open {
+                                                    theme::accent_text()
+                                                } else {
+                                                    theme::muted()
+                                                },
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("pl-sort-btn")
+                                            .h(px(26.0))
+                                            .px_2()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .gap_1()
+                                            .rounded(theme::r_sm())
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(theme::panel_2()))
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation();
+                                            })
+                                            .on_click(cx.listener(|this, _, _w, cx| {
+                                                this.sort_recent = !this.sort_recent;
+                                                let _ = db::set_setting(
+                                                    &this.state.db,
+                                                    "ui.sidebar_sort_mode",
+                                                    if this.sort_recent { "terbaru" } else { "az" },
+                                                );
+                                                this.simpan_preferensi_koleksi();
+                                                cx.notify();
+                                            }))
+                                            .child(assets::icon(
+                                                "sort",
+                                                12.0,
+                                                if self.sort_recent {
+                                                    theme::accent_text()
+                                                } else {
+                                                    theme::muted()
+                                                },
+                                            ))
+                                            .child(
+                                                div()
+                                                    .text_size(theme::ts_label())
+                                                    .font_family(theme::font_body())
+                                                    .text_color(if self.sort_recent {
+                                                        theme::accent_text()
+                                                    } else {
+                                                        theme::muted()
+                                                    })
+                                                    .child(if self.sort_recent {
+                                                        self.bi("Terbaru", "Recent")
+                                                    } else {
+                                                        "A–Z"
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("pl-plus-btn")
+                                            .w(px(26.0))
+                                            .h(px(26.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(theme::r_sm())
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(theme::panel_2()))
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation();
+                                            })
+                                            .on_click(cx.listener(|this, _, _w, cx| {
+                                                this.create_menu = !this.create_menu;
+                                                cx.notify();
+                                            }))
+                                            .child(assets::icon(
+                                                "plus",
+                                                14.0,
+                                                theme::accent_text(),
+                                            )),
+                                    ),
+                            ),
                     )
-                }),
-        );
-        panel = panel.child(ui::divider());
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .id("sb-pill-baru")
+                                    .cursor_pointer()
+                                    .px_2p5()
+                                    .h(px(26.0))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(theme::r_pill())
+                                    .bg(theme::panel_2())
+                                    .text_size(theme::ts_label())
+                                    .font_family(theme::font_body())
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(theme::ink())
+                                    .hover(|s| s.bg(theme::panel_3()))
+                                    .on_click(cx.listener(|this, _, _w, cx| {
+                                        this.open_form(SidebarForm::NewPlaylist, cx);
+                                    }))
+                                    .child(self.bi("+ Baru", "+ New")),
+                            )
+                            .child(
+                                div()
+                                    .id("sb-pill-impor")
+                                    .cursor_pointer()
+                                    .px_2p5()
+                                    .h(px(26.0))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(theme::r_pill())
+                                    .bg(theme::panel_2())
+                                    .text_size(theme::ts_label())
+                                    .font_family(theme::font_body())
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(theme::muted())
+                                    .hover(|s| s.bg(theme::panel_3()).text_color(theme::ink()))
+                                    .on_click(cx.listener(|this, _, _w, cx| {
+                                        this.open_form(SidebarForm::ImportYt, cx);
+                                    }))
+                                    .child(self.bi("Impor", "Import")),
+                            )
+                            .child(
+                                div()
+                                    .id("sb-pill-mix")
+                                    .cursor_pointer()
+                                    .px_2p5()
+                                    .h(px(26.0))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(theme::r_pill())
+                                    .bg(theme::panel_2())
+                                    .text_size(theme::ts_label())
+                                    .font_family(theme::font_body())
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(theme::muted())
+                                    .hover(|s| s.bg(theme::panel_3()).text_color(theme::ink()))
+                                    .on_click(cx.listener(|this, _, _w, cx| {
+                                        crate::mix_dialog::buka(this);
+                                        cx.notify();
+                                    }))
+                                    .child("Mix"),
+                            ),
+                    )
+                    .when(self.pl_filter_open, |el| {
+                        el.child(
+                            div()
+                                .px_2p5()
+                                .py_1p5()
+                                .rounded(theme::r_md())
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .overflow_hidden()
+                                .cursor_text()
+                                .bg(theme::panel_2())
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .text_size(theme::ts_meta())
+                                .font_family(theme::font_body())
+                                .text_color(if self.pl_filter.is_empty() {
+                                    theme::muted()
+                                } else {
+                                    theme::ink()
+                                })
+                                .child(crate::bidang_teks::isi(
+                                    cx.entity(),
+                                    &self.pl_filter,
+                                    self.pl_filter_caret,
+                                    true,
+                                    self.pl_filter_tampil.clone(),
+                                    self.bi("Filter playlist…", "Filter playlists…"),
+                                    |r| Some((&mut r.pl_filter, &mut r.pl_filter_caret)),
+                                )),
+                        )
+                    }),
+            );
 
-        panel = panel.child(ui::divider());
+            if self.form_mode != SidebarForm::None {
+                panel = panel.child(self.render_sidebar_form(_window, cx));
+            }
 
-        // Koleksi: favorit + riwayat.
-        let fav_active = self.view.is_favorites();
-        panel = panel.child(
-            div()
-                .id("nav-favorites")
-                .cursor_pointer()
-                .mx_2()
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .px_3()
-                .py_2()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .border_l(px(3.0))
-                .border_color(if fav_active {
-                    theme::accent()
-                } else {
-                    theme::panel()
-                })
-                .when(fav_active, |el| el.bg(theme::panel_2()))
-                .when(!fav_active, |el| el.hover(|s| s.bg(theme::panel_2())))
-                .on_click(cx.listener(|this, _, _window, cx| {
-                    this.open_collection(ActiveView::Favorites, cx)
-                }))
-                .child(
+            if let Some(status) = &self.form_status {
+                panel = panel.child(
                     div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_sm()
+                        .px_3()
+                        .pb_2()
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_body())
-                        .text_color(theme::ink())
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(assets::icon(
-                            "heart-filled",
-                            13.0,
-                            if fav_active {
-                                theme::accent_text()
-                            } else {
-                                theme::heart()
-                            },
-                        ))
-                        .child("FAVORIT"),
-                )
-                .child(
+                        .text_color(if self.form_ok {
+                            theme::muted()
+                        } else {
+                            theme::danger()
+                        })
+                        .child(SharedString::from(status.clone())),
+                );
+            }
+
+            if self.form_loading {
+                panel = panel.child(
                     div()
-                        .flex_none()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::muted())
-                        .child(SharedString::from(format!("{}", self.fav_ids.len()))),
-                ),
-        );
-
-        panel = panel.child(ui::divider());
-
-        if self.form_mode != SidebarForm::None {
-            panel = panel.child(self.render_sidebar_form(_window, cx));
+                        .px_3()
+                        .pb_2()
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_body())
+                        .text_color(theme::accent_text())
+                        .child(self.bi("Memproses…", "Processing…")),
+                );
+            }
         }
-
-        if let Some(status) = &self.form_status {
-            panel = panel.child(
-                div()
-                    .px_4()
-                    .pb_2()
-                    .text_xs()
-                    .font_family(theme::font_mono())
-                    .text_color(if self.form_ok {
-                        theme::muted()
-                    } else {
-                        theme::danger()
-                    })
-                    .child(SharedString::from(status.clone())),
-            );
-        }
-
-        if self.form_loading {
-            panel = panel.child(
-                div()
-                    .px_4()
-                    .pb_2()
-                    .text_xs()
-                    .font_family(theme::font_mono())
-                    .text_color(theme::accent_text())
-                    .child("BEKERJA…"),
-            );
-        }
-
-        panel = panel.child(div().px_4().pt_2().pb_1().child(ui::label(format!(
-            "PLAYLIST // {}",
-            self.load.playlists.len()
-        ))));
 
         match &self.load.error {
-            Some(err) => panel.child(
-                div()
-                    .p_4()
-                    .text_xs()
-                    .text_color(theme::danger())
-                    .child(SharedString::from(format!("Gagal membaca database: {err}"))),
-            ),
+            Some(err) => panel.child(div().p_4().text_xs().text_color(theme::danger()).child(
+                SharedString::from(format!(
+                    "{}: {err}",
+                    self.bi("Gagal membaca database", "Failed to read database")
+                )),
+            )),
             None => {
                 if self.load.playlists.is_empty() {
-                    panel.child(ui::empty_state(
-                        "BELUM ADA PLAYLIST",
-                        "Buat playlist baru atau impor dari YouTube.",
-                    ))
+                    if collapsed {
+                        panel
+                    } else {
+                        panel.child(ui::empty_state(
+                            self.bi("Belum ada playlist", "No playlists yet"),
+                            self.bi(
+                                "Buat playlist baru atau impor dari YouTube.",
+                                "Create a new playlist or import from YouTube.",
+                            ),
+                        ))
+                    }
                 } else {
-                    let selected_id = if self.view.is_playlist() {
+                    let selected_id = if self.view.is_playlist() && !self.lyrics_open {
                         self.selected_playlist.as_ref().map(|p| p.id)
                     } else {
                         None
@@ -665,6 +936,7 @@ impl Root {
                         .overflow_y_scroll()
                         .flex()
                         .flex_col()
+                        .gap_0p5()
                         .pb_2();
 
                     let mut daftar: Vec<PlaylistRow> = self
@@ -699,35 +971,83 @@ impl Root {
                         let pl_menu = pl.clone();
                         let pl_menu2 = pl.clone();
 
+                        if collapsed {
+                            list = list.child(
+                                div()
+                                    .id(SharedString::from(format!("pl-{}", pl.id)))
+                                    .mx_auto()
+                                    .relative()
+                                    .w(px(44.0))
+                                    .h(px(44.0))
+                                    .rounded(theme::r_md())
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .when(is_selected, |el| el.bg(theme::panel_2()))
+                                    .when(!is_selected, |el| el.hover(|s| s.bg(theme::panel_2())))
+                                    .when(is_selected || source_playing, |el| {
+                                        el.child(
+                                            div()
+                                                .absolute()
+                                                .left(px(0.0))
+                                                .top(px(8.0))
+                                                .bottom(px(8.0))
+                                                .w(px(3.0))
+                                                .rounded(theme::r_pill())
+                                                .bg(theme::accent()),
+                                        )
+                                    })
+                                    .on_click(cx.listener(move |this, _, _window, cx| {
+                                        this.select_playlist(pl_clone.clone(), cx);
+                                    }))
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(
+                                            move |this, ev: &gpui::MouseDownEvent, _window, cx| {
+                                                let pos = (
+                                                    f32::from(ev.position.x),
+                                                    f32::from(ev.position.y),
+                                                );
+                                                this.open_playlist_menu_at(&pl_menu, pos, cx)
+                                            },
+                                        ),
+                                    )
+                                    .child(div().rounded(theme::r_sm()).overflow_hidden().child(
+                                        covers::playlist_cover(
+                                            36.0,
+                                            pl.id,
+                                            &pl.name,
+                                            pl.cover_path.as_deref(),
+                                            &pl.cover_ids,
+                                            &pl.cover_mode,
+                                            &self.covers,
+                                        ),
+                                    )),
+                            );
+                            continue;
+                        }
+
                         list = list.child(
                             div()
                                 .id(SharedString::from(format!("pl-{}", pl.id)))
                                 .mx_2()
-                                .mb_0p5()
                                 .relative()
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .rounded(theme::r_micro())
-                                .border_1()
-                                .border_color(if is_selected {
-                                    theme::line_strong()
-                                } else {
-                                    gpui::transparent_black()
-                                })
+                                .rounded(theme::r_md())
                                 .when(is_selected, |el| el.bg(theme::panel_2()))
-                                .when(!is_selected, |el| {
-                                    el.hover(|s| s.bg(theme::panel_2()).border_color(theme::line()))
-                                })
+                                .when(!is_selected, |el| el.hover(|s| s.bg(theme::panel_2())))
                                 .when(is_selected || source_playing, |el| {
                                     el.child(
                                         div()
                                             .absolute()
                                             .left(px(0.0))
-                                            .top(px(7.0))
-                                            .bottom(px(7.0))
+                                            .top(px(8.0))
+                                            .bottom(px(8.0))
                                             .w(px(3.0))
-                                            .rounded(px(2.0))
+                                            .rounded(theme::r_pill())
                                             .bg(theme::accent()),
                                     )
                                 })
@@ -762,12 +1082,10 @@ impl Root {
                                         .child(
                                             div()
                                                 .flex_none()
-                                                .rounded(theme::r_micro())
+                                                .rounded(theme::r_sm())
                                                 .overflow_hidden()
-                                                .border_1()
-                                                .border_color(theme::line())
                                                 .child(covers::playlist_cover(
-                                                    34.0,
+                                                    36.0,
                                                     pl.id,
                                                     &pl.name,
                                                     pl.cover_path.as_deref(),
@@ -783,7 +1101,7 @@ impl Root {
                                                 .overflow_hidden()
                                                 .whitespace_nowrap()
                                                 .line_clamp(1)
-                                                .text_sm()
+                                                .text_size(theme::ts_body())
                                                 .font_family(theme::font_body())
                                                 .font_weight(if is_selected {
                                                     gpui::FontWeight::SEMIBOLD
@@ -797,15 +1115,13 @@ impl Root {
                                             el.child(
                                                 div()
                                                     .flex_none()
-                                                    .px_1()
+                                                    .px_1p5()
                                                     .py(px(1.0))
-                                                    .rounded(px(3.0))
+                                                    .rounded(theme::r_pill())
                                                     .bg(theme::accent_soft())
-                                                    .border_1()
-                                                    .border_color(theme::line_strong())
                                                     .text_size(theme::ts_label())
-                                                    .font_family(theme::font_mono())
-                                                    .font_weight(gpui::FontWeight::BOLD)
+                                                    .font_family(theme::font_body())
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(theme::accent_text())
                                                     .child("YT"),
                                             )
@@ -820,18 +1136,12 @@ impl Root {
                                         .child(
                                             div()
                                                 .flex_none()
-                                                .px_1p5()
-                                                .py(px(1.0))
-                                                .rounded(theme::r_micro())
-                                                .bg(theme::bg())
-                                                .border_1()
-                                                .border_color(theme::line())
                                                 .text_size(theme::ts_label())
                                                 .font_family(theme::font_mono())
                                                 .text_color(if is_selected || is_source {
                                                     theme::accent_text()
                                                 } else {
-                                                    theme::muted()
+                                                    theme::dim()
                                                 })
                                                 .child(SharedString::from(format!(
                                                     "{}",
@@ -844,17 +1154,14 @@ impl Root {
                                         .id(SharedString::from(format!("pl-menu-{}", pl.id)))
                                         .cursor_pointer()
                                         .flex_none()
-                                        .w(px(22.0))
+                                        .w(px(24.0))
                                         .h(px(24.0))
                                         .mr_1()
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .rounded(theme::r_micro())
-                                        .text_xs()
-                                        .font_family(theme::font_mono())
-                                        .text_color(theme::muted())
-                                        .hover(|s| s.bg(theme::panel_3()).text_color(theme::ink()))
+                                        .rounded(theme::r_sm())
+                                        .hover(|s| s.bg(theme::panel_3()))
                                         .on_click(cx.listener(
                                             move |this, ev: &gpui::ClickEvent, _window, cx| {
                                                 let pos = match ev {
@@ -875,19 +1182,5 @@ impl Root {
                 }
             }
         }
-        .child(ui::divider())
-        .child(
-            div()
-                .px_4()
-                .py_2()
-                .text_xs()
-                .font_family(theme::font_mono())
-                .text_color(theme::muted())
-                .child(SharedString::from(format!(
-                    "{} PLAYLIST · {} FAV",
-                    self.load.playlists.len(),
-                    self.fav_ids.len()
-                ))),
-        )
     }
 }

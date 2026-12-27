@@ -965,6 +965,8 @@ mod tests {
             artis_teratas: Vec::new(),
             per_jam,
             per_hari,
+            per_hari_jam: [[0; 24]; 7],
+            prev_total_ms: None,
             event_rows: 1234,
         }
     }
@@ -980,6 +982,8 @@ mod tests {
             artis_teratas: Vec::new(),
             per_jam: Vec::new(),
             per_hari: Vec::new(),
+            per_hari_jam: [[0; 24]; 7],
+            prev_total_ms: None,
             event_rows: 0,
         }
     }

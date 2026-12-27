@@ -42,14 +42,16 @@ impl Root {
         match aksi {
             Urungkan::Antrean { snapshot, lagu } => {
                 if self.lagu_aktif_id() != lagu {
-                    self.show_toast(
+                    let msg = self.bi(
                         "Tidak bisa diurungkan: lagu sudah berganti",
-                        ToastKind::Danger,
+                        "Cannot undo: track has changed",
                     );
+                    self.show_toast(msg, ToastKind::Danger);
                 } else {
                     self.state.with_queue(|q| *q = *snapshot);
                     self.refresh_queue();
-                    self.show_toast("Antrean dipulihkan", ToastKind::Ok);
+                    let msg = self.bi("Antrean dipulihkan", "Queue restored");
+                    self.show_toast(msg, ToastKind::Ok);
                 }
             }
             Urungkan::PlaylistBanyak { pid, entri } => {
@@ -59,11 +61,15 @@ impl Root {
                         self.saved_dirty = true;
                         self.jadwalkan_auto_sync();
                         self.load_collection(cx);
-                        self.show_toast(format!("{n} lagu dikembalikan"), ToastKind::Ok);
+                        self.show_toast(
+                            format!("{n} {}", self.bi("lagu dikembalikan", "tracks restored")),
+                            ToastKind::Ok,
+                        );
                     }
-                    Err(e) => {
-                        self.show_toast(format!("Gagal mengurungkan: {e}"), ToastKind::Danger)
-                    }
+                    Err(e) => self.show_toast(
+                        format!("{}: {e}", self.bi("Gagal mengurungkan", "Undo failed")),
+                        ToastKind::Danger,
+                    ),
                 }
             }
             Urungkan::Playlist { pid, track, posisi } => {
@@ -73,11 +79,16 @@ impl Root {
                         self.saved_dirty = true;
                         self.jadwalkan_auto_sync();
                         self.load_collection(cx);
-                        self.show_toast("Lagu dikembalikan ke playlist", ToastKind::Ok);
+                        let msg = self.bi(
+                            "Lagu dikembalikan ke playlist",
+                            "Track restored to playlist",
+                        );
+                        self.show_toast(msg, ToastKind::Ok);
                     }
-                    Err(e) => {
-                        self.show_toast(format!("Gagal mengurungkan: {e}"), ToastKind::Danger)
-                    }
+                    Err(e) => self.show_toast(
+                        format!("{}: {e}", self.bi("Gagal mengurungkan", "Undo failed")),
+                        ToastKind::Danger,
+                    ),
                 }
             }
         }

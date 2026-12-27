@@ -1,32 +1,30 @@
-//! Halaman Home: baru diputar, lagu terakhir, dan saran berbasis artis.
+//! Halaman Beranda Clean Modern: sapaan hangat, kartu event musiman,
+//! playlist terakhir diputar, lagu terakhir, dan saran untukmu.
 
-use gpui::{div, prelude::*, px, Context, Div, SharedString};
+use chrono::Timelike;
+use gpui::{div, prelude::*, px, Context, Div, FontWeight, SharedString};
 
 use crate::model::ActiveView;
 use crate::{assets, covers, seasonal_ui, theme, ui, Root};
 
-fn judul_seksi(kode: &str, judul: &str) -> Div {
-    let mut row = div().flex().flex_row().items_baseline().gap_2().child(
-        div()
-            .text_size(theme::ts_label())
-            .font_family(theme::font_mono())
-            .font_weight(gpui::FontWeight::BOLD)
-            .text_color(theme::accent_text())
-            .child(SharedString::from(kode.to_string())),
-    );
-    if !judul.is_empty() {
-        row = row.child(
-            div()
-                .text_size(theme::ts_title())
-                .font_family(theme::font_display())
-                .text_color(theme::ink())
-                .child(SharedString::from(judul.to_string())),
-        );
+fn sapaan_waktu(bahasa: kaset_core::i18n::Bahasa) -> &'static str {
+    match chrono::Local::now().hour() {
+        4..=10 => ui::bi(bahasa, "Selamat pagi", "Good morning"),
+        11..=14 => ui::bi(bahasa, "Selamat siang", "Good afternoon"),
+        15..=17 => ui::bi(bahasa, "Selamat sore", "Good afternoon"),
+        _ => ui::bi(bahasa, "Selamat malam", "Good evening"),
     }
-    row
 }
 
-/// Maksimal 4 cover lagu berbeda dari isi playlist lokal (dihitung saat load).
+fn judul_seksi(judul: &str) -> Div {
+    div()
+        .text_size(theme::ts_title())
+        .font_family(theme::font_display())
+        .font_weight(FontWeight::BOLD)
+        .text_color(theme::ink())
+        .child(SharedString::from(judul.to_string()))
+}
+
 fn cover_ids_playlist(_root: &Root, pl: &crate::model::PlaylistRow) -> Vec<String> {
     pl.cover_ids.clone()
 }
@@ -40,17 +38,17 @@ fn skeleton_card(root: &Root) -> Div {
         .flex()
         .flex_row()
         .items_center()
-        .gap_2()
-        .p_2()
-        .rounded(theme::r_micro())
+        .gap_2p5()
+        .p_2p5()
+        .rounded(theme::r_lg())
         .bg(theme::panel_2())
         .opacity(alpha)
         .child(
             div()
                 .size(px(44.0))
                 .flex_none()
-                .rounded(theme::r_micro())
-                .bg(theme::panel()),
+                .rounded(theme::r_sm())
+                .bg(theme::panel_3()),
         )
         .child(
             div()
@@ -63,27 +61,16 @@ fn skeleton_card(root: &Root) -> Div {
                     div()
                         .h(px(10.0))
                         .w(gpui::relative(0.7))
-                        .rounded(theme::r_micro())
-                        .bg(theme::panel()),
+                        .rounded_full()
+                        .bg(theme::panel_3()),
                 )
                 .child(
                     div()
                         .h(px(8.0))
                         .w(gpui::relative(0.45))
-                        .rounded(theme::r_micro())
-                        .bg(theme::panel()),
+                        .rounded_full()
+                        .bg(theme::panel_3()),
                 ),
-        )
-        .child(
-            div()
-                .size(px(24.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme::r_micro())
-                .bg(theme::panel())
-                .child(assets::icon("plus", 12.0, theme::accent_text())),
         )
 }
 
@@ -96,7 +83,7 @@ fn skeleton_saran(root: &Root) -> Div {
 }
 
 pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
-    // ---- 01: playlist terakhir diputar ----
+    // ---- Playlist terakhir diputar (maks 4) ----
     let mut urut: Vec<_> = root.load.playlists.to_vec();
     if !root.last_played.is_empty() {
         urut.sort_by(|a, b| {
@@ -105,38 +92,47 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             lb.cmp(&la).then_with(|| b.id.cmp(&a.id))
         });
     }
-    urut.truncate(3);
+    urut.truncate(4);
 
-    let mut kartu = div().w_full().min_w(px(0.0)).flex().flex_row().gap_3();
+    let mut kartu = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap_3();
     for pl in urut {
         let pc = pl.clone();
         let pp = pl.clone();
         let ids = cover_ids_playlist(root, &pl);
         let nama_cover = pl.name.clone();
-        let cover = covers::playlist_cover_fill(
-            pl.id,
-            &nama_cover,
-            pl.cover_path.as_deref(),
-            &ids,
-            &pl.cover_mode,
-            &root.covers,
-        );
+        let cover = div()
+            .w_full()
+            .rounded(theme::r_md())
+            .overflow_hidden()
+            .child(covers::playlist_cover_fill(
+                pl.id,
+                &nama_cover,
+                pl.cover_path.as_deref(),
+                &ids,
+                &pl.cover_mode,
+                &root.covers,
+            ));
         kartu = kartu.child(
             div()
                 .id(SharedString::from(format!("home-pl-{}", pl.id)))
                 .flex_1()
-                .min_w(px(0.0))
+                .min_w(px(170.0))
+                .max_w(px(260.0))
                 .overflow_hidden()
                 .flex()
                 .flex_col()
                 .gap_2p5()
                 .p_3()
-                .rounded(theme::r_micro())
-                .bg(theme::panel())
-                .border_1()
-                .border_color(theme::line())
+                .rounded(theme::r_lg())
+                .bg(theme::panel_2())
                 .cursor_pointer()
-                .hover(|s| s.border_color(theme::line_strong()).bg(theme::panel_2()))
+                .hover(|s| s.bg(theme::panel_3()))
                 .on_click(cx.listener(move |this, _, _w, cx| this.select_playlist(pc.clone(), cx)))
                 .child(cover)
                 .child(
@@ -155,12 +151,13 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 .overflow_hidden()
                                 .flex()
                                 .flex_col()
+                                .gap_0p5()
                                 .child(
                                     div()
                                         .w_full()
-                                        .text_sm()
-                                        .font_family(theme::font_body())
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_size(theme::ts_body())
+                                        .font_family(theme::font_display())
+                                        .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme::ink())
                                         .overflow_hidden()
                                         .whitespace_nowrap()
@@ -169,28 +166,29 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .font_family(theme::font_mono())
+                                        .text_size(theme::ts_label())
+                                        .font_family(theme::font_body())
                                         .text_color(theme::muted())
                                         .overflow_hidden()
                                         .whitespace_nowrap()
                                         .line_clamp(1)
                                         .child(SharedString::from(format!(
-                                            "{} LAGU",
-                                            pl.track_count
+                                            "{} {}",
+                                            pl.track_count,
+                                            root.bi("lagu", "tracks")
                                         ))),
                                 ),
                         )
                         .child(
                             div()
                                 .id(SharedString::from(format!("home-play-{}", pl.id)))
-                                .w(px(34.0))
-                                .h(px(34.0))
+                                .w(px(36.0))
+                                .h(px(36.0))
                                 .flex_none()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(theme::r_micro())
+                                .rounded_full()
                                 .bg(theme::accent())
                                 .cursor_pointer()
                                 .hover(|s| s.opacity(0.88))
@@ -198,16 +196,16 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                                     cx.stop_propagation();
                                     this.play_playlist(pp.clone(), cx);
                                 }))
-                                .child(assets::icon("play", 14.0, theme::accent_ink())),
+                                .child(assets::icon("play", 15.0, theme::accent_ink())),
                         ),
                 ),
         );
     }
 
-    // ---- 02: lagu terakhir diputar (maks 6, dedupe; cache dari Root) ----
+    // ---- Lagu terakhir diputar ----
     let terakhir = &root.home_recent;
 
-    let mut grid_hist = div().flex().flex_row().flex_wrap().gap_2();
+    let mut grid_hist = div().flex().flex_row().flex_wrap().gap_2p5();
     for trk in terakhir {
         let t_play = trk.clone();
         let t_menu = trk.clone();
@@ -226,12 +224,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .items_center()
                 .gap_3()
                 .p_2p5()
-                .rounded(theme::r_micro())
-                .bg(theme::panel())
-                .border_1()
-                .border_color(theme::line())
+                .rounded(theme::r_lg())
+                .bg(theme::panel_2())
                 .cursor_pointer()
-                .hover(|s| s.border_color(theme::line_strong()).bg(theme::panel_2()))
+                .hover(|s| s.bg(theme::panel_3()))
                 .on_click(
                     cx.listener(move |this, _, _w, cx| this.play_search_track(t_play.clone(), cx)),
                 )
@@ -242,17 +238,25 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         this.open_track_menu_at(&t_menu, None, pos, cx);
                     }),
                 )
-                .child(covers::art(44.0, &trk.video_id, &trk.title, &root.covers))
+                .child(
+                    div()
+                        .flex_none()
+                        .rounded(theme::r_sm())
+                        .overflow_hidden()
+                        .child(covers::art(46.0, &trk.video_id, &trk.title, &root.covers)),
+                )
                 .child(
                     div()
                         .flex()
                         .flex_col()
+                        .gap_0p5()
                         .min_w(px(0.0))
                         .flex_1()
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(theme::ts_body())
                                 .font_family(theme::font_body())
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme::ink())
                                 .overflow_hidden()
                                 .whitespace_nowrap()
@@ -261,7 +265,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(theme::ts_meta())
                                 .font_family(theme::font_body())
                                 .text_color(theme::muted())
                                 .overflow_hidden()
@@ -272,15 +276,15 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
-                        .text_color(theme::muted())
+                        .text_color(theme::dim())
                         .child(SharedString::from(durasi)),
                 ),
         );
     }
 
-    // ---- 03: saran ----
+    // ---- Saran untukmu ----
     let mut saran_list = div().flex().flex_col().gap_1();
     for trk in &root.home_recs {
         let t_play = trk.clone();
@@ -292,9 +296,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_2()
+                .gap_3()
                 .p_2()
-                .rounded(theme::r_micro())
+                .rounded(theme::r_md())
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::panel_2()))
                 .on_click(
@@ -307,17 +311,25 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         this.open_track_menu_at(&t_menu, None, pos, cx);
                     }),
                 )
-                .child(covers::art(36.0, &trk.video_id, &trk.title, &root.covers))
+                .child(
+                    div()
+                        .flex_none()
+                        .rounded(theme::r_sm())
+                        .overflow_hidden()
+                        .child(covers::art(40.0, &trk.video_id, &trk.title, &root.covers)),
+                )
                 .child(
                     div()
                         .flex()
                         .flex_col()
+                        .gap_0p5()
                         .min_w(px(0.0))
                         .flex_1()
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(theme::ts_body())
                                 .font_family(theme::font_body())
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme::ink())
                                 .overflow_hidden()
                                 .whitespace_nowrap()
@@ -326,7 +338,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(theme::ts_meta())
                                 .font_family(theme::font_body())
                                 .text_color(theme::muted())
                                 .overflow_hidden()
@@ -338,13 +350,13 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .child(
                     div()
                         .id(SharedString::from(format!("home-add-{}", trk.video_id)))
-                        .w(px(26.0))
-                        .h(px(26.0))
+                        .w(px(30.0))
+                        .h(px(30.0))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(theme::r_micro())
-                        .hover(|s| s.bg(theme::panel_2()))
+                        .rounded(theme::r_md())
+                        .hover(|s| s.bg(theme::panel_3()))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.open_picker(t_add.clone(), window, cx);
@@ -355,7 +367,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                             } else {
                                 "plus"
                             },
-                            14.0,
+                            15.0,
                             theme::accent_text(),
                         )),
                 ),
@@ -367,15 +379,16 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     if root.home_recs.is_empty() && !root.home_recs_loading {
         saran_list = saran_list.child(
             div()
-                .text_xs()
+                .text_size(theme::ts_meta())
                 .font_family(theme::font_body())
                 .text_color(theme::muted())
-                .child("Belum ada saran. Putar beberapa lagu lalu muat ulang."),
+                .child(root.bi(
+                    "Belum ada saran. Putar beberapa lagu lalu muat ulang.",
+                    "No recommendations yet. Play a few tracks and refresh.",
+                )),
         );
     }
 
-    // Pemakai baru (belum punya apa-apa): satu ajakan jelas menggantikan
-    // deretan kotak kosong.
     let baru = root.load.playlists.is_empty() && root.home_recent.is_empty();
     let mulai = baru.then(|| {
         div()
@@ -384,28 +397,22 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             .items_start()
             .gap_3()
             .p_5()
-            .rounded(theme::r_micro())
-            .bg(theme::panel())
-            .border_1()
-            .border_color(theme::line())
-            .child(judul_seksi("01 // MULAI DI SINI", ""))
+            .rounded(theme::r_panel())
+            .bg(theme::panel_2())
+            .child(judul_seksi(root.bi("Mulai mendengarkan", "Start listening")))
             .child(
                 div()
-                    .text_sm()
-                    .font_family(theme::font_body())
-                    .text_color(theme::ink())
-                    .child("Cari lagu atau artis, lalu klik lagunya untuk memutar."),
-            )
-            .child(
-                ui::primary("home-cari", "CARI LAGU")
-                    .on_click(cx.listener(|this, _, window, cx| this.fokus_cari(window, cx))),
-            )
-            .child(
-                div()
-                    .text_xs()
+                    .text_size(theme::ts_body())
                     .font_family(theme::font_body())
                     .text_color(theme::muted())
-                    .child("Punya playlist di YouTube? Impor lewat tombol + di kiri."),
+                    .child(root.bi(
+                        "Cari lagu atau artis favoritmu, atau impor playlist dari YouTube.",
+                        "Search for your favorite tracks or artists, or import a playlist from YouTube.",
+                    )),
+            )
+            .child(
+                ui::primary("home-cari", root.bi("Cari lagu", "Search tracks"))
+                    .on_click(cx.listener(|this, _, window, cx| this.fokus_cari(window, cx))),
             )
     });
 
@@ -414,8 +421,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .flex_1()
         .min_h(px(0.0))
         .overflow_y_scroll()
-        .px_7()
-        .py_6()
+        .p_2()
+        .pb_8()
         .flex()
         .flex_col()
         .gap_6()
@@ -423,27 +430,35 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
             div()
                 .flex()
                 .flex_col()
-                .gap_1p5()
-                .when(root.accent_lines, |el| el.child(ui::hairline()))
+                .gap_1()
                 .child(
                     div()
-                        .text_xs()
-                        .font_family(theme::font_mono())
-                        .text_color(theme::accent_text())
-                        .child("00 // BERANDA"),
+                        .text_size(theme::ts_display())
+                        .line_height(px(34.0))
+                        .font_family(theme::font_display())
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme::ink())
+                        .child(SharedString::from(format!(
+                            "{}, {}",
+                            sapaan_waktu(root.bahasa_aktif()),
+                            root.auth.nama()
+                        ))),
                 )
                 .child(
                     div()
-                        .text_3xl()
-                        .font_family(theme::font_display())
-                        .text_color(theme::ink())
-                        .child("SELAMAT DATANG"),
+                        .text_size(theme::ts_meta())
+                        .font_family(theme::font_body())
+                        .text_color(theme::muted())
+                        .child(root.bi(
+                            "Lanjutkan mendengarkan musikmu hari ini",
+                            "Pick up your music where you left off",
+                        )),
                 ),
         )
         .children(mulai)
         .children(
             seasonal_ui::event_aktif_cached(&root.state.db)
-                .map(|ev| seasonal_ui::seasonal_event_card(&ev, cx)),
+                .map(|ev| seasonal_ui::seasonal_event_card(&ev, root.bahasa_aktif(), cx)),
         )
         .when(!baru, |el| {
             el.child(
@@ -451,11 +466,16 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(judul_seksi("01 // LANJUTKAN", ""))
+                    .child(judul_seksi(
+                        root.bi("Lanjutkan mendengarkan", "Jump back in"),
+                    ))
                     .child(if root.load.playlists.is_empty() {
                         ui::empty_state(
-                            "BELUM ADA PLAYLIST",
-                            "Buat playlist dari tombol + di sidebar.",
+                            root.bi("Belum ada playlist", "No playlists yet"),
+                            root.bi(
+                                "Buat playlist dari tombol + Baru di sidebar.",
+                                "Create a playlist using + New in the sidebar.",
+                            ),
                         )
                     } else {
                         kartu
@@ -465,34 +485,38 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         div()
                             .flex()
                             .flex_row()
                             .items_center()
                             .justify_between()
-                            .child(judul_seksi("02 // TERAKHIR DIPUTAR", ""))
+                            .child(judul_seksi(root.bi("Terakhir diputar", "Recently played")))
                             .child(
                                 div()
                                     .id("home-lihat-semua")
                                     .cursor_pointer()
-                                    .text_xs()
-                                    .font_family(theme::font_mono())
+                                    .text_size(theme::ts_meta())
+                                    .font_family(theme::font_body())
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme::accent_text())
-                                    .hover(|s| s.text_color(theme::ink()))
+                                    .hover(|s| s.opacity(0.8))
                                     .on_click(cx.listener(|this, _, _w, cx| {
                                         this.set_view(ActiveView::History, cx)
                                     }))
-                                    .child("LIHAT SEMUA →"),
+                                    .child(root.bi("Lihat semua →", "View all →")),
                             ),
                     )
                     .child(if !root.home_recent.is_empty() {
                         grid_hist
                     } else {
                         ui::empty_state(
-                            "BELUM ADA RIWAYAT",
-                            "Lagu yang diputar akan muncul di sini.",
+                            root.bi("Belum ada riwayat", "No history yet"),
+                            root.bi(
+                                "Lagu yang kamu putar akan muncul di sini.",
+                                "Tracks you play will appear here.",
+                            ),
                         )
                     }),
             )
@@ -500,25 +524,30 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         div()
                             .flex()
                             .flex_row()
                             .items_center()
                             .justify_between()
-                            .child(judul_seksi("03 // SARAN UNTUKMU", ""))
+                            .child(judul_seksi(root.bi("Saran untukmu", "Recommended for you")))
                             .child(
                                 div()
                                     .id("home-reload")
-                                    .w(px(28.0))
-                                    .h(px(28.0))
+                                    .w(px(30.0))
+                                    .h(px(30.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(theme::r_micro())
+                                    .rounded(theme::r_md())
+                                    .bg(theme::panel_2())
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(theme::panel_2()))
+                                    .hover(|s| s.bg(theme::panel_3()))
+                                    .tooltip(ui::tip(
+                                        root.bi("Muat ulang saran", "Refresh recommendations"),
+                                        None,
+                                    ))
                                     .on_click(cx.listener(|this, _, _w, cx| {
                                         this.home_recs_muat(true);
                                         cx.notify();

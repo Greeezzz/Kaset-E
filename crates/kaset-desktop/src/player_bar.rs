@@ -1,10 +1,14 @@
-//! Bottom bar 3 zona: kiri info lagu, tengah transport + seek kontinu,
-//! kanan timer/lirik/queue/volume.
+//! Detached Floating Bottom Player Bar (Clean Modern):
+//! 3 zona — kiri info lagu + cover 48px, tengah transport + play bulat 40px + seekbar halus,
+//! kanan kontrol ikon bersih dengan tooltip + volume slider.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, Bounds, Context, Div, MouseButton, Pixels, SharedString, Window};
+use gpui::{
+    div, prelude::*, px, Bounds, Context, Div, FontWeight, MouseButton, Pixels, SharedString,
+    Window,
+};
 use kaset_core::models::RepeatMode;
 
 use crate::audio::PlaybackStatus;
@@ -29,8 +33,7 @@ fn fmt(ms: u64) -> String {
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
-/// Tombol ikon 32×32 player bar. `tip` + `kunci` jadi tooltip taktis
-/// (mis. `ACAK` + `S`) supaya fungsi & shortcut-nya bisa ditemukan.
+/// Tombol ikon 34×34 bersih di floating player bar.
 #[allow(clippy::too_many_arguments)]
 fn round_btn(
     id: &'static str,
@@ -46,22 +49,21 @@ fn round_btn(
     let el = div()
         .id(id)
         .flex_none()
-        .w(px(32.0))
-        .h(px(32.0))
+        .w(px(34.0))
+        .h(px(34.0))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(theme::r_micro())
+        .rounded(theme::r_md())
         .cursor_pointer()
         .when(aktif, |el| el.bg(theme::accent_soft()))
-        .hover(|s| s.bg(theme::panel_2()))
+        .hover(|s| s.bg(theme::panel_3()))
         .tooltip(ui::tip(tip, kunci))
         .child(assets::icon(
             nama,
             17.0,
             if aktif { theme::accent_text() } else { warna },
         ));
-    // B6: Tab/Shift+Tab + Enter/Spasi, cincin fokus saat navigasi keyboard.
     ui::tombol_kb(
         el,
         root,
@@ -72,16 +74,11 @@ fn round_btn(
     )
 }
 
-/// Jendela selebar ini ke atas: ikon zona kanan diberi nama di bawahnya.
-/// Lebih sempit dari itu labelnya tidak muat (nama tetap ada di tooltip).
-const LEBAR_BERLABEL: f32 = 1080.0;
-
-/// Tombol ikon zona kanan dengan nama kecil di bawahnya.
+/// Tombol ikon zona kanan bersih (tanpa sub-label mono 9px yang ramai).
 #[allow(clippy::too_many_arguments)]
 fn tombol_alat(
     id: &'static str,
     ikon: &'static str,
-    label: Option<SharedString>,
     aktif: bool,
     tip: &'static str,
     kunci: Option<&'static str>,
@@ -97,35 +94,21 @@ fn tombol_alat(
     let el = div()
         .id(id)
         .flex_none()
-        .min_w(px(32.0))
-        .h(px(if label.is_some() { 40.0 } else { 32.0 }))
-        .px_1()
+        .w(px(34.0))
+        .h(px(34.0))
         .flex()
-        .flex_col()
         .items_center()
         .justify_center()
-        .gap_0p5()
-        .rounded(theme::r_micro())
+        .rounded(theme::r_md())
         .cursor_pointer()
         .when(aktif, |el| el.bg(theme::accent_soft()))
-        .hover(|s| s.bg(theme::panel_2()))
+        .hover(|s| s.bg(theme::panel_3()))
         .tooltip(ui::tip(tip, kunci))
-        .child(assets::icon(ikon, 17.0, warna))
-        .when_some(label, |el, teks| {
-            el.child(
-                div()
-                    .text_size(px(9.0))
-                    .line_height(px(11.0))
-                    .font_family(theme::font_mono())
-                    .whitespace_nowrap()
-                    .text_color(warna)
-                    .child(teks),
-            )
-        });
+        .child(assets::icon(ikon, 17.0, warna));
     ui::tombol_kb(el, root, ui::Lapisan::Dasar, ui::Ukur::Tetap, cx, aksi)
 }
 
-pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
+pub fn render(root: &Root, _lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
     let playing = matches!(root.audio_snap.status, PlaybackStatus::Playing);
     let resolving = root.resolving_track_id.is_some();
     let dots = match root.pulse_tick % 3 {
@@ -139,7 +122,6 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
         .as_ref()
         .and_then(|t| t.duration_ms)
         .unwrap_or(0);
-    // Durasi belum diketahui: waktu berjalan tetap tampil apa adanya.
     let pos_ms = match total_ms {
         0 => root.audio_snap.position_ms,
         t => root.audio_snap.position_ms.min(t),
@@ -153,7 +135,13 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
         .selected_track
         .as_ref()
         .map(|t| (t.title.clone(), t.artist.clone()))
-        .unwrap_or_else(|| ("Belum ada lagu".into(), "Pilih lagu untuk mulai".into()));
+        .unwrap_or_else(|| {
+            (
+                root.bi("Belum ada lagu", "No track playing").into(),
+                root.bi("Pilih lagu untuk mulai", "Pick a track to start")
+                    .into(),
+            )
+        });
 
     // ---------- ZONA KIRI ----------
     let fav = root
@@ -173,17 +161,15 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
         .flex()
         .flex_row()
         .items_center()
-        .gap_2()
+        .gap_3()
         .overflow_hidden();
     if let Some(trk) = &root.selected_track {
         kiri = kiri.child(
             div()
                 .flex_none()
-                .rounded(theme::r_micro())
+                .rounded(theme::r_md())
                 .overflow_hidden()
-                .border_1()
-                .border_color(theme::line_strong())
-                .child(covers::art(44.0, &trk.video_id, &trk.title, &root.covers)),
+                .child(covers::art(48.0, &trk.video_id, &trk.title, &root.covers)),
         );
     }
     kiri = kiri
@@ -191,12 +177,14 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
             div()
                 .flex()
                 .flex_col()
+                .gap_0p5()
                 .min_w(px(0.0))
                 .overflow_hidden()
                 .child(
                     div()
-                        .text_sm()
-                        .font_family(theme::font_body())
+                        .text_size(theme::ts_body())
+                        .font_family(theme::font_display())
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::ink())
                         .overflow_hidden()
                         .whitespace_nowrap()
@@ -204,7 +192,6 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                         .child(SharedString::from(judul)),
                 )
                 .child(if root.selected_track.is_some() {
-                    // Nama artis = tautan ke halaman artis (bisa lewat keyboard, B6).
                     div()
                         .flex()
                         .flex_row()
@@ -215,14 +202,17 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                                 .id("pb-artis")
                                 .cursor_pointer()
                                 .min_w(px(0.0))
-                                .rounded(theme::r_micro())
-                                .text_xs()
+                                .rounded(theme::r_sm())
+                                .text_size(theme::ts_meta())
                                 .font_family(theme::font_body())
                                 .text_color(theme::muted())
                                 .whitespace_nowrap()
                                 .overflow_hidden()
                                 .hover(|s| s.text_color(theme::accent_text()))
-                                .tooltip(ui::tip("LIHAT PROFIL ARTIS", None))
+                                .tooltip(ui::tip(
+                                    root.bi("Lihat profil artis", "View artist profile"),
+                                    None,
+                                ))
                                 .child(SharedString::from(artis)),
                             root,
                             ui::Lapisan::Dasar,
@@ -241,7 +231,7 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                         .into_any_element()
                 } else {
                     div()
-                        .text_xs()
+                        .text_size(theme::ts_meta())
                         .font_family(theme::font_body())
                         .text_color(theme::muted())
                         .overflow_hidden()
@@ -252,7 +242,6 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                 }),
         )
         .child(
-            // Fav & simpan: 32×32 (sama dengan tombol transport), jarak 4 px.
             div()
                 .flex_none()
                 .flex()
@@ -263,19 +252,19 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                     div()
                         .id("pb-fav")
                         .flex_none()
-                        .w(px(32.0))
-                        .h(px(32.0))
+                        .w(px(34.0))
+                        .h(px(34.0))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(theme::r_micro())
+                        .rounded(theme::r_md())
                         .cursor_pointer()
-                        .hover(|s| s.bg(theme::panel_2()))
+                        .hover(|s| s.bg(theme::panel_3()))
                         .tooltip(ui::tip(
                             if fav {
-                                "HAPUS DARI FAVORIT"
+                                root.bi("Hapus dari disukai", "Remove from liked")
                             } else {
-                                "FAVORITKAN"
+                                root.bi("Sukai lagu", "Like track")
                             },
                             None,
                         ))
@@ -306,19 +295,19 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                     div()
                         .id("pb-saved")
                         .flex_none()
-                        .w(px(32.0))
-                        .h(px(32.0))
+                        .w(px(34.0))
+                        .h(px(34.0))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(theme::r_micro())
+                        .rounded(theme::r_md())
                         .cursor_pointer()
-                        .hover(|s| s.bg(theme::panel_2()))
+                        .hover(|s| s.bg(theme::panel_3()))
                         .tooltip(ui::tip(
                             if tersimpan {
-                                "TERSIMPAN · ATUR PLAYLIST"
+                                root.bi("Tersimpan · Atur playlist", "Saved · Manage playlists")
                             } else {
-                                "SIMPAN KE PLAYLIST"
+                                root.bi("Simpan ke playlist", "Save to playlist")
                             },
                             None,
                         ))
@@ -349,23 +338,24 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
     let preview = root.seek_preview.unwrap_or(frac);
     let lebar = f32::from(bounds.get().size.width).max(1.0);
 
-    let thumb = root.selected_track.as_ref().map(|_| {
+    let thumb = root.selected_track.as_ref().and_then(|_| {
         let besar = root.seek_drag || root.seek_hover.is_some();
-        let ts = if besar { 14.0 } else { 10.0 };
+        if !besar {
+            return None;
+        }
+        let ts = 13.0;
         let left = (preview as f32 * lebar - ts / 2.0).clamp(0.0, (lebar - ts).max(0.0));
-        div()
-            .absolute()
-            .top(px((16.0 - ts) / 2.0))
-            .left(px(left))
-            .w(px(ts))
-            .h(px(ts))
-            .flex_shrink_0()
-            .rounded_full()
-            // `seg_fill`: kuning di Terminal Malam, tinta di Terminal Kertas
-            // (kuning di atas kertas hanya ~1.8:1, di bawah minimum 3:1).
-            .bg(theme::seg_fill())
-            .border_1()
-            .border_color(theme::seg_fill().opacity(if besar { 0.38 } else { 0.0 }))
+        Some(
+            div()
+                .absolute()
+                .top(px((16.0 - ts) / 2.0))
+                .left(px(left))
+                .w(px(ts))
+                .h(px(ts))
+                .flex_shrink_0()
+                .rounded_full()
+                .bg(theme::seg_fill()),
+        )
     });
 
     let track = div()
@@ -416,12 +406,19 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
         .child(
             div()
                 .w_full()
-                .h(px(if root.seek_drag { 6.0 } else { 4.0 }))
+                .h(px(if root.seek_drag || root.seek_hover.is_some() {
+                    5.0
+                } else {
+                    4.0
+                }))
+                .rounded_full()
+                .overflow_hidden()
                 .bg(theme::seg_empty())
                 .child(
                     div()
                         .h_full()
                         .w(gpui::relative(preview as f32))
+                        .rounded_full()
                         .bg(theme::seg_fill()),
                 ),
         )
@@ -445,19 +442,18 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
             .absolute()
             .bottom(px(18.0))
             .left(px((f as f32 * lebar - 20.0).max(0.0)))
-            .px_1()
-            .bg(theme::panel_2())
-            .border_1()
-            .border_color(theme::line())
-            .text_xs()
+            .px_1p5()
+            .py(px(1.0))
+            .rounded(theme::r_sm())
+            .bg(theme::panel_3())
+            .text_size(theme::ts_label())
             .font_family(theme::font_mono())
-            .text_color(theme::accent_text())
+            .text_color(theme::ink())
             .child(SharedString::from(fmt((f * total_ms as f64) as u64)))
     });
 
     let rep_nama = match root.repeat_mode {
-        RepeatMode::Off => "repeat",
-        RepeatMode::All => "repeat",
+        RepeatMode::Off | RepeatMode::All => "repeat",
         RepeatMode::One => "repeat-one",
     };
     let rep_aktif = root.repeat_mode != RepeatMode::Off;
@@ -465,11 +461,11 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
     let tengah = div()
         .flex_1()
         .min_w(px(0.0))
-        .max_w(px(560.0))
+        .max_w(px(540.0))
         .flex()
         .flex_col()
         .items_center()
-        .gap_1()
+        .gap_0p5()
         .child(
             div()
                 .relative()
@@ -487,11 +483,11 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                             root.shuffle_on,
                             theme::muted(),
                             if !root.shuffle_on {
-                                "ACAK: MATI"
+                                root.bi("Acak: mati", "Shuffle: off")
                             } else if root.shuffle_pintar {
-                                "ACAK: PINTAR"
+                                root.bi("Acak: pintar", "Shuffle: smart")
                             } else {
-                                "ACAK: NYALA"
+                                root.bi("Acak: nyala", "Shuffle: on")
                             },
                             Some("S"),
                             root,
@@ -502,7 +498,7 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                             el.child(
                                 div()
                                     .absolute()
-                                    .bottom(px(0.0))
+                                    .bottom(px(1.0))
                                     .left(px(0.0))
                                     .right(px(0.0))
                                     .flex()
@@ -521,9 +517,10 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                                 div()
                                     .absolute()
                                     .top(px(0.0))
-                                    .right(px(1.0))
-                                    .text_xs()
+                                    .right(px(2.0))
+                                    .text_size(px(9.0))
                                     .font_family(theme::font_mono())
+                                    .font_weight(FontWeight::BOLD)
                                     .text_color(theme::accent_text())
                                     .child("S"),
                             )
@@ -534,8 +531,8 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                     "prev",
                     false,
                     theme::ink(),
-                    "SEBELUMNYA",
-                    Some("SHIFT+←"),
+                    root.bi("Sebelumnya", "Previous"),
+                    Some("Shift+←"),
                     root,
                     cx,
                     |this, cx| this.tekan_prev(cx),
@@ -544,18 +541,22 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                     div()
                         .id("pb-play")
                         .flex_none()
-                        .w(px(38.0))
-                        .h(px(38.0))
+                        .w(px(40.0))
+                        .h(px(40.0))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(theme::r_micro())
+                        .rounded_full()
                         .bg(theme::accent())
                         .cursor_pointer()
                         .hover(|s| s.opacity(0.9))
                         .tooltip(ui::tip(
-                            if playing { "JEDA" } else { "PUTAR" },
-                            Some("SPASI"),
+                            if playing {
+                                root.bi("Jeda", "Pause")
+                            } else {
+                                root.bi("Putar", "Play")
+                            },
+                            Some(root.bi("Spasi", "Space")),
                         ))
                         .child(if resolving {
                             div()
@@ -583,8 +584,8 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                     "next",
                     false,
                     theme::ink(),
-                    "BERIKUTNYA",
-                    Some("SHIFT+→"),
+                    root.bi("Berikutnya", "Next"),
+                    Some("Shift+→"),
                     root,
                     cx,
                     |this, cx| this.tekan_next(cx),
@@ -598,9 +599,9 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                             rep_aktif,
                             theme::muted(),
                             match root.repeat_mode {
-                                RepeatMode::Off => "ULANG: MATI",
-                                RepeatMode::All => "ULANG: SEMUA",
-                                RepeatMode::One => "ULANG: SATU LAGU",
+                                RepeatMode::Off => root.bi("Ulangi: mati", "Repeat: off"),
+                                RepeatMode::All => root.bi("Ulangi: semua", "Repeat: all"),
+                                RepeatMode::One => root.bi("Ulangi: satu lagu", "Repeat: one"),
                             },
                             Some("R"),
                             root,
@@ -611,7 +612,7 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                             el.child(
                                 div()
                                     .absolute()
-                                    .bottom(px(0.0))
+                                    .bottom(px(1.0))
                                     .left(px(0.0))
                                     .right(px(0.0))
                                     .flex()
@@ -634,13 +635,11 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                // Dek Kaset punya seek bar sendiri yang lebih besar.
-                .when(root.dek_terlihat(), |el| el.invisible())
                 .child(
                     div()
                         .w(px(42.0))
                         .text_right()
-                        .text_xs()
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
                         .child(SharedString::from(fmt(if total_ms > 0 {
@@ -660,7 +659,7 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                 .child(
                     div()
                         .w(px(42.0))
-                        .text_xs()
+                        .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
                         .text_color(theme::muted())
                         .child(SharedString::from(if total_ms > 0 {
@@ -723,11 +722,18 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
             div()
                 .w_full()
                 .h(px(4.0))
+                .rounded_full()
+                .overflow_hidden()
                 .bg(theme::seg_empty())
-                .child(div().h_full().w(gpui::relative(vol)).bg(theme::seg_fill())),
+                .child(
+                    div()
+                        .h_full()
+                        .w(gpui::relative(vol))
+                        .rounded_full()
+                        .bg(theme::seg_fill()),
+                ),
         );
 
-    // Label persen saat hover/drag, plus hint shortcut ↑/↓.
     let vol_label = (root.vol_hover || root.vol_drag).then(|| {
         let lebar_vol = 86.0_f32;
         let left = (vol * lebar_vol - 26.0).clamp(-8.0, lebar_vol - 44.0);
@@ -735,14 +741,14 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
             .absolute()
             .bottom(px(18.0))
             .left(px(left))
-            .px_1()
+            .px_1p5()
+            .py(px(1.0))
+            .rounded(theme::r_sm())
             .whitespace_nowrap()
-            .bg(theme::panel_2())
-            .border_1()
-            .border_color(theme::line())
-            .text_xs()
+            .bg(theme::panel_3())
+            .text_size(theme::ts_label())
             .font_family(theme::font_mono())
-            .text_color(theme::accent_text())
+            .text_color(theme::ink())
             .child(SharedString::from(format!(
                 "{}% · ↑↓",
                 (vol * 100.0).round() as u32
@@ -755,27 +761,50 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
         .when_some(vol_label, |el, l| el.child(l));
 
     let timer_aktif = root.sleep_deadline.is_some() || root.sleep_end_of_track;
-    let berlabel = lebar_jendela >= LEBAR_BERLABEL;
-    let nama = |teks: &str| berlabel.then(|| SharedString::from(teks.to_string()));
     let sisa_timer = root.sleep_label();
-    let mut kanan = div()
-        .flex_1()
-        .min_w(px(0.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_end()
-        .gap_0p5()
-        .child(tombol_alat(
+    let timer_btn = if let Some(sisa) = sisa_timer {
+        ui::tombol_kb(
+            div()
+                .id("pb-timer")
+                .flex_none()
+                .h(px(30.0))
+                .px_2p5()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .rounded(theme::r_pill())
+                .bg(theme::accent_soft())
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.88))
+                .tooltip(ui::tip(
+                    root.bi("Timer tidur aktif", "Sleep timer active"),
+                    None,
+                ))
+                .child(assets::icon("timer", 14.0, theme::accent_text()))
+                .child(
+                    div()
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_mono())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::accent_text())
+                        .child(SharedString::from(sisa)),
+                ),
+            root,
+            ui::Lapisan::Dasar,
+            ui::Ukur::Tetap,
+            cx,
+            |this, _w, cx| {
+                this.sleep_menu_open = !this.sleep_menu_open;
+                cx.notify();
+            },
+        )
+    } else {
+        tombol_alat(
             "pb-timer",
             "timer",
-            // Timer jalan: sisa waktunya menggantikan nama tombol.
-            sisa_timer
-                .clone()
-                .map(SharedString::from)
-                .or_else(|| nama("TIMER")),
             timer_aktif,
-            "TIMER TIDUR",
+            root.bi("Timer tidur", "Sleep timer"),
             None,
             root,
             cx,
@@ -783,25 +812,42 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                 this.sleep_menu_open = !this.sleep_menu_open;
                 cx.notify();
             },
-        ));
-    kanan = kanan
+        )
+    };
+
+    let kanan = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap_1()
         .child(tombol_alat(
             "pb-lyrics",
             "lyrics",
-            nama("LIRIK"),
-            root.panel_open && root.panel_tab == PanelTab::Lyrics && !root.right_now_playing,
-            "LIRIK",
+            root.lyrics_open,
+            root.bi("Lirik", "Lyrics"),
             Some("L"),
             root,
             cx,
             |this, _w, cx| this.toggle_lyrics(cx),
         ))
         .child(tombol_alat(
+            "pb-lyrics-fs",
+            "expand",
+            root.lyrics_fullscreen,
+            root.bi("Lirik layar penuh", "Fullscreen lyrics"),
+            Some("F"),
+            root,
+            cx,
+            |this, _w, cx| this.toggle_fullscreen_lyrics(cx),
+        ))
+        .child(tombol_alat(
             "pb-queue",
             "queue",
-            nama("ANTREAN"),
             root.panel_open && root.panel_tab == PanelTab::Queue && !root.right_now_playing,
-            "ANTREAN",
+            root.bi("Antrean", "Queue"),
             Some("Q"),
             root,
             cx,
@@ -813,34 +859,33 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
                 .child(tombol_alat(
                     "pb-eq",
                     "eq",
-                    nama("SUARA"),
                     root.audio_panel_open,
-                    "SUARA & EQ",
+                    root.bi("Suara & EQ", "Sound & EQ"),
                     None,
                     root,
                     cx,
                     |this, _w, cx| this.buka_panel_audio(cx),
                 ))
-                // Titik aktif: EQ sedang mengubah suara.
                 .when(root.audio_cfg.eq.mengubah_suara(), |el| {
                     el.child(
                         div()
                             .absolute()
-                            .top(px(3.0))
-                            .right(px(3.0))
-                            .w(px(5.0))
-                            .h(px(5.0))
+                            .top(px(4.0))
+                            .right(px(4.0))
+                            .w(px(6.0))
+                            .h(px(6.0))
+                            .rounded_full()
                             .bg(theme::accent()),
                     )
                 }),
         )
+        .child(timer_btn)
         .child(tombol_alat(
             "pb-mini",
             "mini",
-            nama("MINI"),
             false,
-            "MODE MINI",
-            Some("CTRL+M"),
+            root.bi("Mode mini", "Mini player"),
+            Some("Ctrl+M"),
             root,
             cx,
             |this, window, cx| this.masuk_mini(window, cx),
@@ -850,7 +895,11 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
             if muted { "volume-mute" } else { "volume" },
             false,
             theme::muted(),
-            if muted { "BUNYIKAN" } else { "BISUKAN" },
+            if muted {
+                root.bi("Bunyikan", "Unmute")
+            } else {
+                root.bi("Bisukan", "Mute")
+            },
             Some("M"),
             root,
             cx,
@@ -861,14 +910,14 @@ pub fn render(root: &Root, lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
     div()
         .w_full()
         .h(px(76.0))
+        .flex_shrink_0()
         .flex()
         .flex_row()
         .items_center()
         .gap_4()
         .px_4()
-        .bg(theme::panel())
-        .border_t_1()
-        .border_color(theme::line())
+        .rounded(theme::r_panel())
+        .bg(theme::panel_2())
         .child(kiri)
         .child(tengah)
         .child(kanan)

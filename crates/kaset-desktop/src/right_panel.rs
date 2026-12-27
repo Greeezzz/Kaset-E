@@ -1,39 +1,47 @@
-//! Panel kanan: `NOW PLAYING` + drawer `ANTREAN`.
+//! Floating Right Panel Clean Modern: `Diputar` & `Antrean`.
 //!
-//! Header memakai strip tab `NOW PLAYING` / `ANTREAN n`; isi tab antrean tetap
-//! di `queue_panel.rs`. Semua warna memakai token tema supaya tetap terbaca di
-//! `Terminal Kertas`.
+//! Header memakai segmented pill tonal lembut (`Diputar` | `Antrean N`), tanpa
+//! blok kuning keras dan tanpa garis batas kaku.
 
 use gpui::{
-    div, prelude::*, px, Animation, AnimationExt, AnyElement, Context, Div, SharedString, Window,
+    div, prelude::*, px, Animation, AnimationExt, AnyElement, Context, Div, FontWeight,
+    SharedString, Window,
 };
 
 use crate::audio::PlaybackStatus;
 use crate::model::format_duration;
-use crate::{anim, assets, covers, theme, ui, Root};
+use crate::{anim, assets, covers, theme, Root};
 
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
-    // Di Dek Kaset, tab DIPUTAR hanya mengulang judul & cover yang sudah ada di
-    // dek, jadi disembunyikan. Tab ANTREAN tetap bisa dibuka dari player bar.
     if !root.panel_open || (root.dek_terlihat() && root.right_now_playing) {
         return div().w(px(0.0)).h_full();
     }
-    let jumlah = root.queue_items.len();
+    let jumlah = root.queue_items.len() + root.user_queue_items.len();
     let np = root.right_now_playing;
+    let aktif_bg = if theme::mode() == theme::Mode::Dark {
+        theme::panel_3()
+    } else {
+        theme::panel()
+    };
 
-    // Strip tab: NOW PLAYING / ANTREAN n.
     let tab_np = div()
         .id("np-tab-now")
+        .flex_1()
         .cursor_pointer()
-        .px_2p5()
-        .py_1()
-        .rounded(theme::r_micro())
-        .font_family(theme::font_mono())
-        .text_size(theme::ts_label())
-        .font_weight(gpui::FontWeight::BOLD)
-        .when(np, |el| {
-            el.bg(theme::accent()).text_color(theme::accent_ink())
+        .h(px(28.0))
+        .px_3()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(theme::r_pill())
+        .font_family(theme::font_body())
+        .text_size(theme::ts_meta())
+        .font_weight(if np {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
         })
+        .when(np, |el| el.bg(aktif_bg).text_color(theme::ink()))
         .when(!np, |el| {
             el.text_color(theme::muted())
                 .hover(|s| s.text_color(theme::ink()))
@@ -42,24 +50,26 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
             this.right_now_playing = true;
             cx.notify();
         }))
-        .child("DIPUTAR");
+        .child(root.bi("Diputar", "Now Playing"));
 
     let tab_queue = div()
         .id("np-tab-queue")
+        .flex_1()
         .cursor_pointer()
-        .px_2p5()
-        .py_1()
+        .h(px(28.0))
+        .px_3()
         .flex()
-        .flex_row()
         .items_center()
-        .gap_1p5()
-        .rounded(theme::r_micro())
-        .font_family(theme::font_mono())
-        .text_size(theme::ts_label())
-        .font_weight(gpui::FontWeight::BOLD)
-        .when(!np, |el| {
-            el.bg(theme::accent()).text_color(theme::accent_ink())
+        .justify_center()
+        .rounded(theme::r_pill())
+        .font_family(theme::font_body())
+        .text_size(theme::ts_meta())
+        .font_weight(if !np {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
         })
+        .when(!np, |el| el.bg(aktif_bg).text_color(theme::ink()))
         .when(np, |el| {
             el.text_color(theme::muted())
                 .hover(|s| s.text_color(theme::ink()))
@@ -70,47 +80,43 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
             cx.notify();
         }))
         .child(if jumlah > 0 {
-            SharedString::from(format!("ANTREAN {jumlah}"))
+            SharedString::from(format!("{} {jumlah}", root.bi("Antrean", "Queue")))
         } else {
-            SharedString::from("ANTREAN")
+            SharedString::from(root.bi("Antrean", "Queue"))
         });
 
     let header = div()
         .w_full()
         .flex_shrink_0()
         .px_3()
-        .py_2()
+        .pt_3()
+        .pb_2()
         .flex()
         .flex_row()
         .items_center()
         .gap_2()
-        .bg(theme::panel())
-        .border_b_1()
-        .border_color(theme::line())
         .child(
             div()
+                .flex_1()
                 .flex()
                 .flex_row()
                 .items_center()
-                .p(px(2.0))
-                .rounded(theme::r_micro())
+                .p(px(3.0))
+                .rounded(theme::r_pill())
                 .bg(theme::panel_2())
-                .border_1()
-                .border_color(theme::line())
                 .child(tab_np)
                 .child(tab_queue),
         )
-        .child(div().flex_1())
         .child(
             div()
                 .id("np-close")
                 .flex_none()
-                .w(px(24.0))
-                .h(px(24.0))
+                .w(px(28.0))
+                .h(px(28.0))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(theme::r_micro())
+                .rounded(theme::r_md())
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::panel_2()))
                 .on_click(cx.listener(|this, _, _w, cx| {
@@ -127,38 +133,16 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     };
 
     div()
-        .w(px(308.0))
+        .w(px(304.0))
         .h_full()
+        .flex_shrink_0()
+        .rounded(theme::r_panel())
+        .bg(theme::panel())
+        .overflow_hidden()
         .flex()
         .flex_col()
-        .bg(theme::panel())
-        .border_l_1()
-        .border_color(theme::line())
         .child(header)
         .child(body)
-}
-
-/// Chip segmented untuk pemilih mode panel kanan.
-fn mode_chip(id: &'static str, label: &'static str, on: bool) -> gpui::Stateful<Div> {
-    div()
-        .id(id)
-        .cursor_pointer()
-        .h(px(22.0))
-        .px_3()
-        .flex()
-        .items_center()
-        .rounded(theme::r_micro())
-        .text_size(theme::ts_label())
-        .font_family(theme::font_mono())
-        .font_weight(gpui::FontWeight::BOLD)
-        .when(on, |el| {
-            el.bg(theme::panel_3()).text_color(theme::accent_text())
-        })
-        .when(!on, |el| {
-            el.text_color(theme::muted())
-                .hover(|s| s.text_color(theme::ink()))
-        })
-        .child(label)
 }
 
 fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
@@ -166,7 +150,13 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         .selected_track
         .as_ref()
         .map(|t| (t.title.clone(), t.artist.clone()))
-        .unwrap_or_else(|| ("BELUM ADA LAGU".into(), "Pilih lagu untuk mulai".into()));
+        .unwrap_or_else(|| {
+            (
+                root.bi("Belum ada lagu", "No track playing").into(),
+                root.bi("Pilih lagu untuk mulai", "Pick a track to start")
+                    .into(),
+            )
+        });
     let memuat = root
         .selected_track
         .as_ref()
@@ -178,19 +168,18 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         _ => "···",
     };
     let status: String = if memuat {
-        format!("MEMUAT{dots}")
+        format!("{}{dots}", root.bi("Memuat", "Loading"))
     } else {
         match root.audio_snap.status {
-            PlaybackStatus::Playing => "DIPUTAR",
-            PlaybackStatus::Paused => "DIJEDA",
-            PlaybackStatus::Loading => "MEMUAT",
-            PlaybackStatus::Error(_) => "GAGAL",
-            PlaybackStatus::Idle => "SIAP",
+            PlaybackStatus::Playing => root.bi("Diputar", "Playing"),
+            PlaybackStatus::Paused => root.bi("Dijeda", "Paused"),
+            PlaybackStatus::Loading => root.bi("Memuat", "Loading"),
+            PlaybackStatus::Error(_) => root.bi("Gagal", "Error"),
+            PlaybackStatus::Idle => root.bi("Siap", "Ready"),
         }
         .to_string()
     };
     let aktif = root.audio_snap.status == PlaybackStatus::Playing || memuat;
-    let playing = root.audio_snap.status == PlaybackStatus::Playing;
     let is_fav = root
         .selected_track
         .as_ref()
@@ -205,24 +194,22 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
     let cover = if root.selected_track.is_none() {
         div()
             .w_full()
-            .h(px(238.0))
+            .h(px(236.0))
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
-            .gap_3()
+            .gap_2p5()
             .bg(theme::panel_2())
-            .border_1()
-            .border_color(theme::line())
-            .rounded(theme::r_micro())
-            .child(assets::icon("cassette", 46.0, theme::accent_text()))
+            .rounded(theme::r_lg())
+            .child(assets::icon("cassette", 44.0, theme::accent_text()))
             .child(
                 div()
-                    .text_size(theme::ts_label())
-                    .font_family(theme::font_mono())
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(theme::accent_text())
-                    .child("SIAP MEMUTAR"),
+                    .text_size(theme::ts_body())
+                    .font_family(theme::font_display())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::ink())
+                    .child(root.bi("Siap memutar", "Ready to play")),
             )
             .child(
                 div()
@@ -231,23 +218,21 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                     .font_family(theme::font_body())
                     .text_color(theme::muted())
                     .text_center()
-                    .child("[CTRL+K] Cari lagu atau pilih dari koleksi"),
+                    .child(root.bi(
+                        "Tekan Ctrl+K untuk cari lagu atau pilih dari koleksi",
+                        "Press Ctrl+K to search or pick from your library",
+                    )),
             )
     } else {
         let mut box_cover = div()
             .relative()
             .w_full()
-            .h(px(238.0))
-            .rounded(theme::r_micro())
+            .h(px(236.0))
+            .rounded(theme::r_lg())
             .overflow_hidden()
-            .border_1()
-            .border_color(theme::line())
             .bg(theme::panel_2());
         if let Some(trk) = &root.selected_track {
             box_cover = box_cover.child(covers::art_fill(&trk.video_id, &trk.title, &root.covers));
-            if aktif && root.animations_enabled && root.accent_visual {
-                box_cover = box_cover.child(anim::corner_brackets(theme::accent()));
-            }
         }
         box_cover
     };
@@ -277,22 +262,68 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         aksi = aksi
             .child(
                 div()
+                    .id("np-lyrics")
+                    .flex_1()
+                    .cursor_pointer()
+                    .h(px(34.0))
+                    .px_3()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap_1p5()
+                    .rounded(theme::r_md())
+                    .bg(theme::panel_2())
+                    .text_size(theme::ts_meta())
+                    .font_family(theme::font_body())
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::ink())
+                    .hover(|s| s.bg(theme::panel_3()))
+                    .on_click(cx.listener(|this, _, _w, cx| this.buka_lirik_lebar(cx)))
+                    .child(assets::icon("lyrics", 14.0, theme::accent_text()))
+                    .child(root.bi("Lirik", "Lyrics")),
+            )
+            .child(
+                div()
+                    .id("np-kaset")
+                    .flex_1()
+                    .h(px(34.0))
+                    .px_3()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap_1p5()
+                    .rounded(theme::r_md())
+                    .bg(theme::panel_2())
+                    .text_size(theme::ts_meta())
+                    .font_family(theme::font_body())
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::ink())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::panel_3()))
+                    .on_click(cx.listener(|this, _, _w, cx| this.buka_kaset(cx)))
+                    .child(assets::icon("cassette", 14.0, theme::accent_text()))
+                    .child(root.bi("Dek Kaset", "Tape Deck")),
+            )
+            .child(
+                div()
                     .id("np-fav")
                     .cursor_pointer()
-                    .w(px(30.0))
-                    .h(px(30.0))
+                    .w(px(34.0))
+                    .h(px(34.0))
+                    .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(theme::r_micro())
-                    .border_1()
-                    .border_color(theme::line())
+                    .rounded(theme::r_md())
+                    .bg(theme::panel_2())
                     .hover(|s| s.bg(theme::panel_3()))
                     .child(assets::icon(
                         if is_fav { "heart-filled" } else { "heart" },
                         15.0,
                         if is_fav {
-                            theme::accent_text()
+                            theme::heart()
                         } else {
                             theme::muted()
                         },
@@ -305,131 +336,110 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 div()
                     .id("np-add")
                     .cursor_pointer()
-                    .w(px(30.0))
-                    .h(px(30.0))
+                    .w(px(34.0))
+                    .h(px(34.0))
+                    .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(theme::r_micro())
-                    .border_1()
-                    .border_color(theme::line())
+                    .rounded(theme::r_md())
+                    .bg(theme::panel_2())
                     .hover(|s| s.bg(theme::panel_3()))
                     .child(assets::icon(
                         if sudah { "check" } else { "plus" },
                         15.0,
-                        if sudah {
-                            theme::accent_text()
-                        } else {
-                            theme::muted()
-                        },
+                        if sudah { theme::ok() } else { theme::muted() },
                     ))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.open_picker(t_add.clone(), w, cx);
                     })),
-            )
-            .child(
-                div()
-                    .id("np-lyrics")
-                    .cursor_pointer()
-                    .h(px(30.0))
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .rounded(theme::r_micro())
-                    .border_1()
-                    .border_color(theme::line())
-                    .text_size(theme::ts_label())
-                    .font_family(theme::font_mono())
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(theme::accent_text())
-                    .hover(|s| s.bg(theme::panel_3()).text_color(theme::ink()))
-                    .on_click(cx.listener(|this, _, _w, cx| this.buka_lirik_lebar(cx)))
-                    .child("LIRIK"),
-            )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .id("np-kaset")
-                    .w(px(30.0))
-                    .h(px(30.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(theme::r_micro())
-                    .border_1()
-                    .border_color(theme::line())
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme::panel_3()))
-                    .on_click(cx.listener(|this, _, _w, cx| this.buka_kaset(cx)))
-                    .child(assets::icon("cassette", 15.0, theme::accent_text())),
             );
     }
 
-    let kartu = ui::surface_card()
+    let info_lagu = div()
+        .flex()
+        .flex_col()
         .gap_3()
         .child(cover)
         .child(
             div()
                 .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_size(theme::ts_title())
-                        .line_height(px(19.0))
-                        .font_family(theme::font_display())
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(theme::ink())
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .line_clamp(1)
-                        .child(SharedString::from(judul)),
-                )
-                .child(
-                    div()
-                        .text_size(theme::ts_meta())
-                        .font_family(theme::font_body())
-                        .text_color(theme::muted())
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .line_clamp(1)
-                        .child(SharedString::from(artis)),
-                ),
-        )
-        .child(
-            div()
-                .flex()
                 .flex_row()
-                .items_center()
+                .items_start()
+                .justify_between()
                 .gap_2()
                 .child(
                     div()
-                        .text_size(theme::ts_label())
-                        .font_family(theme::font_mono())
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(theme::muted())
-                        .child("STATUS"),
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_size(theme::ts_title())
+                                .line_height(px(21.0))
+                                .font_family(theme::font_display())
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme::ink())
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .line_clamp(1)
+                                .child(SharedString::from(judul)),
+                        )
+                        .child(
+                            div()
+                                .id("np-artist-link")
+                                .cursor_pointer()
+                                .text_size(theme::ts_meta())
+                                .font_family(theme::font_body())
+                                .text_color(theme::muted())
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .line_clamp(1)
+                                .hover(|s| s.text_color(theme::accent_text()))
+                                .on_click(cx.listener(|this, _, _w, cx| {
+                                    if let Some(t) = this.selected_track.clone() {
+                                        this.buka_artis(&t.artist, cx);
+                                    }
+                                }))
+                                .child(SharedString::from(artis)),
+                        ),
                 )
-                .child(div().flex_1().h(px(1.0)).bg(theme::line()))
-                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(if aktif {
-                    theme::accent()
-                } else {
-                    theme::muted()
-                }))
                 .child(
                     div()
-                        .text_size(theme::ts_label())
-                        .font_family(theme::font_mono())
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(if aktif {
-                            theme::accent_text()
+                        .flex_none()
+                        .px_2()
+                        .h(px(22.0))
+                        .rounded(theme::r_pill())
+                        .bg(if aktif {
+                            theme::accent_soft()
                         } else {
-                            theme::muted()
+                            theme::panel_2()
                         })
-                        .child(SharedString::from(status)),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(if aktif {
+                            theme::accent()
+                        } else {
+                            theme::dim()
+                        }))
+                        .child(
+                            div()
+                                .text_size(theme::ts_label())
+                                .font_family(theme::font_body())
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(if aktif {
+                                    theme::accent_text()
+                                } else {
+                                    theme::muted()
+                                })
+                                .child(SharedString::from(status)),
+                        ),
                 ),
         )
-        // Gagal: jelaskan apa yang bisa dilakukan, tidak hanya "GAGAL".
         .when_some(
             match &root.audio_snap.status {
                 PlaybackStatus::Error(galat) => Some(crate::init::pesan_gagal_putar(galat)),
@@ -438,17 +448,17 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             |el, pesan| {
                 el.child(
                     div()
+                        .px_2p5()
+                        .py_2()
+                        .rounded(theme::r_md())
+                        .bg(theme::panel_2())
                         .text_size(theme::ts_label())
                         .font_family(theme::font_body())
-                        .text_color(theme::muted())
+                        .text_color(theme::danger())
                         .child(pesan),
                 )
             },
         )
-        .when(aktif && root.animations_enabled, |el| {
-            el.child(anim::cassette_telemetry_strip(root.anim_phase, playing))
-        })
-        .child(ui::card_rule())
         .child(aksi);
 
     div()
@@ -456,29 +466,13 @@ fn now_playing(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         .flex_1()
         .min_h(px(0.0))
         .overflow_y_scroll()
-        .p_3()
+        .px_3()
+        .pb_3()
+        .pt_1()
         .flex()
         .flex_col()
         .gap_3()
-        .child(
-            div().flex().justify_center().child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .p(px(2.0))
-                    .rounded(theme::r_micro())
-                    .bg(theme::panel_2())
-                    .border_1()
-                    .border_color(theme::line())
-                    .child(mode_chip("np-mode-cover", "COVER", true))
-                    .child(
-                        mode_chip("np-mode-deck", "DEK KASET", false)
-                            .on_click(cx.listener(|this, _, _w, cx| this.buka_kaset(cx))),
-                    ),
-            ),
-        )
-        .child(kartu)
+        .child(info_lagu)
         .child(live_lyrics_card(root, cx))
         .child(up_next_card(root, cx))
         .into_any_element()
@@ -492,11 +486,9 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
         .flex_col()
         .gap_2()
         .p_3()
-        .rounded(theme::r_micro())
+        .rounded(theme::r_lg())
         .bg(theme::panel_2())
-        .border_1()
-        .border_color(theme::line())
-        .hover(|s| s.border_color(theme::accent()))
+        .hover(|s| s.bg(theme::panel_3()))
         .on_click(cx.listener(|this, _, _w, cx| this.buka_lirik_lebar(cx)))
         .child(
             div()
@@ -507,17 +499,17 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
                 .child(
                     div()
                         .text_size(theme::ts_label())
-                        .font_family(theme::font_mono())
-                        .font_weight(gpui::FontWeight::BOLD)
+                        .font_family(theme::font_body())
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::accent_text())
-                        .child("LIRIK LANGSUNG"),
+                        .child(root.bi("Lirik langsung", "Live lyrics")),
                 )
                 .child(
                     div()
                         .text_size(theme::ts_label())
-                        .font_family(theme::font_mono())
+                        .font_family(theme::font_body())
                         .text_color(theme::muted())
-                        .child("BUKA →"),
+                        .child(root.bi("Buka →", "Open →")),
                 ),
         );
 
@@ -525,10 +517,10 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
         if p.lines.is_empty() {
             return kartu.child(
                 div()
-                    .text_size(theme::ts_label())
+                    .text_size(theme::ts_meta())
                     .font_family(theme::font_body())
                     .text_color(theme::muted())
-                    .child("Belum ada lirik."),
+                    .child(root.bi("Belum ada lirik.", "No lyrics yet.")),
             );
         }
         let aktif = root.lyrics_active.unwrap_or(0).min(p.lines.len() - 1);
@@ -545,31 +537,42 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
                 None
             };
             let (warna, ukuran, tebal) = match offset {
-                -1 => (theme::muted(), 11.5, false),
                 0 => (theme::ink(), 13.5, true),
-                _ => (theme::muted(), 11.5, false),
+                _ => (theme::muted(), 12.0, false),
             };
-            let mut baris_el = div().flex().flex_col().gap(px(2.0)).child(
-                div()
-                    .text_size(px(ukuran))
-                    .line_height(px(ukuran * 1.35))
-                    .font_family(theme::font_body())
-                    .font_weight(if tebal {
-                        gpui::FontWeight::BOLD
-                    } else {
-                        gpui::FontWeight::NORMAL
-                    })
-                    .text_color(warna)
-                    .child(SharedString::from(line.text.clone())),
-            );
+            let mut baris_el = div()
+                .flex_shrink_0()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .text_size(px(ukuran))
+                        .line_height(px(ukuran * 1.38))
+                        .font_family(if tebal {
+                            theme::font_display()
+                        } else {
+                            theme::font_body()
+                        })
+                        .font_weight(if tebal {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(warna)
+                        .child(SharedString::from(line.text.clone())),
+                );
             if let Some(rom) = roman {
                 let rom_size = (ukuran - 1.5).max(11.0);
                 baris_el = baris_el.child(
                     div()
+                        .min_w(px(0.0))
                         .text_size(px(rom_size))
-                        .line_height(px(rom_size * 1.3))
-                        .font_family(theme::font_mono())
-                        .text_color(theme::muted())
+                        .line_height(px(rom_size * 1.32))
+                        .font_family(theme::font_body())
+                        .text_color(theme::dim())
                         .child(SharedString::from(rom.clone())),
                 );
             }
@@ -580,10 +583,10 @@ fn live_lyrics_card(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> 
 
     kartu.child(
         div()
-            .text_size(theme::ts_label())
+            .text_size(theme::ts_meta())
             .font_family(theme::font_body())
             .text_color(theme::muted())
-            .child("CARI LIRIK"),
+            .child(root.bi("Klik untuk membuka lirik", "Click to open lyrics")),
     )
 }
 
@@ -598,10 +601,8 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
         .flex_col()
         .gap_2()
         .p_3()
-        .rounded(theme::r_micro())
+        .rounded(theme::r_lg())
         .bg(theme::panel_2())
-        .border_1()
-        .border_color(theme::line())
         .child(
             div()
                 .flex()
@@ -611,25 +612,25 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
                 .child(
                     div()
                         .text_size(theme::ts_label())
-                        .font_family(theme::font_mono())
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(theme::accent_text())
-                        .child("BERIKUTNYA"),
+                        .font_family(theme::font_body())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::muted())
+                        .child(root.bi("Berikutnya", "Up next")),
                 )
                 .child(
                     div()
                         .id("np-open-queue")
                         .cursor_pointer()
                         .text_size(theme::ts_label())
-                        .font_family(theme::font_mono())
-                        .text_color(theme::muted())
-                        .hover(|s| s.text_color(theme::accent_text()))
+                        .font_family(theme::font_body())
+                        .text_color(theme::accent_text())
+                        .hover(|s| s.opacity(0.8))
                         .on_click(cx.listener(|this, _, _w, cx| {
                             this.right_now_playing = false;
                             this.panel_tab = crate::queue_panel::PanelTab::Queue;
                             cx.notify();
                         }))
-                        .child("ANTREAN →"),
+                        .child(root.bi("Antrean →", "Queue →")),
                 ),
         );
 
@@ -645,24 +646,30 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_2()
-                .py_1()
-                .rounded(theme::r_micro())
+                .gap_2p5()
+                .p_1p5()
+                .rounded(theme::r_md())
                 .hover(|s| s.bg(theme::panel_3()))
                 .on_click(cx.listener(move |this, _, _w, cx| this.queue_play(t_play, cx)))
-                .child(covers::art(38.0, &trk.video_id, &trk.title, &root.covers))
+                .child(
+                    div()
+                        .flex_none()
+                        .rounded(theme::r_sm())
+                        .overflow_hidden()
+                        .child(covers::art(38.0, &trk.video_id, &trk.title, &root.covers)),
+                )
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.0))
                         .flex()
                         .flex_col()
-                        .gap_1()
+                        .gap_0p5()
                         .child(
                             div()
-                                .text_size(theme::ts_body())
+                                .text_size(theme::ts_meta())
                                 .font_family(theme::font_body())
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme::ink())
                                 .overflow_hidden()
                                 .whitespace_nowrap()
@@ -684,7 +691,7 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
                     div()
                         .text_size(theme::ts_label())
                         .font_family(theme::font_mono())
-                        .text_color(theme::muted())
+                        .text_color(theme::dim())
                         .child(SharedString::from(format_duration(trk.duration_ms))),
                 ),
         );
@@ -692,10 +699,10 @@ fn up_next_card(root: &Root, cx: &mut Context<Root>) -> Div {
     if root.queue_items.len() <= start {
         kartu = kartu.child(
             div()
-                .text_size(theme::ts_label())
+                .text_size(theme::ts_meta())
                 .font_family(theme::font_body())
                 .text_color(theme::muted())
-                .child("Tidak ada lagu berikutnya."),
+                .child(root.bi("Tidak ada lagu berikutnya.", "No upcoming tracks.")),
         );
     }
     kartu

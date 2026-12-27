@@ -159,12 +159,18 @@ impl Root {
                 self.saved_dirty = true;
                 self.jadwalkan_auto_sync();
                 if let Some(pl) = self.load.playlists.iter().find(|p| p.id == pid) {
-                    self.show_toast(format!("Ditambahkan ke {}", pl.name), ToastKind::Ok);
+                    self.show_toast(
+                        format!("{} {}", self.bi("Ditambahkan ke", "Added to"), pl.name),
+                        ToastKind::Ok,
+                    );
                 }
                 self.close_overlay(cx);
             }
             Err(e) => {
-                self.show_toast(format!("Gagal: {e}"), ToastKind::Danger);
+                self.show_toast(
+                    format!("{}: {e}", self.bi("Gagal", "Failed")),
+                    ToastKind::Danger,
+                );
                 cx.notify();
             }
         }
@@ -179,7 +185,8 @@ impl Root {
         };
         let name = new_name.trim().to_string();
         if name.is_empty() {
-            self.show_toast("Nama playlist belum diisi", ToastKind::Danger);
+            let msg = self.bi("Nama playlist belum diisi", "Please enter a playlist name");
+            self.show_toast(msg, ToastKind::Danger);
             cx.notify();
             return;
         }
@@ -188,10 +195,19 @@ impl Root {
             Ok(pl) => {
                 let t = trk.to_track();
                 if let Err(e) = db::playlist::add_track(&self.state.db, pl.id, &t) {
-                    self.show_toast(format!("Gagal: {e}"), ToastKind::Danger);
+                    self.show_toast(
+                        format!("{}: {e}", self.bi("Gagal", "Failed")),
+                        ToastKind::Danger,
+                    );
                 } else {
                     crate::seasonal_ui::catat_interaksi_harian(&self.state.db);
-                    self.show_toast(format!("Dibuat & ditambahkan ke {name}"), ToastKind::Ok);
+                    self.show_toast(
+                        format!(
+                            "{} {name}",
+                            self.bi("Dibuat & ditambahkan ke", "Created & added to")
+                        ),
+                        ToastKind::Ok,
+                    );
                 }
                 self.load = muat_playlist(&self.state);
                 self.saved_dirty = true;
@@ -199,7 +215,13 @@ impl Root {
                 self.close_overlay(cx);
             }
             Err(e) => {
-                self.show_toast(format!("Gagal membuat playlist: {e}"), ToastKind::Danger);
+                self.show_toast(
+                    format!(
+                        "{}: {e}",
+                        self.bi("Gagal membuat playlist", "Failed to create playlist")
+                    ),
+                    ToastKind::Danger,
+                );
                 cx.notify();
             }
         }
@@ -216,49 +238,121 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let focus = cx.focus_handle();
+        let name_focus = cx.focus_handle().tab_stop(true);
+        let bio_focus = cx.focus_handle().tab_stop(true);
         let caret = text_input::Caret::di_akhir(&current_name);
-        focus.focus(window);
+        let bio = self.profile_bio.clone();
+        let bio_caret = text_input::Caret::di_akhir(&bio);
+        name_focus.focus(window);
         self.overlay = Some(Overlay::EditProfileName {
             name: current_name,
             caret,
-            focus,
+            focus: name_focus,
+            bio,
+            bio_caret,
+            bio_focus,
+            field: EditField::Name,
         });
         cx.notify();
     }
 
-    pub(crate) fn profile_name_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+    pub(crate) fn profile_edit_focus(
+        &mut self,
+        target: EditField,
+        handle: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        handle.focus(window);
+        if let Some(Overlay::EditProfileName { field, .. }) = &mut self.overlay {
+            *field = target;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn profile_name_key(
+        &mut self,
+        target: EditField,
+        ev: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if ev.keystroke.key == "tab" {
+            self.fokus_tab(ev.keystroke.modifiers.shift, window, cx);
+            return;
+        }
         use text_input::Aksi;
         let aksi = {
-            let Some(Overlay::EditProfileName { name, caret, .. }) = &mut self.overlay else {
+            let Some(Overlay::EditProfileName {
+                name,
+                caret,
+                bio,
+                bio_caret,
+                ..
+            }) = &mut self.overlay
+            else {
                 return;
             };
-            text_input::kunci(name, caret, &ev.keystroke, 60)
+            match target {
+                EditField::Name => text_input::kunci(name, caret, &ev.keystroke, 60),
+                EditField::Desc => text_input::kunci(bio, bio_caret, &ev.keystroke, 120),
+            }
         };
         match aksi {
             Aksi::Batal => self.close_overlay(cx),
             Aksi::Kirim => self.save_profile_name(cx),
+            Aksi::Salin(t) | Aksi::Potong(t) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                cx.notify();
+            }
+            Aksi::Tempel => {
+                if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                    if let Some(Overlay::EditProfileName {
+                        name,
+                        caret,
+                        bio,
+                        bio_caret,
+                        ..
+                    }) = &mut self.overlay
+                    {
+                        match target {
+                            EditField::Name => text_input::sisip(name, caret, t.trim(), 60),
+                            EditField::Desc => text_input::sisip(bio, bio_caret, t.trim(), 120),
+                        }
+                    }
+                }
+                cx.notify();
+            }
             _ => cx.notify(),
         }
     }
 
     pub(crate) fn save_profile_name(&mut self, cx: &mut Context<Self>) {
-        let Some(Overlay::EditProfileName { name, .. }) = &self.overlay else {
+        let Some(Overlay::EditProfileName { name, bio, .. }) = &self.overlay else {
             return;
         };
         let clean = name.trim().to_string();
+        let clean_bio = bio.trim().to_string();
         if clean.is_empty() {
-            self.show_toast("Nama tampilan tidak boleh kosong", ToastKind::Danger);
+            let msg = self.bi(
+                "Nama tampilan tidak boleh kosong",
+                "Display name cannot be empty",
+            );
+            self.show_toast(msg, ToastKind::Danger);
             cx.notify();
             return;
         }
         let _ = db::set_setting(&self.state.db, "profile.display_name", &clean);
         let _ = db::set_setting(&self.state.db, "profil_nama", &clean);
+        let _ = db::set_setting(&self.state.db, "profile.bio", &clean_bio);
+        self.profile_display_name = Some(clean.clone());
+        self.profile_bio = clean_bio;
         if let Some(sesi) = self.auth.session.as_mut() {
-            sesi.name = clean.clone();
+            sesi.name = clean;
         }
         self.jadwalkan_auto_sync();
-        self.show_toast("Nama tampilan diperbarui", ToastKind::Ok);
+        let msg = self.bi("Profil diperbarui", "Profile updated");
+        self.show_toast(msg, ToastKind::Ok);
         self.close_overlay(cx);
     }
 
@@ -404,7 +498,11 @@ impl Root {
             return;
         };
         if name.trim().is_empty() {
-            self.show_toast("Nama playlist tidak boleh kosong", ToastKind::Danger);
+            let msg = self.bi(
+                "Nama playlist tidak boleh kosong",
+                "Playlist name cannot be empty",
+            );
+            self.show_toast(msg, ToastKind::Danger);
             cx.notify();
             return;
         }
@@ -425,11 +523,15 @@ impl Root {
                         };
                     }
                 }
-                self.show_toast("Playlist diperbarui", ToastKind::Ok);
+                let msg = self.bi("Playlist diperbarui", "Playlist updated");
+                self.show_toast(msg, ToastKind::Ok);
                 self.close_overlay(cx);
             }
             Err(e) => {
-                self.show_toast(format!("Gagal menyimpan: {e}"), ToastKind::Danger);
+                self.show_toast(
+                    format!("{}: {e}", self.bi("Gagal menyimpan", "Failed to save")),
+                    ToastKind::Danger,
+                );
                 cx.notify();
             }
         }

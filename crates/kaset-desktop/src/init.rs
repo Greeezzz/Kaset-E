@@ -85,7 +85,13 @@ impl Root {
                         root.sleep_deadline = None;
                         root.sleep_end_of_track = false;
                         root.pause_if_playing();
-                        root.show_toast("Sleep timer selesai — pemutaran dijeda", ToastKind::Info);
+                        root.show_toast(
+                            root.bi(
+                                "Sleep timer selesai — pemutaran dijeda",
+                                "Sleep timer ended — playback paused",
+                            ),
+                            ToastKind::Info,
+                        );
                         cx.notify();
                     }
                 }
@@ -306,13 +312,20 @@ impl Root {
                             }
                             ulang::Keputusan::Menyerah => {
                                 root.show_toast(
-                                    "Pemutaran berhenti: lagu gagal diulang beberapa kali. \
-                                     Cek internet, lalu tekan putar.",
+                                    root.bi(
+                                        "Pemutaran berhenti: lagu gagal diulang beberapa kali. \
+                                         Cek internet, lalu tekan putar.",
+                                        "Playback stopped: track failed to retry several times. \
+                                         Check your internet, then press play.",
+                                    ),
                                     ToastKind::Danger,
                                 );
                             }
                             ulang::Keputusan::Tampilkan => {
-                                root.show_toast(pesan_gagal_putar(err), ToastKind::Danger);
+                                root.show_toast(
+                                    pesan_gagal_putar_lokal(err, root.bahasa_aktif()),
+                                    ToastKind::Danger,
+                                );
                                 if err.contains("Perangkat audio") {
                                     // Tanpa perangkat: tetap JEDA di posisi lagu
                                     // (bukan galat yang membuang posisi).
@@ -352,7 +365,13 @@ impl Root {
                         root.sleep_end_of_track = false;
                         root.sleep_deadline = None;
                         root.pause_if_playing();
-                        root.show_toast("Sleep timer selesai — pemutaran dijeda", ToastKind::Info);
+                        root.show_toast(
+                            root.bi(
+                                "Sleep timer selesai — pemutaran dijeda",
+                                "Sleep timer ended — playback paused",
+                            ),
+                            ToastKind::Info,
+                        );
                         cx.notify();
                     } else {
                         if root.state.with_queue(|q| q.repeat() != RepeatMode::Off) {
@@ -388,7 +407,10 @@ impl Root {
                     let prog = root.form_progress.lock().ok().map(|p| *p);
                     if let Some((selesai, total)) = prog {
                         if total > 0 && selesai < total {
-                            let msg = format!("Mencocokkan {selesai}/{total}…");
+                            let msg = format!(
+                                "{} {selesai}/{total}…",
+                                root.bi("Mencocokkan", "Matching")
+                            );
                             if root.form_status.as_deref() != Some(msg.as_str()) {
                                 root.form_status = Some(msg);
                                 cx.notify();
@@ -537,16 +559,28 @@ impl Root {
                         match res {
                             Ok(t) => {
                                 root.lyrics_trans_lines = t.lines;
-                                let bahasa = if root.lyrics_lang == "en" {
-                                    "Inggris"
-                                } else {
-                                    "Indonesia"
-                                };
-                                root.show_fs_toast(format!("Lirik sudah dalam bahasa {bahasa}"));
+                                if t.same_language {
+                                    let msg = if t.target_lang == "en" {
+                                        root.bi(
+                                            "Lirik sudah dalam bahasa Inggris",
+                                            "Lyrics are already in English",
+                                        )
+                                    } else {
+                                        root.bi(
+                                            "Lirik sudah dalam bahasa Indonesia",
+                                            "Lyrics are already in Indonesian",
+                                        )
+                                    };
+                                    root.show_fs_toast(msg);
+                                }
                             }
                             Err(e) => {
-                                root.show_fs_toast(format!("Terjemahan gagal: {e}"));
-                                root.show_toast(format!("Terjemahan gagal: {e}"), ToastKind::Danger)
+                                let msg = format!(
+                                    "{}: {e}",
+                                    root.bi("Terjemahan gagal", "Translation failed")
+                                );
+                                root.show_fs_toast(msg.clone());
+                                root.show_toast(msg, ToastKind::Danger)
                             }
                         }
                         cx.notify();
@@ -565,9 +599,10 @@ impl Root {
                         match res {
                             Ok(v) => {
                                 root.lyrics_search_msg = Some(if v.is_empty() {
-                                    "Tidak ada kandidat.".to_string()
+                                    root.bi("Tidak ada kandidat.", "No candidates found.")
+                                        .to_string()
                                 } else {
-                                    format!("{} kandidat", v.len())
+                                    format!("{} {}", v.len(), root.bi("kandidat", "candidates"))
                                 });
                                 root.lyrics_search_results = v;
                             }
@@ -602,8 +637,10 @@ impl Root {
 
         // Preferensi tersimpan (tema, aksen visual) dipulihkan sebelum render.
         let mut tema_awal = theme::mode();
-        let mut aksen = true;
-        let mut aksen_garis = true;
+        // Clean Modern menonaktifkan dekorasi taktis lama (grid, garis aksen, sudut cover)
+        // termasuk bagi pengguna yang sebelumnya menyimpan `"1"` di SQLite.
+        let aksen = false;
+        let aksen_garis = false;
         // Default ikut setting OS; preferensi tersimpan (KEY_ANIM) menimpanya.
         let mut anim_awal = anim::os_animasi_aktif();
         if let Ok(Some(t)) = db::get_setting(&state.db, settings_view::KEY_TEMA) {
@@ -613,29 +650,29 @@ impl Root {
                 _ => {}
             }
         }
-        if let Ok(Some(v)) = db::get_setting(&state.db, settings_view::KEY_AKSEN) {
-            aksen = !matches!(v.trim(), "0" | "false" | "off");
-        }
-        if let Ok(Some(v)) = db::get_setting(&state.db, settings_view::KEY_GARIS) {
-            aksen_garis = !matches!(v.trim(), "0" | "false" | "off");
-        }
         if let Ok(Some(v)) = db::get_setting(&state.db, settings_view::KEY_ANIM) {
             anim_awal = !matches!(v.trim(), "0" | "false" | "off");
         }
         theme::set_mode(tema_awal);
-        covers::set_ticks(aksen);
+        covers::set_ticks(false);
 
         // Audio engine: preferensi berlaku sejak lagu pertama.
         let audio_cfg = kaset_core::audio_dsp::muat(&state.db);
         audio.atur_audio(&audio_cfg);
 
-        // D3: preferensi bahasa/grid + cek rilis latar (silent bila offline).
+        // D3: preferensi bahasa + cek rilis latar (silent bila offline).
         let bahasa_awal = kaset_core::i18n::muat(&state.db);
-        let grid_awal = db::get_setting(&state.db, settings_view::KEY_GRID)
+        let grid_awal = false;
+        let lyrics_autohide_right_awal = db::get_setting(&state.db, "ui.lyrics_autohide_right")
             .ok()
             .flatten()
             .map(|v| !matches!(v.trim(), "0" | "false" | "off"))
             .unwrap_or(true);
+        let sidebar_collapsed_awal = db::get_setting(&state.db, "ui.sidebar_collapsed")
+            .ok()
+            .flatten()
+            .map(|v| matches!(v.trim(), "1" | "true" | "on"))
+            .unwrap_or(false);
         let rpc_awal = db::get_setting(&state.db, settings_view::KEY_RPC)
             .ok()
             .flatten()
@@ -665,6 +702,8 @@ impl Root {
             .flatten()
             .map(|v| v != "false" && v != "0")
             .unwrap_or(true);
+        let lyrics_trans_mode_awal =
+            kaset_core::lyrics::translate::load_translation_mode(&state.db);
         let mini_lyrics_awal = db::get_setting(&state.db, "mini.lyrics")
             .ok()
             .flatten()
@@ -749,7 +788,8 @@ impl Root {
             lyrics_offset: 0,
             lyrics_tools: false,
             lyrics_roman: lyrics_roman_awal,
-            lyrics_trans: false,
+            lyrics_trans_mode: lyrics_trans_mode_awal,
+            lyrics_resolved_target: None,
             lyrics_trans_loading: false,
             lyrics_roman_lines: Vec::new(),
             lyrics_trans_lines: Vec::new(),
@@ -792,6 +832,13 @@ impl Root {
             stats_bulan_aktif: None,
             stats_rekap: None,
             recap_remote_cfg: kaset_core::remote_config::RecapRemoteConfig::default(),
+            profile_stats: None,
+            profile_rewards: kaset_core::seasonal_event::ProfileRewards::default(),
+            profile_display_name: None,
+            profile_bio: String::new(),
+            profile_equipped_title: None,
+            profile_pinned_playlists: Vec::new(),
+            profile_pin_picker_open: false,
             mix: None,
             otp: None,
             bahasa: bahasa_awal,
@@ -831,6 +878,8 @@ impl Root {
             search_force_closed: false,
             create_menu: false,
             lyrics_open: false,
+            lyrics_autohide_right: lyrics_autohide_right_awal,
+            lyrics_prev_panel_open: None,
             vol_drag: false,
             audio_cfg,
             transisi: Default::default(),
@@ -838,6 +887,7 @@ impl Root {
             eq_drag: None,
             eq_bounds: crate::audio_panel::batas_rel_baru(),
             sidebar_width: sidebar_width_awal,
+            sidebar_collapsed: sidebar_collapsed_awal,
             sidebar_resizing: false,
             sidebar_handle_hover: false,
             home_recs: Vec::new(),
@@ -868,7 +918,6 @@ impl Root {
             sort_bounds: player_bar::bounds_slot(),
             suppress_click_until: None,
             lyrics_fs_toast: None,
-            lyrics_lang: "id".to_string(),
             lyrics_menu_open: false,
             lyrics_fs_size: 1,
             lyrics_dim: false,
@@ -994,25 +1043,65 @@ impl Root {
 
 /// Galat pemutaran dalam bahasa orang biasa: apa yang terjadi + harus apa.
 /// Rincian teknisnya tetap masuk log.
-pub(crate) fn pesan_gagal_putar(galat: &str) -> &'static str {
+pub(crate) fn pesan_gagal_putar_lokal(
+    galat: &str,
+    bahasa: kaset_core::i18n::Bahasa,
+) -> &'static str {
     let ada = |kata: &str| galat.contains(kata);
     if ada("Perangkat audio") {
-        "Speaker atau headset tidak terdeteksi. Cek sambungannya, lalu tekan putar lagi."
+        crate::ui::bi(
+            bahasa,
+            "Speaker atau headset tidak terdeteksi. Cek sambungannya, lalu tekan putar lagi.",
+            "No speaker or headphones detected. Check your audio connection and press play again.",
+        )
     } else if ada("[usia]") || ada("dibatasi") {
-        "Lagu ini dibatasi YouTube (wajib login). Coba versi lain."
+        crate::ui::bi(
+            bahasa,
+            "Lagu ini dibatasi YouTube (wajib login). Coba versi lain.",
+            "This track is age-restricted on YouTube. Try another version.",
+        )
     } else if ada("[privat]") {
-        "Video lagu ini privat. Coba versi lain."
+        crate::ui::bi(
+            bahasa,
+            "Video lagu ini privat. Coba versi lain.",
+            "This track's video is private. Try another version.",
+        )
     } else if ada("[wilayah]") {
-        "Lagu ini tidak tersedia di wilayah kamu. Coba versi lain."
+        crate::ui::bi(
+            bahasa,
+            "Lagu ini tidak tersedia di wilayah kamu. Coba versi lain.",
+            "This track isn't available in your region. Try another version.",
+        )
     } else if ada("[dihapus]") {
-        "Videonya sudah dihapus dari YouTube. Coba versi lain."
+        crate::ui::bi(
+            bahasa,
+            "Videonya sudah dihapus dari YouTube. Coba versi lain.",
+            "This video was removed from YouTube. Try another version.",
+        )
     } else if ada("[bot]") {
-        "YouTube sedang minta verifikasi. Tunggu sebentar, lalu coba lagi."
+        crate::ui::bi(
+            bahasa,
+            "YouTube sedang minta verifikasi. Tunggu sebentar, lalu coba lagi.",
+            "YouTube requested verification. Wait a moment and try again.",
+        )
     } else if ada("[jaringan]") || ada("Stream HTTP") {
-        "Lagu belum bisa diputar. Cek internet kamu, lalu tekan putar lagi."
+        crate::ui::bi(
+            bahasa,
+            "Lagu belum bisa diputar. Cek internet kamu, lalu tekan putar lagi.",
+            "Couldn't play this track. Check your internet connection and try again.",
+        )
     } else {
-        "Lagu ini tidak bisa diputar. Coba lagi atau pilih versi lain."
+        crate::ui::bi(
+            bahasa,
+            "Lagu ini tidak bisa diputar. Coba lagi atau pilih versi lain.",
+            "This track couldn't be played. Try again or pick another version.",
+        )
     }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn pesan_gagal_putar(galat: &str) -> &'static str {
+    pesan_gagal_putar_lokal(galat, kaset_core::i18n::Bahasa::Id)
 }
 
 /// Galat resolver bisa memuat rincian per client yang sangat panjang (tetap

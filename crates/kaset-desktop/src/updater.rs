@@ -99,8 +99,13 @@ impl Root {
             return;
         };
         let (Some(aset), Some(cs)) = (info.aset.clone(), info.checksum.clone()) else {
-            self.update_status =
-                Some("Rilis ini tidak menyediakan checksum SHA-256; unduhan dibatalkan.".into());
+            self.update_status = Some(
+                self.bi(
+                    "Rilis ini tidak menyediakan checksum SHA-256; unduhan dibatalkan.",
+                    "This release has no SHA-256 checksum; download cancelled.",
+                )
+                .into(),
+            );
             cx.notify();
             return;
         };

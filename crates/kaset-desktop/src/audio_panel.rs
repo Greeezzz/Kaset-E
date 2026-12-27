@@ -170,12 +170,21 @@ impl Root {
     /// Teks info normalisasi untuk lagu aktif.
     pub(crate) fn info_normalisasi(&self) -> String {
         if !self.audio_cfg.normalisasi {
-            return "NONAKTIF".to_string();
+            return self.bi("Nonaktif", "Off").to_string();
         }
         match self.audio_snap.loudness_db {
-            Some(l) => format!("LAGU INI: {:+.1} dB", gain_normalisasi_db(Some(l))),
-            None if self.selected_track.is_some() => "LAGU INI: DATA TIDAK ADA (0 dB)".to_string(),
-            None => "BELUM ADA LAGU".to_string(),
+            Some(l) => format!(
+                "{}: {:+.1} dB",
+                self.bi("Lagu ini", "This track"),
+                gain_normalisasi_db(Some(l))
+            ),
+            None if self.selected_track.is_some() => self
+                .bi(
+                    "Lagu ini: data tidak ada (0 dB)",
+                    "This track: no data (0 dB)",
+                )
+                .to_string(),
+            None => self.bi("Belum ada lagu", "No track playing").to_string(),
         }
     }
 }
@@ -260,7 +269,7 @@ fn slider(i: usize, root: &Root, cx: &mut Context<Root>) -> Div {
         .relative()
         .w(px(28.0))
         .h(px(TINGGI_REL))
-        // Rel tipis.
+        // Rel halus membulat.
         .child(
             div()
                 .absolute()
@@ -268,6 +277,7 @@ fn slider(i: usize, root: &Root, cx: &mut Context<Root>) -> Div {
                 .left(px(12.0))
                 .w(px(4.0))
                 .h_full()
+                .rounded_full()
                 .bg(theme::seg_empty()),
         )
         // Garis 0 dB.
@@ -288,16 +298,18 @@ fn slider(i: usize, root: &Root, cx: &mut Context<Root>) -> Div {
                 .left(px(12.0))
                 .w(px(4.0))
                 .h(px((y - tengah).abs()))
+                .rounded_full()
                 .bg(isi),
         )
-        // Kenop siku.
+        // Kenop pill membulat.
         .child(
             div()
                 .absolute()
-                .top(px(y - 3.0))
-                .left(px(5.0))
-                .w(px(18.0))
-                .h(px(6.0))
+                .top(px(y - 5.0))
+                .left(px(6.0))
+                .w(px(16.0))
+                .h(px(10.0))
+                .rounded_full()
                 .bg(isi),
         );
 
@@ -362,14 +374,29 @@ fn slider(i: usize, root: &Root, cx: &mut Context<Root>) -> Div {
 }
 
 /// Keterangan singkat mode transisi.
-pub(crate) fn keterangan_transisi(cfg: &AudioSettings) -> String {
+pub(crate) fn keterangan_transisi(cfg: &AudioSettings, bahasa: kaset_core::i18n::Bahasa) -> String {
     match cfg.transisi {
-        ModeTransisi::Mati => "LAGU BERIKUTNYA DIMUAT SETELAH LAGU HABIS".to_string(),
-        ModeTransisi::Gapless => "DISAMBUNG TANPA JEDA BILA SUDAH TERUNDUH".to_string(),
-        ModeTransisi::Crossfade => format!(
-            "BERTUMPUK {} DTK · SKIP MANUAL TETAP LANGSUNG",
-            cfg.crossfade_dtk
-        ),
+        ModeTransisi::Mati => ui::bi(
+            bahasa,
+            "Lagu berikutnya dimuat setelah lagu habis",
+            "Next track loads after current track ends",
+        )
+        .to_string(),
+        ModeTransisi::Gapless => ui::bi(
+            bahasa,
+            "Disambung tanpa jeda bila sudah terunduh",
+            "Seamless transition when tracks are downloaded",
+        )
+        .to_string(),
+        ModeTransisi::Crossfade => match bahasa {
+            kaset_core::i18n::Bahasa::Id => format!(
+                "Bertumpuk {} dtk · skip manual tetap langsung",
+                cfg.crossfade_dtk
+            ),
+            kaset_core::i18n::Bahasa::En => {
+                format!("Overlap {}s · manual skip stays instant", cfg.crossfade_dtk)
+            }
+        },
     }
 }
 
@@ -429,17 +456,26 @@ fn slider_crossfade(root: &Root, cx: &mut Context<Root>) -> Div {
                 .text_size(theme::ts_label())
                 .font_family(theme::font_mono())
                 .text_color(theme::accent_text())
-                .child(SharedString::from(format!("{kini} DTK"))),
+                .child(SharedString::from(format!(
+                    "{kini} {}",
+                    root.bi("dtk", "s")
+                ))),
         )
 }
 
 fn seksi_transisi(root: &Root, cx: &mut Context<Root>) -> Div {
     let cfg = &root.audio_cfg;
+    let bahasa = root.bahasa_aktif();
     let mut mode = div().flex().flex_row().gap_2();
     for m in ModeTransisi::SEMUA {
+        let lbl = match m {
+            ModeTransisi::Mati => root.bi("Mati", "Off"),
+            ModeTransisi::Gapless => "Gapless",
+            ModeTransisi::Crossfade => "Crossfade",
+        };
         let pil = ui::pill(
             SharedString::from(format!("transisi-{}", m.kode())),
-            m.label(),
+            lbl,
             cfg.transisi == m,
         );
         mode = mode.child(ui::tombol_kb(
@@ -455,7 +491,10 @@ fn seksi_transisi(root: &Root, cx: &mut Context<Root>) -> Div {
         .flex()
         .flex_col()
         .gap_2()
-        .child(judul_seksi("TRANSISI LAGU", keterangan_transisi(cfg)))
+        .child(judul_seksi(
+            root.bi("Transisi lagu", "Track transitions"),
+            keterangan_transisi(cfg, bahasa),
+        ))
         .child(mode);
     if cfg.transisi == ModeTransisi::Crossfade {
         el = el.child(slider_crossfade(root, cx));
@@ -468,8 +507,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     let cfg = &root.audio_cfg;
 
     let kepala = div()
-        .px_4()
-        .py_3()
+        .px_5()
+        .py_3p5()
         .flex()
         .flex_row()
         .items_center()
@@ -478,10 +517,11 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .border_color(theme::line())
         .child(
             div()
-                .text_xs()
-                .font_family(theme::font_mono())
-                .text_color(theme::accent_text())
-                .child("PENGATURAN SUARA"),
+                .text_size(theme::ts_title())
+                .font_family(theme::font_display())
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(theme::ink())
+                .child(root.bi("Suara & EQ", "Sound & EQ")),
         )
         .child(ui::tombol_kb(
             ui::ghost("audio-x", "×"),
@@ -498,8 +538,8 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .items_center()
         .gap_3()
         .child(judul_seksi(
-            "SAMAKAN VOLUME ANTAR LAGU",
-            format!("TARGET -14 LUFS · {}", root.info_normalisasi()),
+            root.bi("Samakan volume antar lagu", "Normalize track loudness"),
+            format!("Target -14 LUFS · {}", root.info_normalisasi()),
         ))
         .child(saklar(
             "audio-normalisasi",
@@ -515,15 +555,16 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .items_center()
         .gap_3()
         .child(judul_seksi(
-            "EQ GRAFIS 10-BAND",
+            root.bi("EQ grafis 10-band", "10-band graphic EQ"),
             if cfg.eq.enabled {
-                "AKTIF · PREAMP OTOMATIS".to_string()
+                root.bi("Aktif · preamp otomatis", "Active · auto preamp")
+                    .to_string()
             } else {
-                "NONAKTIF".to_string()
+                root.bi("Nonaktif", "Off").to_string()
             },
         ))
         .child(ui::tombol_kb(
-            ui::ghost("audio-eq-reset", "ATUR ULANG"),
+            ui::ghost("audio-eq-reset", root.bi("Atur ulang", "Reset")),
             root,
             ui::Lapisan::Modal,
             ui::Ukur::GHOST,
@@ -538,7 +579,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     for p in PRESET.iter() {
         chips = chips.child(chip(p.kode, p.label, root, cx));
     }
-    chips = chips.child(chip(KODE_CUSTOM, "CUSTOM", root, cx));
+    chips = chips.child(chip(KODE_CUSTOM, "Custom", root, cx));
 
     let mut deret = div().flex().flex_row().justify_between();
     for i in 0..BAND {
@@ -551,8 +592,12 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
         .items_center()
         .gap_3()
         .child(judul_seksi(
-            "SUARA MEKANIK DEK",
-            "KLIK KASET SAAT PUTAR, LANJUT, DAN BUKA/TUTUP DEK".to_string(),
+            root.bi("Suara mekanik dek", "Deck mechanical SFX"),
+            root.bi(
+                "Klik kaset saat putar, lanjut, dan buka/tutup dek",
+                "Cassette clicks on play, skip, and opening/closing the deck",
+            )
+            .to_string(),
         ))
         .child(saklar("audio-sfx", cfg.deck_sfx, root, cx, |this, cx| {
             this.toggle_deck_sfx(cx)
@@ -592,11 +637,13 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                 .w(px(560.0))
                 .max_h_full()
                 .overflow_y_scroll()
+                .rounded(theme::r_panel())
                 .flex()
                 .flex_col()
-                .bg(theme::panel())
+                .bg(theme::panel_2())
                 .border_1()
                 .border_color(theme::line())
+                .shadow_lg()
                 .child(kepala)
                 .child(
                     div()

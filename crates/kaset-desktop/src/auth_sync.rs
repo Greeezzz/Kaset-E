@@ -1982,7 +1982,10 @@ impl Root {
         let (tx, rx) = mpsc::channel();
         self.auth_rx = Some(rx);
         self.auth.error = None;
-        self.auth.notice = Some("Menunggu login di browser…".into());
+        self.auth.notice = Some(
+            self.bi("Menunggu login di browser…", "Waiting for browser sign-in…")
+                .into(),
+        );
         self.profile_menu = false;
         if let Err(e) = mulai_login(tx) {
             self.auth.error = Some(e);
@@ -1993,7 +1996,13 @@ impl Root {
 
     pub fn sinkron_sekarang(&mut self, cx: &mut gpui::Context<Self>) {
         let Some(session) = self.auth.session.clone() else {
-            self.auth.error = Some("Masuk dengan Google dulu untuk sinkronisasi.".into());
+            self.auth.error = Some(
+                self.bi(
+                    "Masuk dengan Google dulu untuk sinkronisasi.",
+                    "Sign in with Google first to sync.",
+                )
+                .into(),
+            );
             cx.notify();
             return;
         };
@@ -2080,7 +2089,13 @@ impl Root {
         self.yt_liked_rx = Some(rx);
         self.yt_liked_syncing = true;
         self.yt_liked_error = None;
-        self.yt_liked_status = Some("Menunggu izin Google (YouTube) di browser…".into());
+        self.yt_liked_status = Some(
+            self.bi(
+                "Menunggu izin Google (YouTube) di browser…",
+                "Waiting for Google (YouTube) permission in browser…",
+            )
+            .into(),
+        );
         self.profile_menu = false;
         if let Err(e) = mulai_login_opsi(
             tx,
@@ -2092,7 +2107,10 @@ impl Root {
             self.yt_liked_status = None;
             self.yt_liked_error = Some(e.clone());
             self.show_toast(
-                format!("Otorisasi YouTube gagal: {e}"),
+                format!(
+                    "{}: {e}",
+                    self.bi("Otorisasi YouTube gagal", "YouTube authorization failed")
+                ),
                 crate::model::ToastKind::Danger,
             );
         }
@@ -2104,7 +2122,13 @@ impl Root {
         self.yt_liked_rx = Some(rx);
         self.yt_liked_syncing = true;
         self.yt_liked_error = None;
-        self.yt_liked_status = Some("Menarik daftar YouTube Liked…".into());
+        self.yt_liked_status = Some(
+            self.bi(
+                "Menarik daftar YouTube Liked…",
+                "Fetching YouTube Liked list…",
+            )
+            .into(),
+        );
         mulai_sync_yt_liked_task(Arc::clone(&self.state), token, self.yt_liked_mode, tx);
         cx.notify();
     }
@@ -2143,7 +2167,12 @@ impl Root {
                     } else {
                         self.yt_liked_syncing = false;
                         self.yt_liked_status = None;
-                        let msg = "Google tidak mengembalikan provider_token YouTube. Centang akses YouTube saat login.".to_string();
+                        let msg = self
+                            .bi(
+                                "Google tidak mengembalikan provider_token YouTube. Centang akses YouTube saat login.",
+                                "Google didn't return a YouTube token. Check YouTube access during sign-in.",
+                            )
+                            .to_string();
                         self.yt_liked_error = Some(msg.clone());
                         self.show_toast(msg, crate::model::ToastKind::Danger);
                         lagi = false;
@@ -2156,13 +2185,20 @@ impl Root {
                     berubah = true;
                     self.yt_liked_syncing = false;
                     self.yt_liked_error = None;
-                    let ringkasan = format!(
-                        "+{} lagu baru ditambahkan ({} sudah ada, {} dilewati · filter {})",
-                        report.added,
-                        report.already_present,
-                        report.skipped_filtered,
-                        self.yt_liked_mode.label()
+                    let mode_lbl = crate::liked_filter::label_mode_lokal(
+                        self.yt_liked_mode,
+                        self.bahasa_aktif(),
                     );
+                    let ringkasan = match self.bahasa_aktif() {
+                        kaset_core::i18n::Bahasa::Id => format!(
+                            "+{} lagu baru ditambahkan ({} sudah ada, {} dilewati · filter {mode_lbl})",
+                            report.added, report.already_present, report.skipped_filtered
+                        ),
+                        kaset_core::i18n::Bahasa::En => format!(
+                            "+{} new tracks added ({} already saved, {} skipped · {mode_lbl} filter)",
+                            report.added, report.already_present, report.skipped_filtered
+                        ),
+                    };
                     self.yt_liked_status = Some(ringkasan.clone());
                     let load = crate::model::muat_playlist(&self.state);
                     self.load.playlists = load.playlists;
@@ -2193,7 +2229,10 @@ impl Root {
                     } else {
                         self.yt_liked_syncing = false;
                         self.yt_liked_status = None;
-                        let pesan = format!("Izin YouTube diperlukan: {msg}");
+                        let pesan = format!(
+                            "{}: {msg}",
+                            self.bi("Izin YouTube diperlukan", "YouTube permission required")
+                        );
                         self.yt_liked_error = Some(pesan.clone());
                         self.show_toast(pesan, crate::model::ToastKind::Danger);
                         lagi = false;
@@ -2208,7 +2247,10 @@ impl Root {
                     self.yt_liked_status = None;
                     self.yt_liked_error = Some(e.clone());
                     self.show_toast(
-                        format!("Sync YouTube Liked gagal: {e}"),
+                        format!(
+                            "{}: {e}",
+                            self.bi("Sync YouTube Liked gagal", "YouTube Liked sync failed")
+                        ),
                         crate::model::ToastKind::Danger,
                     );
                     lagi = false;
@@ -2256,7 +2298,10 @@ impl Root {
                     self.auth.session = Some(*s);
                     crate::seasonal_ui::sinkron_hadiah_dev(self);
                     crate::seasonal_ui::invalidasi_cache_seasonal();
-                    self.auth.notice = Some("Login berhasil. Menyinkronkan…".into());
+                    self.auth.notice = Some(
+                        self.bi("Login berhasil. Menyinkronkan…", "Signed in. Syncing…")
+                            .into(),
+                    );
                     self.auth.error = None;
                     self.otp = None;
                     self.profile_menu = false;
@@ -2268,11 +2313,17 @@ impl Root {
                         continue;
                     }
                     berubah = true;
+                    let otp_notice = self
+                        .bi(
+                            "Kode 6 digit dikirim ke email.",
+                            "6-digit code sent to your email.",
+                        )
+                        .to_string();
                     if let Some(st) = self.otp.as_mut() {
                         st.busy = false;
                         st.tahap = crate::otp_dialog::Tahap::Kode;
                         st.error = None;
-                        st.notice = Some("Kode 6 digit dikirim ke email.".into());
+                        st.notice = Some(otp_notice);
                         st.kirim_pada = Some(std::time::Instant::now());
                     }
                 }
@@ -2316,17 +2367,26 @@ impl Root {
                     self.auth.syncing = false;
                     self.sync_sched.selesai(std::time::Instant::now());
                     self.auth.last_sync = Some(chrono::Local::now().format("%H:%M").to_string());
-                    self.auth.notice = Some(format!("Tersinkron: {}", laporan.ringkas()));
+                    self.auth.notice = Some(format!(
+                        "{}: {}",
+                        self.bi("Tersinkron", "Synced"),
+                        laporan.ringkas()
+                    ));
                     self.auth.error = laporan.peringatan.first().cloned();
                     let load = crate::model::muat_playlist(&self.state);
                     self.load.playlists = load.playlists;
                     self.saved_dirty = true;
                     self.refresh_saved_ids();
-                    // Perubahan yang ditarik dari cloud harus terlihat tanpa
-                    // perlu pindah layar.
+                    // Riwayat dengar yang baru ditarik dari cloud ikut mempengaruhi
+                    // progres event musiman, Statistik, dan ringkasan Profil.
+                    crate::seasonal_ui::invalidasi_cache_seasonal();
                     if self.view.is_playlist() || self.view.is_favorites() || self.view.is_history()
                     {
                         self.load_collection(cx);
+                    } else if matches!(self.view, crate::model::ActiveView::Stats) {
+                        crate::stats_view::muat(self);
+                    } else if matches!(self.view, crate::model::ActiveView::Profile) {
+                        crate::seasonal_ui::muat_profil_cache(self);
                     }
                     lagi = false;
                 }
@@ -2358,7 +2418,13 @@ impl Root {
             Ok(Ok(())) => false,
             Ok(Err(e)) => {
                 self.show_toast(
-                    format!("Riwayat cloud gagal dihapus: {e}"),
+                    format!(
+                        "{}: {e}",
+                        self.bi(
+                            "Riwayat cloud gagal dihapus",
+                            "Failed to clear cloud history"
+                        )
+                    ),
                     crate::model::ToastKind::Danger,
                 );
                 cx.notify();

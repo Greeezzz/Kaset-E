@@ -55,13 +55,18 @@ impl Rentang {
     /// Dihitung mundur dari `sekarang` (dikirim pemanggil) supaya tes bisa
     /// memakai waktu tetap, bukan jam dinding.
     fn mulai(self, sekarang_ms: i64) -> Option<i64> {
+        self.durasi_ms().map(|d| sekarang_ms - d)
+    }
+
+    /// Lebar jendela rentang dalam ms, atau `None` untuk "semua".
+    fn durasi_ms(self) -> Option<i64> {
         let hari_ms = 86_400_000;
         match self {
             Rentang::Semua => None,
-            Rentang::Hari => Some(sekarang_ms - hari_ms),
-            Rentang::Minggu => Some(sekarang_ms - 7 * hari_ms),
-            Rentang::Bulan => Some(sekarang_ms - 30 * hari_ms),
-            Rentang::Tahun => Some(sekarang_ms - 365 * hari_ms),
+            Rentang::Hari => Some(hari_ms),
+            Rentang::Minggu => Some(7 * hari_ms),
+            Rentang::Bulan => Some(30 * hari_ms),
+            Rentang::Tahun => Some(365 * hari_ms),
         }
     }
 }
@@ -117,8 +122,205 @@ pub struct Statistik {
     pub per_jam: Vec<JamSibuk>,
     /// Hanya hari yang ada aktivitas, urut naik.
     pub per_hari: Vec<HariSibuk>,
+    /// Matriks durasi (ms) per hari dalam seminggu (0 = Senin .. 6 = Minggu)
+    /// x jam lokal (0..23) untuk heatmap Hari x Jam.
+    pub per_hari_jam: [[i64; 24]; 7],
+    /// Total durasi (ms) pada periode sebelumnya yang setara (`None` untuk
+    /// `Rentang::Semua`).
+    pub prev_total_ms: Option<i64>,
     /// Jumlah baris `listen_events` mentah dalam rentang (diagnostik).
     pub event_rows: i64,
+}
+
+/// Daftar entitas band/artis tunggal yang memuat `&`, `,`, atau `+` di dalam
+/// namanya sendiri sehingga tidak boleh dipecah sebagai kolaborasi.
+const ARTIS_TUNGGAL_KECUALI: &[&str] = &[
+    "tyler, the creator",
+    "earth, wind & fire",
+    "crosby, stills, nash & young",
+    "crosby, stills & nash",
+    "daryl hall & john oates",
+    "florence + the machine",
+    "florence and the machine",
+    "simon & garfunkel",
+    "mumford & sons",
+    "above & beyond",
+    "hall & oates",
+    "brooks & dunn",
+    "iron & wine",
+    "angus & julia stone",
+    "belle & sebastian",
+    "kool & the gang",
+    "sly & the family stone",
+    "nick cave & the bad seeds",
+    "bob marley & the wailers",
+    "huey lewis & the news",
+    "of monsters and men",
+    "peter, paul and mary",
+    "tegan and sara",
+];
+
+/// Pemisah kolaborasi ASCII (dicocokkan case-insensitive terhadap
+/// `to_ascii_lowercase()`, yang selalu mempertahankan indeks byte UTF-8 1:1).
+///
+/// Sengaja TIDAK memasukkan `" and "` agar band seperti `Florence and the
+/// Machine` atau `Of Monsters and Men` tidak terpecah keliru.
+const PEMISAH_KOLAB_ASCII: &[&str] = &[
+    " featuring ",
+    " feat. ",
+    " feat ",
+    " ft. ",
+    " ft ",
+    " (feat.",
+    " (ft.",
+    " [feat.",
+    " [ft.",
+    " with ",
+    " & ",
+    ", ",
+    " x ",
+    " / ",
+];
+
+/// Pemisah kolaborasi non-ASCII.
+///
+/// Sengaja TIDAK memasukkan `"・"` (katakana middle dot) karena dipakai di
+/// dalam nama artis tunggal Jepang seperti `テイラー・スウィフト` atau
+/// `ブルーノ・マーズ`.
+const PEMISAH_KOLAB_UNICODE: &[&str] = &[" × ", "、", "，", "＆", "／"];
+
+/// Buang akhiran kanal otomatis YouTube Music (`" - Topic"`) secara case-insensitive.
+fn buang_topic_suffix(s: &str) -> &str {
+    const SUFFIX: &str = " - topic";
+    if s.len() > SUFFIX.len() && s.to_ascii_lowercase().ends_with(SUFFIX) {
+        s[..s.len() - SUFFIX.len()].trim_end()
+    } else {
+        s
+    }
+}
+
+/// Ambil nama artis utama dari string artis yang mungkin memuat kolaborasi.
+///
+/// Dipakai khusus oleh agregasi statistik (`stats::hitung` dan
+/// `stats::hitung_rekap_bulanan`) agar lagu kolaborasi seperti
+/// `"Rex Orange County & Daniel Caesar"` atau OST game
+/// `"Wuthering Waves & Fleet Snowfluff"` digabung ke artis utamanya tanpa
+/// mengubah metadata asli lagu di SQLite.
+pub fn artis_utama(raw: &str) -> &str {
+    let s = raw.trim();
+    if s.is_empty() {
+        return "";
+    }
+
+    let lower_ascii = s.to_ascii_lowercase();
+
+    // Lewati prefiks band tunggal yang sudah dikenal agar "&" atau "," di dalam
+    // nama band tidak terpotong, sambil tetap mengizinkan pemisah kolaborasi
+    // sesudahnya (mis. "Tyler, The Creator feat. Kali Uchis").
+    let mut mulai_cari = 0usize;
+    for kecuali in ARTIS_TUNGGAL_KECUALI {
+        if lower_ascii.starts_with(kecuali) {
+            let akhir = kecuali.len();
+            let batas_valid = match s.as_bytes().get(akhir) {
+                None => true,
+                Some(b) => matches!(b, b' ' | b',' | b'(' | b'[' | b'/' | b'&') || !b.is_ascii(),
+            };
+            if batas_valid {
+                mulai_cari = akhir;
+                break;
+            }
+        }
+    }
+
+    let mut batas_terawal: Option<usize> = None;
+    let sisa_ascii = &lower_ascii[mulai_cari..];
+    for sep in PEMISAH_KOLAB_ASCII {
+        if let Some(pos) = sisa_ascii.find(sep) {
+            let abs = mulai_cari + pos;
+            batas_terawal = Some(batas_terawal.map_or(abs, |cur| cur.min(abs)));
+        }
+    }
+    let sisa_asli = &s[mulai_cari..];
+    for sep in PEMISAH_KOLAB_UNICODE {
+        if let Some(pos) = sisa_asli.find(sep) {
+            let abs = mulai_cari + pos;
+            batas_terawal = Some(batas_terawal.map_or(abs, |cur| cur.min(abs)));
+        }
+    }
+
+    let hasil = match batas_terawal {
+        Some(pos) => {
+            let utama = s[..pos].trim();
+            if utama.is_empty() {
+                s
+            } else {
+                utama
+            }
+        }
+        None => s,
+    };
+    buang_topic_suffix(hasil)
+}
+
+/// Agregasi durasi, putaran, dan jumlah lagu per artis utama (case-insensitive).
+///
+/// Memilih kapitalisasi tampilan yang memiliki total durasi terbesar (tie-break
+/// leksikografis agar deterministik lintas iterasi `HashMap`).
+fn kelompokkan_artis<'a>(
+    per_lagu_ms: &std::collections::HashMap<&'a str, i64>,
+    per_lagu_putar: &std::collections::HashMap<&'a str, i64>,
+    meta: &std::collections::HashMap<String, (String, String)>,
+) -> Vec<ArtisTeratas> {
+    struct AkumArtis<'a> {
+        total_ms: i64,
+        putaran: i64,
+        lagu: std::collections::HashSet<&'a str>,
+        varian_ms: std::collections::HashMap<String, i64>,
+    }
+
+    let mut per_artis: std::collections::HashMap<String, AkumArtis<'a>> = Default::default();
+    for (vid, ms) in per_lagu_ms {
+        if let Some((_, artis_mentah)) = meta.get(*vid) {
+            let utama = artis_utama(artis_mentah);
+            let kunci = utama.to_lowercase();
+            let e = per_artis.entry(kunci).or_insert_with(|| AkumArtis {
+                total_ms: 0,
+                putaran: 0,
+                lagu: Default::default(),
+                varian_ms: Default::default(),
+            });
+            e.total_ms += *ms;
+            e.putaran += per_lagu_putar.get(vid).copied().unwrap_or(0);
+            e.lagu.insert(*vid);
+            *e.varian_ms.entry(utama.to_string()).or_default() += *ms;
+        }
+    }
+
+    let mut hasil: Vec<ArtisTeratas> = per_artis
+        .into_values()
+        .map(|akum| {
+            let artis = akum
+                .varian_ms
+                .into_iter()
+                .min_by(|(nama_a, ms_a), (nama_b, ms_b)| {
+                    ms_b.cmp(ms_a).then_with(|| nama_a.cmp(nama_b))
+                })
+                .map(|(nama, _)| nama)
+                .unwrap_or_default();
+            ArtisTeratas {
+                artis,
+                total_ms: akum.total_ms,
+                putaran: akum.putaran,
+                jumlah_lagu: akum.lagu.len() as i64,
+            }
+        })
+        .collect();
+    hasil.sort_by(|a, b| {
+        b.total_ms
+            .cmp(&a.total_ms)
+            .then_with(|| a.artis.to_lowercase().cmp(&b.artis.to_lowercase()))
+    });
+    hasil
 }
 
 /// Baris sesi hasil penggabungan potongan.
@@ -249,6 +451,7 @@ pub fn hitung(
     let mut per_lagu_putar: std::collections::HashMap<&str, i64> = Default::default();
 
     let mut per_jam_ms = [0i64; 24];
+    let mut per_hari_jam = [[0i64; 24]; 7];
     let mut per_hari_ms: std::collections::BTreeMap<String, i64> = Default::default();
     let mut hari_unik: std::collections::BTreeSet<String> = Default::default();
 
@@ -259,8 +462,13 @@ pub fn hitung(
             total_putaran += 1;
             *per_lagu_putar.entry(s.video_id.as_str()).or_default() += 1;
         }
-        per_jam_ms[usize::from(jam_lokal(s.mulai, tz_offset_min))] += s.total_ms;
-        let tgl = tanggal_lokal(s.mulai, tz_offset_min);
+        let hari = hari_lokal(s.mulai, tz_offset_min);
+        let jam = usize::from(jam_lokal(s.mulai, tz_offset_min));
+        // 1970-01-01 adalah Kamis (indeks 3 pada Senin=0..Minggu=6).
+        let idx_hari = (hari + 3).rem_euclid(7) as usize;
+        per_jam_ms[jam] += s.total_ms;
+        per_hari_jam[idx_hari][jam] += s.total_ms;
+        let tgl = tanggal_dari_nomor(hari);
         *per_hari_ms.entry(tgl.clone()).or_default() += s.total_ms;
         hari_unik.insert(tgl);
     }
@@ -286,37 +494,26 @@ pub fn hitung(
     lagu.sort_by_key(|l| std::cmp::Reverse(l.total_ms));
     lagu.truncate(limit);
 
-    let mut per_artis: std::collections::HashMap<
-        String,
-        (i64, i64, std::collections::HashSet<&str>),
-    > = Default::default();
-    for (vid, ms) in &per_lagu_ms {
-        if let Some((_, artis)) = meta.get(*vid) {
-            let e = per_artis
-                .entry(artis.clone())
-                .or_insert((0, 0, Default::default()));
-            e.0 += ms;
-            e.1 += per_lagu_putar.get(vid).copied().unwrap_or(0);
-            e.2.insert(*vid);
-        }
-    }
-    // Dihitung dari set yang SAMA dengan `artis_teratas`. Sebelumnya memakai
-    // query terpisah yang menjumlahkan artis semua lagu di tabel `tracks`,
-    // sehingga angkanya bisa lebih besar daripada isi daftar teratas — dua
-    // angka di layar yang sama tidak boleh saling bertentangan.
-    let total_artis_unik = per_artis.len() as i64;
-
-    let mut artis: Vec<ArtisTeratas> = per_artis
-        .into_iter()
-        .map(|(artis, (total_ms, putaran, lagu))| ArtisTeratas {
-            artis,
-            total_ms,
-            putaran,
-            jumlah_lagu: lagu.len() as i64,
-        })
-        .collect();
-    artis.sort_by_key(|a| std::cmp::Reverse(a.total_ms));
+    let mut artis = kelompokkan_artis(&per_lagu_ms, &per_lagu_putar, &meta);
+    // Dihitung dari set yang SAMA dengan `artis_teratas` (sudah dinormalisasi
+    // ke artis utama). Dua angka di layar yang sama tidak boleh bertentangan.
+    let total_artis_unik = artis.len() as i64;
     artis.truncate(limit);
+
+    let prev_total_ms = match (mulai, rentang.durasi_ms()) {
+        (Some(m), Some(dur)) => {
+            let prev_mulai = m.saturating_sub(dur);
+            let prev_ms: i64 = db.with(|c| {
+                let mut st = c.prepare(
+                    "SELECT COALESCE(SUM(delta_ms), 0) FROM listen_events
+                     WHERE started_at >= ?1 AND started_at < ?2",
+                )?;
+                Ok(st.query_row(rusqlite::params![prev_mulai, m], |r| r.get(0))?)
+            })?;
+            Some(prev_ms)
+        }
+        _ => None,
+    };
 
     Ok(Statistik {
         total_ms,
@@ -336,6 +533,8 @@ pub fn hitung(
             .into_iter()
             .map(|(tanggal, total_ms)| HariSibuk { tanggal, total_ms })
             .collect(),
+        per_hari_jam,
+        prev_total_ms,
         event_rows,
     })
 }
@@ -635,32 +834,8 @@ pub fn hitung_rekap_bulanan(
     top_lagu.sort_by_key(|l| std::cmp::Reverse(l.total_ms));
     top_lagu.truncate(LIMIT_TOP_LAGU_BULANAN);
 
-    let mut per_artis: std::collections::HashMap<
-        String,
-        (i64, i64, std::collections::HashSet<&str>),
-    > = Default::default();
-    for (vid, ms) in &per_lagu_ms {
-        if let Some((_, artis)) = meta.get(*vid) {
-            let e = per_artis
-                .entry(artis.clone())
-                .or_insert((0, 0, Default::default()));
-            e.0 += ms;
-            e.1 += per_lagu_putar.get(vid).copied().unwrap_or(0);
-            e.2.insert(*vid);
-        }
-    }
-    let artis_unik = per_artis.len() as i64;
-
-    let mut top_artis: Vec<TopArtistStat> = per_artis
-        .into_iter()
-        .map(|(artis, (total_ms, putaran, lagu))| TopArtistStat {
-            artis,
-            total_ms,
-            putaran,
-            jumlah_lagu: lagu.len() as i64,
-        })
-        .collect();
-    top_artis.sort_by_key(|a| std::cmp::Reverse(a.total_ms));
+    let mut top_artis = kelompokkan_artis(&per_lagu_ms, &per_lagu_putar, &meta);
+    let artis_unik = top_artis.len() as i64;
     top_artis.truncate(LIMIT_TOP_ARTIS_BULANAN);
 
     let (hari_teraktif, hari_teraktif_ms) = per_hari_ms
@@ -1028,5 +1203,121 @@ mod tests {
             crate::remote_config::resolve_recap_banner(&remote_mati, &daftar, wib_ms, tgl_15)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn artis_utama_memisahkan_kolaborasi_dan_menjaga_band_tunggal() {
+        // Kolaborasi standar & OST game.
+        assert_eq!(
+            artis_utama("Wuthering Waves & Fleet Snowfluff"),
+            "Wuthering Waves"
+        );
+        assert_eq!(artis_utama("HOYO-MiX, Yu-Peng Chen & X"), "HOYO-MiX");
+        assert_eq!(
+            artis_utama("Rex Orange County & Daniel Caesar"),
+            "Rex Orange County"
+        );
+        assert_eq!(artis_utama("Artist A feat. Artist B"), "Artist A");
+        assert_eq!(artis_utama("Artist A Ft. Artist B"), "Artist A");
+        assert_eq!(artis_utama("Artist A featuring Artist B"), "Artist A");
+        assert_eq!(artis_utama("Artist A (feat. Artist B)"), "Artist A");
+        assert_eq!(artis_utama("Artist A [ft. Artist B]"), "Artist A");
+        assert_eq!(artis_utama("Artist A, Artist B"), "Artist A");
+        assert_eq!(artis_utama("Artist A x Artist B"), "Artist A");
+        assert_eq!(artis_utama("Artist A × Artist B"), "Artist A");
+        assert_eq!(artis_utama("Artist A / Artist B"), "Artist A");
+        assert_eq!(artis_utama("Artist A with Artist B"), "Artist A");
+        assert_eq!(artis_utama("米津玄師、宇多田ヒカル"), "米津玄師");
+        assert_eq!(artis_utama("Wuthering Waves，jixwang"), "Wuthering Waves");
+        assert_eq!(
+            artis_utama("Wuthering Waves＆Fleet Snowfluff"),
+            "Wuthering Waves"
+        );
+        assert_eq!(artis_utama("Wuthering Waves - Topic"), "Wuthering Waves");
+
+        // Katakana middle dot ("・") BUKAN pemisah kolaborasi.
+        assert_eq!(artis_utama("テイラー・スウィフト"), "テイラー・スウィフト");
+        assert_eq!(artis_utama("ブルーノ・マーズ"), "ブルーノ・マーズ");
+
+        // " and " tidak dipecah secara membabi buta.
+        assert_eq!(
+            artis_utama("Florence and the Machine"),
+            "Florence and the Machine"
+        );
+        assert_eq!(artis_utama("Of Monsters and Men"), "Of Monsters and Men");
+        assert_eq!(artis_utama("Tegan and Sara"), "Tegan and Sara");
+
+        // Band tunggal dengan "&" / "," dilindungi, termasuk saat berkolaborasi.
+        assert_eq!(artis_utama("Tyler, The Creator"), "Tyler, The Creator");
+        assert_eq!(
+            artis_utama("Tyler, The Creator feat. Kali Uchis"),
+            "Tyler, The Creator"
+        );
+        assert_eq!(
+            artis_utama("Tyler, The Creator, Frank Ocean"),
+            "Tyler, The Creator"
+        );
+        assert_eq!(artis_utama("Simon & Garfunkel"), "Simon & Garfunkel");
+        assert_eq!(artis_utama("Earth, Wind & Fire"), "Earth, Wind & Fire");
+        assert_eq!(artis_utama("Mumford & Sons"), "Mumford & Sons");
+
+        // Kasus kosong / spasi.
+        assert_eq!(artis_utama("   "), "");
+        assert_eq!(artis_utama("  NIKI  "), "NIKI");
+    }
+
+    #[test]
+    fn hitung_dan_rekap_menggabungkan_artis_kolab_case_insensitive() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        seed_track(&db, "v1", "Song 1", "Rex Orange County & Daniel Caesar");
+        seed_track(&db, "v2", "Song 2", "rex orange county");
+        seed_track(&db, "v3", "Song 3", "Rex Orange County feat. Benny Sings");
+
+        let wib_ms = 7 * 3_600_000_i64;
+        let sekarang = utc_ms(2026, 12, 16, 10, 0);
+        crate::db::listen::catat_delta(&db, "v1", 90_000, utc_ms(2026, 12, 16, 4, 0)).unwrap();
+        crate::db::listen::catat_delta(&db, "v2", 45_000, utc_ms(2026, 12, 16, 5, 0)).unwrap();
+        crate::db::listen::catat_delta(&db, "v3", 60_000, utc_ms(2026, 12, 16, 6, 0)).unwrap();
+
+        let st = hitung(&db, Rentang::Bulan, 420, sekarang, 10).unwrap();
+        assert_eq!(st.total_artis_unik, 1);
+        assert_eq!(st.artis_teratas.len(), 1);
+        assert_eq!(st.artis_teratas[0].artis, "Rex Orange County");
+        assert_eq!(st.artis_teratas[0].total_ms, 195_000);
+        assert_eq!(st.artis_teratas[0].putaran, 3);
+        assert_eq!(st.artis_teratas[0].jumlah_lagu, 3);
+        // Metadata artis asli pada lagu tetap utuh!
+        let v1_lagu = st.lagu_teratas.iter().find(|l| l.video_id == "v1").unwrap();
+        assert_eq!(v1_lagu.artis, "Rex Orange County & Daniel Caesar");
+
+        // Rekap bulanan memakai aturan penggabungan yang sama.
+        let r = hitung_rekap_bulanan(&db, 2026, 12, wib_ms, sekarang).unwrap();
+        assert_eq!(r.artis_unik, 1);
+        assert_eq!(r.top_artis.len(), 1);
+        assert_eq!(r.top_artis[0].artis, "Rex Orange County");
+        assert_eq!(r.top_artis[0].total_ms, 195_000);
+    }
+
+    #[test]
+    fn hitung_per_hari_jam_dan_prev_total_ms() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        seed_track(&db, "v1", "Lagu", "Artis");
+
+        // 2026-12-16 adalah Rabu (indeks 2 pada Senin=0..Minggu=6).
+        // 14:00 UTC = 21:00 WIB (jam 21).
+        let sekarang = utc_ms(2026, 12, 16, 15, 0);
+        // Periode aktif (Minggu = 7 hari terakhir): Rabu 2026-12-16 21:00 WIB.
+        crate::db::listen::catat_delta(&db, "v1", 120_000, utc_ms(2026, 12, 16, 14, 0)).unwrap();
+        // Periode sebelumnya (7..14 hari lalu): 2026-12-06 10:00 UTC.
+        crate::db::listen::catat_delta(&db, "v1", 80_000, utc_ms(2026, 12, 6, 10, 0)).unwrap();
+
+        let st_minggu = hitung(&db, Rentang::Minggu, 420, sekarang, 10).unwrap();
+        assert_eq!(st_minggu.total_ms, 120_000);
+        assert_eq!(st_minggu.prev_total_ms, Some(80_000));
+        assert_eq!(st_minggu.per_hari_jam[2][21], 120_000);
+        assert_eq!(st_minggu.per_hari_jam[0][21], 0);
+
+        let st_semua = hitung(&db, Rentang::Semua, 420, sekarang, 10).unwrap();
+        assert_eq!(st_semua.prev_total_ms, None);
     }
 }
