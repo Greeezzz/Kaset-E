@@ -15,6 +15,7 @@ import app.kaset.mobile.kasetcore.AndroidImportMatchRow
 import app.kaset.mobile.kasetcore.AndroidImportResult
 import app.kaset.mobile.kasetcore.AndroidDiagnostics
 import app.kaset.mobile.kasetcore.AndroidListeningStats
+import app.kaset.mobile.kasetcore.AndroidStatsPng
 import app.kaset.mobile.kasetcore.MonthlyRecapDto
 import app.kaset.mobile.kasetcore.RecapRemoteConfigDto
 import app.kaset.mobile.kasetcore.AndroidLrclibCandidate
@@ -747,6 +748,20 @@ class KasetAppModel(
     fun eksporStatistik(selesai: (Result<String>) -> Unit) {
         scope.launch { selesai(repo.exportStatsJson()) }
     }
+
+    /** Render gambar ringkasan statistik untuk rentang aktif (PNG 1080 px). */
+    fun eksporStatistikPng(selesai: (Result<AndroidStatsPng>) -> Unit) {
+        val lang = I18n.code
+        scope.launch { selesai(repo.exportStatsPng(statsRentang, lang)) }
+    }
+
+    /** Pesan snackbar simpan Galeri, disusun di `kaset-core` sesuai bahasa DB. */
+    suspend fun pesanStatistikTersimpan(nama: String): String =
+        repo.formatPesanStatsTersimpan(nama)
+
+    /** Pesan galat simpan Galeri, disusun di `kaset-core` sesuai bahasa DB. */
+    suspend fun pesanStatistikGagalSimpan(alasan: String): String =
+        repo.formatPesanStatsGagalSimpan(alasan)
 
     fun imporStatistik(json: String, selesai: (Result<UInt>) -> Unit = {}) {
         scope.launch {
