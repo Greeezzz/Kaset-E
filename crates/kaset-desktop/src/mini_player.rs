@@ -524,11 +524,14 @@ pub(crate) fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
             .id("mini-artis")
             .cursor_pointer()
             .min_w(px(0.0))
+            .flex_shrink_0()
             .text_size(theme::ts_label())
+            .line_height(px(14.0))
             .font_family(theme::font_body())
             .text_color(theme::muted())
             .whitespace_nowrap()
             .overflow_hidden()
+            .text_ellipsis()
             .hover(|s| s.text_color(theme::accent_text()))
             .child(SharedString::from(artis)),
         root,
@@ -661,16 +664,28 @@ pub(crate) fn render(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 .overflow_hidden()
                 .child(
                     div()
+                        .flex_none()
                         .text_size(theme::ts_body())
+                        // Tinggi baris eksplisit: tanpa ini glyph CJK/emoji terpotong
+                        // saat info dibatasi tinggi sampul.
+                        .line_height(px(18.0))
                         .font_family(theme::font_body())
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme::ink())
                         .overflow_hidden()
                         .whitespace_nowrap()
-                        .line_clamp(1)
+                        .text_ellipsis()
                         .child(SharedString::from(judul)),
                 )
-                .child(div().flex().flex_row().min_w(px(0.0)).child(nama_artis)),
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_none()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .child(nama_artis),
+                ),
         )
         .child(kontrol);
 
