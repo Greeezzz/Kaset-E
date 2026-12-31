@@ -78,6 +78,62 @@ interface RawPayload {
   k?: Array<{ v?: string; t?: string; a?: string }>;
 }
 
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let b64: string;
+  if (typeof Buffer !== "undefined") {
+    b64 = Buffer.from(bytes).toString("base64");
+  } else {
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) {
+      bin += String.fromCharCode(bytes[i] ?? 0);
+    }
+    b64 = btoa(bin);
+  }
+  return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+/** Encode kartu Mixtape C-60 menjadi kode mandiri `k1_<base64url>` (browser & Node). */
+export function encodeMixtapeCode(card: MixtapeCard): string | null {
+  const tracks = card.tracks
+    .filter((t) => t.videoId.trim().length > 0)
+    .slice(0, 12)
+    .map((t) => ({
+      v: t.videoId.trim().slice(0, 24),
+      t: t.title.trim().slice(0, 64) || "Tanpa Judul",
+      a: t.artist.trim().slice(0, 48),
+    }));
+  if (tracks.length === 0) return null;
+
+  const payload = {
+    n: card.title.trim().slice(0, 48) || "Mixtape C-60",
+    f: card.from.trim().slice(0, 32),
+    m: card.note.trim().slice(0, 120),
+    c: card.shell.trim().toLowerCase() || "amber",
+    k: tracks,
+  };
+  const bytes = new TextEncoder().encode(JSON.stringify(payload));
+  return `k1_${bytesToBase64Url(bytes)}`;
+}
+
+/** Ekstrak kode `k1_...` dari link `/m/...`, `kaset://m/...`, atau kode mentah. */
+export function extractMixtapeCode(raw: string): string | null {
+  const s = raw.trim();
+  if (!s) return null;
+  let candidate = s;
+  const mIdx = s.indexOf("/m/");
+  if (s.startsWith("kaset://m/")) {
+    candidate = s.slice("kaset://m/".length).split(/[?#/]/)[0] ?? "";
+  } else if (mIdx >= 0) {
+    candidate = s.slice(mIdx + 3).split(/[?#/]/)[0] ?? "";
+  }
+  try {
+    candidate = decodeURIComponent(candidate).trim();
+  } catch {
+    candidate = candidate.trim();
+  }
+  return candidate.startsWith("k1_") && candidate.length > 6 ? candidate : null;
+}
+
 /** Decode kode `k1_<base64url>` identik dengan `kaset_core::mixtape`. */
 export function decodeMixtapeCode(rawCode: string): MixtapeCard | null {
   let clean = rawCode.trim();

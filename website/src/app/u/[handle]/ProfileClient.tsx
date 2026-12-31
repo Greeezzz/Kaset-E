@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
+import { encodeMixtapeCode } from "@/lib/mixtape";
 
 export interface PinnedTrackPreview {
   video_id: string;
@@ -146,6 +148,7 @@ export function ProfileClient({
 }) {
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedPlId, setCopiedPlId] = useState<string | null>(null);
 
   const playlists = Array.isArray(profile.pinned_playlists)
     ? profile.pinned_playlists.slice(0, 4)
@@ -295,12 +298,26 @@ export function ProfileClient({
                   (firstVid
                     ? `https://i.ytimg.com/vi/${encodeURIComponent(firstVid)}/hqdefault.jpg`
                     : null);
+                const mixCode =
+                  pl.preview_tracks && pl.preview_tracks.length > 0
+                    ? encodeMixtapeCode({
+                        title: pl.name || "Playlist",
+                        from: profile.display_name,
+                        note: `Playlist pilihan dari @${profile.handle}`,
+                        shell: "amber",
+                        tracks: pl.preview_tracks.slice(0, 12).map((t) => ({
+                          videoId: t.video_id,
+                          title: t.title || "Untitled",
+                          artist: t.artist || "",
+                        })),
+                      })
+                    : null;
                 return (
                   <div
                     key={pl.id}
                     className="flex flex-col gap-2.5 rounded-[14px] bg-[#1D2029] p-3.5"
                   >
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
                       <TrackThumbnail
                         src={coverUrl}
                         alt={pl.name || "Playlist"}
@@ -315,6 +332,33 @@ export function ProfileClient({
                           {pl.track_count ?? 0} lagu
                         </div>
                       </div>
+                      {mixCode ? (
+                        <div className="flex items-center gap-1.5">
+                          <Link
+                            href={`/m/${encodeURIComponent(mixCode)}`}
+                            className="inline-flex h-8 items-center justify-center rounded-full bg-[#F2C900] px-3 text-xs font-bold text-[#121317] transition hover:opacity-90"
+                          >
+                            Buka Kaset
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(
+                                  `https://kaset.cheloarchive.my.id/m/${encodeURIComponent(mixCode)}`,
+                                );
+                                setCopiedPlId(pl.id);
+                                setTimeout(() => setCopiedPlId(null), 2000);
+                              } catch {
+                                setCopiedPlId(null);
+                              }
+                            }}
+                            className="inline-flex h-8 cursor-pointer items-center justify-center rounded-full bg-white/8 px-3 text-xs font-semibold text-[#F4F5F8] transition hover:bg-white/15"
+                          >
+                            {copiedPlId === pl.id ? "Tersalin ✓" : "Bagikan"}
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
                     {pl.preview_tracks && pl.preview_tracks.length > 0 ? (
                       <div className="flex flex-col gap-1.5 border-t border-white/5 pt-2">
