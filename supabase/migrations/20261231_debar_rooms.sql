@@ -87,6 +87,9 @@ CREATE TABLE IF NOT EXISTS public.debar_members (
 CREATE INDEX IF NOT EXISTS idx_debar_members_room_seen
   ON public.debar_members (room_code, last_seen_at DESC);
 
+CREATE INDEX IF NOT EXISTS idx_debar_members_user_id
+  ON public.debar_members (user_id);
+
 ALTER TABLE public.debar_members ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "debar_members_select_auth" ON public.debar_members;
@@ -128,6 +131,9 @@ CREATE TABLE IF NOT EXISTS public.debar_messages (
 
 CREATE INDEX IF NOT EXISTS idx_debar_messages_room_id
   ON public.debar_messages (room_code, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_debar_messages_user_id
+  ON public.debar_messages (user_id);
 
 ALTER TABLE public.debar_messages ENABLE ROW LEVEL SECURITY;
 
@@ -196,4 +202,5 @@ $$;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.debar_rooms, public.debar_members TO authenticated;
 GRANT SELECT, INSERT ON public.debar_messages TO authenticated;
 GRANT USAGE, SELECT ON SEQUENCE public.debar_messages_id_seq TO authenticated;
+REVOKE ALL ON FUNCTION public.debar_enqueue_track(TEXT, JSONB) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.debar_enqueue_track(TEXT, JSONB) TO authenticated;
