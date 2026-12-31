@@ -1,95 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ProfileClient } from "./ProfileClient";
 import {
-  ProfileClient,
-  type PublicProfileData,
-  type SocialPostData,
-} from "./ProfileClient";
+  fetchProfileBundle,
+  HANDLE_RE,
+  normalizeHandle,
+} from "@/lib/publicProfile";
 
 export const dynamic = "force-dynamic";
-
-// Hanya memakai kunci publik Supabase anon (dilindungi RLS SELECT pada tabel publik).
-const SUPABASE_URL =
-  process.env.NEXT_PUBLIC_SUPABASE_URL ??
-  "https://itqcjpunnnqsnudgbpli.supabase.co";
-const SUPABASE_ANON_KEY =
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Iml0cWNqcHVubm5xc251ZGdicGxpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU3OTA1ODYsImV4cCI6MjExMTM2NjU4Nn0.eMipMryNEhrBZP8XD0b3WXXPKrjxjqbGMhy3istV2Ow";
-
-const HANDLE_RE = /^[a-z0-9_.]{3,24}$/;
-
-function normalizeHandle(raw: string): string {
-  return decodeURIComponent(raw).trim().replace(/^@/, "").toLowerCase();
-}
-
-async function supaGet<T>(path: string): Promise<T | null> {
-  try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
-      headers: {
-        apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-        Accept: "application/json",
-      },
-      cache: "no-store",
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
-  }
-}
-
-async function fetchProfileBundle(handle: string): Promise<{
-  profile: PublicProfileData | null;
-  followersCount: number;
-  followingCount: number;
-  posts: SocialPostData[];
-  error: boolean;
-}> {
-  const rows = await supaGet<PublicProfileData[]>(
-    `public_profiles?select=*&handle=eq.${encodeURIComponent(handle)}&limit=1`,
-  );
-  if (rows === null) {
-    return {
-      profile: null,
-      followersCount: 0,
-      followingCount: 0,
-      posts: [],
-      error: true,
-    };
-  }
-  const profile = rows[0] ?? null;
-  if (!profile) {
-    return {
-      profile: null,
-      followersCount: 0,
-      followingCount: 0,
-      posts: [],
-      error: false,
-    };
-  }
-
-  const uid = encodeURIComponent(profile.user_id);
-  const [followers, following, posts] = await Promise.all([
-    supaGet<Array<{ follower_id: string }>>(
-      `user_follows?select=follower_id&following_id=eq.${uid}`,
-    ),
-    supaGet<Array<{ following_id: string }>>(
-      `user_follows?select=following_id&follower_id=eq.${uid}`,
-    ),
-    supaGet<SocialPostData[]>(
-      `social_posts?select=*&user_id=eq.${uid}&order=created_at.desc&limit=5`,
-    ),
-  ]);
-
-  return {
-    profile,
-    followersCount: followers?.length ?? 0,
-    followingCount: following?.length ?? 0,
-    posts: posts ?? [],
-    error: false,
-  };
-}
 
 export async function generateMetadata({
   params,
@@ -101,21 +19,49 @@ export async function generateMetadata({
   if (!HANDLE_RE.test(handle)) {
     return { title: "Profil tidak valid" };
   }
-  const { profile } = await fetchProfileBundle(handle);
+  const { profile, followersCount } = await fetchProfileBundle(handle);
   if (!profile) {
     return { title: `@${handle} — Tidak ditemukan` };
   }
-  const desc =
-    profile.bio?.trim() ||
-    `Lihat profil pendengar @${profile.handle}, playlist pilihan, dan catatan musik di Kaset.`;
+  const hours = Math.max(0, Math.round(profile.listening_hours ?? 0));
+  const streak = Math.max(0, Math.round(profile.active_streak ?? 0));
+  const statSummary = [
+    `${hours}j dengar`,
+    streak > 0 ? `${streak} hari streak` : null,
+    profile.top_artist?.trim() ? `Top: ${profile.top_artist.trim()}` : null,
+    followersCount > 0 ? `${followersCount} pengikut` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const desc = profile.bio?.trim()
+    ? `${profile.bio.trim()} — ${statSummary}`
+    : `${statSummary} · Lihat profil pendengar @${profile.handle} di Kaset.`;
+  const ogImageUrl = `/u/${encodeURIComponent(profile.handle)}/opengraph-image`;
+  const titleText = `${profile.display_name} (@${profile.handle}) — Kaset`;
+
   return {
     title: `${profile.display_name} (@${profile.handle})`,
     description: desc,
     openGraph: {
-      title: `${profile.display_name} (@${profile.handle}) — Kaset`,
+      title: titleText,
       description: desc,
-      url: `/u/${profile.handle}`,
+      url: `/u/${encodeURIComponent(profile.handle)}`,
       type: "profile",
+      images: [
+        {
+          url: ogImageUrl,
+          width: 1200,
+          height: 630,
+          alt: `Kartu statistik Kaset ${profile.display_name} (@${profile.handle})`,
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: titleText,
+      description: desc,
+      images: [ogImageUrl],
     },
   };
 }

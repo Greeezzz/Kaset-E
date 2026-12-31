@@ -229,18 +229,59 @@ impl Root {
                         (Some(_), PlaybackStatus::Idle)
                         | (Some(_), PlaybackStatus::Error(_))
                         | (None, _) => root.rpc.clear(),
-                        (Some(t), status) => root.rpc.update(discord_rpc::RpcTrackState {
-                            video_id: t.video_id.clone(),
-                            title: t.title.clone(),
-                            artist: t.artist.clone(),
-                            album: None,
-                            cover_url: (!t.video_id.is_empty()).then(|| {
-                                format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", t.video_id)
-                            }),
-                            is_playing: matches!(status, PlaybackStatus::Playing),
-                            position_ms: root.audio_snap.position_ms,
-                            duration_ms: t.duration_ms,
-                        }),
+                        (Some(t), status) => {
+                            let handle_publik = root
+                                .social
+                                .my_profile
+                                .as_ref()
+                                .map(|p| p.handle.clone())
+                                .filter(|h| !h.trim().is_empty())
+                                .or_else(|| {
+                                    let h = root.social.my_handle.trim();
+                                    (!h.is_empty()).then(|| h.to_string())
+                                });
+                            let stat_badge = root
+                                .social
+                                .my_profile
+                                .as_ref()
+                                .and_then(|p| {
+                                    let mut parts = Vec::new();
+                                    if p.listening_hours > 0 {
+                                        parts.push(format!("{}j dengar", p.listening_hours));
+                                    }
+                                    if p.active_streak > 0 {
+                                        parts.push(format!("{}h streak", p.active_streak));
+                                    }
+                                    (!parts.is_empty()).then(|| parts.join(" · "))
+                                })
+                                .or_else(|| {
+                                    root.profile_stats.as_ref().and_then(|st| {
+                                        let jam = st.total_ms / 3_600_000;
+                                        let mut parts = Vec::new();
+                                        if jam > 0 {
+                                            parts.push(format!("{jam}j dengar"));
+                                        }
+                                        if st.streak_hari > 0 {
+                                            parts.push(format!("{}h streak", st.streak_hari));
+                                        }
+                                        (!parts.is_empty()).then(|| parts.join(" · "))
+                                    })
+                                });
+                            root.rpc.update(discord_rpc::RpcTrackState {
+                                video_id: t.video_id.clone(),
+                                title: t.title.clone(),
+                                artist: t.artist.clone(),
+                                album: None,
+                                cover_url: (!t.video_id.is_empty()).then(|| {
+                                    format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", t.video_id)
+                                }),
+                                is_playing: matches!(status, PlaybackStatus::Playing),
+                                position_ms: root.audio_snap.position_ms,
+                                duration_ms: t.duration_ms,
+                                profile_handle: handle_publik,
+                                stat_badge,
+                            });
+                        }
                     }
                 }
 

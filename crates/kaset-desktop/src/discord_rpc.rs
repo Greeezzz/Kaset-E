@@ -35,6 +35,10 @@ pub struct RpcTrackState {
     pub is_playing: bool,
     pub position_ms: u64,
     pub duration_ms: Option<u64>,
+    /// Handle publik Kaset (`3..=24` `[a-z0-9_.]`) untuk tombol profil di RPC.
+    pub profile_handle: Option<String>,
+    /// Ringkasan statistik dengar singkat untuk hover tooltip cover di Discord.
+    pub stat_badge: Option<String>,
 }
 
 #[derive(Debug)]
@@ -196,9 +200,21 @@ fn cmd_activity(s: &RpcTrackState) -> serde_json::Value {
         .filter(|u| u.starts_with("https://"))
         .unwrap_or("kaset_logo");
     assets.insert("large_image".into(), serde_json::json!(gambar));
+    let large_label = match (
+        s.album.as_deref().map(str::trim).filter(|a| !a.is_empty()),
+        s.stat_badge
+            .as_deref()
+            .map(str::trim)
+            .filter(|b| !b.is_empty()),
+    ) {
+        (Some(alb), Some(stat)) => format!("{alb} · {stat}"),
+        (None, Some(stat)) => format!("Kaset · {stat}"),
+        (Some(alb), None) => alb.to_string(),
+        (None, None) => "Kaset".to_string(),
+    };
     assets.insert(
         "large_text".into(),
-        serde_json::json!(batasi_teks(s.album.as_deref().unwrap_or("Kaset"))),
+        serde_json::json!(batasi_teks(&large_label)),
     );
     if !s.is_playing {
         assets.insert("small_text".into(), serde_json::json!("Dijeda"));
@@ -213,10 +229,22 @@ fn cmd_activity(s: &RpcTrackState) -> serde_json::Value {
         );
     }
 
-    let mut tombol = vec![serde_json::json!({
-        "label": "Dengarkan di Kaset",
-        "url": URL_KASET,
-    })];
+    let tombol_pertama = match s
+        .profile_handle
+        .as_deref()
+        .map(|h| h.trim().trim_start_matches('@').to_ascii_lowercase())
+        .filter(|h| handle_sah(h))
+    {
+        Some(handle) => serde_json::json!({
+            "label": batasi_label_tombol(&format!("Profil @{handle}")),
+            "url": format!("{URL_KASET}/u/{handle}"),
+        }),
+        None => serde_json::json!({
+            "label": "Dengarkan di Kaset",
+            "url": URL_KASET,
+        }),
+    };
+    let mut tombol = vec![tombol_pertama];
     if video_id_sah(&s.video_id) {
         tombol.push(serde_json::json!({
             "label": "Buka Lagu",
@@ -248,6 +276,25 @@ fn video_id_sah(id: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Validasi handle publik Kaset (`3..=24` karakter `[a-z0-9_.]`) sebelum masuk URL RPC.
+pub fn handle_sah(handle: &str) -> bool {
+    let n = handle.len();
+    (3..=24).contains(&n)
+        && handle
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
+}
+
+/// Discord membatasi label tombol RPC maksimal 32 byte UTF-8.
+fn batasi_label_tombol(teks: &str) -> String {
+    let bersih = teks.trim();
+    let mut akhir = bersih.len().min(32);
+    while akhir > 0 && !bersih.is_char_boundary(akhir) {
+        akhir -= 1;
+    }
+    bersih[..akhir].trim_end().to_string()
 }
 
 /// `start`/`end` epoch detik untuk progress bar. Saat dijeda: tidak ada
@@ -296,6 +343,8 @@ fn perlu_kirim(
         || lama.album != baru.album
         || lama.cover_url != baru.cover_url
         || lama.is_playing != baru.is_playing
+        || lama.profile_handle != baru.profile_handle
+        || lama.stat_badge != baru.stat_badge
     {
         return true;
     }
@@ -508,6 +557,8 @@ mod tests {
             is_playing: main,
             position_ms: posisi,
             duration_ms: Some(274_000),
+            profile_handle: None,
+            stat_badge: None,
         }
     }
 
@@ -625,5 +676,24 @@ mod tests {
         assert!(video_id_sah("Lur-rvf6A1c"));
         assert!(!video_id_sah("pendek"));
         assert!(!video_id_sah("https://youtu.be/x"));
+    }
+
+    #[test]
+    fn tombol_profil_dan_stat_tooltip_di_rpc() {
+        assert!(handle_sah("chelo_99"));
+        assert!(!handle_sah("ab"));
+        assert!(!handle_sah("bad/path"));
+
+        let mut s = lagu("Clarity", 5_000, true);
+        s.profile_handle = Some("@Chelo_99".into());
+        s.stat_badge = Some("142j dengar · 18h streak".into());
+        let cmd = cmd_activity(&s);
+        let btn0 = &cmd["args"]["activity"]["buttons"][0];
+        assert_eq!(btn0["label"], "Profil @chelo_99");
+        assert_eq!(btn0["url"], format!("{URL_KASET}/u/chelo_99"));
+        assert_eq!(
+            cmd["args"]["activity"]["assets"]["large_text"],
+            "Clarity · 142j dengar · 18h streak"
+        );
     }
 }

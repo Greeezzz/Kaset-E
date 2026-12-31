@@ -145,11 +145,13 @@ export function ProfileClient({
   posts: SocialPostData[];
 }) {
   const [copied, setCopied] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const playlists = Array.isArray(profile.pinned_playlists)
     ? profile.pinned_playlists.slice(0, 4)
     : [];
   const deepLink = `kaset://u/${encodeURIComponent(profile.handle)}`;
+  const profileUrl = `https://kaset.cheloarchive.my.id/u/${encodeURIComponent(profile.handle)}`;
 
   async function handleCopyHandle() {
     try {
@@ -158,6 +160,16 @@ export function ProfileClient({
       setTimeout(() => setCopied(false), 1800);
     } catch {
       setCopied(false);
+    }
+  }
+
+  async function handleCopyProfileLink() {
+    try {
+      await navigator.clipboard.writeText(profileUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2200);
+    } catch {
+      setCopiedLink(false);
     }
   }
 
@@ -222,6 +234,13 @@ export function ProfileClient({
             >
               Buka di Kaset
             </a>
+            <button
+              type="button"
+              onClick={handleCopyProfileLink}
+              className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-full bg-[#1D2029] px-5 text-sm font-semibold text-[#F2C900] transition hover:bg-[#252936]"
+            >
+              {copiedLink ? "Link tersalin ✓" : "Bagikan ke Discord"}
+            </button>
             <button
               type="button"
               onClick={handleCopyHandle}
