@@ -2079,6 +2079,7 @@ impl Root {
         self.otp = None;
         self.profile_menu = false;
         self.social.reset_on_logout();
+        self.debar.reset_room();
         cx.notify();
     }
 

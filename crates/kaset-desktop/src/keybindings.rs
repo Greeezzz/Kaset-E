@@ -75,7 +75,9 @@ impl Root {
             || self.accent_hex_focus.is_focused(window)
             || self.social.search_focus.is_focused(window)
             || self.social.composer_focus.is_focused(window)
-            || self.social.composer_quote_focus.is_focused(window);
+            || self.social.composer_quote_focus.is_focused(window)
+            || self.debar.join_focus.is_focused(window)
+            || self.debar.chat_focus.is_focused(window);
         if (modal_ditutup && !fokus_input) || window.focused(cx).is_none() {
             self.root_focus.focus(window);
         }

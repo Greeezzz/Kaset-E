@@ -280,6 +280,7 @@ impl Root {
                                 duration_ms: t.duration_ms,
                                 profile_handle: handle_publik,
                                 stat_badge,
+                                debar_badge: root.debar.rpc_badge(),
                             });
                         }
                     }
@@ -319,6 +320,7 @@ impl Root {
                 }
 
                 root.poll_artis(cx);
+                root.poll_debar(cx);
 
                 // Gapless/crossfade: mesin audio sudah pindah lagu sendiri.
                 root.tangani_sambungan(cx);
@@ -913,6 +915,7 @@ impl Root {
 
         auth_sync::mulai_fetch_remote_config(state.db.clone());
         let social_awal = crate::social_state::SocialState::new(&state.db, cx);
+        let debar_awal = crate::debar_state::DebarState::new(cx);
 
         let mut root = Self {
             rt,
@@ -1007,6 +1010,7 @@ impl Root {
             edit_handle_tampil: Default::default(),
             edit_desc_tampil: Default::default(),
             social: social_awal,
+            debar: debar_awal,
             lyrics_search_loading: false,
             lyrics_search_msg: None,
             lyrics_search_results: Vec::new(),

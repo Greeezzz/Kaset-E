@@ -95,6 +95,7 @@ impl Render for DragGhost {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PanelTab {
     Queue,
+    Debar,
     #[allow(dead_code)]
     Lyrics,
 }

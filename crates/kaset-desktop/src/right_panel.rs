@@ -18,6 +18,10 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     }
     let jumlah = root.queue_items.len() + root.user_queue_items.len();
     let np = root.right_now_playing;
+    let is_queue = !np && root.panel_tab == crate::queue_panel::PanelTab::Queue;
+    let is_debar = !np && root.panel_tab == crate::queue_panel::PanelTab::Debar;
+    let debar_live = root.debar.room.is_some();
+    let debar_count = root.debar.listener_count();
     let aktif_bg = if theme::mode() == theme::Mode::Dark {
         theme::panel_3()
     } else {
@@ -29,13 +33,13 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
         .flex_1()
         .cursor_pointer()
         .h(px(28.0))
-        .px_3()
+        .px_2()
         .flex()
         .items_center()
         .justify_center()
         .rounded(theme::r_pill())
         .font_family(theme::font_body())
-        .text_size(theme::ts_meta())
+        .text_size(theme::ts_label())
         .font_weight(if np {
             FontWeight::SEMIBOLD
         } else {
@@ -50,27 +54,27 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
             this.right_now_playing = true;
             cx.notify();
         }))
-        .child(root.bi("Diputar", "Now Playing"));
+        .child(root.bi("Diputar", "Now"));
 
     let tab_queue = div()
         .id("np-tab-queue")
         .flex_1()
         .cursor_pointer()
         .h(px(28.0))
-        .px_3()
+        .px_2()
         .flex()
         .items_center()
         .justify_center()
         .rounded(theme::r_pill())
         .font_family(theme::font_body())
-        .text_size(theme::ts_meta())
-        .font_weight(if !np {
+        .text_size(theme::ts_label())
+        .font_weight(if is_queue {
             FontWeight::SEMIBOLD
         } else {
             FontWeight::MEDIUM
         })
-        .when(!np, |el| el.bg(aktif_bg).text_color(theme::ink()))
-        .when(np, |el| {
+        .when(is_queue, |el| el.bg(aktif_bg).text_color(theme::ink()))
+        .when(!is_queue, |el| {
             el.text_color(theme::muted())
                 .hover(|s| s.text_color(theme::ink()))
         })
@@ -83,6 +87,48 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
             SharedString::from(format!("{} {jumlah}", root.bi("Antrean", "Queue")))
         } else {
             SharedString::from(root.bi("Antrean", "Queue"))
+        });
+
+    let tab_debar = div()
+        .id("np-tab-debar")
+        .flex_1()
+        .cursor_pointer()
+        .h(px(28.0))
+        .px_2()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .rounded(theme::r_pill())
+        .font_family(theme::font_body())
+        .text_size(theme::ts_label())
+        .font_weight(if is_debar {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .when(is_debar, |el| el.bg(aktif_bg).text_color(theme::ink()))
+        .when(!is_debar, |el| {
+            el.text_color(if debar_live {
+                theme::ok()
+            } else {
+                theme::muted()
+            })
+            .hover(|s| s.text_color(theme::ink()))
+        })
+        .on_click(cx.listener(|this, _, _w, cx| {
+            this.right_now_playing = false;
+            this.panel_tab = crate::queue_panel::PanelTab::Debar;
+            cx.notify();
+        }))
+        .when(debar_live, |el| {
+            el.child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(theme::ok()))
+        })
+        .child(if debar_live {
+            SharedString::from(format!("Debar {debar_count}"))
+        } else {
+            SharedString::from("Debar")
         });
 
     let header = div()
@@ -105,7 +151,8 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                 .rounded(theme::r_pill())
                 .bg(theme::panel_2())
                 .child(tab_np)
-                .child(tab_queue),
+                .child(tab_queue)
+                .child(tab_debar),
         )
         .child(
             div()
@@ -128,6 +175,8 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
 
     let body: AnyElement = if np {
         now_playing(root, cx)
+    } else if is_debar {
+        crate::debar_view::render(root, window, cx).into_any_element()
     } else {
         crate::queue_panel::render_panel(root, window, cx).into_any_element()
     };

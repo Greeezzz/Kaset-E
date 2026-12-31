@@ -34,6 +34,7 @@ pub mod catalog;
 pub mod clock;
 pub mod cover_gen;
 pub mod db;
+pub mod debar;
 pub mod deck_sfx;
 pub mod error;
 pub mod http_client;

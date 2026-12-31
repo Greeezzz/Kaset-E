@@ -39,6 +39,8 @@ pub struct RpcTrackState {
     pub profile_handle: Option<String>,
     /// Ringkasan statistik dengar singkat untuk hover tooltip cover di Discord.
     pub stat_badge: Option<String>,
+    /// Status ruang Debar aktif (mis. `"Debar KST-7X9 · 3 pendengar"`).
+    pub debar_badge: Option<String>,
 }
 
 #[derive(Debug)]
@@ -191,7 +193,16 @@ fn cmd_activity(s: &RpcTrackState) -> serde_json::Value {
     // type 2 = Listening ("Listening to Kaset").
     activity.insert("type".into(), serde_json::json!(2));
     activity.insert("details".into(), serde_json::json!(batasi_teks(&s.title)));
-    activity.insert("state".into(), serde_json::json!(batasi_teks(&s.artist)));
+    let state_text = match s
+        .debar_badge
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+    {
+        Some(debar) => format!("{} · {debar}", s.artist),
+        None => s.artist.clone(),
+    };
+    activity.insert("state".into(), serde_json::json!(batasi_teks(&state_text)));
 
     let mut assets = serde_json::Map::new();
     let gambar = s
@@ -345,6 +356,7 @@ fn perlu_kirim(
         || lama.is_playing != baru.is_playing
         || lama.profile_handle != baru.profile_handle
         || lama.stat_badge != baru.stat_badge
+        || lama.debar_badge != baru.debar_badge
     {
         return true;
     }
@@ -559,6 +571,7 @@ mod tests {
             duration_ms: Some(274_000),
             profile_handle: None,
             stat_badge: None,
+            debar_badge: None,
         }
     }
 
@@ -694,6 +707,17 @@ mod tests {
         assert_eq!(
             cmd["args"]["activity"]["assets"]["large_text"],
             "Clarity · 142j dengar · 18h streak"
+        );
+    }
+
+    #[test]
+    fn badge_debar_tampil_di_state_rpc() {
+        let mut s = lagu("Clarity", 5_000, true);
+        s.debar_badge = Some("Debar KST-7X9 · 3 pendengar".into());
+        let cmd = cmd_activity(&s);
+        assert_eq!(
+            cmd["args"]["activity"]["state"],
+            "Zedd · Debar KST-7X9 · 3 pendengar"
         );
     }
 }

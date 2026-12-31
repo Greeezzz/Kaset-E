@@ -17,6 +17,8 @@ mod border_draw;
 mod border_geom;
 mod border_spec;
 mod covers;
+mod debar_state;
+mod debar_view;
 mod dialogs;
 mod discord_rpc;
 mod dsp_source;
@@ -229,6 +231,7 @@ struct Root {
     edit_handle_tampil: std::rc::Rc<bidang_teks::Keadaan>,
     edit_desc_tampil: std::rc::Rc<bidang_teks::Keadaan>,
     social: social_state::SocialState,
+    debar: debar_state::DebarState,
     lyrics_search_loading: bool,
     lyrics_search_msg: Option<String>,
     lyrics_search_results: Vec<kaset_core::lyrics::lrclib::KandidatLirik>,
