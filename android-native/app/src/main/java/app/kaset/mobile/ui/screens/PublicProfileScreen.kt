@@ -120,6 +120,17 @@ fun PublicProfileScreen(
                     .joinToString("")
                     .ifBlank { "K" }
                 val jamUnit = I18n.p("j", "h")
+                val tasteMatch = remember(isSelf, prof.userId, posts, model.likedTracks, model.recents) {
+                    if (isSelf) {
+                        null
+                    } else {
+                        computeAndroidTasteMatch(
+                            myTracks = (model.likedTracks + model.recents).distinctBy { it.videoId },
+                            other = prof,
+                            otherPosts = posts,
+                        )
+                    }
+                }
 
                 LazyColumn(
                     Modifier.fillMaxSize().navigationBarsPadding(),
@@ -238,91 +249,82 @@ fun PublicProfileScreen(
                     }
 
                     // Kecocokan Selera (Taste Match) & Mix Berdua (Blend)
-                    if (!isSelf) {
-                        val tasteMatch = remember(prof.userId, posts, model.likedTracks, model.recents) {
-                            computeAndroidTasteMatch(
-                                myTracks = (model.likedTracks + model.recents).distinctBy { it.videoId },
-                                other = prof,
-                                otherPosts = posts,
-                            )
-                        }
-                        if (tasteMatch.score > 0) {
-                            item(key = "pub_taste_match") {
-                                PanelBox(Modifier.fillMaxWidth()) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Row(
-                                            Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                        ) {
-                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (tasteMatch != null && tasteMatch.score > 0) {
+                        item(key = "pub_taste_match") {
+                            PanelBox(Modifier.fillMaxWidth()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                I18n.p("Kecocokan selera", "Taste match"),
+                                                style = Body12,
+                                                color = KasetInkMuted,
+                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.Bottom,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
                                                 Text(
-                                                    I18n.p("Kecocokan selera", "Taste match"),
-                                                    style = Body12,
-                                                    color = KasetInkMuted,
+                                                    "${tasteMatch.score}%",
+                                                    style = Display20.copy(fontSize = 26.sp, fontWeight = FontWeight.ExtraBold),
+                                                    color = KasetAccentText,
                                                 )
-                                                Row(
-                                                    verticalAlignment = Alignment.Bottom,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                ) {
-                                                    Text(
-                                                        "${tasteMatch.score}%",
-                                                        style = Display20.copy(fontSize = 26.sp, fontWeight = FontWeight.ExtraBold),
-                                                        color = KasetAccentText,
-                                                    )
-                                                    Text(
-                                                        I18n.p(tasteMatch.labelId, tasteMatch.labelEn),
-                                                        style = Body13.copy(fontWeight = FontWeight.SemiBold),
-                                                        color = KasetInk,
-                                                    )
-                                                }
+                                                Text(
+                                                    I18n.p(tasteMatch.labelId, tasteMatch.labelEn),
+                                                    style = Body13.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = KasetInk,
+                                                )
                                             }
                                         }
+                                    }
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(CircleShape)
+                                            .background(KasetPanel3),
+                                    ) {
                                         Box(
                                             Modifier
-                                                .fillMaxWidth()
+                                                .fillMaxWidth((tasteMatch.score / 100f).coerceIn(0f, 1f))
                                                 .height(6.dp)
                                                 .clip(CircleShape)
-                                                .background(KasetPanel3),
+                                                .background(KasetAccent),
+                                        )
+                                    }
+                                    if (tasteMatch.sharedArtists.isNotEmpty()) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
-                                            Box(
-                                                Modifier
-                                                    .fillMaxWidth((tasteMatch.score / 100f).coerceIn(0f, 1f))
-                                                    .height(6.dp)
-                                                    .clip(CircleShape)
-                                                    .background(KasetAccent),
-                                            )
-                                        }
-                                        if (tasteMatch.sharedArtists.isNotEmpty()) {
-                                            FlowRow(
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                            ) {
-                                                tasteMatch.sharedArtists.forEach { artist ->
-                                                    Box(
-                                                        Modifier
-                                                            .clip(CircleShape)
-                                                            .background(KasetAccentSoft)
-                                                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                                                    ) {
-                                                        Text(
-                                                            artist,
-                                                            style = Body12.copy(fontWeight = FontWeight.Medium),
-                                                            color = KasetAccentText,
-                                                        )
-                                                    }
+                                            tasteMatch.sharedArtists.forEach { artist ->
+                                                Box(
+                                                    Modifier
+                                                        .clip(CircleShape)
+                                                        .background(KasetAccentSoft)
+                                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                ) {
+                                                    Text(
+                                                        artist,
+                                                        style = Body12.copy(fontWeight = FontWeight.Medium),
+                                                        color = KasetAccentText,
+                                                    )
                                                 }
                                             }
                                         }
-                                        if (tasteMatch.blendTracks.isNotEmpty()) {
-                                            KasetButton(
-                                                I18n.p("Putar Mix Berdua", "Play Blend"),
-                                                onClick = { model.putar(tasteMatch.blendTracks, 0) },
-                                                aksen = true,
-                                                kecil = true,
-                                                modifier = Modifier.fillMaxWidth(),
-                                            )
-                                        }
+                                    }
+                                    if (tasteMatch.blendTracks.isNotEmpty()) {
+                                        KasetButton(
+                                            I18n.p("Putar Mix Berdua", "Play Blend"),
+                                            onClick = { model.putar(tasteMatch.blendTracks, 0) },
+                                            aksen = true,
+                                            kecil = true,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
                                     }
                                 }
                             }
