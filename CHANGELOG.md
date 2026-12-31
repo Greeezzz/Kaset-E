@@ -2,6 +2,32 @@
 
 Seluruh perubahan penting pada **Kaset** (Desktop Windows GPUI & Android Native) dicatat di berkas ini.
 
+## [2.1.0] - 2026-12-31
+
+### Debar (Dengar Bareng Real-Time)
+- Ruang dengar bareng real-time (`debar_rooms`, `debar_members`, `debar_messages` + RPC `debar_enqueue_track`) di tab ke-3 panel kanan Desktop (`Diputar` | `Antrean` | `Debar`).
+- Kode ruang 6 karakter tanpa karakter ambigu (`KST-XXX`), sinkronisasi posisi 3-zona memakai `TrustedClock` (`≤350ms` abaikan, `350..1800ms` soft seek, `>1800ms` hard seek + tombol `Resync`), kontrol izin antrean bersama Host (`Bebas` / `Kunci`), daftar peserta aktif, obrolan ephemeral (maks 100 pesan) + 4 quick stamps (`[FIRE]`, `[REPLAY]`, `[VIBE]`, `[SYNC OK]`), serta integrasi badge `Debar KST-XXX · N pendengar` ke Discord Rich Presence.
+
+### Kirim Kaset (Shareable C-60 Mixtape) & Tampilan Web Interaktif
+- Bagikan playlist (hingga 12 lagu Side A/B) jadi kode mandiri `k1_...` / link `https://kaset.cheloarchive.my.id/m/...` dari tombol **Kirim Kaset** di header playlist Desktop, lalu impor instan tanpa login lewat **Impor → Tautan** di sidebar.
+- Halaman web `/m/[code]` interaktif lengkap dengan casing fisik Kaset C-60, **reel pita berputar**, balik **Side A ↔ Side B**, **pemutar pratinjau langsung di web**, halaman penerima kode `/m`, tombol **Buka Kaset / Bagikan** di kartu Playlist Pilihan `/u/[handle]`, dan **Dynamic OG Card** otomatis saat dibagikan ke Discord/WhatsApp.
+
+### Live Stereo VU Meter & Floating Desktop Lyrics
+- Pengukur level stereo real-time (**lock-free RMS + Peak-Hold** langsung dari output PCM DSP) pada **LCD Dek Kaset** (24-segmen `L`/`R` + skala `-40..0 dB`) dan **Lirik Layar Penuh** (spektrum 16-bar audio-reaktif).
+- Mode **Floating Desktop Lyrics** ultra-ringkas (`540×88px`, Always-on-Top `HWND_TOPMOST`) dengan 3-bar VU mikro, lirik tersinkron + baris berikut/latin, kontrol putar/lanjut/pin, dan progress seek.
+
+### Taste Match, Mix Berdua & Profil Publik
+- Kartu **Kecocokan Selera (Taste Match `%`)**, daftar artis yang sama, dan tombol **Putar Mix Berdua (Blend)** di halaman Profil Publik (Desktop & Android).
+- **Dynamic OG Stat Card** (`/u/[handle]/opengraph-image`) saat membagikan link profil publik ke Discord, serta upgrade **Discord Rich Presence** dengan tombol langsung ke `Profil @handle` + ringkasan jam dengar & streak.
+
+### Kustomisasi Tampilan & Keandalan Streaming
+- **Tema Warna Aksen Dinamis** (Desktop & Android): pilihan `Bawaan`, `Ikuti Event` musiman otomatis, dan `Custom` (Color Picker HSV + input kode Hex `#RRGGBB`).
+- **Latar Belakang Kustom (Wallpaper)** + slider transparansi di Kaset Desktop, serta header identitas playlist yang otomatis ciut saat daftar lagu digulir ke bawah.
+- **Autoplay Rekomendasi** otomatis saat playlist/antrean selesai (`Repeat Off`) di Desktop & Android.
+- **Pemulihan Stream Otomatis** saat sinyal terganggu di latar belakang (lanjut dari posisi terakhir dengan backoff + notifikasi ramah) serta penandaan & **auto-skip lagu YouTube tidak tersedia** (dihapus/privat) lengkap dengan tombol **Cari pengganti** dan **Bersihkan yang rusak**.
+
+---
+
 ## [2.0.0] - 2026-12-27
 
 ### Clean Modern UI (Desktop & Android)
