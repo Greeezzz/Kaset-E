@@ -1519,6 +1519,156 @@ pub fn render_public_profile_page(root: &Root, cx: &mut Context<Root>) -> Statef
         ));
     page = page.child(snap);
 
+    // Kartu Kecocokan Selera (Taste Match) & Mix Berdua (Blend) — tampil untuk profil orang lain.
+    if let Some(tm) = root.social.viewing_taste_match.as_ref() {
+        if tm.score > 0 {
+            let vibe = match root.bahasa_aktif() {
+                kaset_core::i18n::Bahasa::Id => tm.label_id,
+                kaset_core::i18n::Bahasa::En => tm.label_en,
+            };
+            let pct = tm.score.min(100) as f32 / 100.0;
+            let mut blend_card = ui::surface_card()
+                .p_4()
+                .gap_3()
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_size(theme::ts_label())
+                                        .font_family(theme::font_body())
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(theme::muted())
+                                        .child(root.bi("Kecocokan selera", "Taste match")),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_baseline()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_size(px(28.0))
+                                                .font_family(theme::font_display())
+                                                .font_weight(gpui::FontWeight::BOLD)
+                                                .text_color(theme::accent_text())
+                                                .child(SharedString::from(format!(
+                                                    "{}%",
+                                                    tm.score
+                                                ))),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(theme::ts_body())
+                                                .font_family(theme::font_body())
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(theme::ink())
+                                                .child(vibe),
+                                        ),
+                                ),
+                        )
+                        .when(!tm.blend_tracks.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .flex_wrap()
+                                    .gap_2()
+                                    .child(
+                                        ui::primary(
+                                            "pub-blend-play",
+                                            root.bi("Putar Mix Berdua", "Play Blend"),
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _w, cx| {
+                                                this.putar_mix_berdua(cx);
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        ui::ghost(
+                                            "pub-blend-save",
+                                            root.bi("Simpan Blend", "Save Blend"),
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _w, cx| {
+                                                this.simpan_mix_berdua(cx);
+                                            }),
+                                        ),
+                                    ),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(6.0))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(theme::seg_empty())
+                        .child(
+                            div()
+                                .h_full()
+                                .w(gpui::relative(pct))
+                                .rounded_full()
+                                .bg(theme::accent()),
+                        ),
+                );
+
+            if !tm.shared_artists.is_empty() {
+                let mut chips = div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .text_size(theme::ts_label())
+                            .font_family(theme::font_body())
+                            .text_color(theme::muted())
+                            .child(root.bi("Artis bersama:", "Shared artists:")),
+                    );
+                for (i, artist) in tm.shared_artists.iter().enumerate() {
+                    let nama_klik = artist.clone();
+                    chips = chips.child(
+                        div()
+                            .id(SharedString::from(format!("pub-shared-art-{i}")))
+                            .cursor_pointer()
+                            .px_2p5()
+                            .py_0p5()
+                            .rounded(theme::r_pill())
+                            .bg(theme::accent_soft())
+                            .hover(|s| s.opacity(0.85))
+                            .text_size(theme::ts_label())
+                            .font_family(theme::font_body())
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme::accent_text())
+                            .on_click(cx.listener(move |this, _, _w, cx| {
+                                this.buka_artis(&nama_klik, cx);
+                            }))
+                            .child(SharedString::from(artist.clone())),
+                    );
+                }
+                blend_card = blend_card.child(chips);
+            }
+
+            page = page.child(blend_card);
+        }
+    }
+
     // Tab Ringkasan | Postingan
     let tab_bar = div()
         .flex()

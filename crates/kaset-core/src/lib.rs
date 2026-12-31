@@ -60,6 +60,7 @@ pub mod social;
 pub mod state;
 pub mod statistik_gambar;
 pub mod sync_guard;
+pub mod taste_match;
 pub mod unduh;
 pub mod warna_cover;
 

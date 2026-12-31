@@ -187,6 +187,7 @@ pub struct SocialState {
     pub viewing_loading: bool,
     pub viewing_error: Option<String>,
     pub viewing_tab: ProfileTab,
+    pub viewing_taste_match: Option<kaset_core::taste_match::TasteMatchResult>,
     pub follow_busy: bool,
 
     // Halaman Sosial (ActiveView::Social)
@@ -261,6 +262,7 @@ impl SocialState {
             viewing_loading: false,
             viewing_error: None,
             viewing_tab: ProfileTab::Overview,
+            viewing_taste_match: None,
             follow_busy: false,
             feed_tab: FeedTab::Following,
             feed_posts: Vec::new(),
@@ -1514,6 +1516,20 @@ impl Root {
                             all_profs.extend(follows.followers.iter().cloned());
                             all_profs.extend(follows.following.iter().cloned());
                             self.prefetch_social_media(&all_profs, &posts);
+                            let is_self = self
+                                .auth
+                                .session
+                                .as_ref()
+                                .is_some_and(|s| s.user_id == prof.user_id);
+                            self.social.viewing_taste_match = if is_self {
+                                None
+                            } else {
+                                Some(kaset_core::taste_match::compute_taste_match(
+                                    &self.state.db,
+                                    &prof,
+                                    &posts,
+                                ))
+                            };
                             self.social.viewing_profile = Some(prof);
                             self.social.viewing_follows = follows;
                             self.social.viewing_posts = posts;
@@ -1521,6 +1537,7 @@ impl Root {
                         }
                         Err(e) => {
                             self.social.viewing_profile = None;
+                            self.social.viewing_taste_match = None;
                             self.social.viewing_error = Some(e);
                         }
                     }
@@ -1684,6 +1701,98 @@ impl Root {
             cx.notify();
         }
         berubah
+    }
+
+    /// Putar langsung hasil **Mix Berdua (Blend)** dari profil publik yang sedang dibuka.
+    pub(crate) fn putar_mix_berdua(&mut self, cx: &mut Context<Self>) {
+        let Some(tm) = self.social.viewing_taste_match.clone() else {
+            return;
+        };
+        if tm.blend_tracks.is_empty() {
+            return;
+        }
+        let first = TrackRow::from_track(&tm.blend_tracks[0]);
+        let tracks = tm.blend_tracks;
+        self.playing_source = None;
+        self.state.with_queue(|q| q.replace(tracks, 0));
+        self.simpan_queue();
+        self.refresh_queue();
+        self.start_playback(first, cx);
+        let handle = self
+            .social
+            .viewing_profile
+            .as_ref()
+            .map(|p| format!("@{}", p.handle))
+            .unwrap_or_default();
+        self.show_toast(
+            format!(
+                "{} {handle}",
+                self.bi("Memutar Mix Berdua bersama", "Playing Blend with")
+            ),
+            ToastKind::Ok,
+        );
+    }
+
+    /// Simpan hasil **Mix Berdua (Blend)** sebagai playlist lokal baru lalu buka.
+    pub(crate) fn simpan_mix_berdua(&mut self, cx: &mut Context<Self>) {
+        let Some(tm) = self.social.viewing_taste_match.clone() else {
+            return;
+        };
+        let Some(prof) = self.social.viewing_profile.clone() else {
+            return;
+        };
+        if tm.blend_tracks.is_empty() {
+            return;
+        }
+        let nama = format!("Mix Berdua · @{}", prof.handle);
+        let pl = match db::playlist::create(&self.state.db, &nama) {
+            Ok(p) => p,
+            Err(e) => {
+                self.show_toast(
+                    format!(
+                        "{}: {e}",
+                        self.bi(
+                            "Gagal membuat playlist Blend",
+                            "Failed to create Blend playlist"
+                        )
+                    ),
+                    ToastKind::Danger,
+                );
+                cx.notify();
+                return;
+            }
+        };
+        let desc = format!(
+            "{} {}% · @{}",
+            self.bi("Kecocokan selera", "Taste match"),
+            tm.score,
+            prof.handle
+        );
+        let _ = db::playlist::update_details(
+            &self.state.db,
+            pl.id,
+            None,
+            Some(Some(&desc)),
+            None,
+            None,
+        );
+        for tr in &tm.blend_tracks {
+            let _ = db::playlist::add_track(&self.state.db, pl.id, tr);
+        }
+        self.load = crate::model::muat_playlist(&self.state);
+        self.saved_dirty = true;
+        self.jadwalkan_auto_sync();
+        if let Some(row) = self.load.playlists.iter().find(|p| p.id == pl.id).cloned() {
+            self.select_playlist(row, cx);
+        }
+        self.show_toast(
+            format!(
+                "{}: {nama}",
+                self.bi("Playlist Mix Berdua tersimpan", "Blend playlist saved")
+            ),
+            ToastKind::Ok,
+        );
+        cx.notify();
     }
 
     /// Bantu fokus cepat ke kolom pencarian Sosial atau composer.

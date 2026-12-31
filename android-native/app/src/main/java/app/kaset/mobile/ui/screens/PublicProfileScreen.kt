@@ -67,6 +67,7 @@ import app.kaset.mobile.ui.theme.KasetInk
 import app.kaset.mobile.ui.theme.KasetInkMuted
 import app.kaset.mobile.ui.theme.KasetPanel
 import app.kaset.mobile.ui.theme.KasetPanel2
+import app.kaset.mobile.ui.theme.KasetPanel3
 import app.kaset.mobile.ui.theme.KasetSudut
 import app.kaset.mobile.ui.theme.PlusJakartaSans
 
@@ -233,6 +234,98 @@ fun PublicProfileScreen(
                                 prof.topArtist?.takeIf { it.isNotBlank() } ?: "—",
                                 Modifier.weight(1.3f),
                             )
+                        }
+                    }
+
+                    // Kecocokan Selera (Taste Match) & Mix Berdua (Blend)
+                    if (!isSelf) {
+                        val tasteMatch = remember(prof.userId, posts, model.likedTracks, model.recents) {
+                            computeAndroidTasteMatch(
+                                myTracks = (model.likedTracks + model.recents).distinctBy { it.videoId },
+                                other = prof,
+                                otherPosts = posts,
+                            )
+                        }
+                        if (tasteMatch.score > 0) {
+                            item(key = "pub_taste_match") {
+                                PanelBox(Modifier.fillMaxWidth()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    I18n.p("Kecocokan selera", "Taste match"),
+                                                    style = Body12,
+                                                    color = KasetInkMuted,
+                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.Bottom,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                ) {
+                                                    Text(
+                                                        "${tasteMatch.score}%",
+                                                        style = Display20.copy(fontSize = 26.sp, fontWeight = FontWeight.ExtraBold),
+                                                        color = KasetAccentText,
+                                                    )
+                                                    Text(
+                                                        I18n.p(tasteMatch.labelId, tasteMatch.labelEn),
+                                                        style = Body13.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = KasetInk,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(CircleShape)
+                                                .background(KasetPanel3),
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .fillMaxWidth((tasteMatch.score / 100f).coerceIn(0f, 1f))
+                                                    .height(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(KasetAccent),
+                                            )
+                                        }
+                                        if (tasteMatch.sharedArtists.isNotEmpty()) {
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                tasteMatch.sharedArtists.forEach { artist ->
+                                                    Box(
+                                                        Modifier
+                                                            .clip(CircleShape)
+                                                            .background(KasetAccentSoft)
+                                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                    ) {
+                                                        Text(
+                                                            artist,
+                                                            style = Body12.copy(fontWeight = FontWeight.Medium),
+                                                            color = KasetAccentText,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (tasteMatch.blendTracks.isNotEmpty()) {
+                                            KasetButton(
+                                                I18n.p("Putar Mix Berdua", "Play Blend"),
+                                                onClick = { model.putar(tasteMatch.blendTracks, 0) },
+                                                aksen = true,
+                                                kecil = true,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -506,4 +599,125 @@ private fun PinnedPublicPlaylistCard(
             }
         }
     }
+}
+
+private data class AndroidTasteMatch(
+    val score: Int,
+    val labelId: String,
+    val labelEn: String,
+    val sharedArtists: List<String>,
+    val blendTracks: List<AndroidTrack>,
+)
+
+private fun computeAndroidTasteMatch(
+    myTracks: List<AndroidTrack>,
+    other: AndroidPublicProfile,
+    otherPosts: List<AndroidSocialPost>,
+): AndroidTasteMatch {
+    fun norm(raw: String): String =
+        raw.trim().split(Regex("(?i)\\s*(?:,|&|feat\\.?|ft\\.?|x|×)\\s*")).firstOrNull()?.trim()?.lowercase().orEmpty()
+
+    val theirTracks = buildList {
+        val seen = HashSet<String>()
+        other.pinnedPlaylists.forEach { pl ->
+            pl.previewTracks.forEach { pt ->
+                val vid = pt.videoId.trim()
+                if (vid.isNotEmpty() && seen.add(vid)) {
+                    add(
+                        AndroidTrack(
+                            videoId = vid,
+                            title = pt.title,
+                            artist = pt.artist,
+                            album = null,
+                            durationMs = pt.durationMs?.takeIf { it > 0L },
+                            coverKey = "v:$vid",
+                            coverUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
+                        ),
+                    )
+                }
+            }
+        }
+        otherPosts.forEach { p ->
+            val vid = p.videoId?.trim().orEmpty()
+            if (vid.isNotEmpty() && seen.add(vid)) {
+                add(
+                    AndroidTrack(
+                        videoId = vid,
+                        title = p.trackTitle?.ifBlank { "Tanpa Judul" } ?: "Tanpa Judul",
+                        artist = p.trackArtist.orEmpty(),
+                        album = null,
+                        durationMs = null,
+                        coverKey = "v:$vid",
+                        coverUrl = p.trackCoverUrl?.ifBlank { "https://i.ytimg.com/vi/$vid/hqdefault.jpg" }
+                            ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
+                    ),
+                )
+            }
+        }
+    }
+
+    val myIds = myTracks.map { it.videoId }.toHashSet()
+    val myArtists = linkedMapOf<String, String>()
+    myTracks.forEach { t ->
+        val k = norm(t.artist)
+        if (k.isNotEmpty()) myArtists.putIfAbsent(k, t.artist.trim())
+    }
+    val theirArtists = linkedMapOf<String, String>()
+    other.topArtist?.trim()?.takeIf { it.isNotEmpty() }?.let { top ->
+        val k = norm(top)
+        if (k.isNotEmpty()) theirArtists.putIfAbsent(k, top)
+    }
+    theirTracks.forEach { t ->
+        val k = norm(t.artist)
+        if (k.isNotEmpty()) theirArtists.putIfAbsent(k, t.artist.trim())
+    }
+
+    if (myTracks.isEmpty() || (theirTracks.isEmpty() && theirArtists.isEmpty())) {
+        return AndroidTasteMatch(0, "Belum Cukup Data", "Not Enough Data", emptyList(), emptyList())
+    }
+
+    val sharedArtists = theirArtists.entries
+        .filter { myArtists.containsKey(it.key) }
+        .map { it.value }
+        .sortedBy { it.lowercase() }
+    val sharedIds = theirTracks.filter { it.videoId in myIds }.map { it.videoId }.toHashSet()
+    val pool = minOf(myArtists.size, theirArtists.size).coerceAtLeast(1).toFloat()
+    val artistRatio = (sharedArtists.size / pool).coerceIn(0f, 1f)
+    val trackBonus = (sharedIds.size * 8f).coerceAtMost(24f)
+    val topBonus = other.topArtist?.let(::norm)?.takeIf { it.isNotEmpty() && myArtists.containsKey(it) }?.let { 18f } ?: 0f
+    val score = (22f + artistRatio * 52f + trackBonus + topBonus).toInt().coerceIn(18, 99)
+
+    val (labelId, labelEn) = when {
+        score >= 85 -> "Sekufu Musik" to "Musical Soulmates"
+        score >= 65 -> "Satu Frekuensi" to "Same Wavelength"
+        score >= 40 -> "Nyambung Seru" to "Great Vibe Mix"
+        else -> "Eksplorasi Baru" to "Fresh Discovery"
+    }
+
+    val blend = ArrayList<AndroidTrack>(24)
+    val used = HashSet<String>()
+    theirTracks.forEach { t ->
+        if (t.videoId in sharedIds && used.add(t.videoId) && blend.size < 24) blend.add(t)
+    }
+    var iT = 0
+    var iM = 0
+    while (blend.size < 24 && (iT < theirTracks.size || iM < myTracks.size)) {
+        while (iT < theirTracks.size) {
+            val t = theirTracks[iT++]
+            if (used.add(t.videoId)) {
+                blend.add(t)
+                break
+            }
+        }
+        if (blend.size >= 24) break
+        while (iM < myTracks.size) {
+            val t = myTracks[iM++]
+            if (used.add(t.videoId)) {
+                blend.add(t)
+                break
+            }
+        }
+    }
+
+    return AndroidTasteMatch(score, labelId, labelEn, sharedArtists.take(6), blend)
 }
