@@ -15,6 +15,70 @@ use crate::audio::PlaybackStatus;
 use crate::model::{muat_recent, ActiveView, TrackRow};
 use crate::{audio, lyrics, Root};
 
+/// Jeda backoff untuk percobaan ulang jaringan sementara saat mengunduh potongan stream.
+const RETRY_JARINGAN_JEDA_MS: [u64; 3] = [300, 900, 1_800];
+
+/// Status HTTP sementara yang layak dicoba ulang otomatis.
+fn status_http_sementara(status: reqwest::StatusCode) -> bool {
+    matches!(
+        status,
+        reqwest::StatusCode::TOO_MANY_REQUESTS
+            | reqwest::StatusCode::INTERNAL_SERVER_ERROR
+            | reqwest::StatusCode::BAD_GATEWAY
+            | reqwest::StatusCode::SERVICE_UNAVAILABLE
+            | reqwest::StatusCode::GATEWAY_TIMEOUT
+    )
+}
+
+/// Bungkus `ambil_rentang` dengan auto-retry + backoff untuk gangguan jaringan
+/// sesaat / HTTP 5xx, sekaligus patuh terhadap pembatalan `play_gen`/`sb`.
+#[allow(clippy::too_many_arguments)]
+async fn ambil_rentang_dengan_retry(
+    client: &reqwest::Client,
+    url: &str,
+    ua: Option<&str>,
+    start: u64,
+    end: u64,
+    play_gen: &AtomicU64,
+    gen: u64,
+    sb: Option<&audio::PagedSparseBuffer>,
+) -> Result<(reqwest::StatusCode, Option<u64>, Vec<u8>, bool), String> {
+    let mut percobaan = 0usize;
+    loop {
+        if play_gen.load(Ordering::SeqCst) != gen || sb.is_some_and(|b| b.is_aborted()) {
+            return Err("dibatalkan".into());
+        }
+        match ambil_rentang(client, url, ua, start, end).await {
+            Ok((status, _total, _bytes, _via_qr))
+                if status_http_sementara(status) && percobaan < RETRY_JARINGAN_JEDA_MS.len() =>
+            {
+                let jeda = RETRY_JARINGAN_JEDA_MS[percobaan];
+                percobaan += 1;
+                tracing::debug!(
+                    http = status.as_u16(),
+                    percobaan,
+                    jeda_ms = jeda,
+                    "status HTTP sementara; mencoba ulang potongan stream"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(jeda)).await;
+            }
+            Ok(ok) => return Ok(ok),
+            Err(e) if percobaan < RETRY_JARINGAN_JEDA_MS.len() => {
+                let jeda = RETRY_JARINGAN_JEDA_MS[percobaan];
+                percobaan += 1;
+                tracing::debug!(
+                    error = %e,
+                    percobaan,
+                    jeda_ms = jeda,
+                    "gangguan jaringan potongan stream; mencoba ulang"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(jeda)).await;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// Ambil satu rentang; mengembalikan (status, total_len, body, via_query_range).
 pub(crate) async fn ambil_rentang(
     client: &reqwest::Client,
@@ -381,7 +445,11 @@ impl Root {
                         return PageFetchOutcome::Aborted;
                     }
                     let sub_start = start + acc.len() as u64;
-                    match ambil_rentang(client, url, ua, sub_start, end).await {
+                    match ambil_rentang_dengan_retry(
+                        client, url, ua, sub_start, end, play_gen, gen, sb,
+                    )
+                    .await
+                    {
                         Ok((reqwest::StatusCode::RANGE_NOT_SATISFIABLE, _, _, _)) => {
                             if acc.is_empty() {
                                 return PageFetchOutcome::RangeNotSatisfiable;
@@ -529,12 +597,15 @@ impl Root {
                     if play_gen.load(Ordering::SeqCst) != gen {
                         return;
                     }
-                    let res = ambil_rentang(
+                    let res = ambil_rentang_dengan_retry(
                         &client,
                         &resolved.url,
                         resolved.user_agent.as_deref(),
                         0,
                         page_u64 - 1,
+                        &play_gen,
+                        gen,
+                        None,
                     )
                     .await;
                     let (status, total, bytes, via_qr) = match res {
@@ -620,7 +691,7 @@ impl Root {
                     let mut pending = first_bytes;
                     let mut next_page_idx: usize = 0;
                     let mut started = false;
-                    let mut retried_403 = false;
+                    let mut retried_403: u8 = 0;
 
                     while pending.len() >= audio::PAGE_SIZE {
                         let page_data: Vec<u8> = pending.drain(..audio::PAGE_SIZE).collect();
@@ -637,12 +708,15 @@ impl Root {
                             sb.abort();
                             return;
                         }
-                        let res = ambil_rentang(
+                        let res = ambil_rentang_dengan_retry(
                             &client,
                             &resolved.url,
                             resolved.user_agent.as_deref(),
                             offset,
                             offset + page_u64 - 1,
+                            &play_gen,
+                            gen,
+                            Some(&sb),
                         )
                         .await;
                         match res {
@@ -656,8 +730,14 @@ impl Root {
                                 }
                                 return;
                             }
-                            Ok((reqwest::StatusCode::FORBIDDEN, _, _, _)) if !retried_403 => {
-                                retried_403 = true;
+                            Ok((
+                                reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::GONE,
+                                _,
+                                _,
+                                _,
+                            )) if retried_403 < 2 => {
+                                retried_403 += 1;
+                                invalidasi_cache(&simpan_ulang, &video_id);
                                 if let Ok(r) = state.resolver().resolve(&video_id, Quality::High).await
                                 {
                                     resolved = r;
@@ -681,7 +761,7 @@ impl Root {
                                 let n = bytes.len() as u64;
                                 pending.extend_from_slice(&bytes);
                                 offset += n;
-                                retried_403 = false;
+                                retried_403 = 0;
                                 while pending.len() >= audio::PAGE_SIZE {
                                     let page_data: Vec<u8> =
                                         pending.drain(..audio::PAGE_SIZE).collect();
@@ -705,6 +785,26 @@ impl Root {
                             }
                             Ok((s, _, _, _)) => {
                                 let msg = format!("Stream HTTP {s}");
+                                sb.set_error(msg.clone());
+                                audio.set_error(gen, msg);
+                                return;
+                            }
+                            Err(e) if retried_403 < 1 => {
+                                // Jaringan sempat pindah IP / URL kedaluwarsa saat background:
+                                // coba resolve ulang sekali sebelum menyerah.
+                                retried_403 += 1;
+                                tracing::warn!(video_id = %video_id, error = %e, "unduh sekuensial putus; mencoba resolve ulang");
+                                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                                if play_gen.load(Ordering::SeqCst) != gen || sb.is_aborted() {
+                                    sb.abort();
+                                    return;
+                                }
+                                if let Ok(r) = state.resolver().resolve(&video_id, Quality::High).await
+                                {
+                                    resolved = r;
+                                    continue;
+                                }
+                                let msg = format!("Unduh stream gagal: {e}");
                                 sb.set_error(msg.clone());
                                 audio.set_error(gen, msg);
                                 return;
@@ -772,7 +872,7 @@ impl Root {
             };
 
             // 3) Loop on-demand: prioritas urgent_page (sparse seek) & paralel 2 halaman dalam jendela ~3 menit.
-            let mut retried_403_mid = false;
+            let mut retried_403_mid: u8 = 0;
             loop {
                 if play_gen.load(Ordering::SeqCst) != gen || sb.is_aborted() {
                     sb.abort();
@@ -840,11 +940,12 @@ impl Root {
                 };
 
                 let mut need_reresolve = false;
+                let mut last_err_msg: Option<String> = None;
                 for (page_idx, outcome) in outcomes {
                     match outcome {
                         PageFetchOutcome::Complete(bytes) => {
                             sb.insert_page(page_idx, bytes);
-                            retried_403_mid = false;
+                            retried_403_mid = 0;
                         }
                         PageFetchOutcome::Aborted => {
                             sb.abort();
@@ -865,26 +966,40 @@ impl Root {
                             return;
                         }
                         PageFetchOutcome::Error(e) => {
-                            let msg = format!("Unduh stream gagal: {e}");
-                            tracing::warn!(video_id = %video_id, page_idx, error = %e, "unduh halaman gagal");
-                            sb.set_error(msg.clone());
-                            audio.set_error(gen, msg);
-                            return;
+                            if retried_403_mid < 2 {
+                                tracing::warn!(video_id = %video_id, page_idx, error = %e, "unduh halaman terputus setelah retry; coba resolve ulang URL");
+                                need_reresolve = true;
+                                last_err_msg = Some(format!("Unduh stream gagal: {e}"));
+                            } else {
+                                let msg = format!("Unduh stream gagal: {e}");
+                                tracing::warn!(video_id = %video_id, page_idx, error = %e, "unduh halaman gagal");
+                                sb.set_error(msg.clone());
+                                audio.set_error(gen, msg);
+                                return;
+                            }
                         }
                     }
                 }
 
                 if need_reresolve {
-                    if !retried_403_mid {
-                        retried_403_mid = true;
+                    if retried_403_mid < 2 {
+                        retried_403_mid += 1;
                         invalidasi_cache(&simpan_ulang, &video_id);
+                        if last_err_msg.is_some() {
+                            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                            if play_gen.load(Ordering::SeqCst) != gen || sb.is_aborted() {
+                                sb.abort();
+                                return;
+                            }
+                        }
                         let gagal_client = resolved.client.clone().unwrap_or_default();
                         tracing::warn!(
                             video_id = %video_id,
                             client = %gagal_client,
-                            "halaman lanjutan 403/410 (URL mungkin kedaluwarsa); invalidasi cache & resolve ulang"
+                            percobaan = retried_403_mid,
+                            "halaman lanjutan 403/410/putus (URL kedaluwarsa atau jaringan berganti); invalidasi cache & resolve ulang"
                         );
-                        let res = if gagal_client.is_empty() {
+                        let res = if gagal_client.is_empty() || last_err_msg.is_some() {
                             state.resolver().resolve(&video_id, Quality::High).await
                         } else {
                             state
@@ -898,19 +1013,34 @@ impl Root {
                         };
                         match res {
                             Ok(r) => {
-                                simpan_cache_jika_layak(&simpan_ulang, &video_id, &r);
-                                resolved = r;
-                                continue;
+                                let clen_cocok = extract_clen_from_url(&r.url)
+                                    .map(|c| c == total_len)
+                                    .unwrap_or(true);
+                                if r.mime == resolved.mime && clen_cocok {
+                                    simpan_cache_jika_layak(&simpan_ulang, &video_id, &r);
+                                    resolved = r;
+                                    continue;
+                                }
+                                // Format/panjang stream berubah setelah re-resolve:
+                                // jangan campur byte ke buffer lama; serahkan ke
+                                // pemulihan posisi supaya decoder dibuka bersih.
+                                let msg = "Stream HTTP 403 (format berubah setelah re-resolve)"
+                                    .to_string();
+                                sb.set_error(msg.clone());
+                                audio.set_error(gen, msg);
+                                return;
                             }
                             Err(e) => {
-                                let msg = format!("Stream HTTP 403/410 (re-resolve gagal: {e})");
+                                let msg = last_err_msg
+                                    .unwrap_or_else(|| format!("Stream HTTP 403/410 (re-resolve gagal: {e})"));
                                 sb.set_error(msg.clone());
                                 audio.set_error(gen, msg);
                                 return;
                             }
                         }
                     } else {
-                        let msg = "Stream HTTP 403 setelah re-resolve".to_string();
+                        let msg = last_err_msg
+                            .unwrap_or_else(|| "Stream HTTP 403 setelah re-resolve".to_string());
                         sb.set_error(msg.clone());
                         audio.set_error(gen, msg);
                         return;

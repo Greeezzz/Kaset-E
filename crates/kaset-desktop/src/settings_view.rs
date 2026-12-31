@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, Context, Div, SharedString};
+use gpui::{div, prelude::*, px, Context, Div, KeyDownEvent, MouseButton, SharedString, Window};
 
 use kaset_core::db;
 
@@ -38,6 +38,14 @@ pub const KEY_GRID: &str = "latar_grid";
 pub const KEY_GARIS: &str = "garis_aksen";
 /// `DISCORD RICH PRESENCE`: tampilkan lagu aktif di profil Discord.
 pub const KEY_RPC: &str = "discord_rpc";
+/// Mode warna aksen: `default`, `event`, atau `custom`.
+pub const KEY_ACCENT_MODE: &str = "ui.accent_mode";
+/// Warna aksen kustom `#RRGGBB`.
+pub const KEY_ACCENT_HEX: &str = "ui.accent_hex";
+/// Path gambar latar belakang kustom Desktop.
+pub const KEY_WALLPAPER_PATH: &str = "ui.wallpaper_path";
+/// Opacity gambar latar belakang kustom (`0.10..=0.75`).
+pub const KEY_WALLPAPER_OPACITY: &str = "ui.wallpaper_opacity";
 
 fn mode_key(m: theme::Mode) -> &'static str {
     match m {
@@ -47,7 +55,7 @@ fn mode_key(m: theme::Mode) -> &'static str {
 }
 
 /// Isi halaman, dipanggil dari `render` area utama.
-pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
+pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
     let diag = root.settings_diag.clone().unwrap_or_default();
 
     let mut page = div()
@@ -133,6 +141,20 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> gpui::Stateful<Div> {
                             this.set_theme(theme::Mode::Light, cx)
                         })),
                     ),
+            ))
+            .child(ui::card_rule())
+            .child(render_accent_picker(root, window, cx))
+            .child(ui::card_rule())
+            .child(render_wallpaper_setting(root, cx))
+            .child(ui::card_rule())
+            .child(pref_row(
+                root.bi("Autoplay rekomendasi", "Autoplay recommendations"),
+                root.bi(
+                    "Putar lagu rekomendasi acak secara otomatis saat playlist habis (Repeat mati).",
+                    "Automatically play recommended tracks when your playlist ends (Repeat off).",
+                ),
+                ui::switch("set-autoplay", root.autoplay_enabled)
+                    .on_click(cx.listener(|this, _, _window, cx| this.toggle_autoplay(cx))),
             ))
             .child(ui::card_rule())
             .child(pref_row(
@@ -864,6 +886,134 @@ impl Root {
         cx.notify();
     }
 
+    /// Hitung ulang warna aksen aktif sesuai `accent_mode` (Default / Event / Custom).
+    pub(crate) fn sinkron_warna_aksen(&mut self) {
+        let rgb = match self.accent_mode {
+            theme::AccentMode::Default => theme::DEFAULT_ACCENT_RGB,
+            theme::AccentMode::Event => crate::seasonal_ui::event_aktif_cached(&self.state.db)
+                .and_then(|ev| theme::parse_hex_rgb(ev.kind.accent_hex()))
+                .unwrap_or(theme::DEFAULT_ACCENT_RGB),
+            theme::AccentMode::Custom => self.accent_custom_rgb,
+        };
+        theme::set_accent_rgb(rgb);
+    }
+
+    pub(crate) fn set_accent_mode(&mut self, mode: theme::AccentMode, cx: &mut Context<Self>) {
+        self.accent_mode = mode;
+        self.sinkron_warna_aksen();
+        self.simpan_pref(KEY_ACCENT_MODE, mode.as_str());
+        cx.notify();
+    }
+
+    pub(crate) fn set_accent_custom_rgb(
+        &mut self,
+        rgb: u32,
+        sync_hex_text: bool,
+        simpan: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let clean = rgb & 0x00FF_FFFF;
+        self.accent_mode = theme::AccentMode::Custom;
+        self.accent_custom_rgb = clean;
+        let (h, s, v) = theme::rgb_to_hsv(clean);
+        self.accent_hue = h;
+        self.accent_sat = s;
+        self.accent_val = v;
+        if sync_hex_text {
+            self.accent_hex_input = theme::format_hex_rgb(clean);
+            self.accent_hex_caret = crate::text_input::Caret::di_akhir(&self.accent_hex_input);
+        }
+        theme::set_accent_rgb(clean);
+        if simpan {
+            self.simpan_pref(KEY_ACCENT_MODE, theme::AccentMode::Custom.as_str());
+            self.simpan_pref(KEY_ACCENT_HEX, &theme::format_hex_rgb(clean));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_accent_hsv(&mut self, h: f32, s: f32, v: f32, cx: &mut Context<Self>) {
+        self.accent_mode = theme::AccentMode::Custom;
+        self.accent_hue = h.rem_euclid(360.0);
+        self.accent_sat = s.clamp(0.0, 1.0);
+        self.accent_val = v.clamp(0.0, 1.0);
+        let rgb = theme::hsv_to_rgb(self.accent_hue, self.accent_sat, self.accent_val);
+        self.accent_custom_rgb = rgb;
+        self.accent_hex_input = theme::format_hex_rgb(rgb);
+        self.accent_hex_caret = crate::text_input::Caret::di_akhir(&self.accent_hex_input);
+        theme::set_accent_rgb(rgb);
+        cx.notify();
+    }
+
+    pub(crate) fn simpan_accent_custom(&self) {
+        self.simpan_pref(KEY_ACCENT_MODE, self.accent_mode.as_str());
+        self.simpan_pref(
+            KEY_ACCENT_HEX,
+            &theme::format_hex_rgb(self.accent_custom_rgb),
+        );
+    }
+
+    pub(crate) fn pilih_wallpaper(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = crate::appdata::data_dir() else {
+            self.show_toast(
+                self.bi(
+                    "Direktori data tidak tersedia",
+                    "App data directory unavailable",
+                ),
+                ToastKind::Danger,
+            );
+            cx.notify();
+            return;
+        };
+        files::pick_wallpaper(Arc::clone(&self.pick_queue), dir);
+        cx.notify();
+    }
+
+    pub(crate) fn terapkan_wallpaper(
+        &mut self,
+        path: Option<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        match path {
+            Some(p) => {
+                let s = p.to_string_lossy().to_string();
+                self.wallpaper_path = Some(p);
+                theme::set_wallpaper_active(true);
+                self.simpan_pref(KEY_WALLPAPER_PATH, &s);
+                self.show_toast(
+                    self.bi("Latar belakang diperbarui", "Background updated"),
+                    ToastKind::Ok,
+                );
+            }
+            None => {
+                if let Some(old) = self.wallpaper_path.take() {
+                    let _ = std::fs::remove_file(old);
+                }
+                theme::set_wallpaper_active(false);
+                self.simpan_pref(KEY_WALLPAPER_PATH, "");
+                self.show_toast(
+                    self.bi(
+                        "Latar belakang dikembalikan ke bawaan",
+                        "Background reset to default",
+                    ),
+                    ToastKind::Info,
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_wallpaper_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
+        self.wallpaper_opacity = opacity.clamp(0.10, 0.75);
+        cx.notify();
+    }
+
+    pub(crate) fn simpan_wallpaper_opacity(&self) {
+        self.simpan_pref(
+            KEY_WALLPAPER_OPACITY,
+            &format!("{:.2}", self.wallpaper_opacity),
+        );
+    }
+
     #[allow(dead_code)]
     pub(crate) fn toggle_accent_visual(&mut self, cx: &mut Context<Self>) {
         self.accent_visual = !self.accent_visual;
@@ -997,4 +1147,522 @@ impl Root {
         }
         cx.notify();
     }
+}
+
+/// Baris pengaturan warna aksen dinamis: Default / Ikuti Event Musiman / Custom
+/// (preset cepat + spektrum Hue + bidang Saturasi/Kecerahan + input kode Hex `#RRGGBB`).
+fn render_accent_picker(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
+    let active_event = crate::seasonal_ui::event_aktif_cached(&root.state.db);
+    let event_label = match &active_event {
+        Some(ev) => format!("{} ({})", root.bi("Event", "Event"), ev.kind.display_name()),
+        None => root.bi("Ikuti Event", "Match Event").to_string(),
+    };
+    let event_dot_rgb = active_event
+        .as_ref()
+        .and_then(|ev| theme::parse_hex_rgb(ev.kind.accent_hex()))
+        .unwrap_or(theme::DEFAULT_ACCENT_RGB);
+    let event_aktif = root.accent_mode == theme::AccentMode::Event;
+
+    let mut box_el = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(pref_row(
+            root.bi("Warna aksen", "Accent color"),
+            root.bi(
+                "Bawaan kuning Kaset, berubah otomatis ikut event musiman, atau atur warna sendiri.",
+                "Default Kaset yellow, automatically match the active seasonal event, or pick a custom color.",
+            ),
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    ui::toggle(
+                        "set-accent-default",
+                        root.bi("Bawaan", "Default"),
+                        root.accent_mode == theme::AccentMode::Default,
+                    )
+                    .whitespace_nowrap()
+                    .on_click(cx.listener(|this, _, _w, cx| {
+                        this.set_accent_mode(theme::AccentMode::Default, cx)
+                    })),
+                )
+                .child(
+                    div()
+                        .id("set-accent-event")
+                        .cursor_pointer()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
+                        .px_3()
+                        .py(px(6.0))
+                        .rounded(theme::r_md())
+                        .text_size(theme::ts_meta())
+                        .font_family(theme::font_body())
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .whitespace_nowrap()
+                        .bg(if event_aktif {
+                            theme::accent_soft()
+                        } else {
+                            theme::panel_2()
+                        })
+                        .text_color(if event_aktif {
+                            theme::accent_text()
+                        } else {
+                            theme::muted()
+                        })
+                        .hover(|s| {
+                            if event_aktif {
+                                s.opacity(0.88)
+                            } else {
+                                s.bg(theme::panel_3()).text_color(theme::ink())
+                            }
+                        })
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(8.0))
+                                .h(px(8.0))
+                                .rounded_full()
+                                .bg(gpui::rgb(event_dot_rgb)),
+                        )
+                        .child(SharedString::from(event_label))
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            this.set_accent_mode(theme::AccentMode::Event, cx)
+                        })),
+                )
+                .child(
+                    ui::toggle(
+                        "set-accent-custom",
+                        "Custom",
+                        root.accent_mode == theme::AccentMode::Custom,
+                    )
+                    .whitespace_nowrap()
+                    .on_click(cx.listener(|this, _, _w, cx| {
+                        this.set_accent_mode(theme::AccentMode::Custom, cx)
+                    })),
+                ),
+        ));
+
+    if root.accent_mode == theme::AccentMode::Custom {
+        // 1) Baris swatch preset cepat.
+        let mut swatches = div().flex().flex_row().flex_wrap().items_center().gap_2();
+        for (idx, (nama, rgb_val)) in theme::ACCENT_PRESETS.iter().enumerate() {
+            let rgb_val = *rgb_val;
+            let aktif = root.accent_custom_rgb == rgb_val;
+            swatches = swatches.child(
+                div()
+                    .id(SharedString::from(format!("accent-preset-{idx}")))
+                    .cursor_pointer()
+                    .w(px(26.0))
+                    .h(px(26.0))
+                    .rounded_full()
+                    .bg(gpui::rgb(rgb_val))
+                    .border_2()
+                    .border_color(if aktif {
+                        theme::ink()
+                    } else {
+                        theme::line_strong()
+                    })
+                    .tooltip(ui::tip(nama, None))
+                    .on_click(cx.listener(move |this, _, _w, cx| {
+                        this.set_accent_custom_rgb(rgb_val, true, true, cx);
+                    })),
+            );
+        }
+
+        // 2) Bidang 2D Saturasi (X) × Kecerahan/Value (Y) untuk Hue aktif (12×7 sel halus).
+        let sv_bounds = root.sv_bounds.clone();
+        let sv_w = 240.0_f32;
+        let sv_h = 112.0_f32;
+        let mut sv_grid = div()
+            .relative()
+            .w(px(sv_w))
+            .h(px(sv_h))
+            .rounded(theme::r_md())
+            .overflow_hidden()
+            .border_1()
+            .border_color(theme::line_strong())
+            .cursor_pointer()
+            .flex()
+            .flex_col()
+            .on_children_prepainted({
+                let slot = sv_bounds.clone();
+                move |b, _w, _cx| {
+                    if let (Some(first), Some(last)) = (b.first(), b.last()) {
+                        let origin = first.origin;
+                        let right = f32::from(last.origin.x) + f32::from(last.size.width);
+                        let bottom = f32::from(last.origin.y) + f32::from(last.size.height);
+                        slot.set(gpui::Bounds::new(
+                            origin,
+                            gpui::size(
+                                px((right - f32::from(origin.x)).max(1.0)),
+                                px((bottom - f32::from(origin.y)).max(1.0)),
+                            ),
+                        ));
+                    }
+                }
+            })
+            .id("accent-sv-picker")
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener({
+                    let slot = sv_bounds.clone();
+                    move |this, ev: &gpui::MouseDownEvent, _w, cx| {
+                        let b = slot.get();
+                        let w = f32::from(b.size.width).max(1.0);
+                        let h = f32::from(b.size.height).max(1.0);
+                        let s = ((f32::from(ev.position.x) - f32::from(b.origin.x)) / w)
+                            .clamp(0.0, 1.0);
+                        let v = (1.0 - (f32::from(ev.position.y) - f32::from(b.origin.y)) / h)
+                            .clamp(0.0, 1.0);
+                        this.sv_drag = true;
+                        this.set_accent_hsv(this.accent_hue, s, v, cx);
+                    }
+                }),
+            );
+        const ROWS: usize = 8;
+        const COLS: usize = 16;
+        for row in 0..ROWS {
+            let v = 1.0 - (row as f32 / (ROWS - 1) as f32);
+            let mut line = div().flex_1().w_full().flex().flex_row();
+            for col in 0..COLS {
+                let s = col as f32 / (COLS - 1) as f32;
+                let c = theme::hsv_to_rgb(root.accent_hue, s, v);
+                line = line.child(div().flex_1().h_full().bg(gpui::rgb(c)));
+            }
+            sv_grid = sv_grid.child(line);
+        }
+        let dot_x = (root.accent_sat.clamp(0.0, 1.0) * sv_w - 6.0).clamp(0.0, sv_w - 12.0);
+        let dot_y = ((1.0 - root.accent_val.clamp(0.0, 1.0)) * sv_h - 6.0).clamp(0.0, sv_h - 12.0);
+        sv_grid = sv_grid.child(
+            div()
+                .absolute()
+                .left(px(dot_x))
+                .top(px(dot_y))
+                .w(px(12.0))
+                .h(px(12.0))
+                .rounded_full()
+                .border_2()
+                .border_color(gpui::rgb(0xFFFFFF))
+                .bg(gpui::rgb(root.accent_custom_rgb))
+                .shadow_sm(),
+        );
+
+        // 3) Spektrum Hue (0°..360°), draggable.
+        let hue_bounds = root.hue_bounds.clone();
+        let mut hue_bar = div()
+            .relative()
+            .w(px(sv_w))
+            .h(px(16.0))
+            .rounded_full()
+            .overflow_hidden()
+            .border_1()
+            .border_color(theme::line_strong())
+            .cursor_pointer()
+            .flex()
+            .flex_row()
+            .on_children_prepainted({
+                let slot = hue_bounds.clone();
+                move |b, _w, _cx| {
+                    if let (Some(first), Some(last)) = (b.first(), b.last()) {
+                        let origin = first.origin;
+                        let right = f32::from(last.origin.x) + f32::from(last.size.width);
+                        slot.set(gpui::Bounds::new(
+                            origin,
+                            gpui::size(
+                                px((right - f32::from(origin.x)).max(1.0)),
+                                first.size.height,
+                            ),
+                        ));
+                    }
+                }
+            })
+            .id("accent-hue-bar")
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener({
+                    let slot = hue_bounds.clone();
+                    move |this, ev: &gpui::MouseDownEvent, _w, cx| {
+                        let f = crate::player_bar::frac_di(slot.get(), ev.position) as f32;
+                        this.hue_drag = true;
+                        this.set_accent_hsv(
+                            f * 360.0,
+                            this.accent_sat.max(0.15),
+                            this.accent_val.max(0.25),
+                            cx,
+                        );
+                    }
+                }),
+            );
+        const HUE_STEPS: usize = 36;
+        for step in 0..HUE_STEPS {
+            let h = (step as f32 / HUE_STEPS as f32) * 360.0;
+            hue_bar = hue_bar.child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .bg(gpui::rgb(theme::hsv_to_rgb(h, 1.0, 1.0))),
+            );
+        }
+        let hue_x =
+            ((root.accent_hue / 360.0).clamp(0.0, 1.0) * sv_w - 6.0).clamp(0.0, sv_w - 12.0);
+        hue_bar = hue_bar.child(
+            div()
+                .absolute()
+                .left(px(hue_x))
+                .top(px(2.0))
+                .w(px(12.0))
+                .h(px(12.0))
+                .rounded_full()
+                .border_2()
+                .border_color(gpui::rgb(0xFFFFFF))
+                .bg(gpui::rgb(theme::hsv_to_rgb(root.accent_hue, 1.0, 1.0))),
+        );
+
+        // 4) Input kode Hex `#RRGGBB` + preview warna aktif.
+        let hex_focused = root.accent_hex_focus.is_focused(window);
+        let hex_valid = theme::parse_hex_rgb(&root.accent_hex_input).is_some();
+        let hex_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(28.0))
+                    .h(px(28.0))
+                    .rounded(theme::r_sm())
+                    .bg(gpui::rgb(root.accent_custom_rgb))
+                    .border_1()
+                    .border_color(theme::line_strong()),
+            )
+            .child(
+                div()
+                    .id("accent-hex-input")
+                    .track_focus(&root.accent_hex_focus)
+                    .w(px(124.0))
+                    .h(px(30.0))
+                    .px_2p5()
+                    .rounded(theme::r_sm())
+                    .bg(theme::panel_2())
+                    .border_1()
+                    .border_color(if !hex_valid && !root.accent_hex_input.is_empty() {
+                        theme::danger()
+                    } else if hex_focused {
+                        theme::accent()
+                    } else {
+                        theme::line()
+                    })
+                    .cursor_text()
+                    .flex()
+                    .items_center()
+                    .text_size(theme::ts_meta())
+                    .font_family(theme::font_mono())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.accent_hex_focus.focus(window);
+                            this.accent_hex_caret.koreksi(&this.accent_hex_input);
+                            cx.notify();
+                        }),
+                    )
+                    .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        use crate::text_input::{self, Aksi};
+                        match text_input::kunci(
+                            &mut this.accent_hex_input,
+                            &mut this.accent_hex_caret,
+                            &ev.keystroke,
+                            9,
+                        ) {
+                            Aksi::Batal => {
+                                this.accent_hex_input =
+                                    theme::format_hex_rgb(this.accent_custom_rgb);
+                                this.accent_hex_caret =
+                                    text_input::Caret::di_akhir(&this.accent_hex_input);
+                                this.root_focus.focus(window);
+                            }
+                            Aksi::Kirim => {
+                                if let Some(rgb) = theme::parse_hex_rgb(&this.accent_hex_input) {
+                                    this.set_accent_custom_rgb(rgb, true, true, cx);
+                                }
+                                this.root_focus.focus(window);
+                            }
+                            Aksi::Salin(t) | Aksi::Potong(t) => {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                            }
+                            Aksi::Tempel => {
+                                if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                                    text_input::sisip(
+                                        &mut this.accent_hex_input,
+                                        &mut this.accent_hex_caret,
+                                        t.trim(),
+                                        9,
+                                    );
+                                }
+                            }
+                            Aksi::Berubah | Aksi::Diam => {}
+                        }
+                        if let Some(rgb) = theme::parse_hex_rgb(&this.accent_hex_input) {
+                            this.set_accent_custom_rgb(rgb, false, true, cx);
+                        } else {
+                            cx.notify();
+                        }
+                    }))
+                    .child(crate::bidang_teks::isi(
+                        cx.entity(),
+                        &root.accent_hex_input,
+                        root.accent_hex_caret,
+                        hex_focused,
+                        root.accent_hex_tampil.clone(),
+                        "#F2C900",
+                        |r| Some((&mut r.accent_hex_input, &mut r.accent_hex_caret)),
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(theme::ts_label())
+                    .font_family(theme::font_body())
+                    .text_color(theme::muted())
+                    .child(root.bi("Kode warna Hex", "Hex color code")),
+            );
+
+        box_el = box_el.child(
+            div()
+                .px_4()
+                .pb_4()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(swatches)
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_start()
+                        .gap_4()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(sv_grid)
+                                .child(hue_bar),
+                        )
+                        .child(div().flex().flex_col().gap_2().child(hex_row)),
+                ),
+        );
+    }
+
+    box_el
+}
+
+/// Baris pengaturan latar belakang kustom (wallpaper) Desktop + slider opacity.
+fn render_wallpaper_setting(root: &Root, cx: &mut Context<Root>) -> Div {
+    let aktif = root.wallpaper_path.is_some();
+    let mut box_el = div().w_full().flex().flex_col().child(pref_row(
+        root.bi("Latar belakang kustom", "Custom background"),
+        root.bi(
+            "Pasang gambar wallpaper di belakang panel Kaset Desktop (otomatis dioptimalkan).",
+            "Display a custom wallpaper behind Kaset Desktop panels (auto-optimized).",
+        ),
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(
+                ui::ghost("set-wp-pick", root.bi("Pilih gambar…", "Choose image…"))
+                    .on_click(cx.listener(|this, _, _w, cx| this.pilih_wallpaper(cx))),
+            )
+            .when(aktif, |el| {
+                el.child(
+                    ui::ghost("set-wp-clear", root.bi("Hapus", "Remove"))
+                        .on_click(cx.listener(|this, _, _w, cx| this.terapkan_wallpaper(None, cx))),
+                )
+            }),
+    ));
+
+    if aktif {
+        let wp_bounds = root.wp_opacity_bounds.clone();
+        let frac = ((root.wallpaper_opacity - 0.10) / 0.65).clamp(0.0, 1.0);
+        let pct = (root.wallpaper_opacity * 100.0).round() as u32;
+        box_el = box_el.child(
+            div()
+                .px_4()
+                .pb_4()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_body())
+                        .text_color(theme::muted())
+                        .child(root.bi("Kecerahan latar", "Background opacity")),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .w(px(180.0))
+                        .h(px(18.0))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .on_children_prepainted({
+                            let slot = wp_bounds.clone();
+                            move |b, _w, _cx| {
+                                if let Some(first) = b.first() {
+                                    slot.set(*first);
+                                }
+                            }
+                        })
+                        .id("set-wp-opacity")
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener({
+                                let slot = wp_bounds.clone();
+                                move |this, ev: &gpui::MouseDownEvent, _w, cx| {
+                                    let f =
+                                        crate::player_bar::frac_di(slot.get(), ev.position) as f32;
+                                    this.wp_opacity_drag = true;
+                                    this.set_wallpaper_opacity(0.10 + f * 0.65, cx);
+                                }
+                            }),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(5.0))
+                                .rounded_full()
+                                .overflow_hidden()
+                                .bg(theme::seg_empty())
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(gpui::relative(frac))
+                                        .rounded_full()
+                                        .bg(theme::accent()),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_mono())
+                        .text_color(theme::ink())
+                        .child(SharedString::from(format!("{pct}%"))),
+                ),
+        );
+    }
+
+    box_el
 }

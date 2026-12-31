@@ -70,17 +70,80 @@ val KasetInkMuted: Color get() = if (Tampilan.darkTheme) MutedDark else MutedLig
 val KasetInkDim: Color get() = if (Tampilan.darkTheme) DimDark else DimLight
 val KasetLine: Color get() = if (Tampilan.darkTheme) LineDark else LineLight
 val KasetLineStrong: Color get() = if (Tampilan.darkTheme) LineStrongDark else LineStrongLight
-val KasetAccent: Color get() = AccentYellow
-val KasetAccentInk: Color get() = AccentInk
-val KasetAccentSoft: Color get() = if (Tampilan.darkTheme) AccentSoftDark else AccentSoftLight
+private const val DEFAULT_ACCENT_RGB = 0xF2C900
+
+private fun srgbLin(c: Int): Double {
+    val x = (c and 0xFF) / 255.0
+    return if (x <= 0.04045) x / 12.92 else Math.pow((x + 0.055) / 1.055, 2.4)
+}
+
+private fun luminansiRgb(rgb: Int): Double =
+    0.2126 * srgbLin(rgb shr 16) + 0.7152 * srgbLin(rgb shr 8) + 0.0722 * srgbLin(rgb)
+
+private fun kontrasRgb(a: Int, b: Int): Double {
+    val la = luminansiRgb(a)
+    val lb = luminansiRgb(b)
+    val hi = maxOf(la, lb)
+    val lo = minOf(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+}
+
+private fun rgbToHsv(rgb: Int): FloatArray {
+    val hsv = FloatArray(3)
+    android.graphics.Color.RGBToHSV((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF, hsv)
+    return hsv
+}
+
+private fun hsvToRgb(h: Float, s: Float, v: Float): Int =
+    android.graphics.Color.HSVToColor(floatArrayOf(h, s.coerceIn(0f, 1f), v.coerceIn(0f, 1f))) and 0x00FFFFFF
+
+private fun aksenTeksAman(accentRgb: Int, latar: Int, gelap: Boolean): Int {
+    if (kontrasRgb(accentRgb, latar) >= 4.5) return accentRgb
+    val hsv = rgbToHsv(accentRgb)
+    var s = hsv[1]
+    var v = hsv[2]
+    repeat(24) {
+        if (gelap) {
+            v = (v + 0.05f).coerceAtMost(1f)
+            if (v >= 0.99f) s = (s - 0.06f).coerceAtLeast(0.15f)
+        } else {
+            v = (v - 0.05f).coerceAtLeast(0.12f)
+            s = (s + 0.03f).coerceAtMost(1f)
+        }
+        val cand = hsvToRgb(hsv[0], s, v)
+        if (kontrasRgb(cand, latar) >= 4.5) return cand
+    }
+    return if (gelap) 0xF4F5F8 else 0x14161A
+}
+
+private fun aksenInkAman(accentRgb: Int): Color =
+    if (kontrasRgb(accentRgb, 0x121317) >= kontrasRgb(accentRgb, 0xF4F5F8)) {
+        Color(0xFF121317)
+    } else {
+        Color(0xFFF4F5F8)
+    }
+
+private fun rgbColor(rgb: Int, alpha: Int = 0xFF): Color =
+    Color(((alpha and 0xFF).toLong() shl 24) or (rgb.toLong() and 0x00FFFFFFL))
+
+val KasetAccent: Color get() = rgbColor(Tampilan.activeAccentRgb())
+val KasetAccentInk: Color get() = aksenInkAman(Tampilan.activeAccentRgb())
+val KasetAccentSoft: Color get() = rgbColor(Tampilan.activeAccentRgb(), 0x29)
 val KasetDanger: Color get() = if (Tampilan.darkTheme) DangerDark else DangerLight
 val KasetOk: Color get() = if (Tampilan.darkTheme) OkDark else OkLight
 
-/** Teks & ikon aksen di atas permukaan netral (`#F2C900` di Dark, `#7A5C00` di Kertas). */
-val KasetAccentText: Color get() = if (Tampilan.darkTheme) AccentYellow else AccentTextLight
+/** Teks & ikon aksen di atas permukaan netral (WCAG AA otomatis di Dark & Kertas). */
+val KasetAccentText: Color get() {
+    val rgb = Tampilan.activeAccentRgb()
+    return if (Tampilan.darkTheme) {
+        if (rgb == DEFAULT_ACCENT_RGB) AccentYellow else rgbColor(aksenTeksAman(rgb, 0x14161C, true))
+    } else {
+        if (rgb == DEFAULT_ACCENT_RGB) AccentTextLight else rgbColor(aksenTeksAman(rgb, 0xFFFFFF, false))
+    }
+}
 
 /** Warna bar progres / fill kontras tinggi di kedua tema. */
-val KasetSegFill: Color get() = if (Tampilan.darkTheme) AccentYellow else AccentTextLight
+val KasetSegFill: Color get() = KasetAccentText
 
 /** Teks di atas Kartu Insight Kuning (`#F2C900`). */
 val KasetInsightInk = AccentInk
@@ -99,11 +162,11 @@ val KasetDekLabel: Color get() = dek(0xFFE9E6DA, 0xFFFBFAF5)
 val KasetDekLabelInk = Color(0xFF15161A)
 val KasetDekLabelMuted = Color(0xFF4E5058)
 val KasetDekLabelRule = Color(0x3315161A)
-val KasetDekBand: Color get() = dek(0xFFF2C900, 0xFF7A5C00)
-val KasetDekBandInk: Color get() = dek(0xFF121317, 0xFFFFFFFF)
+val KasetDekBand: Color get() = KasetAccentText
+val KasetDekBandInk: Color get() = if (Tampilan.darkTheme) KasetAccentInk else Color(0xFFFFFFFF)
 val KasetDekWindow = Color(0xFF0B0C0E)
 val KasetDekWindowInk = Color(0xFFB9BCC4)
-val KasetDekMarker = Color(0xFFF2C900)
+val KasetDekMarker: Color get() = KasetAccent
 val KasetDekHub = Color(0xFFDCD9CE)
 val KasetDekTape = Color(0xFF3A2B1F)
 val KasetDekTapeRim = Color(0xFF6A503A)
@@ -121,11 +184,11 @@ val KasetLirikPanel: Color get() = dek(0xFF14161C, 0xFFFFFFFF)
 val KasetLirikText: Color get() = dek(0xFFF4F5F8, 0xFF14161A)
 val KasetLirikNear: Color get() = dek(0xFFC2C8D6, 0xFF3A404D)
 val KasetLirikMuted: Color get() = dek(0xFF8B92A3, 0xFF5C6270)
-val KasetLirikAccent = AccentYellow
-val KasetLirikAccentInk: Color get() = AccentInk
-val KasetLirikAccentText: Color get() = dek(0xFFF2C900, 0xFF7A5C00)
-val KasetLirikAccentSoft: Color get() = dek(0x26F2C900, 0x33F2C900)
-val KasetLirikSegFill: Color get() = dek(0xFFF2C900, 0xFF7A5C00)
+val KasetLirikAccent: Color get() = KasetAccent
+val KasetLirikAccentInk: Color get() = KasetAccentInk
+val KasetLirikAccentText: Color get() = KasetAccentText
+val KasetLirikAccentSoft: Color get() = rgbColor(Tampilan.activeAccentRgb(), if (Tampilan.darkTheme) 0x26 else 0x33)
+val KasetLirikSegFill: Color get() = KasetAccentText
 val KasetLirikSegEmpty: Color get() = dek(0xFF252936, 0xFFD0CCC0)
 val KasetLirikPill: Color get() = dek(0xFF1D2029, 0xFFEFECE4)
 val KasetLirikBorder: Color get() = dek(0xFF252936, 0xFFD4D0C5)
@@ -193,6 +256,13 @@ private val KasetLightColors = lightColorScheme(
 @Composable
 fun KasetTheme(content: @Composable () -> Unit) {
     val dark = Tampilan.darkTheme
+    val accent = KasetAccent
+    val accentInk = KasetAccentInk
+    val scheme = if (dark) {
+        KasetDarkColors.copy(primary = accent, onPrimary = accentInk)
+    } else {
+        KasetLightColors.copy(primary = accent, onPrimary = accentInk)
+    }
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -203,7 +273,7 @@ fun KasetTheme(content: @Composable () -> Unit) {
         }
     }
     MaterialTheme(
-        colorScheme = if (dark) KasetDarkColors else KasetLightColors,
+        colorScheme = scheme,
         typography = KasetTypography,
         content = content,
     )

@@ -108,4 +108,27 @@ object Tampilan {
     var animasi by mutableStateOf(true)
     var sudutCover by mutableStateOf(false)
     var darkTheme by mutableStateOf(true)
+    var autoplayEnabled by mutableStateOf(true)
+    /** `default`, `event`, atau `custom`. */
+    var accentMode by mutableStateOf("default")
+    /** `0x00RRGGBB` pilihan kustom user. */
+    var accentCustomRgb by mutableStateOf(0xF2C900)
+    /** `0x00RRGGBB` dari event musiman aktif (jika ada). */
+    var eventAccentRgb by mutableStateOf<Int?>(null)
+    /** Nama event musiman aktif (untuk label tombol `Ikuti Event`). */
+    var activeEventName by mutableStateOf<String?>(null)
+
+    fun activeAccentRgb(): Int = when (accentMode) {
+        "event" -> eventAccentRgb ?: 0xF2C900
+        "custom" -> accentCustomRgb and 0x00FFFFFF
+        else -> 0xF2C900
+    }
+
+    fun parseHexRgb(raw: String): Int? {
+        val clean = raw.trim().removePrefix("#")
+        if (clean.length != 6) return null
+        return clean.toIntOrNull(16)
+    }
+
+    fun formatHexRgb(rgb: Int): String = "#%06X".format(rgb and 0x00FFFFFF)
 }

@@ -452,6 +452,35 @@ struct Root {
     sleep_deadline: Option<Instant>,
     sleep_end_of_track: bool,
     sleep_menu_open: bool,
+    // Autoplay rekomendasi saat playlist/antrean habis (Repeat Off).
+    autoplay_enabled: bool,
+    autoplay_loading: bool,
+    autoplay_gen: Arc<AtomicU64>,
+    autoplay_result: Arc<Mutex<Option<(u64, Result<Vec<kaset_core::models::Track>, String>)>>>,
+    // Pelacak lagu YouTube tidak tersedia (dihapus/privat/dibatasi) + guard auto-skip.
+    unavailable_ids: HashSet<String>,
+    consecutive_unavail_skips: u32,
+    // Tema warna aksen dinamis (Default / Event Musiman / Custom Color Picker + Hex).
+    accent_mode: theme::AccentMode,
+    accent_custom_rgb: u32,
+    accent_hue: f32,
+    accent_sat: f32,
+    accent_val: f32,
+    accent_hex_input: String,
+    accent_hex_focus: FocusHandle,
+    accent_hex_caret: text_input::Caret,
+    accent_hex_tampil: std::rc::Rc<bidang_teks::Keadaan>,
+    hue_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    hue_drag: bool,
+    sv_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    sv_drag: bool,
+    // Latar belakang kustom (wallpaper) Desktop + slider opacity.
+    wallpaper_path: Option<std::path::PathBuf>,
+    wallpaper_opacity: f32,
+    wp_opacity_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    wp_opacity_drag: bool,
+    /// Sembunyikan kartu identitas playlist saat daftar lagu di-scroll ke bawah.
+    pl_header_collapsed: bool,
 }
 
 impl Render for Root {
@@ -498,6 +527,17 @@ impl Render for Root {
             .bg(theme::canvas())
             .text_color(theme::ink())
             .track_focus(&self.root_focus)
+            .when_some(self.wallpaper_path.clone(), |el, wp| {
+                let op = self.wallpaper_opacity.clamp(0.10, 0.75);
+                el.child(
+                    div().absolute().inset_0().overflow_hidden().child(
+                        gpui::img(wp)
+                            .size_full()
+                            .object_fit(gpui::ObjectFit::Cover)
+                            .opacity(op),
+                    ),
+                )
+            })
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 this.tangani_tombol(ev, window, cx)
             }))
@@ -638,7 +678,7 @@ impl Render for Root {
                                         social_view::render_public_profile_page(self, cx)
                                             .into_any_element()
                                     } else if self.view == ActiveView::Settings {
-                                        settings_view::render(self, cx).into_any_element()
+                                        settings_view::render(self, window, cx).into_any_element()
                                     } else if self.view == ActiveView::Artist
                                         && matches!(self.search_state, SearchState::Idle)
                                     {

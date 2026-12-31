@@ -72,6 +72,7 @@ impl Root {
             || self.form_focus.is_focused(window)
             || self.lyrics_search_focus.is_focused(window)
             || self.track_filter_focus.is_focused(window)
+            || self.accent_hex_focus.is_focused(window)
             || self.social.search_focus.is_focused(window)
             || self.social.composer_focus.is_focused(window)
             || self.social.composer_quote_focus.is_focused(window);

@@ -233,6 +233,7 @@ impl Root {
 
     pub(crate) fn load_collection(&mut self, cx: &mut Context<Self>) {
         self.tracks_error = None;
+        self.pl_header_collapsed = false;
         let items = match self.view {
             ActiveView::Playlist(id) => {
                 db::playlist::tracks(&self.state.db, id).map_err(|e| e.to_string())

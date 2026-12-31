@@ -160,6 +160,50 @@ fn render_queue(root: &Root, cx: &mut Context<Root>) -> Div {
         );
     }
 
+    // Baris toggle Autoplay: lanjut lagu rekomendasi otomatis saat antrean habis.
+    body = body.child(
+        div()
+            .w_full()
+            .px_2p5()
+            .py_1p5()
+            .rounded(theme::r_md())
+            .bg(theme::panel_2())
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_size(theme::ts_label())
+                            .font_family(theme::font_body())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme::ink())
+                            .child(root.bi("Autoplay rekomendasi", "Autoplay similar")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .font_family(theme::font_body())
+                            .text_color(theme::muted())
+                            .child(root.bi(
+                                "Lanjut lagu acak saat antrean habis",
+                                "Keep playing similar tracks at queue end",
+                            )),
+                    ),
+            )
+            .child(
+                ui::switch("queue-autoplay-switch", root.autoplay_enabled)
+                    .on_click(cx.listener(|this, _, _w, cx| this.toggle_autoplay(cx))),
+            ),
+    );
+
     // Sedang diputar: kartu lembut dengan bilah aksen kiri.
     if let Some(trk) = &root.selected_track {
         body = body.child(

@@ -109,13 +109,170 @@ impl Root {
         match next {
             Some(track) => self.start_playback(track, cx),
             None => {
-                // Antrean habis (Repeat Off): berhenti dengan bersih.
+                // Antrean habis (Repeat Off): jika Autoplay aktif, ambil lagu
+                // rekomendasi yang nyambung; jika mati, berhenti bersih.
+                if self.autoplay_enabled && self.selected_track.is_some() {
+                    self.mulai_autoplay(cx);
+                    return;
+                }
                 self.audio.stop();
                 self.audio_snap = self.audio.snapshot();
                 self.current_index = None;
                 cx.notify();
             }
         }
+    }
+
+    /// Tarik lagu rekomendasi otomatis setelah playlist/antrean habis (`Repeat Off`).
+    pub(crate) fn mulai_autoplay(&mut self, cx: &mut Context<Self>) {
+        let Some(seed_row) = self.selected_track.clone() else {
+            return;
+        };
+        let gen = self
+            .autoplay_gen
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        self.autoplay_loading = true;
+        self.show_toast(
+            self.bi(
+                "Autoplay: mencari lagu rekomendasi…",
+                "Autoplay: finding recommended tracks…",
+            ),
+            ToastKind::Info,
+        );
+        cx.notify();
+
+        let state = std::sync::Arc::clone(&self.state);
+        let slot = std::sync::Arc::clone(&self.autoplay_result);
+        let seed = seed_row.to_track();
+        let mut kecualikan: std::collections::HashSet<String> = self.unavailable_ids.clone();
+        self.state.with_queue(|q| {
+            for it in q.items() {
+                kecualikan.insert(it.track.video_id.clone());
+            }
+        });
+        kecualikan.insert(seed.video_id.clone());
+        let benih_acak = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(1);
+
+        self.rt.spawn(async move {
+            let res = kaset_core::rekomendasi::autoplay_berikutnya(
+                state.catalog().as_ref(),
+                &state.db,
+                &seed,
+                &kecualikan,
+                8,
+                benih_acak,
+            )
+            .await
+            .map_err(|e| e.to_string());
+            if let Ok(mut g) = slot.lock() {
+                *g = Some((gen, res));
+            }
+        });
+    }
+
+    pub(crate) fn toggle_autoplay(&mut self, cx: &mut Context<Self>) {
+        self.autoplay_enabled = !self.autoplay_enabled;
+        let val = if self.autoplay_enabled { "1" } else { "0" };
+        let _ = db::set_setting(&self.state.db, "autoplay_enabled", val);
+        self.show_toast(
+            if self.autoplay_enabled {
+                self.bi(
+                    "Autoplay aktif — lanjut lagu rekomendasi saat playlist habis",
+                    "Autoplay on — plays recommendations when playlist ends",
+                )
+            } else {
+                self.bi("Autoplay mati", "Autoplay off")
+            },
+            ToastKind::Info,
+        );
+        cx.notify();
+    }
+
+    /// Catat `video_id` sebagai tidak tersedia di YouTube (persisten di SQLite).
+    pub(crate) fn tandai_tidak_tersedia(&mut self, video_id: &str) {
+        if self.unavailable_ids.insert(video_id.to_string()) {
+            self.simpan_tidak_tersedia();
+        }
+    }
+
+    /// Hapus tanda tidak tersedia apabila lagu ternyata bisa diputar lagi.
+    pub(crate) fn hapus_tanda_tidak_tersedia(&mut self, video_id: &str) {
+        if self.unavailable_ids.remove(video_id) {
+            self.simpan_tidak_tersedia();
+        }
+    }
+
+    fn simpan_tidak_tersedia(&self) {
+        let mut daftar: Vec<&str> = self.unavailable_ids.iter().map(String::as_str).collect();
+        daftar.sort_unstable();
+        if let Ok(json) = serde_json::to_string(&daftar) {
+            let _ = db::set_setting(&self.state.db, "tracks.unavailable_ids", &json);
+        }
+    }
+
+    /// Bersihkan seluruh lagu bertanda tidak tersedia dari playlist yang sedang dibuka.
+    pub(crate) fn bersihkan_tidak_tersedia_playlist(&mut self, cx: &mut Context<Self>) {
+        let Some(pl) = self.selected_playlist.clone() else {
+            return;
+        };
+        let target: Vec<String> = self
+            .tracks
+            .iter()
+            .filter(|t| self.unavailable_ids.contains(&t.video_id))
+            .map(|t| t.video_id.clone())
+            .collect();
+        if target.is_empty() {
+            return;
+        }
+        let mut terhapus = 0usize;
+        for vid in &target {
+            if matches!(
+                db::playlist::remove_track(&self.state.db, pl.id, vid),
+                Ok(true)
+            ) {
+                terhapus += 1;
+            }
+        }
+        if terhapus > 0 {
+            self.saved_dirty = true;
+            self.load_collection(cx);
+            self.jadwalkan_auto_sync();
+            self.show_toast(
+                format!(
+                    "{terhapus} {}",
+                    self.bi(
+                        "lagu tidak tersedia dibersihkan dari playlist",
+                        "unavailable tracks removed from playlist",
+                    )
+                ),
+                ToastKind::Ok,
+            );
+            cx.notify();
+        }
+    }
+
+    /// Cari versi pengganti untuk lagu yang tidak tersedia di YouTube.
+    pub(crate) fn cari_pengganti_lagu(&mut self, track: &TrackRow, cx: &mut Context<Self>) {
+        let q = if track.artist.trim().is_empty() {
+            track.title.trim().to_string()
+        } else {
+            format!("{} {}", track.title.trim(), track.artist.trim())
+        };
+        self.search_query = q;
+        self.search_caret = crate::text_input::Caret::di_akhir(&self.search_query);
+        self.search_force_closed = true;
+        self.run_search(cx);
+        self.show_toast(
+            self.bi(
+                "Menampilkan versi alternatif — simpan ke playlist untuk mengganti lagu rusak",
+                "Showing alternate versions — save to your playlist to replace the broken track",
+            ),
+            ToastKind::Info,
+        );
     }
 
     pub(crate) fn play_prev(&mut self, cx: &mut Context<Self>) {

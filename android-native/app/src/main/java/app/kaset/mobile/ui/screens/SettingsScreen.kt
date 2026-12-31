@@ -9,6 +9,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -33,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -407,10 +409,88 @@ fun SettingsScreen(
                             model.prefs.darkTheme = false
                         })
                     }
+                    Text(I18n.p("Warna aksen", "Accent color"), style = Body12, color = KasetInkMuted)
+                    val labelEvent = Tampilan.activeEventName?.let {
+                        "${I18n.p("Event", "Event")} ($it)"
+                    } ?: I18n.p("Ikuti Event", "Match Event")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
+                        SegTab(I18n.p("Bawaan", "Default"), Tampilan.accentMode == "default", {
+                            Tampilan.accentMode = "default"
+                            model.prefs.accentMode = "default"
+                        })
+                        SegTab(labelEvent, Tampilan.accentMode == "event", {
+                            Tampilan.accentMode = "event"
+                            model.prefs.accentMode = "event"
+                        })
+                        SegTab("Custom", Tampilan.accentMode == "custom", {
+                            Tampilan.accentMode = "custom"
+                            model.prefs.accentMode = "custom"
+                        })
+                    }
+                    if (Tampilan.accentMode == "custom") {
+                        var hexField by remember(Tampilan.accentCustomRgb) {
+                            mutableStateOf(Tampilan.formatHexRgb(Tampilan.accentCustomRgb))
+                        }
+                        val presets = remember {
+                            listOf(
+                                0xF2C900, 0x7DD3FC, 0x10B981, 0xF472B6,
+                                0xA78BFA, 0xFB7185, 0xF59E0B, 0x22D3EE,
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        ) {
+                            presets.forEach { rgb ->
+                                val selected = Tampilan.accentCustomRgb == rgb
+                                Box(
+                                    Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(androidx.compose.ui.graphics.Color(0xFF000000L or rgb.toLong()))
+                                        .border(
+                                            width = if (selected) 2.5.dp else 1.dp,
+                                            color = if (selected) KasetInk else KasetPanel3,
+                                            shape = CircleShape,
+                                        )
+                                        .clickable {
+                                            Tampilan.accentCustomRgb = rgb
+                                            Tampilan.accentMode = "custom"
+                                            model.prefs.accentMode = "custom"
+                                            model.prefs.accentHex = Tampilan.formatHexRgb(rgb)
+                                            hexField = Tampilan.formatHexRgb(rgb)
+                                        },
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = hexField,
+                            onValueChange = { raw ->
+                                val clean = raw.take(7).uppercase()
+                                hexField = clean
+                                Tampilan.parseHexRgb(clean)?.let { parsed ->
+                                    Tampilan.accentCustomRgb = parsed
+                                    Tampilan.accentMode = "custom"
+                                    model.prefs.accentMode = "custom"
+                                    model.prefs.accentHex = Tampilan.formatHexRgb(parsed)
+                                }
+                            },
+                            singleLine = true,
+                            label = { Text(I18n.p("Kode warna Hex (#RRGGBB)", "Hex color code (#RRGGBB)"), style = Body12) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     Text(I18n.p("Bahasa", "Language"), style = Body12, color = KasetInkMuted)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SegTab("Indonesia", I18n.code == "id", { model.gantiBahasa("id") })
                         SegTab("English", I18n.code == "en", { model.gantiBahasa("en") })
+                    }
+                    ToggleBaris(I18n.p("Autoplay rekomendasi", "Autoplay recommendations"), Tampilan.autoplayEnabled) {
+                        Tampilan.autoplayEnabled = !Tampilan.autoplayEnabled
+                        model.prefs.autoplayEnabled = Tampilan.autoplayEnabled
                     }
                     ToggleBaris(I18n.p("Animasi antarmuka", "Interface animations"), Tampilan.animasi) {
                         Tampilan.animasi = !Tampilan.animasi

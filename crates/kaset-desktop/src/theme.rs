@@ -17,10 +17,178 @@
 //! Emoji ke font sistem secara otomatis saat glyph tidak tersedia di font utama.
 
 use std::borrow::Cow;
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 
 use gpui::{px, rgb, rgba, App, Hsla, Pixels};
+
+/// Warna aksen bawaan Kaset (kuning khas).
+pub const DEFAULT_ACCENT_RGB: u32 = 0xF2C900;
+
+/// Mode sumber warna aksen antarmuka.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum AccentMode {
+    #[default]
+    Default,
+    Event,
+    Custom,
+}
+
+impl AccentMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Event => "event",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn from_str_lossy(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "event" | "seasonal" => Self::Event,
+            "custom" => Self::Custom,
+            _ => Self::Default,
+        }
+    }
+}
+
+/// Palet pilihan cepat (preset) untuk mode Custom.
+pub const ACCENT_PRESETS: &[(&str, u32)] = &[
+    ("Kaset", 0xF2C900),
+    ("Winter", 0x7DD3FC),
+    ("Emerald", 0x10B981),
+    ("Sakura", 0xF472B6),
+    ("Violet", 0xA78BFA),
+    ("Coral", 0xFB7185),
+    ("Sunset", 0xF59E0B),
+    ("Cyan", 0x22D3EE),
+];
+
+/// Parse `#RRGGBB` atau `RRGGBB` menjadi `0x00RRGGBB`.
+pub fn parse_hex_rgb(raw: &str) -> Option<u32> {
+    let s = raw.trim().strip_prefix('#').unwrap_or(raw.trim());
+    if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(s, 16).ok()
+}
+
+pub fn format_hex_rgb(c: u32) -> String {
+    format!("#{:06X}", c & 0x00FF_FFFF)
+}
+
+/// Konversi HSV (`h`: 0..360, `s`: 0..1, `v`: 0..1) ke `0x00RRGGBB`.
+pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> u32 {
+    let h = h.rem_euclid(360.0);
+    let s = s.clamp(0.0, 1.0);
+    let v = v.clamp(0.0, 1.0);
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = v - c;
+    let (r1, g1, b1) = if h < 60.0 {
+        (c, x, 0.0)
+    } else if h < 120.0 {
+        (x, c, 0.0)
+    } else if h < 180.0 {
+        (0.0, c, x)
+    } else if h < 240.0 {
+        (0.0, x, c)
+    } else if h < 300.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    let r = ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u32;
+    let g = ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u32;
+    let b = ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u32;
+    (r << 16) | (g << 8) | b
+}
+
+/// Konversi `0x00RRGGBB` ke HSV (`h`: 0..360, `s`: 0..1, `v`: 0..1).
+pub fn rgb_to_hsv(rgb_val: u32) -> (f32, f32, f32) {
+    let r = ((rgb_val >> 16) & 0xFF) as f32 / 255.0;
+    let g = ((rgb_val >> 8) & 0xFF) as f32 / 255.0;
+    let b = (rgb_val & 0xFF) as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let h = if d < 1e-6 {
+        0.0
+    } else if (max - r).abs() < 1e-6 {
+        60.0 * (((g - b) / d).rem_euclid(6.0))
+    } else if (max - g).abs() < 1e-6 {
+        60.0 * (((b - r) / d) + 2.0)
+    } else {
+        60.0 * (((r - g) / d) + 4.0)
+    };
+    let s = if max < 1e-6 { 0.0 } else { d / max };
+    (h, s, max)
+}
+
+fn srgb_lin(c: u8) -> f32 {
+    let x = c as f32 / 255.0;
+    if x <= 0.04045 {
+        x / 12.92
+    } else {
+        ((x + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Luminansi relatif WCAG (0.0..=1.0).
+fn luminansi(rgb_val: u32) -> f32 {
+    let r = srgb_lin(((rgb_val >> 16) & 0xFF) as u8);
+    let g = srgb_lin(((rgb_val >> 8) & 0xFF) as u8);
+    let b = srgb_lin((rgb_val & 0xFF) as u8);
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+fn kontras(a: u32, b: u32) -> f32 {
+    let la = luminansi(a);
+    let lb = luminansi(b);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Geser kecerahan warna aksen hingga rasio kontras terhadap `latar` >= 4.5 (WCAG AA).
+fn aksen_teks_aman(accent_rgb: u32, latar: u32, gelap: bool) -> u32 {
+    if kontras(accent_rgb, latar) >= 4.5 {
+        return accent_rgb;
+    }
+    let (h, s, mut v) = rgb_to_hsv(accent_rgb);
+    let mut s_adj = s;
+    for _ in 0..24 {
+        if gelap {
+            v = (v + 0.05).min(1.0);
+            if v >= 0.99 {
+                s_adj = (s_adj - 0.06).max(0.15);
+            }
+        } else {
+            v = (v - 0.05).max(0.12);
+            s_adj = (s_adj + 0.03).min(1.0);
+        }
+        let cand = hsv_to_rgb(h, s_adj, v);
+        if kontras(cand, latar) >= 4.5 {
+            return cand;
+        }
+    }
+    if gelap {
+        0xF4F5F8
+    } else {
+        0x14161A
+    }
+}
+
+/// Pilih teks gelap atau terang di atas tombol berisi `accent_rgb`.
+fn aksen_ink_aman(accent_rgb: u32) -> u32 {
+    if kontras(accent_rgb, 0x121317) >= kontras(accent_rgb, 0xF4F5F8) {
+        0x121317
+    } else {
+        0xF4F5F8
+    }
+}
+
+fn with_alpha(rgb_val: u32, alpha: u8) -> u32 {
+    ((rgb_val & 0x00FF_FFFF) << 8) | (alpha as u32)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
@@ -75,56 +243,116 @@ fn warna_a(hex: u32) -> Hsla {
     rgba(hex).into()
 }
 
-fn tema_gelap() -> Theme {
+fn tema_gelap(accent_rgb: u32, wallpaper_aktif: bool) -> Theme {
+    let aksen_txt = if accent_rgb == DEFAULT_ACCENT_RGB {
+        DEFAULT_ACCENT_RGB
+    } else {
+        aksen_teks_aman(accent_rgb, 0x14161C, true)
+    };
+    let aksen_ink = aksen_ink_aman(accent_rgb);
+    // Saat wallpaper kustom aktif, permukaan panel dibuat sedikit tembus pandang
+    // supaya gambar latar tetap terasa elegan tanpa mengorbankan keterbacaan teks.
+    let (canvas, bg, panel, panel_2, panel_3) = if wallpaper_aktif {
+        (
+            warna(0x08090C),
+            warna_a(0x14161CD6),
+            warna_a(0x14161CD6),
+            warna_a(0x1D2029DE),
+            warna_a(0x252936E6),
+        )
+    } else {
+        (
+            warna(0x08090C),
+            warna(0x14161C),
+            warna(0x14161C),
+            warna(0x1D2029),
+            warna(0x252936),
+        )
+    };
     Theme {
-        canvas: warna(0x08090C),
-        bg: warna(0x14161C),
-        panel: warna(0x14161C),
-        panel_2: warna(0x1D2029),
-        panel_3: warna(0x252936),
+        canvas,
+        bg,
+        panel,
+        panel_2,
+        panel_3,
         ink: warna(0xF4F5F8),
         ink_muted: warna(0x9DA4B4),
         ink_dim: warna(0x8B92A3),
         line: warna_a(0xF4F5F814),
         line_strong: warna_a(0xF4F5F829),
-        accent: warna(0xF2C900),
-        accent_soft: warna_a(0xF2C90029),
-        accent_ink: warna(0x121317),
-        accent_text: warna(0xF2C900),
-        heart: warna(0xF2C900),
+        accent: warna(accent_rgb),
+        accent_soft: warna_a(with_alpha(accent_rgb, 0x29)),
+        accent_ink: warna(aksen_ink),
+        accent_text: warna(aksen_txt),
+        heart: warna(accent_rgb),
         danger: warna(0xFCA5A5),
         ok: warna(0x4ADE80),
-        seg_fill: warna(0xF2C900),
+        seg_fill: warna(accent_rgb),
         seg_empty: warna_a(0xF4F5F81A),
     }
 }
 
-fn tema_terang() -> Theme {
+fn tema_terang(accent_rgb: u32, wallpaper_aktif: bool) -> Theme {
+    let aksen_txt = if accent_rgb == DEFAULT_ACCENT_RGB {
+        0x7A5C00
+    } else {
+        aksen_teks_aman(accent_rgb, 0xFFFFFF, false)
+    };
+    let aksen_ink = aksen_ink_aman(accent_rgb);
+    let soft_rgb = if accent_rgb == DEFAULT_ACCENT_RGB {
+        0xC99700
+    } else {
+        accent_rgb
+    };
+    let seg_rgb = if accent_rgb == DEFAULT_ACCENT_RGB {
+        0x14161A
+    } else {
+        aksen_txt
+    };
+    let (canvas, bg, panel, panel_2, panel_3) = if wallpaper_aktif {
+        (
+            warna(0xE9E7E0),
+            warna_a(0xFFFFFFDC),
+            warna_a(0xFFFFFFDC),
+            warna_a(0xEFECE4E0),
+            warna_a(0xE5E1D6E8),
+        )
+    } else {
+        (
+            warna(0xE9E7E0),
+            warna(0xFFFFFF),
+            warna(0xFFFFFF),
+            warna(0xEFECE4),
+            warna(0xE5E1D6),
+        )
+    };
     Theme {
-        canvas: warna(0xE9E7E0),
-        bg: warna(0xFFFFFF),
-        panel: warna(0xFFFFFF),
-        panel_2: warna(0xEFECE4),
-        panel_3: warna(0xE5E1D6),
+        canvas,
+        bg,
+        panel,
+        panel_2,
+        panel_3,
         ink: warna(0x14161A),
         ink_muted: warna(0x525866),
         ink_dim: warna(0x5C6270),
         line: warna_a(0x14161A14),
         line_strong: warna_a(0x14161A29),
-        accent: warna(0xF2C900),
-        accent_soft: warna_a(0xC9970029),
-        accent_ink: warna(0x14161A),
-        // Amber gelap: kontras 6.25:1 di #FFFFFF dan 5.30:1 di #EFECE4.
-        accent_text: warna(0x7A5C00),
+        accent: warna(accent_rgb),
+        accent_soft: warna_a(with_alpha(soft_rgb, 0x29)),
+        accent_ink: warna(aksen_ink),
+        // Amber gelap default: kontras 6.25:1 di #FFFFFF dan 5.30:1 di #EFECE4.
+        accent_text: warna(aksen_txt),
         heart: warna(0xD93838),
         danger: warna(0xB91C1C),
         ok: warna(0x15803D),
-        seg_fill: warna(0x14161A),
+        seg_fill: warna(seg_rgb),
         seg_empty: warna_a(0x14161A14),
     }
 }
 
 static MODE: AtomicU8 = AtomicU8::new(0);
+static ACCENT_RGB: AtomicU32 = AtomicU32::new(DEFAULT_ACCENT_RGB);
+static WALLPAPER_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 pub fn mode() -> Mode {
     if MODE.load(Ordering::Relaxed) == 1 {
@@ -144,20 +372,37 @@ pub fn set_mode(m: Mode) {
     );
 }
 
+pub fn accent_rgb() -> u32 {
+    ACCENT_RGB.load(Ordering::Relaxed) & 0x00FF_FFFF
+}
+
+pub fn set_accent_rgb(rgb_val: u32) {
+    ACCENT_RGB.store(rgb_val & 0x00FF_FFFF, Ordering::Relaxed);
+}
+
+pub fn wallpaper_active() -> bool {
+    WALLPAPER_ACTIVE.load(Ordering::Relaxed)
+}
+
+pub fn set_wallpaper_active(active: bool) {
+    WALLPAPER_ACTIVE.store(active, Ordering::Relaxed);
+}
+
 pub fn toggle_mode() -> Mode {
     let next = mode().toggle();
     set_mode(next);
     next
 }
 
-/// Tema aktif. `Theme` adalah `Copy` berisi `Hsla`, jadi aman dipanggil per
-/// frame; nilainya dibangun sekali per mode.
+/// Tema aktif. `Theme` adalah `Copy` berisi `Hsla`, ringan dihitung per frame
+/// sehingga perubahan aksen (Event / Color Wheel / Hex) dan wallpaper langsung
+/// terlihat di seluruh antarmuka tanpa restart.
 pub fn current() -> Theme {
-    static GELAP: OnceLock<Theme> = OnceLock::new();
-    static TERANG: OnceLock<Theme> = OnceLock::new();
+    let accent = accent_rgb();
+    let wp = wallpaper_active();
     match mode() {
-        Mode::Dark => *GELAP.get_or_init(tema_gelap),
-        Mode::Light => *TERANG.get_or_init(tema_terang),
+        Mode::Dark => tema_gelap(accent, wp),
+        Mode::Light => tema_terang(accent, wp),
     }
 }
 
@@ -264,6 +509,12 @@ pub struct LirikPalette {
 }
 
 fn lirik_gelap() -> LirikPalette {
+    let ac = accent_rgb();
+    let txt = if ac == DEFAULT_ACCENT_RGB {
+        DEFAULT_ACCENT_RGB
+    } else {
+        aksen_teks_aman(ac, 0x0E1016, true)
+    };
     LirikPalette {
         bg: warna(0x0E1016),
         tint: warna(0x1D2029),
@@ -271,11 +522,11 @@ fn lirik_gelap() -> LirikPalette {
         ink: warna(0xF4F5F8),
         ink_near: warna(0xC3C8D4),
         ink_far: warna(0x8B92A3),
-        accent: warna(0xF2C900),
-        accent_ink: warna(0x121317),
-        accent_text: warna(0xF2C900),
-        accent_soft: warna_a(0xF2C90029),
-        seg_fill: warna(0xF2C900),
+        accent: warna(ac),
+        accent_ink: warna(aksen_ink_aman(ac)),
+        accent_text: warna(txt),
+        accent_soft: warna_a(with_alpha(ac, 0x29)),
+        seg_fill: warna(ac),
         seg_empty: warna(0x2F3542),
         line: warna_a(0xF4F5F814),
         hover: warna_a(0xF4F5F80F),
@@ -283,6 +534,22 @@ fn lirik_gelap() -> LirikPalette {
 }
 
 fn lirik_terang() -> LirikPalette {
+    let ac = accent_rgb();
+    let txt = if ac == DEFAULT_ACCENT_RGB {
+        0x7A5C00
+    } else {
+        aksen_teks_aman(ac, 0xF5F4F0, false)
+    };
+    let soft = if ac == DEFAULT_ACCENT_RGB {
+        0xC99700
+    } else {
+        ac
+    };
+    let seg = if ac == DEFAULT_ACCENT_RGB {
+        0x14161A
+    } else {
+        txt
+    };
     LirikPalette {
         bg: warna(0xF5F4F0),
         tint: warna(0xE9E7E0),
@@ -290,11 +557,11 @@ fn lirik_terang() -> LirikPalette {
         ink: warna(0x14161A),
         ink_near: warna(0x383D49),
         ink_far: warna(0x59606E),
-        accent: warna(0xF2C900),
-        accent_ink: warna(0x14161A),
-        accent_text: warna(0x7A5C00),
-        accent_soft: warna_a(0xC9970029),
-        seg_fill: warna(0x14161A),
+        accent: warna(ac),
+        accent_ink: warna(aksen_ink_aman(ac)),
+        accent_text: warna(txt),
+        accent_soft: warna_a(with_alpha(soft, 0x29)),
+        seg_fill: warna(seg),
         seg_empty: warna(0xC9C5B9),
         line: warna_a(0x14161A14),
         hover: warna_a(0x14161A0D),
@@ -302,6 +569,12 @@ fn lirik_terang() -> LirikPalette {
 }
 
 fn lirik_redup_malam() -> LirikPalette {
+    let ac = accent_rgb();
+    let txt = if ac == DEFAULT_ACCENT_RGB {
+        DEFAULT_ACCENT_RGB
+    } else {
+        aksen_teks_aman(ac, 0x07080C, true)
+    };
     LirikPalette {
         bg: warna(0x07080C),
         tint: warna(0x11141C),
@@ -309,11 +582,11 @@ fn lirik_redup_malam() -> LirikPalette {
         ink: warna(0xE8EBF0),
         ink_near: warna(0xA4ACBE),
         ink_far: warna(0x7F879A),
-        accent: warna(0xF2C900),
-        accent_ink: warna(0x07080C),
-        accent_text: warna(0xF2C900),
-        accent_soft: warna_a(0xF2C9001F),
-        seg_fill: warna(0xF2C900),
+        accent: warna(ac),
+        accent_ink: warna(aksen_ink_aman(ac)),
+        accent_text: warna(txt),
+        accent_soft: warna_a(with_alpha(ac, 0x1F)),
+        seg_fill: warna(ac),
         seg_empty: warna(0x232833),
         line: warna_a(0xF4F5F814),
         hover: warna_a(0xF4F5F80D),
@@ -574,5 +847,37 @@ pub fn register_fonts(cx: &mut App) {
             }
         }
         Err(e) => tracing::warn!(error = %e, "gagal mendaftarkan font tertanam"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_dan_format_hex_rgb() {
+        assert_eq!(parse_hex_rgb("#7DD3FC"), Some(0x7DD3FC));
+        assert_eq!(parse_hex_rgb("f2c900"), Some(0xF2C900));
+        assert_eq!(parse_hex_rgb("#12345"), None);
+        assert_eq!(parse_hex_rgb("#GGGGGG"), None);
+        assert_eq!(format_hex_rgb(0x7DD3FC), "#7DD3FC");
+    }
+
+    #[test]
+    fn hsv_roundtrip_dan_kontras_wcag_aa() {
+        let (h, s, v) = rgb_to_hsv(0x7DD3FC);
+        let back = hsv_to_rgb(h, s, v);
+        let dr = (((back >> 16) & 0xFF) as i32 - 0x7D).abs();
+        let dg = (((back >> 8) & 0xFF) as i32 - 0xD3).abs();
+        let db = ((back & 0xFF) as i32 - 0xFC).abs();
+        assert!(dr <= 2 && dg <= 2 && db <= 2);
+
+        // Warna gelap di tema gelap dan warna terang di tema terang harus diangkat kontrasnya >= 4.5.
+        let txt_dark = aksen_teks_aman(0x1E293B, 0x14161C, true);
+        assert!(kontras(txt_dark, 0x14161C) >= 4.5);
+        let txt_light = aksen_teks_aman(0x7DD3FC, 0xFFFFFF, false);
+        assert!(kontras(txt_light, 0xFFFFFF) >= 4.5);
+        assert_eq!(aksen_ink_aman(0xF2C900), 0x121317);
+        assert_eq!(aksen_ink_aman(0x1D4ED8), 0xF4F5F8);
     }
 }

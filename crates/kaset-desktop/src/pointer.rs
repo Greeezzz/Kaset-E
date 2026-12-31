@@ -33,6 +33,7 @@ impl Root {
         if self.form_focus.is_focused(window)
             || self.lyrics_search_focus.is_focused(window)
             || self.track_filter_focus.is_focused(window)
+            || self.accent_hex_focus.is_focused(window)
         {
             self.root_focus.focus(window);
             cx.notify();
@@ -106,11 +107,42 @@ impl Root {
             self.audio_snap = self.audio.snapshot();
             cx.notify();
         }
+        if self.hue_drag {
+            let f = player_bar::frac_di(self.hue_bounds.get(), ev.position) as f32;
+            self.set_accent_hsv(
+                f * 360.0,
+                self.accent_sat.max(0.15),
+                self.accent_val.max(0.25),
+                cx,
+            );
+        }
+        if self.sv_drag {
+            let b = self.sv_bounds.get();
+            let w = f32::from(b.size.width).max(1.0);
+            let h = f32::from(b.size.height).max(1.0);
+            let s = ((f32::from(ev.position.x) - f32::from(b.origin.x)) / w).clamp(0.0, 1.0);
+            let v = (1.0 - (f32::from(ev.position.y) - f32::from(b.origin.y)) / h).clamp(0.0, 1.0);
+            self.set_accent_hsv(self.accent_hue, s, v, cx);
+        }
+        if self.wp_opacity_drag {
+            let f = player_bar::frac_di(self.wp_opacity_bounds.get(), ev.position) as f32;
+            let op = 0.10 + f * 0.65;
+            self.set_wallpaper_opacity(op, cx);
+        }
     }
 
     /// Tombol kiri dilepas (di dalam maupun di luar jendela): akhiri semua seret dan seek.
     pub(crate) fn lepas_mouse(&mut self, cx: &mut Context<Self>) {
         self.vol_drag = false;
+        if self.hue_drag || self.sv_drag {
+            self.hue_drag = false;
+            self.sv_drag = false;
+            self.simpan_accent_custom();
+        }
+        if self.wp_opacity_drag {
+            self.wp_opacity_drag = false;
+            self.simpan_wallpaper_opacity();
+        }
         self.lepas_eq();
         if self.sidebar_resizing {
             self.sidebar_resizing = false;

@@ -170,10 +170,9 @@ fn pastikan_keluaran(
     kini_ms: u64,
 ) -> bool {
     let mati = match (keluaran.as_ref(), perangkat::baca_daftar()) {
-        (Some(k), Some(daftar)) => k
-            .nama
-            .as_deref()
-            .is_some_and(|n| !daftar.semua.iter().any(|x| x == n)),
+        (Some(k), Some(daftar)) => k.nama.as_deref().is_some_and(|n| {
+            !daftar.semua.iter().any(|x| x == n) || daftar.bawaan.as_deref().is_some_and(|b| b != n)
+        }),
         _ => false,
     };
     if mati {
@@ -228,6 +227,7 @@ fn buat_dek(
         }
     }
     sink.append(sumber);
+    sink.play();
     Ok((sink, kendali, mulai))
 }
 
@@ -1379,6 +1379,11 @@ impl AudioEngine {
                 let mut laju: u32 = 48_000;
                 match Keluaran::buka() {
                     Ok(k) => {
+                        tracing::info!(
+                            perangkat = ?k.nama,
+                            laju = k.laju,
+                            "perangkat audio awal dibuka"
+                        );
                         laju = k.laju;
                         pantau = Some(perangkat::Pantau::baru(k.nama.clone(), kini_ms()));
                         keluaran = Some(k);
@@ -1469,6 +1474,16 @@ impl AudioEngine {
                                             false
                                         };
                                         if aktif {
+                                            tracing::info!(
+                                                generation,
+                                                perangkat = ?keluaran.as_ref().and_then(|k| k.nama.as_deref()),
+                                                laju,
+                                                volume,
+                                                awal_ms = awal,
+                                                durasi_ms = durasi,
+                                                dijeda = dsp_bg.dijeda(),
+                                                "sink audio stream aktif"
+                                            );
                                             sink = Some(new_sink);
                                             dek = Some(kendali);
                                         } else {
@@ -1572,6 +1587,16 @@ impl AudioEngine {
                                             false
                                         };
                                         if aktif {
+                                            tracing::info!(
+                                                generation,
+                                                perangkat = ?keluaran.as_ref().and_then(|k| k.nama.as_deref()),
+                                                laju,
+                                                volume,
+                                                awal_ms = awal,
+                                                durasi_ms = durasi,
+                                                dijeda = dsp_bg.dijeda(),
+                                                "sink audio stream aktif"
+                                            );
                                             sink = Some(new_sink);
                                             dek = Some(kendali);
                                         } else {

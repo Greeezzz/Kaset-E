@@ -300,39 +300,100 @@ impl Root {
                 let volume_changed = (next_snap.volume - root.audio_snap.volume).abs() > 0.001;
                 let loudness_changed = next_snap.loudness_db != root.audio_snap.loudness_db;
 
+                let mut sudah_skip_rusak = false;
                 if status_changed {
                     if matches!(next_snap.status, PlaybackStatus::Playing) {
                         root.ulang.berhasil();
+                        root.consecutive_unavail_skips = 0;
+                        if let Some(vid) = root.selected_track.as_ref().map(|t| t.video_id.clone())
+                        {
+                            root.hapus_tanda_tidak_tersedia(&vid);
+                        }
                     }
                     if let PlaybackStatus::Error(err) = &next_snap.status {
                         tracing::warn!(error = %err, "gagal memutar");
-                        // Putaran otomatis (repeat) yang gagal dicoba ulang dulu;
-                        // toast baru muncul kalau percobaannya habis.
                         let jam = jam_ms();
-                        match root.ulang.gagal(err, jam) {
-                            ulang::Keputusan::CobaLagi { ms, ke } => {
-                                tracing::info!(ke, ms, "putaran otomatis gagal; dicoba ulang");
+                        if ulang::galat_tidak_tersedia(err) {
+                            // Video YouTube dihapus / privat / dibatasi permanen:
+                            // tandai di pustaka dan auto-skip ke lagu berikutnya agar antrean tidak macet.
+                            if let Some(vid) =
+                                root.selected_track.as_ref().map(|t| t.video_id.clone())
+                            {
+                                root.tandai_tidak_tersedia(&vid);
                             }
-                            ulang::Keputusan::Menyerah => {
+                            let punya_berikut = root
+                                .state
+                                .with_queue(|q| q.peek_next().is_some())
+                                || root.autoplay_enabled;
+                            if punya_berikut && root.consecutive_unavail_skips < 5 {
+                                root.consecutive_unavail_skips += 1;
                                 root.show_toast(
                                     root.bi(
-                                        "Pemutaran berhenti: lagu gagal diulang beberapa kali. \
-                                         Cek internet, lalu tekan putar.",
-                                        "Playback stopped: track failed to retry several times. \
-                                         Check your internet, then press play.",
+                                        "Video tidak tersedia di YouTube — melewati ke lagu berikutnya",
+                                        "Video unavailable on YouTube — skipping to next track",
                                     ),
-                                    ToastKind::Danger,
+                                    ToastKind::Info,
                                 );
-                            }
-                            ulang::Keputusan::Tampilkan => {
+                                root.audio_snap = next_snap.clone();
+                                root.play_next(cx);
+                                sudah_skip_rusak = true;
+                            } else {
                                 root.show_toast(
                                     pesan_gagal_putar_lokal(err, root.bahasa_aktif()),
                                     ToastKind::Danger,
                                 );
-                                if err.contains("Perangkat audio") {
-                                    // Tanpa perangkat: tetap JEDA di posisi lagu
-                                    // (bukan galat yang membuang posisi).
-                                    root.kembali_jeda_tanpa_perangkat();
+                            }
+                        } else if err.contains("Perangkat audio") {
+                            root.show_toast(
+                                pesan_gagal_putar_lokal(err, root.bahasa_aktif()),
+                                ToastKind::Danger,
+                            );
+                            root.kembali_jeda_tanpa_perangkat();
+                        } else {
+                            // Gangguan jaringan / stream sementara (mis. sinyal drop saat background):
+                            // simpan posisi terakhir dan aktifkan auto-retry dengan backoff.
+                            if let Some(trk) = root.selected_track.clone() {
+                                let pos_simpan = kaset_core::db::posisi::posisi_aman(
+                                    next_snap.position_ms.max(root.audio_snap.position_ms),
+                                    trk.duration_ms,
+                                );
+                                if pos_simpan > 0 {
+                                    root.tulis_posisi(&trk.video_id, pos_simpan, true);
+                                    root.posisi.tunggu = Some((trk.video_id, pos_simpan));
+                                }
+                            }
+                            root.ulang.aktifkan_pemulihan();
+                            match root.ulang.gagal(err, jam) {
+                                ulang::Keputusan::CobaLagi { ms, ke } => {
+                                    tracing::info!(
+                                        ke,
+                                        ms,
+                                        "stream terputus sementara; mencoba menyambung ulang"
+                                    );
+                                    if ke == 1 {
+                                        root.show_toast(
+                                            root.bi(
+                                                "Sinyal terganggu — mencoba menyambung ulang…",
+                                                "Connection hiccup — reconnecting…",
+                                            ),
+                                            ToastKind::Info,
+                                        );
+                                    }
+                                }
+                                ulang::Keputusan::Menyerah => {
+                                    root.show_toast(
+                                        root.bi(
+                                            "Pemutaran berhenti karena koneksi terputus. Cek internet, lalu tekan putar untuk lanjut.",
+                                            "Playback stopped due to connection loss. Check your internet, then press play to resume.",
+                                        ),
+                                        ToastKind::Danger,
+                                    );
+                                }
+                                ulang::Keputusan::Tampilkan => {
+                                    root.show_toast(
+                                        pesan_gagal_putar_lokal(err, root.bahasa_aktif()),
+                                        ToastKind::Danger,
+                                    );
                                 }
                             }
                         }
@@ -349,7 +410,9 @@ impl Root {
                     root.saat_perangkat_hilang(next_snap.position_ms, cx);
                 }
 
-                if sec_changed || status_changed || volume_changed || loudness_changed {
+                if !sudah_skip_rusak
+                    && (sec_changed || status_changed || volume_changed || loudness_changed)
+                {
                     root.audio_snap = next_snap;
                     cx.notify();
                 }
@@ -387,6 +450,46 @@ impl Root {
                 // Prefetch URL lagu berikutnya saat ambang tercapai.
                 root.maybe_prefetch();
                 root.kelola_transisi();
+
+                // Hasil Autoplay rekomendasi datang dari thread tokio.
+                let auto_out = root.autoplay_result.lock().ok().and_then(|mut g| g.take());
+                if let Some((gen, res)) = auto_out {
+                    if gen == root.autoplay_gen.load(Ordering::SeqCst) {
+                        root.autoplay_loading = false;
+                        match res {
+                            Ok(tracks) if !tracks.is_empty() => {
+                                let pertama = root.state.with_queue(|q| {
+                                    for tr in tracks {
+                                        q.add_biasa(tr);
+                                    }
+                                    q.advance().map(|it| TrackRow::from_track(&it.track))
+                                });
+                                root.simpan_queue();
+                                root.refresh_queue();
+                                if let Some(track) = pertama {
+                                    root.start_playback(track, cx);
+                                }
+                            }
+                            Ok(_) => {
+                                root.audio.stop();
+                                root.audio_snap = root.audio.snapshot();
+                                root.show_toast(
+                                    root.bi(
+                                        "Autoplay: belum menemukan lagu baru yang cocok",
+                                        "Autoplay: no new matching tracks found",
+                                    ),
+                                    ToastKind::Info,
+                                );
+                            }
+                            Err(e) => {
+                                tracing::warn!(error = %e, "autoplay rekomendasi gagal");
+                                root.audio.stop();
+                                root.audio_snap = root.audio.snapshot();
+                            }
+                        }
+                        cx.notify();
+                    }
+                }
 
                 // Hasil pencarian datang dari thread tokio; buang yang sudah usang.
                 let outcome = root.search_result.lock().ok().and_then(|mut g| g.take());
@@ -717,6 +820,50 @@ impl Root {
             .flatten()
             .map(|v| matches!(v.as_str(), "1" | "true" | "on"))
             .unwrap_or(false);
+        let autoplay_awal = db::get_setting(&state.db, "autoplay_enabled")
+            .ok()
+            .flatten()
+            .map(|v| !matches!(v.trim(), "0" | "false" | "off"))
+            .unwrap_or(true);
+        let unavailable_awal: HashSet<String> =
+            db::get_setting(&state.db, "tracks.unavailable_ids")
+                .ok()
+                .flatten()
+                .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+                .map(|v| v.into_iter().collect())
+                .unwrap_or_default();
+        let accent_mode_awal = db::get_setting(&state.db, settings_view::KEY_ACCENT_MODE)
+            .ok()
+            .flatten()
+            .map(|s| theme::AccentMode::from_str_lossy(&s))
+            .unwrap_or(theme::AccentMode::Default);
+        let accent_custom_awal = db::get_setting(&state.db, settings_view::KEY_ACCENT_HEX)
+            .ok()
+            .flatten()
+            .and_then(|s| theme::parse_hex_rgb(&s))
+            .unwrap_or(theme::DEFAULT_ACCENT_RGB);
+        let (accent_h_awal, accent_s_awal, accent_v_awal) = theme::rgb_to_hsv(accent_custom_awal);
+        let accent_aktif_rgb = match accent_mode_awal {
+            theme::AccentMode::Default => theme::DEFAULT_ACCENT_RGB,
+            theme::AccentMode::Event => crate::seasonal_ui::event_aktif_cached(&state.db)
+                .and_then(|ev| theme::parse_hex_rgb(ev.kind.accent_hex()))
+                .unwrap_or(theme::DEFAULT_ACCENT_RGB),
+            theme::AccentMode::Custom => accent_custom_awal,
+        };
+        theme::set_accent_rgb(accent_aktif_rgb);
+        let wallpaper_path_awal = db::get_setting(&state.db, settings_view::KEY_WALLPAPER_PATH)
+            .ok()
+            .flatten()
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.exists());
+        let wallpaper_opacity_awal =
+            db::get_setting(&state.db, settings_view::KEY_WALLPAPER_OPACITY)
+                .ok()
+                .flatten()
+                .and_then(|s| s.parse::<f32>().ok())
+                .map(|v| v.clamp(0.10, 0.75))
+                .unwrap_or(0.28);
+        theme::set_wallpaper_active(wallpaper_path_awal.is_some());
 
         auth_sync::mulai_fetch_remote_config(state.db.clone());
         let social_awal = crate::social_state::SocialState::new(&state.db, cx);
@@ -965,6 +1112,30 @@ impl Root {
             sleep_deadline: None,
             sleep_end_of_track: false,
             sleep_menu_open: false,
+            autoplay_enabled: autoplay_awal,
+            autoplay_loading: false,
+            autoplay_gen: Arc::new(AtomicU64::new(0)),
+            autoplay_result: Arc::new(Mutex::new(None)),
+            unavailable_ids: unavailable_awal,
+            consecutive_unavail_skips: 0,
+            accent_mode: accent_mode_awal,
+            accent_custom_rgb: accent_custom_awal,
+            accent_hue: accent_h_awal,
+            accent_sat: accent_s_awal,
+            accent_val: accent_v_awal,
+            accent_hex_input: theme::format_hex_rgb(accent_custom_awal),
+            accent_hex_focus: cx.focus_handle(),
+            accent_hex_caret: text_input::Caret::default(),
+            accent_hex_tampil: Default::default(),
+            hue_bounds: player_bar::bounds_slot(),
+            hue_drag: false,
+            sv_bounds: player_bar::bounds_slot(),
+            sv_drag: false,
+            wallpaper_path: wallpaper_path_awal,
+            wallpaper_opacity: wallpaper_opacity_awal,
+            wp_opacity_bounds: player_bar::bounds_slot(),
+            wp_opacity_drag: false,
+            pl_header_collapsed: false,
         };
         if let Ok(Some(v)) = db::get_setting(&root.state.db, "lirik.ukuran_font") {
             if let Ok(i) = v.parse::<usize>() {
@@ -998,7 +1169,9 @@ impl Root {
         anim::should_tick(
             self.animations_enabled,
             playing,
-            self.resolving_track_id.is_some(),
+            self.resolving_track_id.is_some()
+                || self.ulang.sedang_menunggu()
+                || self.autoplay_loading,
             self.auth.syncing,
         ) || (self.animations_enabled && self.dek_terlihat() && self.reel.bergerak())
             // border profil bergerak di halaman Profil (lagu diputar sudah ditangani di atas)

@@ -210,6 +210,38 @@ pub fn read_dimensions(bytes: &[u8]) -> AppResult<(u32, u32)> {
         .map_err(|e| AppError::invalid(format!("gagal membaca dimensi gambar: {e}")))
 }
 
+/// Pipeline wallpaper desktop: validasi → decode (dengan batas) → downscale
+/// mempertahankan rasio hingga lebar/tinggi maksimal `max_dim` (mis. 1920 px)
+/// → encode JPEG ringan supaya VRAM tetap hemat saat dipakai sambil bermain game.
+pub fn process_wallpaper(bytes: &[u8], max_dim: u32) -> AppResult<Vec<u8>> {
+    let format = validate(bytes)?;
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_DIMENSION);
+    limits.max_image_height = Some(MAX_DIMENSION);
+    reader.limits(limits);
+
+    let img = reader
+        .decode()
+        .map_err(|e| AppError::invalid(format!("gambar rusak atau tidak didukung: {e}")))?;
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 {
+        return Err(AppError::invalid("dimensi gambar tidak valid"));
+    }
+
+    let resized = if w > max_dim || h > max_dim {
+        img.resize(max_dim, max_dim, FilterType::Lanczos3)
+    } else {
+        img
+    };
+    let rgb = resized.to_rgb8();
+    let mut out = Vec::new();
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88);
+    enc.encode_image(&rgb)
+        .map_err(|e| AppError::invalid(format!("gagal menyimpan wallpaper: {e}")))?;
+    Ok(out)
+}
+
 /// Nama file unik untuk cover playlist. UUID di nama file juga berfungsi
 /// sebagai cache-buster: ganti cover → URL baru → webview tidak menampilkan
 /// gambar lama dari cache.

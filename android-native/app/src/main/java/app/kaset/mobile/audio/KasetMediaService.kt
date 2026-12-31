@@ -76,6 +76,15 @@ private const val JEDA_SIMPAN_POSISI_MS = 5_000L
 /** Tanpa info kedaluwarsa: jeda selama ini dianggap cukup untuk mematikan URL/soket. */
 private const val JEDA_LAMA_TANPA_KEDALUWARSA_MS = 30 * 60_000L
 
+/** Batas percobaan ulang jaringan otomatis sebelum menyerah. */
+private const val MAX_STREAM_RETRIES = 3
+
+/** Jeda backoff (ms) tiap percobaan ulang jaringan di background. */
+private val RETRY_BACKOFF_MS = longArrayOf(1_200L, 2_500L, 5_000L)
+
+/** Batas auto-skip lagu tidak tersedia beruntun (anti infinite loop). */
+private const val MAX_CONSECUTIVE_SKIP = 5
+
 /** Key extras MediaMetadata: daftar URL cover cadangan untuk BitmapLoader. */
 private const val KUNCI_COVER_FALLBACK = "kaset_cover_fallbacks"
 
@@ -167,6 +176,8 @@ class KasetMediaService : MediaSessionService() {
     private var snapshotUrungkan: SnapshotAntrean? = null
 
     private var resolveJob: Job? = null
+    private var retryJob: Job? = null
+    private var autoplayJob: Job? = null
     private var tickerJob: Job? = null
     private var sleepJob: Job? = null
     private var saveQueueJob: Job? = null
@@ -180,7 +191,12 @@ class KasetMediaService : MediaSessionService() {
     private val penulisPosisi = Executors.newSingleThreadExecutor()
     private var posisiDitulisPadaMs = 0L
     private var sleepEndOfTrack = false
-    private var retried = false
+    private var retryCount = 0
+    private var consecutiveSkips = 0
+    /** True bila pemutaran terhenti karena sinyal drop saat sedang memutar. */
+    private var tungguPulihJaringan = false
+    private var posisiTungguJaringanMs = 0L
+    private val kasetPrefs by lazy { app.kaset.mobile.data.KasetPrefs(this) }
 
     // Transisi "crossfade" (fade berurutan lewat volume player).
     private val amplop = AmplopTransisi()
@@ -772,12 +788,17 @@ class KasetMediaService : MediaSessionService() {
         dihentikanSaatResolve = false
         // Kosongkan ExoPlayer segera agar lagu lama tidak tertinggal di player/notifikasi
         // bila resolve lagu baru lambat atau gagal timeout.
+        retryJob?.cancel()
+        autoplayJob?.cancel()
         loadedVideoId = null
         player.stop()
         player.clearMediaItems()
         // Lagu baru: prefetch menunggu 8 detik, job prefetch lama dibatalkan.
-        if (!isRetry) resetPrefetchWindow()
-        if (!isRetry) retried = false
+        if (!isRetry) {
+            resetPrefetchWindow()
+            retryCount = 0
+            tungguPulihJaringan = false
+        }
         val gen = ++generasiTransisi
         pegangTransisiLock()
         sedangTransisi = true
@@ -839,10 +860,27 @@ class KasetMediaService : MediaSessionService() {
                         return@launch
                     }
                     if (stream == null) {
+                        val detail = galat ?: "kaset-core tidak mengembalikan URL audio"
+                        if (isPermanentUnavailableError(detail) &&
+                            currentIndex < queue.lastIndex &&
+                            consecutiveSkips < MAX_CONSECUTIVE_SKIP
+                        ) {
+                            consecutiveSkips++
+                            Log.w("KasetService", "video tidak tersedia (${track.videoId}); auto-skip #$consecutiveSkips")
+                            if (priorityCount > 0) priorityCount--
+                            currentIndex++
+                            syncQueueState()
+                            playCurrent(0L, pulihkan = false)
+                            return@launch
+                        }
+                        if (!isPermanentUnavailableError(detail) && !tanpaPutar) {
+                            tungguPulihJaringan = true
+                            posisiTungguJaringanMs = startPositionMs
+                        }
                         PlaybackStateHolder.edit {
                             it.copy(
                                 status = "error",
-                                errorDetail = galat ?: "kaset-core tidak mengembalikan URL audio",
+                                errorDetail = detail,
                                 isBuffering = false,
                                 isPlaying = false,
                             )
@@ -1072,6 +1110,13 @@ class KasetMediaService : MediaSessionService() {
             }
 
             else -> {
+                if (auto && kasetPrefs.autoplayEnabled) {
+                    val benih = queue.getOrNull(currentIndex)
+                    if (benih != null) {
+                        jalankanAutoplay(benih)
+                        return
+                    }
+                }
                 player.pause()
                 PlaybackStateHolder.edit { it.copy(isPlaying = false, status = "ended") }
                 return
@@ -1543,7 +1588,8 @@ class KasetMediaService : MediaSessionService() {
         } else {
             ui.positionMs.coerceAtLeast(0L)
         }
-        retried = false
+        retryCount = 0
+        tungguPulihJaringan = false
         playCurrent(pos, isRetry = true)
         return true
     }
@@ -1576,6 +1622,17 @@ class KasetMediaService : MediaSessionService() {
         val sebelumnya = jaringanAktif
         jaringanAktif = network
         if (sebelumnya != null && sebelumnya != network) generasiJaringan++
+        // Sinyal baru saja kembali setelah stream terhenti di background: pulihkan otomatis.
+        if (tungguPulihJaringan && queue.isNotEmpty() && currentIndex in queue.indices) {
+            val status = PlaybackStateHolder.state.value.status
+            if (status == "error" || status == "retry") {
+                tungguPulihJaringan = false
+                retryCount = 0
+                val pos = posisiTungguJaringanMs.coerceAtLeast(0L)
+                Log.i("KasetService", "jaringan pulih; melanjutkan pemutaran di ${pos}ms")
+                playCurrent(pos, isRetry = true, pulihkan = true)
+            }
+        }
     }
 
     private fun catatJaringanHilang(network: Network) {
@@ -1630,7 +1687,9 @@ class KasetMediaService : MediaSessionService() {
                 else -> 0L
             }
             // Tindakan manual: beri jatah retry otomatis yang baru.
-            retried = false
+            retryCount = 0
+            consecutiveSkips = 0
+            tungguPulihJaringan = false
             playCurrent(pos, isRetry = true)
             return
         }
@@ -1644,7 +1703,8 @@ class KasetMediaService : MediaSessionService() {
         // jaringan berganti): resolve ulang dari posisi terakhir sekarang, bukan
         // menunggu buffer habis lalu kena 403.
         if (!player.isPlaying && streamPerluDisegarkan()) {
-            retried = false
+            retryCount = 0
+            tungguPulihJaringan = false
             playCurrent(player.currentPosition.coerceAtLeast(0L), isRetry = true)
             return
         }
@@ -1791,7 +1851,9 @@ class KasetMediaService : MediaSessionService() {
                 }
 
                 Player.STATE_READY -> {
-                    retried = false
+                    retryCount = 0
+                    consecutiveSkips = 0
+                    tungguPulihJaringan = false
                     adopsiDurasi()
                     PlaybackStateHolder.edit {
                         it.copy(
@@ -1809,18 +1871,20 @@ class KasetMediaService : MediaSessionService() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            // URL InnerTube bisa kadaluarsa (403/410) atau EOF awal.
-            // Invalidasi cache prefetch lalu resolve ulang sekali sebelum menyerah.
+            // URL InnerTube bisa kadaluarsa (403/410) atau sinyal sempat terputus di background.
+            // Invalidasi cache prefetch lalu coba ulang bertahap (backoff) sebelum menyerah.
             val gagalId = player.currentMediaItem?.mediaId ?: queue.getOrNull(currentIndex)?.videoId
             if (gagalId != null) {
                 prefetch.remove(gagalId)
             }
             Log.w(
                 "KasetService",
-                "onPlayerError videoId=$gagalId code=${error.errorCodeName} cause=${error.cause?.message}",
+                "onPlayerError videoId=$gagalId retry=$retryCount code=${error.errorCodeName} cause=${error.cause?.message}",
             )
-            if (!retried && queue.isNotEmpty()) {
-                retried = true
+            if (retryCount < MAX_STREAM_RETRIES && queue.isNotEmpty()) {
+                val backoffMs = RETRY_BACKOFF_MS[retryCount.coerceIn(0, RETRY_BACKOFF_MS.lastIndex)]
+                retryCount++
+                val percobaan = retryCount
                 // Transisi sudah pindah item walau prepare-nya gagal: ikuti
                 // mediaId yang gagal supaya retry tidak mengulang lagu lama.
                 val idxGagal = queue.indexOfFirst { it.videoId == gagalId }
@@ -1833,9 +1897,28 @@ class KasetMediaService : MediaSessionService() {
                 // Hanya lanjut bersuara bila tadinya memang sedang/akan memutar;
                 // URL yang mati saat dijeda tidak boleh membangunkan musik.
                 val tanpaPutar = !player.playWhenReady
+                if (!tanpaPutar) {
+                    tungguPulihJaringan = true
+                    posisiTungguJaringanMs = pos
+                }
                 PlaybackStateHolder.edit { it.copy(status = "retry", isBuffering = true) }
-                playCurrent(pos, isRetry = true, tanpaPutar = tanpaPutar, pulihkan = false)
+                pegangTransisiLock()
+                retryJob?.cancel()
+                retryJob = scope.launch {
+                    delay(backoffMs)
+                    playCurrent(
+                        pos,
+                        isRetry = true,
+                        tanpaPutar = tanpaPutar,
+                        pulihkan = percobaan >= 2,
+                    )
+                }
                 return
+            }
+            val posAkhir = player.currentPosition.coerceAtLeast(0L)
+            if (player.playWhenReady) {
+                tungguPulihJaringan = true
+                posisiTungguJaringanMs = posAkhir
             }
             PlaybackStateHolder.edit {
                 it.copy(
@@ -1845,6 +1928,61 @@ class KasetMediaService : MediaSessionService() {
                     isBuffering = false,
                     isPlaying = false,
                 )
+            }
+        }
+    }
+
+    private fun isPermanentUnavailableError(msg: String): Boolean {
+        val lower = msg.lowercase()
+        return listOf(
+            "[dihapus]",
+            "[privat]",
+            "[wilayah]",
+            "[usia]",
+            "dibatasi",
+            "video unavailable",
+            "private video",
+            "deleted video",
+            "this video has been removed",
+            "video tidak tersedia",
+        ).any { lower.contains(it) }
+    }
+
+    private fun jalankanAutoplay(benih: QueueTrack) {
+        autoplayJob?.cancel()
+        pegangTransisiLock()
+        PlaybackStateHolder.edit { it.copy(isBuffering = true, status = "resolving") }
+        autoplayJob = scope.launch {
+            try {
+                val handle = coreHandle()
+                val sudahAda = queue.map { it.videoId }.toHashSet()
+                val kueri = benih.artist.trim().ifBlank { benih.title.trim() }
+                val kandidat = withContext(Dispatchers.IO) {
+                    runCatching {
+                        handle?.searchTracks(kueri).orEmpty()
+                    }.getOrDefault(emptyList())
+                }
+                val baru = kandidat
+                    .filter { it.videoId.isNotBlank() && it.videoId !in sudahAda }
+                    .shuffled()
+                    .take(8)
+                    .map { QueueTrack.from(it) }
+                if (baru.isEmpty()) {
+                    player.pause()
+                    PlaybackStateHolder.edit {
+                        it.copy(isPlaying = false, isBuffering = false, status = "ended")
+                    }
+                    return@launch
+                }
+                val startIdx = queue.size
+                queue = queue + baru
+                queueAsli = queueAsli + baru
+                currentIndex = startIdx
+                priorityCount = 0
+                syncQueueState()
+                playCurrent(0L, pulihkan = false)
+            } finally {
+                lepasTransisiLock()
             }
         }
     }

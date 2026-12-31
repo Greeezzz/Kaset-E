@@ -142,7 +142,8 @@ impl Root {
         menunggu
     }
 
-    /// Play pada lagu yang posisinya masih menunggu. `true` bila ditangani.
+    /// Play pada lagu yang posisinya masih menunggu, atau pulihkan lagu yang
+    /// berhenti karena error/idle. `true` bila ditangani.
     pub(crate) fn lanjutkan_tertunda(&mut self, cx: &mut Context<Self>) -> bool {
         if matches!(
             self.audio_snap.status,
@@ -150,22 +151,35 @@ impl Root {
         ) {
             return false;
         }
-        let Some((id, ms)) = self.posisi.tunggu.clone() else {
-            // Tanpa titik lanjut tapi perangkat hilang (posisi 0): mulai ulang
-            // lagu aktif di perangkat yang tersedia sekarang.
-            if self.audio_snap.perangkat_hilang {
-                if let Some(track) = self.selected_track.clone() {
-                    self.mulai_putar(track, 0, cx);
-                    return true;
+        let gagal_atau_idle = matches!(
+            self.audio_snap.status,
+            PlaybackStatus::Error(_) | PlaybackStatus::Idle
+        );
+        if let Some((id, ms)) = self.posisi.tunggu.clone() {
+            if let Some(track) = self.selected_track.clone().filter(|t| t.video_id == id) {
+                if gagal_atau_idle {
+                    if let Ok(mut c) = self.prefetch.lock() {
+                        let _ = c.ambil(&track.video_id, db::now_ms());
+                    }
                 }
+                self.mulai_putar(track, ms, cx);
+                return true;
             }
-            return false;
-        };
-        let Some(track) = self.selected_track.clone().filter(|t| t.video_id == id) else {
-            return false;
-        };
-        self.mulai_putar(track, ms, cx);
-        true
+        }
+        // Tanpa titik lanjut tapi perangkat hilang, atau berhenti karena error/idle
+        // (mis. sinyal drop saat background): muat ulang lagu aktif dari awal/posisi.
+        if self.audio_snap.perangkat_hilang || gagal_atau_idle {
+            if let Some(track) = self.selected_track.clone() {
+                if let Ok(mut c) = self.prefetch.lock() {
+                    let _ = c.ambil(&track.video_id, db::now_ms());
+                }
+                let resume_ms =
+                    catatan::posisi_aman(self.audio_snap.position_ms, track.duration_ms);
+                self.mulai_putar(track, resume_ms, cx);
+                return true;
+            }
+        }
+        false
     }
 
     /// Mesin audio menjeda sendiri karena perangkat keluaran hilang. Simpan
@@ -208,8 +222,9 @@ impl Root {
         self.audio.pulihkan_jeda(ms, track.duration_ms.unwrap_or(0));
     }
 
-    /// Percobaan ulang putaran otomatis (Repeat) yang gagal: resolve baru,
-    /// URL tersimpan yang mungkin sudah rusak dibuang dulu.
+    /// Percobaan ulang putaran otomatis atau pemulihan sinyal yang gagal:
+    /// resolve baru, URL tersimpan yang mungkin sudah rusak dibuang dulu,
+    /// dan lanjutkan dari titik posisi terakhir bila tersimpan.
     pub(crate) fn coba_ulang_putaran(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.audio_snap.status, PlaybackStatus::Error(_)) {
             return; // pengguna sudah melakukan hal lain
@@ -220,8 +235,15 @@ impl Root {
         if let Ok(mut c) = self.prefetch.lock() {
             let _ = c.ambil(&track.video_id, db::now_ms());
         }
+        let resume_ms = self
+            .posisi
+            .tunggu
+            .as_ref()
+            .filter(|(id, _)| *id == track.video_id)
+            .map(|(_, ms)| *ms)
+            .unwrap_or(0);
         self.ulang.tandai_otomatis();
-        self.start_playback(track, cx);
+        self.mulai_putar(track, resume_ms, cx);
     }
 
     /// Durasi lagu menurut database (`None` bila kosong/`0`).

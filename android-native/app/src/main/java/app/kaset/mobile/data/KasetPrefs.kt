@@ -80,6 +80,21 @@ class KasetPrefs(context: Context) {
         get() = prefs.getString(KEY_TRANSLATE, "auto") ?: "auto"
         set(value) = prefs.edit().putString(KEY_TRANSLATE, value).apply()
 
+    /** Autoplay lagu rekomendasi saat antrean/playlist habis (Repeat OFF). */
+    var autoplayEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTOPLAY, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTOPLAY, value).apply()
+
+    /** Mode warna aksen: `default`, `event`, atau `custom`. */
+    var accentMode: String
+        get() = prefs.getString(KEY_ACCENT_MODE, "default") ?: "default"
+        set(value) = prefs.edit().putString(KEY_ACCENT_MODE, value).apply()
+
+    /** Warna aksen kustom `#RRGGBB` ketika `accentMode == "custom"`. */
+    var accentHex: String
+        get() = prefs.getString(KEY_ACCENT_HEX, "#F2C900") ?: "#F2C900"
+        set(value) = prefs.edit().putString(KEY_ACCENT_HEX, value).apply()
+
     /** Sortir lagu per playlist: URUTAN / JUDUL / ARTIS / DURASI. */
     fun sortPlaylist(id: String): String =
         prefs.getString("sort_$id", "URUTAN") ?: "URUTAN"
@@ -100,5 +115,8 @@ class KasetPrefs(context: Context) {
         const val KEY_ANIM = "animasi_ui"
         const val KEY_CORNERS = "sudut_cover"
         const val KEY_DARK_THEME = "dark_theme"
+        const val KEY_AUTOPLAY = "autoplay_enabled"
+        const val KEY_ACCENT_MODE = "accent_mode"
+        const val KEY_ACCENT_HEX = "accent_hex"
     }
 }

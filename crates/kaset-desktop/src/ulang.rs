@@ -39,19 +39,30 @@ pub fn layak_simpan(stream: &ResolvedStream, sekarang_ms: i64) -> bool {
     stream.expires_at_ms.saturating_sub(sekarang_ms) >= SISA_MINIMAL_MS
 }
 
-/// Galat yang tidak akan sembuh dengan mengulang (dibatasi umur, privat,
-/// tidak ada perangkat audio, dst.).
-pub fn galat_permanen(galat: &str) -> bool {
+/// Galat video tidak tersedia secara permanen di YouTube (dihapus, privat,
+/// dibatasi umur/wilayah). Beda dari galat perangkat audio atau jaringan.
+pub fn galat_tidak_tersedia(galat: &str) -> bool {
+    let lower = galat.to_ascii_lowercase();
     [
-        "Perangkat audio",
         "[usia]",
         "dibatasi",
         "[privat]",
         "[wilayah]",
         "[dihapus]",
+        "video unavailable",
+        "private video",
+        "deleted video",
+        "this video has been removed",
+        "video tidak tersedia",
     ]
     .iter()
-    .any(|k| galat.contains(k))
+    .any(|k| lower.contains(k))
+}
+
+/// Galat yang tidak akan sembuh dengan mengulang (dibatasi umur, privat,
+/// tidak ada perangkat audio, dst.).
+pub fn galat_permanen(galat: &str) -> bool {
+    galat.contains("Perangkat audio") || galat_tidak_tersedia(galat)
 }
 
 /// Keputusan setelah sebuah putaran otomatis gagal.
@@ -125,6 +136,17 @@ impl KebijakanUlang {
             }
             _ => false,
         }
+    }
+
+    /// Aktifkan retry otomatis untuk lagu yang sedang berjalan (misalnya saat
+    /// stream terputus mendadak di background akibat gangguan sinyal sementara).
+    pub fn aktifkan_pemulihan(&mut self) {
+        self.aktif = true;
+    }
+
+    /// True bila sedang menunggu jeda sebelum percobaan ulang otomatis.
+    pub fn sedang_menunggu(&self) -> bool {
+        self.tertunda_ms.is_some()
     }
 
     #[cfg(test)]

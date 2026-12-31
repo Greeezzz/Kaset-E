@@ -257,46 +257,48 @@ impl Root {
             }
         }
 
-        let cover = match self.view {
-            ActiveView::Playlist(_) if self.selected_playlist.is_some() => {
-                let ids: Vec<String> = self
-                    .tracks
-                    .iter()
-                    .take(4)
-                    .map(|t| t.video_id.clone())
-                    .collect();
-                match self.selected_playlist.as_ref() {
-                    Some(pl) => covers::playlist_cover(
-                        152.0,
-                        pl.id,
-                        &pl.name,
-                        pl.cover_path.as_deref(),
-                        &ids,
-                        &pl.cover_mode,
-                        &self.covers,
-                    ),
-                    None => covers::placeholder(152.0, &title),
+        if !self.pl_header_collapsed {
+            let cover = match self.view {
+                ActiveView::Playlist(_) if self.selected_playlist.is_some() => {
+                    let ids: Vec<String> = self
+                        .tracks
+                        .iter()
+                        .take(4)
+                        .map(|t| t.video_id.clone())
+                        .collect();
+                    match self.selected_playlist.as_ref() {
+                        Some(pl) => covers::playlist_cover(
+                            152.0,
+                            pl.id,
+                            &pl.name,
+                            pl.cover_path.as_deref(),
+                            &ids,
+                            &pl.cover_mode,
+                            &self.covers,
+                        ),
+                        None => covers::placeholder(152.0, &title),
+                    }
                 }
-            }
-            _ => covers::placeholder(152.0, &title),
-        };
-        container = container.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_5()
-                .pb_2()
-                .child(
-                    div()
-                        .flex_none()
-                        .rounded(theme::r_lg())
-                        .overflow_hidden()
-                        .shadow_md()
-                        .child(cover),
-                )
-                .child(div().flex_1().min_w(px(0.0)).child(head)),
-        );
+                _ => covers::placeholder(152.0, &title),
+            };
+            container = container.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_5()
+                    .pb_2()
+                    .child(
+                        div()
+                            .flex_none()
+                            .rounded(theme::r_lg())
+                            .overflow_hidden()
+                            .shadow_md()
+                            .child(cover),
+                    )
+                    .child(div().flex_1().min_w(px(0.0)).child(head)),
+            );
+        }
 
         if matches!(
             self.view,
@@ -619,6 +621,62 @@ impl Root {
             container = container.child(baris_aksi);
         }
 
+        if self.view.is_playlist() && self.selected_playlist.is_some() {
+            let jml_rusak = self
+                .tracks
+                .iter()
+                .filter(|t| self.unavailable_ids.contains(&t.video_id))
+                .count();
+            if jml_rusak > 0 {
+                container = container.child(
+                    div()
+                        .w_full()
+                        .px_3()
+                        .py_2()
+                        .rounded(theme::r_md())
+                        .bg(theme::panel_2())
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_size(theme::ts_meta())
+                                .font_family(theme::font_body())
+                                .text_color(theme::danger())
+                                .child(SharedString::from(format!(
+                                    "{jml_rusak} {}",
+                                    self.bi(
+                                        "lagu tidak tersedia di YouTube (videonya dihapus/privat)",
+                                        "tracks unavailable on YouTube (deleted/private video)",
+                                    )
+                                ))),
+                        )
+                        .child(
+                            div()
+                                .id("pl-clean-unavail")
+                                .cursor_pointer()
+                                .px_3()
+                                .py_1()
+                                .rounded(theme::r_pill())
+                                .bg(theme::panel_3())
+                                .hover(|s| {
+                                    s.bg(theme::accent_soft()).text_color(theme::accent_text())
+                                })
+                                .text_size(theme::ts_label())
+                                .font_family(theme::font_body())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme::ink())
+                                .on_click(cx.listener(|this, _, _w, cx| {
+                                    this.bersihkan_tidak_tersedia_playlist(cx);
+                                }))
+                                .child(self.bi("Bersihkan yang rusak", "Clean unavailable")),
+                        ),
+                );
+            }
+        }
+
         if let Some(err) = &self.tracks_error {
             return container.child(
                 div()
@@ -753,6 +811,40 @@ impl Root {
         )
     }
 
+    /// Sinkronkan status sembunyinya identitas playlist berdasarkan posisi scroll daftar lagu.
+    /// Memakai histeresis + batas minimal jumlah lagu supaya tidak pernah berkedip.
+    pub(crate) fn cek_collapse_header_playlist(&mut self) -> bool {
+        let boleh = matches!(
+            self.view,
+            ActiveView::Playlist(_)
+                | ActiveView::Favorites
+                | ActiveView::History
+                | ActiveView::Offline
+        );
+        if !boleh || self.track_indices().len() < 8 {
+            if self.pl_header_collapsed {
+                self.pl_header_collapsed = false;
+                return true;
+            }
+            return false;
+        }
+        let scroll_y = {
+            let st = self.pl_scroll.0.borrow();
+            -f32::from(st.base_handle.offset().y)
+        };
+        let target = if self.pl_header_collapsed {
+            scroll_y > 4.0
+        } else {
+            scroll_y > 28.0
+        };
+        if target != self.pl_header_collapsed {
+            self.pl_header_collapsed = target;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Sidik murah semua data yang dibaca baris `TrackList` (POLISH-UIUX B9).
     ///
     /// Kalau nilainya sama, daftar lagu yang di-cache tidak perlu dirender
@@ -790,6 +882,9 @@ impl Root {
         self.covers.versi().hash(&mut h);
         // Tampilan global.
         (theme::mode() == theme::Mode::Light).hash(&mut h);
+        theme::accent_rgb().hash(&mut h);
+        theme::wallpaper_active().hash(&mut h);
+        xor_set(&self.unavailable_ids).hash(&mut h);
         covers::ticks_on().hash(&mut h);
         // Scroll yang digerakkan dari luar daftar (drag scrollbar taktis).
         {

@@ -300,6 +300,13 @@ pub fn parse_videos_batch_rinci(
         id: Option<String>,
         snippet: Option<Snippet>,
         content_details: Option<ContentDetails>,
+        status: Option<VideoStatus>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct VideoStatus {
+        upload_status: Option<String>,
+        privacy_status: Option<String>,
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -340,6 +347,23 @@ pub fn parse_videos_batch_rinci(
             ditolak.push((video_id, AlasanTolak::TidakTersedia));
             continue;
         };
+
+        if let Some(st) = &item.status {
+            let upload_buruk = st.upload_status.as_deref().is_some_and(|u| {
+                matches!(
+                    u.trim().to_ascii_lowercase().as_str(),
+                    "deleted" | "rejected" | "failed"
+                )
+            });
+            let privat = st
+                .privacy_status
+                .as_deref()
+                .is_some_and(|p| p.trim().eq_ignore_ascii_case("private"));
+            if upload_buruk || privat {
+                ditolak.push((video_id, AlasanTolak::TidakTersedia));
+                continue;
+            }
+        }
 
         let duration_ms = item
             .content_details
@@ -506,7 +530,10 @@ pub async fn fetch_youtube_liked_mode(
         let ids_csv = chunk.join(",");
         let url = reqwest::Url::parse_with_params(
             VIDEOS_ENDPOINT,
-            &[("part", "snippet,contentDetails"), ("id", ids_csv.as_str())],
+            &[
+                ("part", "snippet,contentDetails,status"),
+                ("id", ids_csv.as_str()),
+            ],
         )
         .map_err(|e| YouTubeLikedError::Api(format!("URL videos invalid: {e}")))?;
 
@@ -839,5 +866,36 @@ mod tests {
         assert_eq!(n_on, tolak_seimbang.len());
         let (lama_off, _) = parse_videos_batch(json, false).unwrap();
         assert_eq!(lama_off, mati);
+    }
+
+    #[test]
+    fn parse_videos_batch_menolak_status_deleted_dan_private() {
+        let json = r#"{
+            "items": [
+                {
+                    "id": "aktif01",
+                    "snippet": { "title": "Valid Song", "channelTitle": "Band - Topic", "categoryId": "10" },
+                    "contentDetails": { "duration": "PT3M10S" },
+                    "status": { "uploadStatus": "processed", "privacyStatus": "public" }
+                },
+                {
+                    "id": "hapus01",
+                    "snippet": { "title": "Removed Song", "channelTitle": "Band - Topic", "categoryId": "10" },
+                    "contentDetails": { "duration": "PT3M10S" },
+                    "status": { "uploadStatus": "deleted", "privacyStatus": "public" }
+                },
+                {
+                    "id": "privat01",
+                    "snippet": { "title": "Private Song", "channelTitle": "Band - Topic", "categoryId": "10" },
+                    "contentDetails": { "duration": "PT3M10S" },
+                    "status": { "uploadStatus": "processed", "privacyStatus": "private" }
+                }
+            ]
+        }"#;
+        let (tracks, tolak) = parse_videos_batch_rinci(json, ModeFilter::Mati).unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].video_id, "aktif01");
+        assert_eq!(tolak.len(), 2);
+        assert!(tolak.iter().all(|(_, a)| *a == AlasanTolak::TidakTersedia));
     }
 }

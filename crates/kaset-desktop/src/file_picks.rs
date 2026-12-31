@@ -148,6 +148,23 @@ impl Root {
                     }
                 }
             },
+            files::PickResult::Wallpaper(hasil) => match hasil {
+                Ok(path) => {
+                    self.terapkan_wallpaper(Some(path), cx);
+                }
+                Err(err) => {
+                    if !err.is_empty() {
+                        self.show_toast(
+                            format!(
+                                "{}: {err}",
+                                self.bi("Latar belakang gagal", "Background failed")
+                            ),
+                            ToastKind::Danger,
+                        );
+                        cx.notify();
+                    }
+                }
+            },
         }
     }
 

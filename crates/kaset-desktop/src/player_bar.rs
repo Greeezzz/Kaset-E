@@ -110,7 +110,10 @@ fn tombol_alat(
 
 pub fn render(root: &Root, _lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
     let playing = matches!(root.audio_snap.status, PlaybackStatus::Playing);
-    let resolving = root.resolving_track_id.is_some();
+    let resolving = root.resolving_track_id.is_some()
+        || matches!(root.audio_snap.status, PlaybackStatus::Loading)
+        || root.ulang.sedang_menunggu()
+        || root.autoplay_loading;
     let dots = match root.pulse_tick % 3 {
         0 => "·  ",
         1 => "·· ",

@@ -100,6 +100,82 @@ pub async fn saran_home(
     Ok(hasil)
 }
 
+/// Siapkan lagu rekomendasi untuk **Autoplay** ketika playlist/antrean habis
+/// (`RepeatMode::Off`).
+///
+/// Mengambil kandidat dari artis utama `benih` (plus judul bila artis kosong),
+/// lalu melengkapi dari artis favorit lokal ([`saran_home`]) jika masih kurang.
+/// Seluruh `video_id` di `kecualikan` (termasuk `benih.video_id`) dilewati, dan
+/// urutan diacak ringan berdasarkan `benih_acak` supaya tidak monoton.
+pub async fn autoplay_berikutnya(
+    katalog: &dyn MusicCatalog,
+    db: &Db,
+    benih: &Track,
+    kecualikan: &HashSet<String>,
+    batas: usize,
+    benih_acak: u64,
+) -> AppResult<Vec<Track>> {
+    let batas = batas.clamp(1, 25);
+    let mut tolak = kecualikan.clone();
+    tolak.insert(benih.video_id.clone());
+
+    let mut kandidat: Vec<Track> = Vec::new();
+    let mut sudah: HashSet<String> = HashSet::new();
+
+    // 1) Cari berdasarkan artis utama lagu terakhir (atau judul bila artis kosong).
+    let artis_utama = crate::db::stats::artis_utama(&benih.artist);
+    let kueri = if !artis_utama.is_empty() {
+        artis_utama
+    } else if !benih.artist.trim().is_empty() {
+        benih.artist.trim()
+    } else {
+        benih.title.trim()
+    };
+
+    if !kueri.is_empty() {
+        if let Ok(res) = katalog.search(kueri).await {
+            for t in res.tracks {
+                if tolak.contains(&t.video_id) || !sudah.insert(t.video_id.clone()) {
+                    continue;
+                }
+                kandidat.push(t);
+            }
+        }
+    }
+
+    // 2) Lengkapi dari artis tersering di riwayat bila kandidat masih sedikit.
+    if kandidat.len() < batas {
+        let mut tolak_saran = tolak;
+        tolak_saran.extend(sudah.iter().cloned());
+        if let Ok(tambahan) = saran_home(katalog, db, &tolak_saran, batas * 2).await {
+            for t in tambahan {
+                if sudah.insert(t.video_id.clone()) {
+                    kandidat.push(t);
+                }
+            }
+        }
+    }
+
+    // Acak deterministik ringan (xorshift64) agar urutan rekomendasi bervariasi.
+    if kandidat.len() > 1 {
+        let mut s = if benih_acak == 0 {
+            0x9E37_79B9_7F4A_7C15
+        } else {
+            benih_acak
+        };
+        for i in (1..kandidat.len()).rev() {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            let j = (s as usize) % (i + 1);
+            kandidat.swap(i, j);
+        }
+    }
+
+    kandidat.truncate(batas);
+    Ok(kandidat)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,5 +255,20 @@ mod tests {
             hasil.iter().any(|t| t.video_id == "mock0000002"),
             "lagu yang tidak dikecualikan harus muncul: {hasil:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn autoplay_berikutnya_kecualikan_benih_dan_antrean() {
+        let db = Db::open_in_memory().expect("db");
+        let katalog = MockCatalog::default();
+        let benih = lagu("mock0000001", "Artis Contoh");
+        let kecualikan: HashSet<String> = ["mock0000003".to_string()].into_iter().collect();
+
+        let hasil = autoplay_berikutnya(&katalog, &db, &benih, &kecualikan, 5, 42)
+            .await
+            .expect("autoplay");
+        assert!(!hasil.is_empty());
+        assert!(hasil.iter().all(|t| t.video_id != "mock0000001"));
+        assert!(hasil.iter().all(|t| t.video_id != "mock0000003"));
     }
 }

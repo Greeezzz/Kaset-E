@@ -54,6 +54,8 @@ pub enum PickResult {
     /// Foto profil kustom: sudah di-crop 1:1, resize 512px, dan encode JPEG.
     #[allow(dead_code)]
     Avatar(Result<Vec<u8>, String>),
+    /// Wallpaper kustom desktop: sudah di-downscale & disimpan ke appdata.
+    Wallpaper(Result<PathBuf, String>),
 }
 
 pub type PickQueue = Arc<Mutex<Vec<PickResult>>>;
@@ -136,6 +138,48 @@ pub fn pick_cover(q: PickQueue, playlist_id: i64) {
         CropTarget::PlaylistCover(playlist_id),
         "Pilih cover playlist",
     );
+}
+
+/// Dialog pilih wallpaper kustom desktop: pilih → downscale max 1920px →
+/// tulis ke `<app_data>/wallpaper_<ts>.jpg` (nama unik agar cache gambar GPUI
+/// langsung menyegarkan gambar baru).
+pub fn pick_wallpaper(q: PickQueue, dest_dir: PathBuf) {
+    std::thread::spawn(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Pilih gambar latar belakang")
+            .add_filter("Gambar (PNG/JPG/WebP)", &["png", "jpg", "jpeg", "webp"])
+            .pick_file()
+        else {
+            return;
+        };
+        let res = (|| -> Result<PathBuf, String> {
+            let bytes = std::fs::read(&path).map_err(|e| format!("gagal membaca berkas: {e}"))?;
+            let encoded = kaset_core::playlist_cover::process_wallpaper(&bytes, 1920)
+                .map_err(|e| e.to_string())?;
+            let _ = std::fs::create_dir_all(&dest_dir);
+            // Bersihkan file wallpaper lama di direktori yang sama.
+            if let Ok(entries) = std::fs::read_dir(&dest_dir) {
+                for ent in entries.flatten() {
+                    let p = ent.path();
+                    if p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("wallpaper_") && n.ends_with(".jpg"))
+                    {
+                        let _ = std::fs::remove_file(&p);
+                    }
+                }
+            }
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let out_path = dest_dir.join(format!("wallpaper_{ts}.jpg"));
+            std::fs::write(&out_path, encoded)
+                .map_err(|e| format!("gagal menulis wallpaper: {e}"))?;
+            Ok(out_path)
+        })();
+        push(&q, PickResult::Wallpaper(res));
+    });
 }
 
 /// Dialog simpan teks (backup JSON / daftar CSV). Isi ditulis di thread ini

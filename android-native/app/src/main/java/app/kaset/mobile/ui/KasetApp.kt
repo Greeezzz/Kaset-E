@@ -84,6 +84,9 @@ fun KasetApp() {
         Tampilan.animasi = prefs.animationsEnabled
         Tampilan.sudutCover = prefs.coverCorners
         Tampilan.darkTheme = prefs.darkTheme
+        Tampilan.autoplayEnabled = prefs.autoplayEnabled
+        Tampilan.accentMode = prefs.accentMode
+        Tampilan.accentCustomRgb = Tampilan.parseHexRgb(prefs.accentHex) ?: 0xF2C900
         true
     }
     val model = remember { KasetAppModel(KasetRepository(context), playback, scope, versi, prefs) }
@@ -94,6 +97,11 @@ fun KasetApp() {
             AndroidTrustedClock.syncFromServer(context)
         }
         val ev = resolveLocalSeasonalEventUi(context = context)
+        Tampilan.activeEventName = ev?.title
+        Tampilan.eventAccentRgb = ev?.kind?.let { kind ->
+            val c = eventAccentColor(kind)
+            ((c.red * 255f).toInt() shl 16) or ((c.green * 255f).toInt() shl 8) or (c.blue * 255f).toInt()
+        }
         syncSeasonalLauncherIcon(context, ev?.kind)
     }
 

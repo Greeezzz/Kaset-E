@@ -57,6 +57,9 @@ struct BarisLagu {
     is_fav: bool,
     is_offline: bool,
     is_unduh: bool,
+    is_unavailable: bool,
+    label_unavail: &'static str,
+    tip_cari_pengganti: &'static str,
     nomor: AnyElement,
     cover: Div,
 }
@@ -118,12 +121,21 @@ impl Render for TrackList {
         uniform_list(
             list_id,
             item_count,
-            cx.processor(move |this, range: Range<usize>, _window, cx| {
+            cx.processor(move |this, range: Range<usize>, window, cx| {
                 let Some(root) = this.root.upgrade() else {
                     return Vec::new();
                 };
-                // Jendela prefetch cover (dibaca loop tick `Root`).
-                root.update(cx, |r, _| r.cover_window = (range.start, range.end));
+                // Jendela prefetch cover (dibaca loop tick `Root`) + deteksi scroll header playlist.
+                let ubah_header = root.update(cx, |r, _| {
+                    r.cover_window = (range.start, range.end);
+                    r.cek_collapse_header_playlist()
+                });
+                if ubah_header {
+                    let root_notif = root.clone();
+                    window.defer(cx, move |_w, cx| {
+                        root_notif.update(cx, |_, cx| cx.notify());
+                    });
+                }
 
                 // ---- Fase baca: kumpulkan data baris dari `Root`.
                 let (playlist_id, baris) = {
@@ -164,6 +176,9 @@ impl Render for TrackList {
                             is_offline: r.offline_snap.offline_ids.contains(&trk.video_id),
                             is_unduh: r.offline_snap.downloading_ids.contains(&trk.video_id)
                                 || r.offline_snap.queued_ids.contains(&trk.video_id),
+                            is_unavailable: r.unavailable_ids.contains(&trk.video_id),
+                            label_unavail: r.bi("Tidak tersedia", "Unavailable"),
+                            tip_cari_pengganti: r.bi("Cari pengganti", "Find replacement"),
                             nomor,
                             cover: covers::art(36.0, &trk.video_id, &trk.title, &r.covers),
                         });
@@ -198,6 +213,9 @@ fn baris_lagu(
         is_fav,
         is_offline,
         is_unduh,
+        is_unavailable,
+        label_unavail,
+        tip_cari_pengganti,
         nomor,
         cover,
     } = b;
@@ -207,6 +225,7 @@ fn baris_lagu(
     let trk_fav = trk.clone();
     let trk_menu = trk.clone();
     let trk_rmenu = trk.clone();
+    let trk_replace = trk.clone();
     let artis_klik = trk.artist.clone();
 
     div()
@@ -231,6 +250,7 @@ fn baris_lagu(
         .pl_3()
         .pr_3()
         .rounded(theme::r_md())
+        .when(is_unavailable, |el| el.opacity(0.6))
         .when(is_active || is_resolving, |el| el.bg(theme::accent_soft()))
         .when(!is_active && !is_resolving, |el| {
             el.hover(|s| s.bg(theme::panel_2()))
@@ -373,10 +393,49 @@ fn baris_lagu(
                                         assets::icon("download", 11.0, theme::accent_text())
                                             .flex_none(),
                                     )
+                                })
+                                .when(is_unavailable, |el| {
+                                    el.child(
+                                        div()
+                                            .flex_none()
+                                            .px_1p5()
+                                            .py(px(1.0))
+                                            .rounded(theme::r_sm())
+                                            .bg(theme::panel_3())
+                                            .text_size(px(10.0))
+                                            .font_family(theme::font_body())
+                                            .text_color(theme::danger())
+                                            .child(label_unavail),
+                                    )
                                 }),
                         ),
                 ),
         )
+        .when(is_unavailable, |el| {
+            el.child(
+                div()
+                    .id(SharedString::from(format!("trk-replace-{idx}")))
+                    .cursor_pointer()
+                    .flex_none()
+                    .px_2()
+                    .h(px(26.0))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .rounded(theme::r_sm())
+                    .bg(theme::panel_2())
+                    .hover(|s| s.bg(theme::panel_3()))
+                    .text_size(px(11.0))
+                    .font_family(theme::font_body())
+                    .text_color(theme::accent_text())
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        let t = trk_replace.clone();
+                        this.ke_root(cx, |r, cx| r.cari_pengganti_lagu(&t, cx));
+                    }))
+                    .child(assets::icon("search", 12.0, theme::accent_text()))
+                    .child(tip_cari_pengganti),
+            )
+        })
         .child(
             div()
                 .id(SharedString::from(format!("trk-fav-{idx}")))
