@@ -77,14 +77,80 @@ impl Root {
                     self.form_ok = false;
                     self.form_status = Some(
                         self.bi(
-                            "Tempel tautan playlist YouTube dulu.",
-                            "Paste a YouTube playlist link first.",
+                            "Tempel tautan playlist YouTube atau link Mixtape Kaset dulu.",
+                            "Paste a YouTube playlist or Kaset Mixtape link first.",
                         )
                         .into(),
                     );
                     cx.notify();
                     return;
                 }
+
+                // Cek dulu apakah ini tautan / kode Kirim Kaset (Mixtape C-60).
+                if let Some(card) = kaset_core::mixtape::parse_mixtape_link(&input) {
+                    let nama = format!("{} (C-60)", card.title);
+                    match db::playlist::create(&self.state.db, &nama) {
+                        Ok(pl) => {
+                            let mut bio_parts = Vec::new();
+                            if !card.from.is_empty() {
+                                bio_parts.push(format!(
+                                    "{} {}",
+                                    self.bi("Dari", "From"),
+                                    card.from
+                                ));
+                            }
+                            if !card.note.is_empty() {
+                                bio_parts.push(card.note.clone());
+                            }
+                            if !bio_parts.is_empty() {
+                                let bio = bio_parts.join(" · ");
+                                let _ = db::playlist::update_details(
+                                    &self.state.db,
+                                    pl.id,
+                                    None,
+                                    Some(Some(&bio)),
+                                    None,
+                                    None,
+                                );
+                            }
+                            let tracks = card.to_tracks();
+                            let jumlah = tracks.len();
+                            for tr in &tracks {
+                                let _ = db::playlist::add_track(&self.state.db, pl.id, tr);
+                            }
+                            self.load = muat_playlist(&self.state);
+                            self.saved_dirty = true;
+                            self.jadwalkan_auto_sync();
+                            self.form_mode = SidebarForm::None;
+                            self.form_input.clear();
+                            self.form_caret = text_input::Caret::default();
+                            if let Some(row) =
+                                self.load.playlists.iter().find(|p| p.id == pl.id).cloned()
+                            {
+                                self.select_playlist(row, cx);
+                            }
+                            self.show_toast(
+                                format!(
+                                    "{} \"{}\" ({jumlah} {})",
+                                    self.bi("Mixtape C-60 diimpor:", "C-60 Mixtape imported:"),
+                                    card.title,
+                                    self.bi("lagu", "tracks"),
+                                ),
+                                crate::model::ToastKind::Ok,
+                            );
+                        }
+                        Err(e) => {
+                            self.form_ok = false;
+                            self.form_status = Some(format!(
+                                "{}: {e}",
+                                self.bi("Gagal impor mixtape", "Failed to import mixtape")
+                            ));
+                        }
+                    }
+                    cx.notify();
+                    return;
+                }
+
                 // Validasi tautan sinkron: cepat, tanpa I/O, pesannya jelas.
                 let tautan = match import::tautan::parse(&input) {
                     Ok(t) => t,
@@ -260,7 +326,7 @@ impl Root {
                                         &mut this.form_input,
                                         &mut this.form_caret,
                                         t.trim(),
-                                        400,
+                                        2400,
                                     );
                                     this.form_ok = true;
                                 }

@@ -452,6 +452,41 @@ impl Root {
                             prog_unduh.label_lokal(self.bahasa_aktif()),
                         )),
                 )
+                .when(
+                    self.view.is_playlist() && self.selected_playlist.is_some(),
+                    |el| {
+                        el.child(
+                        div()
+                            .id("pl-share-mixtape")
+                            .cursor_pointer()
+                            .h(px(34.0))
+                            .px_3()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
+                            .rounded(theme::r_pill())
+                            .bg(theme::panel_2())
+                            .hover(|s| s.bg(theme::panel_3()).text_color(theme::ink()))
+                            .text_size(theme::ts_meta())
+                            .font_family(theme::font_body())
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme::accent_text())
+                            .tooltip(ui::tip(
+                                self.bi(
+                                    "Salin link Mixtape C-60 (maks 12 lagu Side A/B)",
+                                    "Copy shareable C-60 Mixtape link (up to 12 Side A/B tracks)",
+                                ),
+                                None,
+                            ))
+                            .on_click(cx.listener(|this, _, _w, cx| {
+                                this.salin_link_mixtape_playlist(cx);
+                            }))
+                            .child(assets::icon("cassette", 14.0, theme::accent_text()))
+                            .child(self.bi("Kirim Kaset", "Send Tape")),
+                    )
+                    },
+                )
                 .child({
                     let slot = self.sort_bounds.clone();
                     let sort_lbl = match self.track_sort {
@@ -809,6 +844,65 @@ impl Root {
                     cx,
                 )),
         )
+    }
+
+    /// Bungkus hingga 12 lagu pertama playlist aktif jadi tautan **Kirim Kaset (C-60)**
+    /// lalu salin ke clipboard agar siap ditempel ke Discord / chat teman.
+    pub(crate) fn salin_link_mixtape_playlist(&mut self, cx: &mut Context<Self>) {
+        let Some(pl) = self.selected_playlist.clone() else {
+            return;
+        };
+        let pengirim = self
+            .social
+            .my_profile
+            .as_ref()
+            .map(|p| format!("@{}", p.handle))
+            .filter(|s| s.len() > 1)
+            .or_else(|| {
+                let h = self.social.my_handle.trim();
+                (!h.is_empty()).then(|| format!("@{h}"))
+            })
+            .or_else(|| self.profile_display_name.clone())
+            .unwrap_or_else(|| "Kaset".to_string());
+        let catatan = pl.description.clone().unwrap_or_default();
+        let shell = kaset_core::mixtape::shell_for_accent_rgb(theme::accent_rgb());
+        let lagu: Vec<Track> = self
+            .tracks
+            .iter()
+            .filter(|t| !self.unavailable_ids.contains(&t.video_id))
+            .take(kaset_core::mixtape::MAX_MIXTAPE_TRACKS)
+            .map(|t| t.to_track())
+            .collect();
+        let Some(card) =
+            kaset_core::mixtape::MixtapeCard::new(&pl.name, &pengirim, &catatan, shell, lagu)
+        else {
+            self.show_toast(
+                self.bi(
+                    "Playlist belum memiliki lagu untuk dikirim.",
+                    "This playlist has no tracks to share yet.",
+                ),
+                crate::model::ToastKind::Danger,
+            );
+            cx.notify();
+            return;
+        };
+        let Some(url) = kaset_core::mixtape::build_mixtape_url(&card) else {
+            return;
+        };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
+        self.show_toast(
+            format!(
+                "{} ({} {})",
+                self.bi(
+                    "Link Mixtape C-60 tersalin! Tempel ke Discord atau Impor Tautan",
+                    "C-60 Mixtape link copied! Paste to Discord or Import Link",
+                ),
+                card.tracks.len(),
+                self.bi("lagu", "tracks"),
+            ),
+            crate::model::ToastKind::Ok,
+        );
+        cx.notify();
     }
 
     /// Sinkronkan status sembunyinya identitas playlist berdasarkan posisi scroll daftar lagu.

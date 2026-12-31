@@ -41,6 +41,7 @@ pub mod i18n;
 pub mod import;
 pub mod lyrics;
 pub mod menu_lagu;
+pub mod mixtape;
 pub mod models;
 pub mod offline;
 pub mod paths;
