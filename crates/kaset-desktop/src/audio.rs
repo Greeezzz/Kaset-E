@@ -1899,6 +1899,7 @@ impl AudioEngine {
             None
         };
         self.dsp.atur_jeda(false);
+        self.dsp.reset_vu();
         self.swap_active_stream(None);
         let _ = self.tx.send(AudioCmd::Stop(prev_gen));
     }
@@ -2054,9 +2055,15 @@ impl AudioEngine {
     /// Hentikan pemutaran (dipakai saat antrean habis).
     pub fn stop(&self) {
         self.dsp.atur_jeda(false);
+        self.dsp.reset_vu();
         let gen = self.state.lock().map(|s| s.generation).ok();
         self.swap_active_stream(None);
         let _ = self.tx.send(AudioCmd::Stop(gen));
+    }
+
+    /// Tingkat VU stereo real-time (lock-free, langsung dari DSP output).
+    pub fn vu_levels(&self) -> crate::dsp_source::VuLevels {
+        self.dsp.vu_levels()
     }
 
     pub fn snapshot(&self) -> AudioSnapshot {

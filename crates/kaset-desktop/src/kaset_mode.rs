@@ -98,6 +98,62 @@ fn label_btn(id: &'static str, label: &'static str, aktif: bool) -> gpui::Statef
         .child(label)
 }
 
+/// Satu kanal VU meter LED 24-segmen dengan indikator peak-hold mengambang.
+fn render_vu_bar(kanal: &'static str, level: f32, peak: f32) -> Div {
+    const SEGMEN: usize = 24;
+    let aktif = ((level.clamp(0.0, 1.0) * SEGMEN as f32).round() as usize).min(SEGMEN);
+    let peak_idx = if peak > 0.03 {
+        Some(((peak.clamp(0.0, 1.0) * (SEGMEN - 1) as f32).round() as usize).min(SEGMEN - 1))
+    } else {
+        None
+    };
+
+    let mut baris = div()
+        .flex_1()
+        .h(px(7.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(2.0));
+
+    for i in 0..SEGMEN {
+        let warna_nyala = if i >= 20 {
+            theme::danger()
+        } else if i >= 15 {
+            theme::accent()
+        } else {
+            theme::lcd_ink()
+        };
+        let is_peak = peak_idx == Some(i) && i >= aktif;
+        let warna = if i < aktif {
+            warna_nyala
+        } else if is_peak {
+            warna_nyala.opacity(0.92)
+        } else {
+            theme::seg_empty().opacity(0.28)
+        };
+        baris = baris.child(div().flex_1().h_full().rounded(px(1.5)).bg(warna));
+    }
+
+    div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .w(px(12.0))
+                .flex_none()
+                .text_size(px(10.0))
+                .font_family(theme::font_mono())
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(theme::lcd_ink().opacity(0.85))
+                .child(kanal),
+        )
+        .child(baris)
+}
+
 pub fn render(
     root: &Root,
     jendela: gpui::Size<gpui::Pixels>,
@@ -184,7 +240,36 @@ pub fn render(
     let tinggi_ruang = (f32::from(jendela.height) - 110.0).max(320.0);
     let lebar_bodi = kaset_deck::lebar_muat_dalam(lebar_ruang, tinggi_ruang);
 
-    // Panel LCD Clean Modern (sudut lembut, kontras fosfor tinggi).
+    // Panel LCD Clean Modern (sudut lembut, kontras fosfor tinggi) + Live Stereo VU Meter.
+    let vu = root.vu_levels;
+    let skala_db = div()
+        .w_full()
+        .pl(px(20.0))
+        .flex()
+        .flex_row()
+        .justify_between()
+        .text_size(px(9.0))
+        .font_family(theme::font_mono())
+        .text_color(theme::lcd_ink().opacity(0.55))
+        .child("-40")
+        .child("-24")
+        .child("-12")
+        .child("-6")
+        .child("-3")
+        .child("0 dB");
+
+    let vu_panel = div()
+        .w_full()
+        .pt_1p5()
+        .border_t_1()
+        .border_color(theme::lcd_ink().opacity(0.14))
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(render_vu_bar("L", vu.left, vu.peak_l))
+        .child(render_vu_bar("R", vu.right, vu.peak_r))
+        .child(skala_db);
+
     let lcd = div()
         .w_full()
         .px_4()
@@ -241,7 +326,8 @@ pub fn render(
                                 .child(SharedString::from(mode_badge)),
                         ),
                 ),
-        );
+        )
+        .child(vu_panel);
 
     // Seek bersegmen (klik = lompat).
     let mut seek = div().w_full().h(px(10.0)).flex().flex_row().gap(px(2.0));

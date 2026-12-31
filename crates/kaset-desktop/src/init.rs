@@ -861,6 +861,11 @@ impl Root {
             .flatten()
             .map(|v| matches!(v.as_str(), "1" | "true" | "on"))
             .unwrap_or(false);
+        let mini_float_lyrics_awal = db::get_setting(&state.db, "mini.float_lyrics")
+            .ok()
+            .flatten()
+            .map(|v| matches!(v.as_str(), "1" | "true" | "on"))
+            .unwrap_or(false);
         let autoplay_awal = db::get_setting(&state.db, "autoplay_enabled")
             .ok()
             .flatten()
@@ -1051,6 +1056,7 @@ impl Root {
             mini: None,
             mini_lyrics: mini_lyrics_awal,
             mini_expanded: mini_expanded_awal,
+            mini_float_lyrics: mini_float_lyrics_awal,
             rpc,
             rpc_enabled: rpc_awal,
             profile_menu: false,
@@ -1097,6 +1103,7 @@ impl Root {
             anim_phase: 0.0,
             border_clock: 0.0,
             reel: Default::default(),
+            vu_levels: Default::default(),
             anim_loop_alive: false,
             right_now_playing: true,
             pl_filter: String::new(),
@@ -1207,6 +1214,10 @@ impl Root {
     /// Frame tick 30 fps hanya hidup saat ada animasi kontinu yang bermakna.
     fn anim_should_run(&self) -> bool {
         let playing = matches!(self.audio_snap.status, PlaybackStatus::Playing);
+        let vu_aktif = self.vu_levels.left > 0.005
+            || self.vu_levels.right > 0.005
+            || self.vu_levels.peak_l > 0.005
+            || self.vu_levels.peak_r > 0.005;
         anim::should_tick(
             self.animations_enabled,
             playing,
@@ -1215,6 +1226,7 @@ impl Root {
                 || self.autoplay_loading,
             self.auth.syncing,
         ) || (self.animations_enabled && self.dek_terlihat() && self.reel.bergerak())
+            || (self.animations_enabled && vu_aktif)
             // border profil bergerak di halaman Profil (lagu diputar sudah ditangani di atas)
             || (self.animations_enabled && self.view == ActiveView::Profile)
     }
@@ -1243,8 +1255,27 @@ impl Root {
                     let dt = anim::FRAME_MS as f32 / 1000.0;
                     root.anim_phase = (root.anim_phase + dt).fract();
                     root.border_clock = (root.border_clock + dt) % crate::border_spec::CLOCK_WRAP;
+                    let memutar = matches!(root.audio_snap.status, PlaybackStatus::Playing);
+                    if memutar {
+                        root.vu_levels = root.audio.vu_levels();
+                    } else {
+                        // Meluruhkan jarum/LED ke 0 dengan mulus saat jeda/berhenti.
+                        let decay = |v: f32| {
+                            let n = v * 0.78;
+                            if n < 0.004 {
+                                0.0
+                            } else {
+                                n
+                            }
+                        };
+                        root.vu_levels = crate::dsp_source::VuLevels {
+                            left: decay(root.vu_levels.left),
+                            right: decay(root.vu_levels.right),
+                            peak_l: decay(root.vu_levels.peak_l),
+                            peak_r: decay(root.vu_levels.peak_r),
+                        };
+                    }
                     if root.dek_terlihat() {
-                        let memutar = matches!(root.audio_snap.status, PlaybackStatus::Playing);
                         root.reel.maju(memutar, dt);
                     } else {
                         root.reel.rem();

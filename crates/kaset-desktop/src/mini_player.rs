@@ -23,6 +23,9 @@ const TINGGI: f32 = 124.0;
 const TINGGI_LIRIK: f32 = 186.0;
 /// Tinggi mode lirik diperluas: lebar tetap, jendela memanjang ke bawah.
 const TINGGI_DIPERLUAS: f32 = 388.0;
+/// Ukuran mode Floating Desktop Lyrics ultra-ringkas (selalu di atas).
+const LEBAR_FLOAT: f32 = 540.0;
+const TINGGI_FLOAT: f32 = 88.0;
 const COVER: f32 = 60.0;
 const TINGGI_AREA_LIRIK_DIPERLUAS: f32 = 250.0;
 /// Anggaran tinggi satu baris untuk menghitung jumlah baris dari tinggi area.
@@ -142,6 +145,14 @@ mod jendela {
 const JEDA_JENDELA: Duration = Duration::from_millis(80);
 
 impl Root {
+    fn ukuran_mini(&self) -> Size<Pixels> {
+        if self.mini_float_lyrics {
+            size(px(LEBAR_FLOAT), px(TINGGI_FLOAT))
+        } else {
+            size(px(LEBAR), px(self.tinggi_mini()))
+        }
+    }
+
     fn tinggi_mini(&self) -> f32 {
         if !self.mini_lyrics {
             TINGGI
@@ -150,6 +161,50 @@ impl Root {
         } else {
             TINGGI_LIRIK
         }
+    }
+
+    /// Langsung masuk mode Floating Desktop Lyrics (strip lirik ringkas selalu di atas).
+    pub(crate) fn masuk_floating_lyrics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.lyrics_fullscreen = false;
+        self.mini_float_lyrics = true;
+        self.mini_lyrics = true;
+        let _ = kaset_core::db::set_setting(&self.state.db, "mini.float_lyrics", "1");
+        let _ = kaset_core::db::set_setting(&self.state.db, "mini.lyrics", "1");
+        if matches!(self.lyrics_state, crate::lyrics::LyricsState::Idle) {
+            if let Some(track) = self.selected_track.clone() {
+                self.muat_lirik_lokal(&track, cx);
+            }
+        }
+        if self.mini.is_some() {
+            window.resize(self.ukuran_mini());
+            cx.notify();
+        } else {
+            self.masuk_mini(window, cx);
+        }
+    }
+
+    /// Beralih antara Dek Mini biasa dan Strip Floating Desktop Lyrics.
+    fn toggle_mini_float_lyrics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mini.is_none() {
+            return;
+        }
+        self.mini_float_lyrics = !self.mini_float_lyrics;
+        if self.mini_float_lyrics {
+            self.mini_lyrics = true;
+            let _ = kaset_core::db::set_setting(&self.state.db, "mini.lyrics", "1");
+            if matches!(self.lyrics_state, crate::lyrics::LyricsState::Idle) {
+                if let Some(track) = self.selected_track.clone() {
+                    self.muat_lirik_lokal(&track, cx);
+                }
+            }
+        }
+        let _ = kaset_core::db::set_setting(
+            &self.state.db,
+            "mini.float_lyrics",
+            if self.mini_float_lyrics { "1" } else { "0" },
+        );
+        window.resize(self.ukuran_mini());
+        cx.notify();
     }
 
     pub(crate) fn masuk_mini(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -186,7 +241,7 @@ impl Root {
             window.toggle_fullscreen();
         }
         let hwnd = jendela::gagang(window);
-        let tinggi_awal = self.tinggi_mini();
+        let ukuran_awal = self.ukuran_mini();
         cx.spawn_in(window, async move |_, cx| {
             if fullscreen || maximized {
                 cx.background_executor().timer(JEDA_JENDELA).await;
@@ -198,7 +253,7 @@ impl Root {
                 jendela::pulihkan_dari_maximize(h);
                 kotak.set(jendela::kotak(h));
             }
-            let _ = cx.update(|window, _| window.resize(size(px(LEBAR), px(tinggi_awal))));
+            let _ = cx.update(|window, _| window.resize(ukuran_awal));
             if let Some(h) = hwnd {
                 jendela::selalu_di_atas(h, true);
             }
@@ -793,10 +848,275 @@ fn render_lirik_diperluas(root: &Root, window: &Window) -> gpui::Div {
     area.child(isi).child(fade_atas).child(fade_bawah)
 }
 
+/// Mode Floating Desktop Lyrics ultra-ringkas (selalu di atas):
+/// indikator VU audio-reaktif + lirik aktif besar + baris berikut/latin + kontrol mikro.
+fn render_floating_lyrics(root: &Root, mini: &ModeMini, cx: &mut Context<Root>) -> AnyElement {
+    use kaset_core::i18n::Kunci;
+    use kaset_core::lyrics::lrc::ParsedLyrics;
+
+    let memutar = matches!(root.audio_snap.status, PlaybackStatus::Playing);
+    let lagu = root.selected_track.as_ref();
+    let total = lagu.and_then(|t| t.duration_ms).unwrap_or(0);
+    let posisi = match total {
+        0 => root.audio_snap.position_ms,
+        t => root.audio_snap.position_ms.min(t),
+    };
+    let frac = if total > 0 {
+        (posisi as f32 / total as f32).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let meta_lagu = lagu.map_or_else(
+        || root.bi("Kaset · Standby", "Kaset · Standby").to_string(),
+        |t| format!("{} — {}", t.title, t.artist),
+    );
+
+    let (baris_1, baris_2, ada_aktif) = match &root.lyrics_state {
+        crate::lyrics::LyricsState::Ready(parsed) => {
+            let p: &ParsedLyrics = parsed;
+            let compact = p.compact_lines(root.audio_snap.position_ms as i64, root.lyrics_offset);
+            match compact.active {
+                Some(idx) => {
+                    let b = teks_baris_ke(root, p, idx);
+                    let kedua = b
+                        .latin
+                        .or_else(|| compact.next.map(|ni| teks_baris_ke(root, p, ni).utama));
+                    (b.utama, kedua, true)
+                }
+                None => {
+                    let berikut = compact.next.map(|ni| teks_baris_ke(root, p, ni).utama);
+                    (
+                        berikut.unwrap_or_else(|| meta_lagu.clone()),
+                        Some(meta_lagu.clone()),
+                        false,
+                    )
+                }
+            }
+        }
+        crate::lyrics::LyricsState::Loading => (
+            root.t(Kunci::Memuat).to_string(),
+            Some(meta_lagu.clone()),
+            false,
+        ),
+        _ => (
+            meta_lagu.clone(),
+            Some(root.t(Kunci::LirikMiniKosong).to_string()),
+            false,
+        ),
+    };
+
+    // 3 bilah VU mikro audio-reaktif di tepi kiri.
+    let vu = root.vu_levels;
+    let avg = (vu.left + vu.right) * 0.5;
+    let h1 = 6.0 + vu.left * 34.0;
+    let h2 = 8.0 + avg.max(vu.peak_l.max(vu.peak_r) * 0.75) * 38.0;
+    let h3 = 6.0 + vu.right * 34.0;
+    let vu_bars = div()
+        .flex_none()
+        .h(px(46.0))
+        .w(px(16.0))
+        .flex()
+        .flex_row()
+        .items_end()
+        .justify_center()
+        .gap(px(2.0))
+        .child(
+            div()
+                .w(px(3.5))
+                .h(px(h1))
+                .rounded_full()
+                .bg(theme::accent().opacity(if vu.left > 0.03 { 0.9 } else { 0.3 })),
+        )
+        .child(
+            div()
+                .w(px(3.5))
+                .h(px(h2))
+                .rounded_full()
+                .bg(theme::accent().opacity(if avg > 0.03 { 1.0 } else { 0.35 })),
+        )
+        .child(
+            div()
+                .w(px(3.5))
+                .h(px(h3))
+                .rounded_full()
+                .bg(theme::accent().opacity(if vu.right > 0.03 { 0.9 } else { 0.3 })),
+        );
+
+    let teks = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap(px(2.0))
+        .overflow_hidden()
+        .child(
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .line_clamp(1)
+                .text_size(px(16.5))
+                .line_height(px(22.0))
+                .font_family(theme::font_display())
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(if ada_aktif {
+                    theme::ink()
+                } else {
+                    theme::ink().opacity(0.82)
+                })
+                .child(SharedString::from(baris_1)),
+        )
+        .when_some(baris_2, |el, sub| {
+            el.child(
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .line_clamp(1)
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .font_family(theme::font_body())
+                    .text_color(theme::muted())
+                    .child(SharedString::from(sub)),
+            )
+        });
+
+    let kontrol = div()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(3.0))
+        .child(tombol(
+            "float-play",
+            if memutar { "pause" } else { "play" },
+            theme::accent_ink(),
+            true,
+            root,
+            cx,
+            |this, _w, cx| this.tekan_putar(cx),
+        ))
+        .child(tombol(
+            "float-next",
+            "next",
+            theme::ink(),
+            false,
+            root,
+            cx,
+            |this, _w, cx| this.tekan_next(cx),
+        ))
+        .when(cfg!(target_os = "windows"), |el| {
+            el.child(
+                tombol(
+                    "float-pin",
+                    "pin",
+                    if mini.di_atas {
+                        theme::accent_text()
+                    } else {
+                        theme::muted()
+                    },
+                    false,
+                    root,
+                    cx,
+                    |this, window, cx| this.toggle_pin_mini(window, cx),
+                )
+                .tooltip(ui::tip(root.bi("Selalu di atas", "Always on top"), None)),
+            )
+        })
+        .child(
+            tombol(
+                "float-deck",
+                "mini",
+                theme::accent_text(),
+                false,
+                root,
+                cx,
+                |this, window, cx| this.toggle_mini_float_lyrics(window, cx),
+            )
+            .tooltip(ui::tip(
+                root.bi("Kembali ke Dek Mini", "Back to Mini Deck"),
+                None,
+            )),
+        )
+        .child(
+            tombol(
+                "float-expand",
+                "expand",
+                theme::muted(),
+                false,
+                root,
+                cx,
+                |this, window, cx| this.keluar_mini(window, cx),
+            )
+            .tooltip(ui::tip(root.t(kaset_core::i18n::Kunci::MiniKeluar), None)),
+        );
+
+    let slot = Rc::clone(&mini.rel);
+    let slot_klik = Rc::clone(&mini.rel);
+    let rel_bawah = div()
+        .flex_none()
+        .w_full()
+        .h(px(6.0))
+        .flex()
+        .items_end()
+        .cursor_pointer()
+        .on_children_prepainted(move |b, _w, _cx| {
+            if let Some(r) = b.first() {
+                slot.set(*r);
+            }
+        })
+        .id("float-seek")
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, ev: &MouseDownEvent, _w, cx| {
+                let f = crate::player_bar::frac_di(slot_klik.get(), ev.position);
+                this.seek_fraction(f, cx);
+            }),
+        )
+        .child(
+            div()
+                .w_full()
+                .h(px(3.0))
+                .bg(theme::seg_empty())
+                .child(div().h_full().w(gpui::relative(frac)).bg(theme::seg_fill())),
+        );
+
+    div()
+        .flex_1()
+        .w_full()
+        .flex()
+        .flex_col()
+        .justify_between()
+        .bg(theme::panel())
+        .child(
+            div()
+                .flex_1()
+                .w_full()
+                .px_3p5()
+                .pt_2p5()
+                .pb_1()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .child(vu_bars)
+                .child(teks)
+                .child(kontrol),
+        )
+        .child(rel_bawah)
+        .into_any_element()
+}
+
 pub(crate) fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> AnyElement {
     let Some(mini) = root.mini.as_ref() else {
         return div().into_any_element();
     };
+    if root.mini_float_lyrics {
+        return render_floating_lyrics(root, mini, cx);
+    }
     let lirik_on = root.mini_lyrics;
     let ukuran_sampul = COVER;
     let memutar = matches!(root.audio_snap.status, PlaybackStatus::Playing);
@@ -979,6 +1299,24 @@ pub(crate) fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> An
                 )),
             )
         })
+        .child(
+            tombol(
+                "mini-float-mode",
+                "mini",
+                theme::muted(),
+                false,
+                root,
+                cx,
+                |this, window, cx| this.toggle_mini_float_lyrics(window, cx),
+            )
+            .tooltip(ui::tip(
+                root.bi(
+                    "Strip Lirik Mengambang (ultra-ringkas)",
+                    "Floating Lyrics Strip (ultra-compact)",
+                ),
+                None,
+            )),
+        )
         .when(cfg!(target_os = "windows"), |el| {
             el.child(tombol(
                 "mini-pin",

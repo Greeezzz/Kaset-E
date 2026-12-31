@@ -280,6 +280,8 @@ struct Root {
     mini_lyrics: bool,
     /// Mode lirik mini diperluas (default ringkas, persisten).
     mini_expanded: bool,
+    /// Mode Floating Desktop Lyrics ultra-ringkas di atas jendela lain (persisten).
+    mini_float_lyrics: bool,
     /// Worker Discord Rich Presence (background thread, non-blocking).
     rpc: discord_rpc::DiscordRpc,
     rpc_enabled: bool,
@@ -370,6 +372,8 @@ struct Root {
     border_clock: f32,
     /// Sudut + kecepatan reel DEK KASET.
     reel: kaset_deck::MotorReel,
+    /// Level stereo real-time (0..1) dari output DSP untuk VU Meter & visualisator.
+    vu_levels: dsp_source::VuLevels,
     anim_loop_alive: bool,
     /// Panel kanan menampilkan NOW PLAYING (bukan antrean/lirik).
     right_now_playing: bool,

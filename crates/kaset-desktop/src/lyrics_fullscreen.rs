@@ -798,6 +798,53 @@ fn render_lyrics_stage(
     }
 }
 
+/// Visualisator level stereo 16-bilah yang digerakkan langsung oleh sinyal VU
+/// real-time dari DSP (turun ke dasar saat jeda/hening).
+fn render_live_spectrum(
+    vu: crate::dsp_source::VuLevels,
+    phase: f32,
+    pal: theme::LirikPalette,
+) -> Div {
+    const BARS: usize = 16;
+    let tau = std::f32::consts::TAU;
+    let mut row = div()
+        .w_full()
+        .h(px(28.0))
+        .px_2()
+        .py_1()
+        .rounded(theme::r_md())
+        .bg(pal.panel.opacity(0.65))
+        .flex()
+        .flex_row()
+        .items_end()
+        .gap(px(3.0));
+
+    for i in 0..BARS {
+        let is_left = i < BARS / 2;
+        let base = if is_left { vu.left } else { vu.right };
+        let peak = if is_left { vu.peak_l } else { vu.peak_r };
+        // Kurva spektrum simetris (lebih tinggi di tengah, halus di tepi) + modulasi ringan.
+        let center_dist = ((i as f32 + 0.5) - (BARS as f32 / 2.0)).abs() / (BARS as f32 / 2.0);
+        let weight = 1.0 - center_dist * 0.42;
+        let shimmer = if base > 0.02 {
+            0.78 + 0.22 * ((phase * tau * 2.0) + i as f32 * 0.85).sin().abs()
+        } else {
+            0.0
+        };
+        let energy = (base * weight * shimmer + peak * 0.14 * weight).clamp(0.0, 1.0);
+        let h_px = 3.0 + energy * 19.0;
+        let col = if energy > 0.82 {
+            theme::danger()
+        } else if energy > 0.12 {
+            pal.accent
+        } else {
+            pal.seg_empty
+        };
+        row = row.child(div().flex_1().h(px(h_px)).rounded(px(2.0)).bg(col));
+    }
+    row
+}
+
 pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     let (title, artist, video_id) = match &root.selected_track {
         Some(t) => (t.title.clone(), t.artist.clone(), t.video_id.clone()),
@@ -1015,6 +1062,24 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                     },
                 )
                 .child(
+                    chip(
+                        "fs-float-lyrics",
+                        root.bi("Mengambang", "Float"),
+                        false,
+                        pal,
+                    )
+                    .tooltip(ui::tip(
+                        root.bi(
+                            "Buka strip lirik mengambang selalu di atas jendela lain",
+                            "Open always-on-top floating desktop lyrics strip",
+                        ),
+                        None,
+                    ))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.masuk_floating_lyrics(window, cx);
+                    })),
+                )
+                .child(
                     chip("fs-tutup", root.bi("Tutup", "Close"), false, pal)
                         .tooltip(ui::tip(
                             root.bi("Tutup layar penuh", "Exit fullscreen"),
@@ -1165,7 +1230,14 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
                             }),
                     ),
             )
-            .child(render_transport(pal, root, playing, pos, total, frac, cx));
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(render_live_spectrum(root.vu_levels, root.anim_phase, pal))
+                    .child(render_transport(pal, root, playing, pos, total, frac, cx)),
+            );
 
         body = body.child(
             div()
