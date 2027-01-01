@@ -254,19 +254,20 @@ fun KasetApp() {
     LepaskanFokus(
         listOf(
             tab, bukaSetelan, detail?.id, walkman, antrean, terkait?.videoId, lirik, audioEngine,
-            model.artisDibuka, model.publicProfileKey, menuWalkman?.videoId, pilihUntukWalkman?.videoId,
+            model.debarSheetOpen, model.artisDibuka, model.publicProfileKey, menuWalkman?.videoId, pilihUntukWalkman?.videoId,
         ),
     )
 
     // Back sistem: tutup lapisan paling atas dulu, baru keluar aplikasi.
     BackHandler(
-        enabled = model.publicProfileKey != null || model.artisDibuka != null || audioEngine ||
+        enabled = model.debarSheetOpen || model.publicProfileKey != null || model.artisDibuka != null || audioEngine ||
             pilihUntukWalkman != null || menuWalkman != null || terkait != null || lirik ||
             antrean || walkman || bukaSetelan || detail != null || tab != "HOME",
     ) {
         when {
             pilihUntukWalkman != null -> pilihUntukWalkman = null
             menuWalkman != null -> menuWalkman = null
+            model.debarSheetOpen -> model.tutupDebar()
             model.publicProfileKey != null -> model.tutupProfilPublik()
             model.artisDibuka != null -> model.tutupArtis()
             audioEngine -> audioEngine = false
@@ -649,6 +650,34 @@ fun KasetApp() {
                         onOpenUser = { u -> model.bukaProfilPublikById(u.userId, u) },
                     )
                 }
+            }
+        }
+
+        // Debar (Dengar Bareng Real-Time): sheet satu tangan untuk host/gabung ruang,
+        // sinkronisasi audio, antrean bersama, dan obrolan singkat.
+        AnimatedVisibility(
+            visible = model.debarSheetOpen,
+            enter = slideInVertically(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)) { it / 4 } +
+                fadeIn(KasetMotion.tweenSpec(KasetMotion.SHEET_MS)),
+            exit = slideOutVertically(KasetMotion.tweenSpec(KasetMotion.FAST_MS)) { it / 4 } +
+                fadeOut(KasetMotion.tweenSpec(KasetMotion.FAST_MS)),
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .clearAndSetSemantics {}
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                )
+                DebarSheet(
+                    model = model,
+                    state = state,
+                    onClose = { model.tutupDebar() },
+                )
             }
         }
 

@@ -21,7 +21,14 @@ import app.kaset.mobile.kasetcore.AndroidQrCardSpec
 import app.kaset.mobile.kasetcore.AndroidQrMatrix
 import app.kaset.mobile.kasetcore.AndroidSocialPost
 import app.kaset.mobile.kasetcore.AndroidSocialPostInput
+import app.kaset.mobile.kasetcore.AndroidDebarDrift
+import app.kaset.mobile.kasetcore.AndroidDebarHostState
+import app.kaset.mobile.kasetcore.AndroidDebarMessage
+import app.kaset.mobile.kasetcore.AndroidDebarRoom
+import app.kaset.mobile.kasetcore.AndroidDebarSnapshot
+import app.kaset.mobile.kasetcore.AndroidDebarTrack
 import app.kaset.mobile.kasetcore.buildQrMatrix
+import app.kaset.mobile.kasetcore.debarEvaluateDriftFfi
 import app.kaset.mobile.kasetcore.renderProfileQrCardPng
 import app.kaset.mobile.kasetcore.AndroidNonMusicScan
 import app.kaset.mobile.kasetcore.AndroidLrclibCandidate
@@ -591,6 +598,49 @@ class KasetRepository(context: Context) {
 
     suspend fun qrCardPng(spec: AndroidQrCardSpec): Result<ByteArray> =
         withContext(Dispatchers.IO) { runCatching { renderProfileQrCardPng(spec) } }
+
+    // --------------------------------------------------------- Debar (Dengar Bareng)
+
+    suspend fun debarCreateRoom(
+        roomName: String,
+        initial: AndroidDebarHostState,
+    ): Result<AndroidDebarRoom> = io { it.debarCreateRoom(roomName, initial) }
+
+    suspend fun debarJoinRoom(rawCode: String): Result<AndroidDebarSnapshot> =
+        io { it.debarJoinRoom(rawCode) }
+
+    suspend fun debarPollRoom(
+        roomCode: String,
+        afterMsgId: Long,
+        sendHeartbeat: Boolean,
+    ): Result<AndroidDebarSnapshot> = io { it.debarPollRoom(roomCode, afterMsgId, sendHeartbeat) }
+
+    suspend fun debarPushHostState(
+        roomCode: String,
+        state: AndroidDebarHostState,
+    ): Result<Unit> = io { it.debarPushHostState(roomCode, state) }
+
+    suspend fun debarLeaveRoom(roomCode: String, closeRoom: Boolean): Result<Unit> =
+        io { it.debarLeaveRoom(roomCode, closeRoom) }
+
+    suspend fun debarEnqueueTrack(
+        roomCode: String,
+        videoId: String,
+        title: String,
+        artist: String,
+        durationMs: Long?,
+    ): Result<List<AndroidDebarTrack>> =
+        io { it.debarEnqueueTrack(roomCode, videoId, title, artist, durationMs) }
+
+    suspend fun debarSendMessage(
+        roomCode: String,
+        kind: String,
+        stampCode: String?,
+        body: String,
+    ): Result<AndroidDebarMessage> = io { it.debarSendMessage(roomCode, kind, stampCode, body) }
+
+    fun debarEvaluateDrift(localPosMs: Long, targetPosMs: Long): AndroidDebarDrift =
+        debarEvaluateDriftFfi(localPosMs, targetPosMs)
 
     suspend fun diagnostics(): AndroidDiagnostics? = io { it.getDiagnostics() }.getOrNull()
 

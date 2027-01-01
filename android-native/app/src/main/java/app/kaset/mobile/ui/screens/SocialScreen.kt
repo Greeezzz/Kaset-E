@@ -140,12 +140,25 @@ fun SocialScreen(
     ScreenFrame(
         header = {
             Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     I18n.p("Sosial", "Social"),
                     style = Display26,
                     color = KasetInk,
                     modifier = Modifier.weight(1f),
+                )
+                val debarAktif = model.debarRoom != null
+                KasetChip(
+                    teks = if (debarAktif) {
+                        "● Debar ${model.debarListenerCount()}"
+                    } else {
+                        "Debar"
+                    },
+                    aktif = debarAktif,
+                    onClick = { model.bukaDebar() },
                 )
                 KasetChip(
                     I18n.p("Segarkan", "Refresh"),

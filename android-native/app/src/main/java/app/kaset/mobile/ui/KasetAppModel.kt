@@ -5,11 +5,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.kaset.mobile.audio.PlaybackController
+import app.kaset.mobile.audio.PlaybackStateHolder
 import app.kaset.mobile.data.KasetPrefs
 import app.kaset.mobile.data.KasetRepository
 import app.kaset.mobile.kasetcore.AndroidArtistProfile
 import app.kaset.mobile.kasetcore.AndroidAuthStatus
 import app.kaset.mobile.kasetcore.AndroidBackupImportResult
+import app.kaset.mobile.kasetcore.AndroidDebarHostState
+import app.kaset.mobile.kasetcore.AndroidDebarMember
+import app.kaset.mobile.kasetcore.AndroidDebarMessage
+import app.kaset.mobile.kasetcore.AndroidDebarRoom
+import app.kaset.mobile.kasetcore.AndroidDebarTrack
 import app.kaset.mobile.kasetcore.AndroidImportCandidate
 import app.kaset.mobile.kasetcore.AndroidImportMatchRow
 import app.kaset.mobile.kasetcore.AndroidImportResult
@@ -230,6 +236,36 @@ class KasetAppModel(
         private set
     var galatPublicProfile by mutableStateOf<String?>(null)
         private set
+
+    // --------------------------------------------------- Debar (Dengar Bareng)
+    var debarSheetOpen by mutableStateOf(false)
+        private set
+    var debarRoom by mutableStateOf<AndroidDebarRoom?>(null)
+        private set
+    var debarMembers by mutableStateOf<List<AndroidDebarMember>>(emptyList())
+        private set
+    var debarMessages by mutableStateOf<List<AndroidDebarMessage>>(emptyList())
+        private set
+    var debarIsHost by mutableStateOf(false)
+        private set
+    var debarConn by mutableStateOf("IDLE")
+        private set
+    var debarLastDriftMs by mutableStateOf(0L)
+        private set
+    var debarBusy by mutableStateOf(false)
+        private set
+    var debarError by mutableStateOf<String?>(null)
+        private set
+
+    private var debarLoopJob: Job? = null
+    private var debarLastMsgId: Long = 0L
+    private var debarSeq: Long = 1L
+    private var debarLastPushHash: String = ""
+    private var debarLastPushAtMs: Long = 0L
+    private var debarLastHeartbeatAtMs: Long = 0L
+    private var debarLastSeekAtMs: Long = 0L
+    private var debarLastSyncedVideoId: String? = null
+    private var debarLastTargetPosMs: Long = 0L
 
     var diagnostik by mutableStateOf<AndroidDiagnostics?>(null)
         private set
@@ -748,6 +784,7 @@ class KasetAppModel(
         publicProfilePosts = emptyList()
         galatPublicProfile = null
         memuatPublicProfile = false
+        resetDebarLocal()
     }
 
     /** Handle efektif untuk Kartu QR / Profil Pribadi (fallback otomatis bila belum diset). */
@@ -1834,6 +1871,395 @@ class KasetAppModel(
 
     fun bersihkanGalatAksi() {
         galatAksi = null
+    }
+
+    // --------------------------------------------------- Debar (Dengar Bareng)
+
+    fun bukaDebar() {
+        debarError = null
+        debarSheetOpen = true
+    }
+
+    fun tutupDebar() {
+        debarSheetOpen = false
+    }
+
+    fun debarListenerCount(): Int =
+        if (debarMembers.isNotEmpty()) debarMembers.size else if (debarRoom != null) 1 else 0
+
+    private fun resetDebarLocal() {
+        debarLoopJob?.cancel()
+        debarLoopJob = null
+        debarRoom = null
+        debarMembers = emptyList()
+        debarMessages = emptyList()
+        debarIsHost = false
+        debarConn = "IDLE"
+        debarLastDriftMs = 0L
+        debarBusy = false
+        debarError = null
+        debarLastMsgId = 0L
+        debarSeq = 1L
+        debarLastPushHash = ""
+        debarLastPushAtMs = 0L
+        debarLastHeartbeatAtMs = 0L
+        debarLastSeekAtMs = 0L
+        debarLastSyncedVideoId = null
+        debarLastTargetPosMs = 0L
+    }
+
+    private fun buildDebarHostState(
+        queueOpen: Boolean,
+        queue: List<AndroidDebarTrack>,
+        seq: Long,
+    ): AndroidDebarHostState {
+        val st = PlaybackStateHolder.state.value
+        val dur = st.durationMs.takeIf { it > 0L }
+        return AndroidDebarHostState(
+            videoId = st.videoId,
+            trackTitle = st.title.takeIf { it.isNotBlank() },
+            trackArtist = st.artist.takeIf { it.isNotBlank() },
+            trackDurationMs = dur,
+            isPlaying = st.isPlaying,
+            hostPosMs = st.positionMs.coerceAtLeast(0L),
+            queueOpen = queueOpen,
+            queue = queue,
+            seq = seq,
+        )
+    }
+
+    fun buatRuangDebar(namaRuang: String = "") {
+        if (auth?.loggedIn != true) {
+            debarError = I18n.p("Masuk akun Kaset dulu untuk membuat ruang.", "Sign in first to host a room.")
+            return
+        }
+        if (debarBusy) return
+        val gen = authGen
+        debarBusy = true
+        debarError = null
+        val nama = namaRuang.trim().ifEmpty {
+            val panggilan = profil?.name?.takeIf { it.isNotBlank() } ?: auth?.name ?: "Kaset"
+            "Ruang $panggilan"
+        }
+        val initial = buildDebarHostState(queueOpen = true, queue = emptyList(), seq = 1L)
+        scope.launch {
+            repo.debarCreateRoom(nama, initial)
+                .onSuccess { room ->
+                    if (gen != authGen) return@onSuccess
+                    resetDebarLocal()
+                    debarRoom = room
+                    debarIsHost = true
+                    debarSeq = room.seq.coerceAtLeast(1L)
+                    debarConn = if (room.isPlaying) "SYNC" else "PAUSED"
+                    debarLastPushAtMs = System.currentTimeMillis()
+                    mulaiLoopDebar(room.code, gen)
+                    laporPesan(I18n.p("Ruang ${room.code} dibuka!", "Room ${room.code} opened!"))
+                }
+                .onFailure {
+                    if (gen != authGen) return@onFailure
+                    debarError = pesanError(it)
+                }
+            if (gen == authGen) debarBusy = false
+        }
+    }
+
+    fun gabungRuangDebar(rawCode: String) {
+        if (auth?.loggedIn != true) {
+            debarError = I18n.p("Masuk akun Kaset dulu untuk gabung ruang.", "Sign in first to join a room.")
+            return
+        }
+        val bersih = rawCode.trim()
+        if (bersih.isEmpty() || debarBusy) return
+        val gen = authGen
+        debarBusy = true
+        debarError = null
+        scope.launch {
+            repo.debarJoinRoom(bersih)
+                .onSuccess { snap ->
+                    if (gen != authGen) return@onSuccess
+                    resetDebarLocal()
+                    val myUid = auth?.userId.orEmpty()
+                    debarRoom = snap.room
+                    debarMembers = snap.members
+                    debarMessages = snap.newMessages.takeLast(100)
+                    debarLastMsgId = debarMessages.lastOrNull()?.id ?: 0L
+                    debarIsHost = myUid.isNotEmpty() && snap.room.hostUserId == myUid
+                    debarSeq = snap.room.seq.coerceAtLeast(1L)
+                    debarLastTargetPosMs = snap.targetPosMs
+                    debarConn = if (snap.room.isPlaying) "SYNC" else "PAUSED"
+                    if (!debarIsHost) {
+                        reconcileDebarListener(snap.room, snap.targetPosMs)
+                    }
+                    mulaiLoopDebar(snap.room.code, gen)
+                    laporPesan(I18n.p("Gabung ruang ${snap.room.code}", "Joined room ${snap.room.code}"))
+                }
+                .onFailure {
+                    if (gen != authGen) return@onFailure
+                    debarError = pesanError(it)
+                }
+            if (gen == authGen) debarBusy = false
+        }
+    }
+
+    fun keluarRuangDebar() {
+        val room = debarRoom ?: return
+        val close = debarIsHost
+        val code = room.code
+        resetDebarLocal()
+        scope.launch {
+            repo.debarLeaveRoom(code, close)
+        }
+        laporPesan(
+            if (close) {
+                I18n.p("Ruang $code ditutup", "Room $code closed")
+            } else {
+                I18n.p("Keluar dari ruang $code", "Left room $code")
+            },
+        )
+    }
+
+    fun debarToggleQueueOpen() {
+        val room = debarRoom ?: return
+        if (!debarIsHost) return
+        val nextOpen = !room.queueOpen
+        debarSeq++
+        val payload = buildDebarHostState(queueOpen = nextOpen, queue = room.queue, seq = debarSeq)
+        debarRoom = room.copy(queueOpen = nextOpen, seq = debarSeq)
+        scope.launch {
+            repo.debarPushHostState(room.code, payload)
+                .onFailure { debarError = pesanError(it) }
+        }
+    }
+
+    fun debarTambahLaguAktif() {
+        val room = debarRoom ?: return
+        val st = PlaybackStateHolder.state.value
+        val vid = st.videoId ?: return
+        val title = st.title.ifBlank { "Tanpa Judul" }
+        val artist = st.artist.ifBlank { "—" }
+        val dur = st.durationMs.takeIf { it > 0L }
+        val gen = authGen
+        scope.launch {
+            repo.debarEnqueueTrack(room.code, vid, title, artist, dur)
+                .onSuccess { updatedQueue ->
+                    if (gen != authGen || debarRoom?.code != room.code) return@onSuccess
+                    debarRoom = debarRoom?.copy(queue = updatedQueue)
+                    laporPesan(I18n.p("Ditambahkan ke antrean Debar", "Added to Debar queue"))
+                }
+                .onFailure {
+                    if (gen != authGen) return@onFailure
+                    debarError = pesanError(it)
+                }
+        }
+    }
+
+    fun debarHostPutarAntrean(uid: String) {
+        val room = debarRoom ?: return
+        if (!debarIsHost) return
+        val target = room.queue.firstOrNull { it.uid == uid } ?: return
+        val sisa = room.queue.filterNot { it.uid == uid }
+        val track = AndroidTrack(
+            videoId = target.videoId,
+            title = target.title,
+            artist = target.artist,
+            album = null,
+            durationMs = target.durationMs,
+            coverKey = target.videoId,
+            coverUrl = "https://i.ytimg.com/vi/${target.videoId}/hqdefault.jpg",
+        )
+        playback.playQueue(listOf(track), 0)
+        debarSeq++
+        val payload = AndroidDebarHostState(
+            videoId = target.videoId,
+            trackTitle = target.title,
+            trackArtist = target.artist,
+            trackDurationMs = target.durationMs,
+            isPlaying = true,
+            hostPosMs = 0L,
+            queueOpen = room.queueOpen,
+            queue = sisa,
+            seq = debarSeq,
+        )
+        debarRoom = room.copy(
+            videoId = target.videoId,
+            trackTitle = target.title,
+            trackArtist = target.artist,
+            trackDurationMs = target.durationMs,
+            isPlaying = true,
+            hostPosMs = 0L,
+            queue = sisa,
+            seq = debarSeq,
+        )
+        debarLastPushAtMs = System.currentTimeMillis()
+        scope.launch {
+            repo.debarPushHostState(room.code, payload)
+                .onFailure { debarError = pesanError(it) }
+        }
+    }
+
+    fun debarHostHapusAntrean(uid: String) {
+        val room = debarRoom ?: return
+        if (!debarIsHost) return
+        val sisa = room.queue.filterNot { it.uid == uid }
+        debarSeq++
+        val payload = buildDebarHostState(queueOpen = room.queueOpen, queue = sisa, seq = debarSeq)
+        debarRoom = room.copy(queue = sisa, seq = debarSeq)
+        scope.launch {
+            repo.debarPushHostState(room.code, payload)
+                .onFailure { debarError = pesanError(it) }
+        }
+    }
+
+    fun debarKirimPesan(body: String, kind: String = "chat", stampCode: String? = null) {
+        val room = debarRoom ?: return
+        val bersih = body.trim()
+        if (bersih.isEmpty()) return
+        val gen = authGen
+        scope.launch {
+            repo.debarSendMessage(room.code, kind, stampCode, bersih)
+                .onSuccess { msg ->
+                    if (gen != authGen || debarRoom?.code != room.code) return@onSuccess
+                    if (debarMessages.none { it.id == msg.id }) {
+                        debarMessages = (debarMessages + msg).takeLast(100)
+                        if (msg.id > debarLastMsgId) debarLastMsgId = msg.id
+                    }
+                }
+                .onFailure {
+                    if (gen != authGen) return@onFailure
+                    debarError = pesanError(it)
+                }
+        }
+    }
+
+    fun debarResyncManual() {
+        val room = debarRoom ?: return
+        if (debarIsHost) return
+        debarLastSeekAtMs = 0L
+        reconcileDebarListener(room, debarLastTargetPosMs)
+    }
+
+    private fun mulaiLoopDebar(code: String, gen: Int) {
+        debarLoopJob?.cancel()
+        debarLoopJob = scope.launch {
+            while (gen == authGen && debarRoom?.code == code) {
+                kotlinx.coroutines.delay(2_000L)
+                if (gen != authGen || debarRoom?.code != code) break
+
+                val now = System.currentTimeMillis()
+                val curRoom = debarRoom ?: break
+
+                // Host mendorong perubahan lagu/jeda/posisi atau keepalive setiap 8 detik.
+                if (debarIsHost) {
+                    val st = PlaybackStateHolder.state.value
+                    val posBucket = st.positionMs / 5_000L
+                    val hash = "${st.videoId}|${st.isPlaying}|${curRoom.queueOpen}|${curRoom.queue.size}|$posBucket"
+                    val perluPush = hash != debarLastPushHash || (now - debarLastPushAtMs) >= 8_000L
+                    if (perluPush) {
+                        debarSeq++
+                        val payload = buildDebarHostState(
+                            queueOpen = curRoom.queueOpen,
+                            queue = curRoom.queue,
+                            seq = debarSeq,
+                        )
+                        repo.debarPushHostState(code, payload).onSuccess {
+                            debarLastPushHash = hash
+                            debarLastPushAtMs = now
+                        }
+                    }
+                }
+
+                val kirimHeartbeat = (now - debarLastHeartbeatAtMs) >= 10_000L
+                val pollRes = repo.debarPollRoom(code, debarLastMsgId, kirimHeartbeat)
+                if (gen != authGen || debarRoom?.code != code) break
+
+                pollRes
+                    .onSuccess { snap ->
+                        if (kirimHeartbeat) debarLastHeartbeatAtMs = now
+                        if (!snap.room.isActive) {
+                            resetDebarLocal()
+                            laporPesan(
+                                I18n.p(
+                                    "Ruang Debar ditutup oleh Host.",
+                                    "Debar room was closed by the host.",
+                                ),
+                            )
+                            return@onSuccess
+                        }
+                        debarRoom = snap.room
+                        debarMembers = snap.members
+                        debarLastTargetPosMs = snap.targetPosMs
+                        debarError = null
+                        if (snap.newMessages.isNotEmpty()) {
+                            val existingIds = debarMessages.mapTo(HashSet()) { it.id }
+                            val baru = snap.newMessages.filter { existingIds.add(it.id) }
+                            if (baru.isNotEmpty()) {
+                                debarMessages = (debarMessages + baru).takeLast(100)
+                                debarLastMsgId = maxOf(debarLastMsgId, baru.maxOf { it.id })
+                            }
+                        }
+                        if (debarIsHost) {
+                            debarConn = if (PlaybackStateHolder.state.value.isPlaying) "SYNC" else "PAUSED"
+                            debarLastDriftMs = 0L
+                        } else {
+                            reconcileDebarListener(snap.room, snap.targetPosMs)
+                        }
+                    }
+                    .onFailure {
+                        debarConn = "RECONNECTING"
+                    }
+            }
+        }
+    }
+
+    private fun reconcileDebarListener(room: AndroidDebarRoom, targetPosMs: Long) {
+        val st = PlaybackStateHolder.state.value
+        val hostVid = room.videoId
+        if (hostVid.isNullOrBlank()) {
+            debarConn = "PAUSED"
+            debarLastDriftMs = 0L
+            return
+        }
+        if (st.videoId != hostVid) {
+            if (debarLastSyncedVideoId != hostVid || !st.isResolving) {
+                val track = AndroidTrack(
+                    videoId = hostVid,
+                    title = room.trackTitle?.takeIf { it.isNotBlank() } ?: "Lagu Debar",
+                    artist = room.trackArtist.orEmpty(),
+                    album = null,
+                    durationMs = room.trackDurationMs,
+                    coverKey = hostVid,
+                    coverUrl = "https://i.ytimg.com/vi/$hostVid/hqdefault.jpg",
+                )
+                debarLastSyncedVideoId = hostVid
+                playback.playQueue(listOf(track), 0)
+            }
+            debarConn = "DRIFT"
+            debarLastDriftMs = targetPosMs
+            return
+        }
+        if (st.isResolving) return
+
+        if (!room.isPlaying) {
+            if (st.isPlaying) playback.playPause()
+            debarConn = "PAUSED"
+            debarLastDriftMs = 0L
+            return
+        } else if (!st.isPlaying && !st.isBuffering) {
+            playback.playPause()
+        }
+
+        val eval = repo.debarEvaluateDrift(st.positionMs, targetPosMs)
+        debarLastDriftMs = eval.signedDriftMs
+        if (eval.action == "ignore") {
+            debarConn = "SYNC"
+        } else {
+            debarConn = "DRIFT"
+            val now = System.currentTimeMillis()
+            if (now - debarLastSeekAtMs >= 5_000L) {
+                debarLastSeekAtMs = now
+                playback.seekTo(eval.seekTargetMs)
+            }
+        }
     }
 }
 
