@@ -400,7 +400,8 @@ fun DebarSheet(
                                                 style = Body12.copy(fontWeight = FontWeight.Bold),
                                                 color = KasetInk,
                                             )
-                                            if (!msg.stampCode.isNullOrBlank()) {
+                                            val stamp = msg.stampCode
+                                            if (!stamp.isNullOrBlank()) {
                                                 Box(
                                                     Modifier
                                                         .clip(CircleShape)
@@ -408,7 +409,7 @@ fun DebarSheet(
                                                         .padding(horizontal = 6.dp, vertical = 1.dp),
                                                 ) {
                                                     Text(
-                                                        msg.stampCode,
+                                                        stamp,
                                                         style = Mono10.copy(fontWeight = FontWeight.Bold),
                                                         color = KasetAccentInk,
                                                     )

@@ -2138,7 +2138,7 @@ class KasetAppModel(
         reconcileDebarListener(room, debarLastTargetPosMs)
     }
 
-    private fun mulaiLoopDebar(code: String, gen: Int) {
+    private fun mulaiLoopDebar(code: String, gen: Long) {
         debarLoopJob?.cancel()
         debarLoopJob = scope.launch {
             while (gen == authGen && debarRoom?.code == code) {
