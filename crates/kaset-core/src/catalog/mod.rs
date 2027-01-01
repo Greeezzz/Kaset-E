@@ -30,6 +30,14 @@ pub trait MusicCatalog: Send + Sync {
         ))
     }
 
+    /// Lagu radio / "Up Next" dari grafik pendengar YouTube Music untuk satu
+    /// `video_id` benih (lintas artis yang se-vibe/se-genre).
+    ///
+    /// Default kosong agar katalog mock/uji tidak perlu implementasi jaringan.
+    async fn radio(&self, _video_id: &str, _batas: usize) -> AppResult<Vec<Track>> {
+        Ok(Vec::new())
+    }
+
     /// Apakah ini katalog nyata (bukan mock). Dipakai UI/Settings untuk
     /// menampilkan status, dan test untuk memastikan fallback bekerja.
     fn is_live(&self) -> bool {

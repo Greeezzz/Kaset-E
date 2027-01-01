@@ -2,9 +2,9 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use ytmapi_rs::common::YoutubeID;
+use ytmapi_rs::common::{VideoID, YoutubeID};
 use ytmapi_rs::parse::SearchResultVideo;
-use ytmapi_rs::query::GetSearchSuggestionsQuery;
+use ytmapi_rs::query::{GetSearchSuggestionsQuery, GetWatchPlaylistQuery};
 use ytmapi_rs::YtMusic;
 
 use super::artist::{self, ProfilOnline};
@@ -358,11 +358,200 @@ impl MusicCatalog for YouTubeMusicCatalog {
         }
         Ok(profil)
     }
+
+    /// Radio / "Up Next" resmi YouTube Music (`next` dengan `RDAMVM<video_id>`).
+    /// Mengembalikan lagu lintas artis yang se-vibe/se-genre menurut grafik
+    /// pendengar YouTube Music, diparsing secara toleran agar tidak gagal saat
+    /// ada item automix/iklan/non-lagu di tengah daftar.
+    async fn radio(&self, video_id: &str, batas: usize) -> AppResult<Vec<Track>> {
+        let vid = video_id.trim();
+        if vid.is_empty() || batas == 0 {
+            return Ok(Vec::new());
+        }
+        let query = GetWatchPlaylistQuery::new_from_video_id(VideoID::from_raw(vid.to_string()));
+        let json = self
+            .yt
+            .raw_json_query::<GetWatchPlaylistQuery<VideoID<'static>>>(query)
+            .await
+            .map_err(map_ytm_error)?;
+        Ok(parse_watch_playlist_json(&json, vid, batas.clamp(1, 50)))
+    }
+}
+
+/// Ekstrak teks gabungan dari array `runs` pada respons InnerTube.
+fn gabung_runs(v: &serde_json::Value) -> String {
+    let Some(arr) = v.get("runs").and_then(|r| r.as_array()) else {
+        return v
+            .get("simpleText")
+            .and_then(|s| s.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+    };
+    let mut out = String::new();
+    for item in arr {
+        if let Some(t) = item.get("text").and_then(|s| s.as_str()) {
+            out.push_str(t);
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Pisahkan `(artist, album)` dari `longBylineText` / `shortBylineText` pada
+/// `playlistPanelVideoRenderer` (format umum: `"Artis A & Artis B • Nama Album • 2023"`).
+fn ekstrak_artis_album_panel(renderer: &serde_json::Value) -> (String, Option<String>) {
+    let byline = renderer
+        .get("longBylineText")
+        .or_else(|| renderer.get("shortBylineText"));
+    let Some(runs) = byline
+        .and_then(|b| b.get("runs"))
+        .and_then(|r| r.as_array())
+    else {
+        return (String::new(), None);
+    };
+
+    let mut segmen: Vec<String> = vec![String::new()];
+    for run in runs {
+        let Some(teks) = run.get("text").and_then(|t| t.as_str()) else {
+            continue;
+        };
+        if teks.trim() == "•" || teks.trim() == "·" {
+            segmen.push(String::new());
+        } else if let Some(last) = segmen.last_mut() {
+            last.push_str(teks);
+        }
+    }
+
+    let artist = segmen
+        .first()
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let album = segmen.get(1).map(|s| s.trim()).and_then(|s| {
+        if s.is_empty()
+            || (s.len() == 4 && s.chars().all(|c| c.is_ascii_digit()))
+            || s.to_ascii_lowercase().contains("views")
+            || s.to_ascii_lowercase().contains("ditonton")
+        {
+            None
+        } else {
+            Some(s.to_string())
+        }
+    });
+    (artist, album)
+}
+
+fn parse_panel_renderer(renderer: &serde_json::Value) -> Option<Track> {
+    let video_id = renderer
+        .get("videoId")
+        .and_then(|v| v.as_str())
+        .or_else(|| {
+            renderer
+                .pointer("/navigationEndpoint/watchEndpoint/videoId")
+                .and_then(|v| v.as_str())
+        })?
+        .trim();
+    if video_id.is_empty() {
+        return None;
+    }
+
+    let title = renderer.get("title").map(gabung_runs).unwrap_or_default();
+    if title.is_empty() {
+        return None;
+    }
+
+    let (mut artist, album) = ekstrak_artis_album_panel(renderer);
+    if artist.is_empty() {
+        if let Some(sb) = renderer.get("shortBylineText") {
+            artist = gabung_runs(sb);
+        }
+    }
+
+    let duration_ms = renderer
+        .get("lengthText")
+        .map(gabung_runs)
+        .and_then(|s| parse_duration_ms(&s));
+
+    Some(Track {
+        cover_key: Track::cover_key_for(video_id),
+        video_id: video_id.to_string(),
+        title,
+        artist,
+        album,
+        duration_ms,
+    })
+}
+
+fn kumpulkan_panel_tracks(
+    node: &serde_json::Value,
+    seed_video_id: &str,
+    batas: usize,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<Track>,
+) {
+    if out.len() >= batas {
+        return;
+    }
+    match node {
+        serde_json::Value::Object(map) => {
+            if let Some(r) = map.get("playlistPanelVideoRenderer") {
+                if let Some(trk) = parse_panel_renderer(r) {
+                    if trk.video_id != seed_video_id && seen.insert(trk.video_id.clone()) {
+                        out.push(trk);
+                    }
+                }
+                return;
+            }
+            if let Some(r) = map
+                .get("playlistPanelVideoWrapperRenderer")
+                .and_then(|w| w.pointer("/primaryRenderer/playlistPanelVideoRenderer"))
+            {
+                if let Some(trk) = parse_panel_renderer(r) {
+                    if trk.video_id != seed_video_id && seen.insert(trk.video_id.clone()) {
+                        out.push(trk);
+                    }
+                }
+                return;
+            }
+            for v in map.values() {
+                if out.len() >= batas {
+                    break;
+                }
+                kumpulkan_panel_tracks(v, seed_video_id, batas, seen, out);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for v in arr {
+                if out.len() >= batas {
+                    break;
+                }
+                kumpulkan_panel_tracks(v, seed_video_id, batas, seen, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Parser toleran untuk JSON mentah `next` (`GetWatchPlaylistQuery`).
+pub(crate) fn parse_watch_playlist_json(
+    json: &str,
+    seed_video_id: &str,
+    batas: usize,
+) -> Vec<Track> {
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    kumpulkan_panel_tracks(&root, seed_video_id, batas, &mut seen, &mut out);
+    out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{merge_and_rank, parse_duration_ms, should_trigger_youtube_fallback};
+    use super::{
+        merge_and_rank, parse_duration_ms, parse_watch_playlist_json,
+        should_trigger_youtube_fallback,
+    };
     use crate::models::Track;
 
     fn mk(id: &str, title: &str, artist: &str) -> Track {
@@ -476,5 +665,85 @@ mod tests {
             &good_songs,
             &[]
         ));
+    }
+
+    #[test]
+    fn parse_watch_playlist_ekstrak_direct_wrapper_dan_lewati_benih() {
+        let fixture = r#"{
+            "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                    "tabbedRenderer": {
+                        "watchNextTabbedResultsRenderer": {
+                            "tabs": [{
+                                "tabRenderer": {
+                                    "content": {
+                                        "musicQueueRenderer": {
+                                            "content": {
+                                                "playlistPanelRenderer": {
+                                                    "contents": [
+                                                        {
+                                                            "playlistPanelVideoRenderer": {
+                                                                "videoId": "seed1234567",
+                                                                "title": { "runs": [{ "text": "Lagu Benih" }] },
+                                                                "longBylineText": { "runs": [{ "text": "Artis Benih" }] },
+                                                                "lengthText": { "runs": [{ "text": "3:20" }] }
+                                                            }
+                                                        },
+                                                        {
+                                                            "playlistPanelVideoRenderer": {
+                                                                "videoId": "rec00000001",
+                                                                "title": { "runs": [{ "text": "Secukupnya" }] },
+                                                                "longBylineText": {
+                                                                    "runs": [
+                                                                        { "text": "Hindia" },
+                                                                        { "text": " • " },
+                                                                        { "text": "Menari dengan Bayangan" },
+                                                                        { "text": " • " },
+                                                                        { "text": "2019" }
+                                                                    ]
+                                                                },
+                                                                "lengthText": { "runs": [{ "text": "3:25" }] }
+                                                            }
+                                                        },
+                                                        {
+                                                            "playlistPanelVideoWrapperRenderer": {
+                                                                "primaryRenderer": {
+                                                                    "playlistPanelVideoRenderer": {
+                                                                        "videoId": "rec00000002",
+                                                                        "title": { "runs": [{ "text": "Peradaban" }] },
+                                                                        "shortBylineText": { "runs": [{ "text": ".Feast" }] },
+                                                                        "lengthText": { "runs": [{ "text": "4:01" }] }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        {
+                                                            "automixPreviewVideoRenderer": {
+                                                                "content": {}
+                                                            }
+                                                        }
+                                                    ]
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }]
+                        }
+                    }
+                }
+            }
+        }"#;
+
+        let tracks = parse_watch_playlist_json(fixture, "seed1234567", 10);
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].video_id, "rec00000001");
+        assert_eq!(tracks[0].title, "Secukupnya");
+        assert_eq!(tracks[0].artist, "Hindia");
+        assert_eq!(tracks[0].album.as_deref(), Some("Menari dengan Bayangan"));
+        assert_eq!(tracks[0].duration_ms, Some(205_000));
+        assert_eq!(tracks[1].video_id, "rec00000002");
+        assert_eq!(tracks[1].artist, ".Feast");
+        assert_eq!(tracks[1].duration_ms, Some(241_000));
     }
 }

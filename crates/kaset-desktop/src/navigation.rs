@@ -21,38 +21,20 @@ impl Root {
         self.home_recs_loading = true;
         let state = Arc::clone(&self.state);
         let slot = Arc::clone(&self.home_recs_slot);
-        let saved = self.saved_track_ids.clone();
+        let mut kecualikan = self.saved_track_ids.clone();
+        kecualikan.extend(self.unavailable_ids.iter().cloned());
         self.rt.spawn(async move {
-            let mut artis: Vec<String> = Vec::new();
-            if let Ok(hist) = db::library::list_history(&state.db, 120) {
-                let mut freq: std::collections::HashMap<String, usize> =
-                    std::collections::HashMap::new();
-                for t in &hist {
-                    if !t.artist.trim().is_empty() {
-                        *freq.entry(t.artist.clone()).or_insert(0) += 1;
-                    }
-                }
-                artis = freq.keys().cloned().collect();
-            }
-            artis.truncate(3);
-            let mut hasil: Vec<Track> = Vec::new();
-            let mut sudah = std::collections::HashSet::new();
             if !state.catalog_is_live() {
                 state.upgrade_catalog().await;
             }
-            for a in artis {
-                if let Ok(res) = state.catalog().search(&a).await {
-                    for t in res.tracks {
-                        if sudah.insert(t.video_id.clone()) && !saved.contains(&t.video_id) {
-                            hasil.push(t);
-                        }
-                    }
-                }
-                if hasil.len() >= 10 {
-                    break;
-                }
-            }
-            hasil.truncate(10);
+            let hasil = kaset_core::rekomendasi::saran_home(
+                state.catalog().as_ref(),
+                &state.db,
+                &kecualikan,
+                12,
+            )
+            .await
+            .unwrap_or_default();
             if let Ok(mut g) = slot.lock() {
                 *g = Some((gen, hasil));
             }
