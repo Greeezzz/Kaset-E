@@ -371,20 +371,29 @@ impl KasetCoreHandle {
             .map(|a| a.artist.clone());
 
         let saved_handle = self.get_profile_handle();
+        let cached_avatar_url =
+            kaset_core::db::get_setting(&self.state.db, "profil_avatar_cached_url")
+                .ok()
+                .flatten()
+                .map(|s| s.trim().to_string())
+                .filter(|u| u.starts_with("http://") || u.starts_with("https://"));
 
         let prof = self.runtime.block_on(async {
             let sesi = resolve_required_session().await?;
+            // Selalu cek profil cloud terlebih dulu agar login ulang (state lokal kosong)
+            // tidak pernah menimpa handle/bio/title/border/collectibles yang sudah ada di server.
+            let remote =
+                social::fetch_public_profile_by_id(Some(&sesi.access_token), &sesi.user_id)
+                    .await
+                    .ok()
+                    .flatten();
+
             let handle = if !saved_handle.is_empty() {
                 saved_handle.clone()
             } else {
-                // Coba ambil handle lama dari server dulu agar tidak menimpa handle desktop
-                let remote =
-                    social::fetch_public_profile_by_id(Some(&sesi.access_token), &sesi.user_id)
-                        .await
-                        .ok()
-                        .flatten();
                 let chosen = remote
-                    .map(|r| r.handle)
+                    .as_ref()
+                    .map(|r| r.handle.clone())
                     .filter(|h| social::validate_handle(h).is_ok())
                     .unwrap_or_else(|| {
                         social::generate_default_handle(&display_name, &sesi.user_id)
@@ -393,31 +402,104 @@ impl KasetCoreHandle {
                 chosen
             };
 
-            let avatar_url = sesi
-                .avatar_url
-                .as_deref()
-                .map(str::trim)
-                .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
-                .map(str::to_string);
+            let effective_bio = if !bio.trim().is_empty() {
+                bio
+            } else if let Some(rb) = remote
+                .as_ref()
+                .map(|r| r.bio.trim())
+                .filter(|b| !b.is_empty())
+            {
+                let _ = self.set_profile_bio(rb.to_string());
+                rb.to_string()
+            } else {
+                String::new()
+            };
+
+            let effective_title = if equipped_title.is_some() {
+                equipped_title
+            } else if let Some(rt) = remote
+                .as_ref()
+                .and_then(|r| r.equipped_title.clone())
+                .filter(|t| !t.trim().is_empty())
+            {
+                let _ = self.set_profile_equipped_title(Some(rt.clone()));
+                Some(rt)
+            } else {
+                None
+            };
+
+            let effective_border = {
+                let local_b = equipped_border.trim();
+                if !local_b.is_empty() && local_b != "default" {
+                    local_b.to_string()
+                } else if let Some(rb) = remote
+                    .as_ref()
+                    .map(|r| r.equipped_border.trim())
+                    .filter(|b| !b.is_empty() && *b != "default")
+                {
+                    rb.to_string()
+                } else {
+                    "default".to_string()
+                }
+            };
+
+            let effective_collectibles = if !featured_collectibles.is_empty() {
+                featured_collectibles.into_iter().take(3).collect()
+            } else if let Some(rc) = remote
+                .as_ref()
+                .map(|r| &r.featured_collectibles)
+                .filter(|c| !c.is_empty())
+            {
+                rc.iter().take(3).cloned().collect()
+            } else {
+                Vec::new()
+            };
+
+            let effective_pinned = if !pinned_playlists.is_empty() {
+                pinned_playlists
+            } else if let Some(rp) = remote
+                .as_ref()
+                .map(|r| &r.pinned_playlists)
+                .filter(|p| !p.is_empty())
+            {
+                rp.clone()
+            } else {
+                Vec::new()
+            };
+
+            let avatar_url = cached_avatar_url
+                .or_else(|| {
+                    remote
+                        .as_ref()
+                        .and_then(|r| r.avatar_url.clone())
+                        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+                })
+                .or_else(|| {
+                    sesi.avatar_url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+                        .map(str::to_string)
+                });
 
             let payload = PublicProfileUpsert {
                 user_id: sesi.user_id.clone(),
                 handle,
                 display_name: if display_name.is_empty() {
-                    "Kaset Listener".into()
+                    remote
+                        .as_ref()
+                        .map(|r| r.display_name.clone())
+                        .filter(|n| !n.trim().is_empty())
+                        .unwrap_or_else(|| "Kaset Listener".into())
                 } else {
                     display_name
                 },
                 avatar_url,
-                bio,
-                equipped_border: if equipped_border.trim().is_empty() {
-                    "default".into()
-                } else {
-                    equipped_border
-                },
-                equipped_title,
-                featured_collectibles: featured_collectibles.into_iter().take(3).collect(),
-                pinned_playlists,
+                bio: effective_bio,
+                equipped_border: effective_border,
+                equipped_title: effective_title,
+                featured_collectibles: effective_collectibles,
+                pinned_playlists: effective_pinned,
                 listening_hours,
                 active_streak,
                 top_artist,

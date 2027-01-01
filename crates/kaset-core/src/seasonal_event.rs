@@ -795,6 +795,10 @@ pub fn reset_account_local_state(db: &Db) -> AppResult<()> {
         conn.execute_batch(
             "DELETE FROM settings WHERE key IN (
                 'profile.display_name',
+                'profile.bio',
+                'profile.equipped_title',
+                'profile.pinned_playlists',
+                'profile.handle',
                 'profil_nama',
                 'profil_nama_terkirim',
                 'profil_avatar_pending_upload',

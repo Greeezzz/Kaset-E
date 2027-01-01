@@ -577,11 +577,21 @@ class KasetAppModel(
         scope.launch {
             sibukAuth = true
             galatAksi = null
+            val prevUid = auth?.userId
             val hasil = repo.verifyEmailOtp(email, kode)
             hasil.onSuccess { status ->
+                if (prevUid != null && prevUid != status.userId) {
+                    repo.clearSeasonalAccountPrefs()
+                    resetSocialState()
+                } else if (prevUid == null) {
+                    authGen++
+                }
                 auth = status
+                muatProfil()
+                ImageCacheRev.avatar++
                 pesanAksi = "Masuk sebagai ${status.email ?: status.name ?: "akun Kaset"}"
                 muatPustaka()
+                muatSosialPribadi()
                 sinkron(manual = false)
             }.onFailure { galatAksi = pesanError(it) }
             sibukAuth = false
@@ -796,9 +806,22 @@ class KasetAppModel(
             if (gen != authGen) return@launch
             if (prof != null) {
                 myPublicProfile = prof
-                if (profilHandle.isBlank()) {
+                if (profilHandle.isBlank() && prof.handle.isNotBlank()) {
                     profilHandle = prof.handle
                     repo.setProfileHandle(prof.handle)
+                }
+                if (profilBio.isBlank() && prof.bio.isNotBlank()) {
+                    profilBio = prof.bio
+                    repo.setProfileBio(prof.bio)
+                }
+                if (profilTitle.isNullOrBlank() && !prof.equippedTitle.isNullOrBlank()) {
+                    profilTitle = prof.equippedTitle
+                    repo.setProfileEquippedTitle(prof.equippedTitle)
+                }
+                if (profilPinnedIds.isEmpty() && prof.pinnedPlaylists.isNotEmpty()) {
+                    val ids = prof.pinnedPlaylists.map { it.id }.take(4)
+                    profilPinnedIds = ids
+                    repo.setProfilePinnedPlaylists(ids)
                 }
             }
             if (follows != null) myFollows = follows
@@ -1377,12 +1400,10 @@ class KasetAppModel(
                         authGen++
                     }
                     auth = status
-                    profil = repo.profileInfo()
-                    profilHandle = repo.profileHandle()
+                    muatProfil()
                     ImageCacheRev.avatar++
                     pesanAksi = "Masuk sebagai ${status.email ?: status.name ?: "akun Google"}"
                     muatPustaka()
-                    syncProfilPublik()
                     muatSosialPribadi()
                     if (lanjutSyncYt) {
                         youtubeLikedReauthAttempted = true
@@ -1648,6 +1669,9 @@ class KasetAppModel(
                 .onSuccess { r ->
                     auth = repo.authStatus().getOrNull()
                     segarkan()
+                    muatProfil()
+                    ImageCacheRev.avatar++
+                    muatSosialPribadi()
                     // Statistik ikut segar: event dengar dari Desktop langsung
                     // muncul tanpa user membuka ulang layar.
                     if (stats != null) stats = repo.listeningStats(statsRentang)
@@ -1716,10 +1740,14 @@ class KasetAppModel(
     fun keluarAkun() {
         scope.launch {
             repo.signOut()
+            repo.clearSeasonalAccountPrefs()
             resetSocialState()
             auth = repo.authStatus().getOrNull()
             profil = repo.profileInfo()
             profilHandle = ""
+            profilBio = ""
+            profilTitle = null
+            profilPinnedIds = emptyList()
             ImageCacheRev.avatar++
             pendingYouTubeLikedSync = false
             isSyncingYouTubeLiked = false
