@@ -2,6 +2,28 @@
 
 Seluruh perubahan penting pada **Kaset** (Desktop Windows GPUI & Android Native) dicatat di berkas ini.
 
+## [2.1.1] - 2027-01-01
+
+### Debar (Dengar Bareng Real-Time) di Android
+- Fitur **Debar (Dengar Bareng)** kini hadir di **Kaset Android** (jembatan UniFFI `kaset-android-ffi` + sheet satu-tangan Compose) sehingga ruang dengar bareng **HP ↔ PC** langsung terhubung lewat kode `KST-XXX`.
+- Akses langsung lewat tombol pill **Debar** / `● Debar N` di header tab **Sosial**, lengkap dengan Lobi Buat/Gabung ruang, sinkronisasi 3-zona (`SYNC` / `DRIFT` + tombol `Resync`), 3 sub-tab (**Obrolan** + 4 quick-stamp, **Antrean** bersama + kunci Host, dan **Peserta**).
+
+### Algoritma Rekomendasi, Autoplay & Beranda v2 (Desktop & Android)
+- Integrasi **Grafik Radio / Up-Next resmi YouTube Music** (`MusicCatalog::radio`) untuk menghasilkan rekomendasi **lintas artis yang se-vibe/se-genre**, bukan sekadar mencari ulang artis yang sama.
+- **Profil Selera Berbobot** dari `listen_events` (rasio dengar & lagu selesai), lagu **Favorit**, *time decay* (lagu yang baru disukai lebih diprioritaskan), sinyal negatif untuk lagu/artis yang sering di-skip, dan cooldown 3 jam agar lagu yang barusan diputar tidak cepat diulang.
+- **Filter Anti-Sampah & Dedup Judul Semantik**: membersihkan duplikat beda `video_id` (`(Official Video)` / `[Lyrics]`) serta menurunkan versi `sped up`, `slowed`, `nightcore`, `karaoke`, `instrumental`, `1 hour`, `cover`, dan durasi di luar rentang lagu normal.
+- **Diversity Re-ranking + Discovery Bonus**: Autoplay & Beranda kini membatasi maksimal 1 lagu artis benih di Autoplay, maksimal 2 lagu per artis, mencegah artis sama berturut-turut, dan menghubungkan Beranda Desktop langsung ke `kaset_core::rekomendasi::saran_home` dengan rotasi harian.
+
+### Opacity Panel UI Desktop
+- Tambahan kontrol **Opacity panel UI** (`25%–100%`) + 4 preset cepat (`40%`, `65%`, `85%`, `100%`) di **Setelan → Tampilan** Kaset Desktop untuk mengatur transparansi panel, sidebar, dan kartu UI secara real-time.
+- Batas maksimal **Kecerahan latar (wallpaper)** dinaikkan dari `75%` menjadi **`100%`**.
+
+### Perbaikan Stabilitas & Sinkronisasi
+- **Fix Desktop stuck `00:00` saat bermain game**: deteksi otomatis WASAPI `OutputStream` yang macet/putus halus lalu *auto-reopen* transparan (hingga 2 percobaan), ditambah `15s` *read timeout* buffer jaringan + HTTP timeout `15s` dan indikator buffering bar agar pemutaran tidak pernah menggantung diam.
+- **Fix Sinkronisasi Profil Android setelah Logout → Login Lagi**: menarik & memulihkan profil cloud terlebih dahulu sebelum push `public_profiles` (mencegah profil lama tertimpa kosong), membersihkan kunci profil lokal saat logout, serta me-refresh cache avatar dan data sosial otomatis setelah `sinkron()`.
+
+---
+
 ## [2.1.0] - 2026-12-31
 
 ### Debar (Dengar Bareng Real-Time)
