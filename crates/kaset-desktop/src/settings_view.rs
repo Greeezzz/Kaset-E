@@ -44,8 +44,10 @@ pub const KEY_ACCENT_MODE: &str = "ui.accent_mode";
 pub const KEY_ACCENT_HEX: &str = "ui.accent_hex";
 /// Path gambar latar belakang kustom Desktop.
 pub const KEY_WALLPAPER_PATH: &str = "ui.wallpaper_path";
-/// Opacity gambar latar belakang kustom (`0.10..=0.75`).
+/// Opacity gambar latar belakang kustom (`0.10..=1.00`).
 pub const KEY_WALLPAPER_OPACITY: &str = "ui.wallpaper_opacity";
+/// Opacity panel UI Desktop (`0.25..=1.00`).
+pub const KEY_UI_OPACITY: &str = "ui.panel_opacity";
 
 fn mode_key(m: theme::Mode) -> &'static str {
     match m {
@@ -146,6 +148,8 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
             .child(render_accent_picker(root, window, cx))
             .child(ui::card_rule())
             .child(render_wallpaper_setting(root, cx))
+            .child(ui::card_rule())
+            .child(render_ui_opacity_setting(root, cx))
             .child(ui::card_rule())
             .child(pref_row(
                 root.bi("Autoplay rekomendasi", "Autoplay recommendations"),
@@ -978,6 +982,11 @@ impl Root {
                 let s = p.to_string_lossy().to_string();
                 self.wallpaper_path = Some(p);
                 theme::set_wallpaper_active(true);
+                if self.ui_opacity >= 0.99 {
+                    self.ui_opacity = theme::UI_OPACITY_WALLPAPER_DEFAULT;
+                    theme::set_ui_opacity(self.ui_opacity);
+                    self.simpan_ui_opacity();
+                }
                 self.simpan_pref(KEY_WALLPAPER_PATH, &s);
                 self.show_toast(
                     self.bi("Latar belakang diperbarui", "Background updated"),
@@ -1003,7 +1012,7 @@ impl Root {
     }
 
     pub(crate) fn set_wallpaper_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
-        self.wallpaper_opacity = opacity.clamp(0.10, 0.75);
+        self.wallpaper_opacity = opacity.clamp(0.10, 1.00);
         cx.notify();
     }
 
@@ -1012,6 +1021,16 @@ impl Root {
             KEY_WALLPAPER_OPACITY,
             &format!("{:.2}", self.wallpaper_opacity),
         );
+    }
+
+    pub(crate) fn set_ui_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
+        self.ui_opacity = opacity.clamp(theme::UI_OPACITY_MIN, theme::UI_OPACITY_MAX);
+        theme::set_ui_opacity(self.ui_opacity);
+        cx.notify();
+    }
+
+    pub(crate) fn simpan_ui_opacity(&self) {
+        self.simpan_pref(KEY_UI_OPACITY, &format!("{:.2}", self.ui_opacity));
     }
 
     #[allow(dead_code)]
@@ -1592,7 +1611,7 @@ fn render_wallpaper_setting(root: &Root, cx: &mut Context<Root>) -> Div {
 
     if aktif {
         let wp_bounds = root.wp_opacity_bounds.clone();
-        let frac = ((root.wallpaper_opacity - 0.10) / 0.65).clamp(0.0, 1.0);
+        let frac = ((root.wallpaper_opacity - 0.10) / 0.90).clamp(0.0, 1.0);
         let pct = (root.wallpaper_opacity * 100.0).round() as u32;
         box_el = box_el.child(
             div()
@@ -1634,7 +1653,7 @@ fn render_wallpaper_setting(root: &Root, cx: &mut Context<Root>) -> Div {
                                     let f =
                                         crate::player_bar::frac_di(slot.get(), ev.position) as f32;
                                     this.wp_opacity_drag = true;
-                                    this.set_wallpaper_opacity(0.10 + f * 0.65, cx);
+                                    this.set_wallpaper_opacity(0.10 + f * 0.90, cx);
                                 }
                             }),
                         )
@@ -1665,4 +1684,110 @@ fn render_wallpaper_setting(root: &Root, cx: &mut Context<Root>) -> Div {
     }
 
     box_el
+}
+
+/// Baris pengaturan opacity panel UI Desktop (25%–100%) + preset cepat.
+fn render_ui_opacity_setting(root: &Root, cx: &mut Context<Root>) -> Div {
+    let span = theme::UI_OPACITY_MAX - theme::UI_OPACITY_MIN;
+    let frac = ((root.ui_opacity - theme::UI_OPACITY_MIN) / span).clamp(0.0, 1.0);
+    let pct = theme::ui_opacity_pct();
+    let ui_bounds = root.ui_opacity_bounds.clone();
+
+    let presets: &[(u8, f32)] = &[(40, 0.40), (65, 0.65), (85, 0.85), (100, 1.00)];
+    let mut preset_row = div().flex().flex_row().items_center().gap_1p5();
+    for &(label_pct, val) in presets {
+        let aktif = pct.abs_diff(label_pct) <= 2;
+        preset_row = preset_row.child(
+            ui::toggle(
+                SharedString::from(format!("set-ui-op-{label_pct}")),
+                format!("{label_pct}%"),
+                aktif,
+            )
+            .on_click(cx.listener(move |this, _, _w, cx| {
+                this.set_ui_opacity(val, cx);
+                this.simpan_ui_opacity();
+            })),
+        );
+    }
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(pref_row(
+            root.bi("Opacity panel UI", "UI panel opacity"),
+            root.bi(
+                "Kurangi kepekatan panel, sidebar, dan kartu UI supaya wallpaper lebih tembus pandang.",
+                "Lower panel, sidebar, and card opacity so your background shines through.",
+            ),
+            preset_row,
+        ))
+        .child(
+            div()
+                .px_4()
+                .pb_4()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_body())
+                        .text_color(theme::muted())
+                        .child(root.bi("Transparansi", "Opacity")),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .w(px(210.0))
+                        .h(px(18.0))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .on_children_prepainted({
+                            let slot = ui_bounds.clone();
+                            move |b, _w, _cx| {
+                                if let Some(first) = b.first() {
+                                    slot.set(*first);
+                                }
+                            }
+                        })
+                        .id("set-ui-opacity")
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener({
+                                let slot = ui_bounds.clone();
+                                move |this, ev: &gpui::MouseDownEvent, _w, cx| {
+                                    let f =
+                                        crate::player_bar::frac_di(slot.get(), ev.position) as f32;
+                                    this.ui_opacity_drag = true;
+                                    this.set_ui_opacity(theme::UI_OPACITY_MIN + f * span, cx);
+                                }
+                            }),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(5.0))
+                                .rounded_full()
+                                .overflow_hidden()
+                                .bg(theme::seg_empty())
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(gpui::relative(frac))
+                                        .rounded_full()
+                                        .bg(theme::accent()),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(theme::ts_label())
+                        .font_family(theme::font_mono())
+                        .text_color(theme::ink())
+                        .child(SharedString::from(format!("{pct}%"))),
+                ),
+        )
 }

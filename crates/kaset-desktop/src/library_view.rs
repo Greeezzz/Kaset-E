@@ -978,6 +978,7 @@ impl Root {
         (theme::mode() == theme::Mode::Light).hash(&mut h);
         theme::accent_rgb().hash(&mut h);
         theme::wallpaper_active().hash(&mut h);
+        theme::ui_opacity_pct().hash(&mut h);
         xor_set(&self.unavailable_ids).hash(&mut h);
         covers::ticks_on().hash(&mut h);
         // Scroll yang digerakkan dari luar daftar (drag scrollbar taktis).

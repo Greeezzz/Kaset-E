@@ -914,9 +914,22 @@ impl Root {
                 .ok()
                 .flatten()
                 .and_then(|s| s.parse::<f32>().ok())
-                .map(|v| v.clamp(0.10, 0.75))
-                .unwrap_or(0.28);
+                .map(|v| v.clamp(0.10, 1.00))
+                .unwrap_or(0.36);
+        let ui_opacity_awal = db::get_setting(&state.db, settings_view::KEY_UI_OPACITY)
+            .ok()
+            .flatten()
+            .and_then(|s| s.parse::<f32>().ok())
+            .map(|v| v.clamp(theme::UI_OPACITY_MIN, theme::UI_OPACITY_MAX))
+            .unwrap_or_else(|| {
+                if wallpaper_path_awal.is_some() {
+                    theme::UI_OPACITY_WALLPAPER_DEFAULT
+                } else {
+                    theme::UI_OPACITY_MAX
+                }
+            });
         theme::set_wallpaper_active(wallpaper_path_awal.is_some());
+        theme::set_ui_opacity(ui_opacity_awal);
 
         auth_sync::mulai_fetch_remote_config(state.db.clone());
         let social_awal = crate::social_state::SocialState::new(&state.db, cx);
@@ -1192,6 +1205,9 @@ impl Root {
             wallpaper_opacity: wallpaper_opacity_awal,
             wp_opacity_bounds: player_bar::bounds_slot(),
             wp_opacity_drag: false,
+            ui_opacity: ui_opacity_awal,
+            ui_opacity_bounds: player_bar::bounds_slot(),
+            ui_opacity_drag: false,
             pl_header_collapsed: false,
         };
         if let Ok(Some(v)) = db::get_setting(&root.state.db, "lirik.ukuran_font") {

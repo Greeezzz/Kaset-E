@@ -126,8 +126,13 @@ impl Root {
         }
         if self.wp_opacity_drag {
             let f = player_bar::frac_di(self.wp_opacity_bounds.get(), ev.position) as f32;
-            let op = 0.10 + f * 0.65;
+            let op = 0.10 + f * 0.90;
             self.set_wallpaper_opacity(op, cx);
+        }
+        if self.ui_opacity_drag {
+            let f = player_bar::frac_di(self.ui_opacity_bounds.get(), ev.position) as f32;
+            let span = crate::theme::UI_OPACITY_MAX - crate::theme::UI_OPACITY_MIN;
+            self.set_ui_opacity(crate::theme::UI_OPACITY_MIN + f * span, cx);
         }
     }
 
@@ -142,6 +147,10 @@ impl Root {
         if self.wp_opacity_drag {
             self.wp_opacity_drag = false;
             self.simpan_wallpaper_opacity();
+        }
+        if self.ui_opacity_drag {
+            self.ui_opacity_drag = false;
+            self.simpan_ui_opacity();
         }
         self.lepas_eq();
         if self.sidebar_resizing {

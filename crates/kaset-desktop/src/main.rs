@@ -481,11 +481,14 @@ struct Root {
     hue_drag: bool,
     sv_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     sv_drag: bool,
-    // Latar belakang kustom (wallpaper) Desktop + slider opacity.
+    // Latar belakang kustom (wallpaper) Desktop + slider opacity gambar & panel UI.
     wallpaper_path: Option<std::path::PathBuf>,
     wallpaper_opacity: f32,
     wp_opacity_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     wp_opacity_drag: bool,
+    ui_opacity: f32,
+    ui_opacity_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    ui_opacity_drag: bool,
     /// Sembunyikan kartu identitas playlist saat daftar lagu di-scroll ke bawah.
     pl_header_collapsed: bool,
 }
@@ -535,7 +538,7 @@ impl Render for Root {
             .text_color(theme::ink())
             .track_focus(&self.root_focus)
             .when_some(self.wallpaper_path.clone(), |el, wp| {
-                let op = self.wallpaper_opacity.clamp(0.10, 0.75);
+                let op = self.wallpaper_opacity.clamp(0.10, 1.00);
                 el.child(
                     div().absolute().inset_0().overflow_hidden().child(
                         gpui::img(wp)

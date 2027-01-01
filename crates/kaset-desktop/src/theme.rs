@@ -243,22 +243,24 @@ fn warna_a(hex: u32) -> Hsla {
     rgba(hex).into()
 }
 
-fn tema_gelap(accent_rgb: u32, wallpaper_aktif: bool) -> Theme {
+fn tema_gelap(accent_rgb: u32, ui_opacity: f32) -> Theme {
     let aksen_txt = if accent_rgb == DEFAULT_ACCENT_RGB {
         DEFAULT_ACCENT_RGB
     } else {
         aksen_teks_aman(accent_rgb, 0x14161C, true)
     };
     let aksen_ink = aksen_ink_aman(accent_rgb);
-    // Saat wallpaper kustom aktif, permukaan panel dibuat sedikit tembus pandang
-    // supaya gambar latar tetap terasa elegan tanpa mengorbankan keterbacaan teks.
-    let (canvas, bg, panel, panel_2, panel_3) = if wallpaper_aktif {
+    let op = ui_opacity.clamp(UI_OPACITY_MIN, UI_OPACITY_MAX);
+    let a_panel = (op * 255.0).round() as u8;
+    let (canvas, bg, panel, panel_2, panel_3) = if a_panel < 254 {
+        let a_p2 = ((op + 0.06).clamp(0.32, 1.0) * 255.0).round() as u8;
+        let a_p3 = ((op + 0.14).clamp(0.42, 1.0) * 255.0).round() as u8;
         (
             warna(0x08090C),
-            warna_a(0x14161CD6),
-            warna_a(0x14161CD6),
-            warna_a(0x1D2029DE),
-            warna_a(0x252936E6),
+            warna_a(with_alpha(0x14161C, a_panel)),
+            warna_a(with_alpha(0x14161C, a_panel)),
+            warna_a(with_alpha(0x1D2029, a_p2)),
+            warna_a(with_alpha(0x252936, a_p3)),
         )
     } else {
         (
@@ -292,7 +294,7 @@ fn tema_gelap(accent_rgb: u32, wallpaper_aktif: bool) -> Theme {
     }
 }
 
-fn tema_terang(accent_rgb: u32, wallpaper_aktif: bool) -> Theme {
+fn tema_terang(accent_rgb: u32, ui_opacity: f32) -> Theme {
     let aksen_txt = if accent_rgb == DEFAULT_ACCENT_RGB {
         0x7A5C00
     } else {
@@ -309,13 +311,17 @@ fn tema_terang(accent_rgb: u32, wallpaper_aktif: bool) -> Theme {
     } else {
         aksen_txt
     };
-    let (canvas, bg, panel, panel_2, panel_3) = if wallpaper_aktif {
+    let op = ui_opacity.clamp(UI_OPACITY_MIN, UI_OPACITY_MAX);
+    let a_panel = (op * 255.0).round() as u8;
+    let (canvas, bg, panel, panel_2, panel_3) = if a_panel < 254 {
+        let a_p2 = ((op + 0.06).clamp(0.32, 1.0) * 255.0).round() as u8;
+        let a_p3 = ((op + 0.14).clamp(0.42, 1.0) * 255.0).round() as u8;
         (
             warna(0xE9E7E0),
-            warna_a(0xFFFFFFDC),
-            warna_a(0xFFFFFFDC),
-            warna_a(0xEFECE4E0),
-            warna_a(0xE5E1D6E8),
+            warna_a(with_alpha(0xFFFFFF, a_panel)),
+            warna_a(with_alpha(0xFFFFFF, a_panel)),
+            warna_a(with_alpha(0xEFECE4, a_p2)),
+            warna_a(with_alpha(0xE5E1D6, a_p3)),
         )
     } else {
         (
@@ -350,9 +356,16 @@ fn tema_terang(accent_rgb: u32, wallpaper_aktif: bool) -> Theme {
     }
 }
 
+/// Batas opacity panel UI Desktop (`25%..=100%`).
+pub const UI_OPACITY_MIN: f32 = 0.25;
+pub const UI_OPACITY_MAX: f32 = 1.00;
+/// Opacity panel bawaan saat wallpaper kustom aktif.
+pub const UI_OPACITY_WALLPAPER_DEFAULT: f32 = 0.84;
+
 static MODE: AtomicU8 = AtomicU8::new(0);
 static ACCENT_RGB: AtomicU32 = AtomicU32::new(DEFAULT_ACCENT_RGB);
 static WALLPAPER_ACTIVE: AtomicBool = AtomicBool::new(false);
+static UI_OPACITY_PCT: AtomicU8 = AtomicU8::new(100);
 
 pub fn mode() -> Mode {
     if MODE.load(Ordering::Relaxed) == 1 {
@@ -388,6 +401,21 @@ pub fn set_wallpaper_active(active: bool) {
     WALLPAPER_ACTIVE.store(active, Ordering::Relaxed);
 }
 
+pub fn ui_opacity_pct() -> u8 {
+    UI_OPACITY_PCT.load(Ordering::Relaxed).clamp(25, 100)
+}
+
+pub fn ui_opacity() -> f32 {
+    (ui_opacity_pct() as f32 / 100.0).clamp(UI_OPACITY_MIN, UI_OPACITY_MAX)
+}
+
+pub fn set_ui_opacity(opacity: f32) {
+    let pct = (opacity.clamp(UI_OPACITY_MIN, UI_OPACITY_MAX) * 100.0)
+        .round()
+        .clamp(25.0, 100.0) as u8;
+    UI_OPACITY_PCT.store(pct, Ordering::Relaxed);
+}
+
 pub fn toggle_mode() -> Mode {
     let next = mode().toggle();
     set_mode(next);
@@ -395,14 +423,14 @@ pub fn toggle_mode() -> Mode {
 }
 
 /// Tema aktif. `Theme` adalah `Copy` berisi `Hsla`, ringan dihitung per frame
-/// sehingga perubahan aksen (Event / Color Wheel / Hex) dan wallpaper langsung
-/// terlihat di seluruh antarmuka tanpa restart.
+/// sehingga perubahan aksen (Event / Color Wheel / Hex), wallpaper, dan opacity
+/// panel UI langsung terlihat di seluruh antarmuka tanpa restart.
 pub fn current() -> Theme {
     let accent = accent_rgb();
-    let wp = wallpaper_active();
+    let op = ui_opacity();
     match mode() {
-        Mode::Dark => tema_gelap(accent, wp),
-        Mode::Light => tema_terang(accent, wp),
+        Mode::Dark => tema_gelap(accent, op),
+        Mode::Light => tema_terang(accent, op),
     }
 }
 
