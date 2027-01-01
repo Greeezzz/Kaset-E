@@ -54,6 +54,8 @@ pub struct AudioSnapshot {
     /// speaker) dan belum dibuka ulang. Mesin sudah menjeda dan membuang
     /// stream matinya; `Play` harus memulai ulang lagu dari posisi tersimpan.
     pub perangkat_hilang: bool,
+    /// `true` saat decoder sedang menunggu halaman jaringan dari `PagedSparseBuffer`.
+    pub buffering: bool,
 }
 
 impl Default for AudioSnapshot {
@@ -69,6 +71,7 @@ impl Default for AudioSnapshot {
             mulai_ms: 0,
             pindah: None,
             perangkat_hilang: false,
+            buffering: false,
         }
     }
 }
@@ -275,6 +278,7 @@ struct BufState {
     reader_pos: u64,
     urgent_page: Option<usize>,
     window_pages: usize,
+    waiting_network: bool,
     eof: bool,
     aborted: bool,
     error: Option<String>,
@@ -509,6 +513,12 @@ impl PagedSparseBuffer {
         st.aborted
     }
 
+    /// `true` ketika pembaca audio sedang memblokir menunggu halaman dari jaringan.
+    pub fn is_buffering(&self) -> bool {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.waiting_network
+    }
+
     pub fn total_len(&self) -> Option<u64> {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.total_len
@@ -568,8 +578,20 @@ impl PagedSparseBuffer {
 
             st.urgent_page = Some(page_idx);
             st.reader_pos = *pos;
+            st.waiting_network = true;
             self.downloader_notify.notify_one();
-            st = self.reader_cv.wait(st).unwrap_or_else(|e| e.into_inner());
+            let (next_st, wait_res) = self
+                .reader_cv
+                .wait_timeout(st, Duration::from_secs(15))
+                .unwrap_or_else(|e| e.into_inner());
+            st = next_st;
+            st.waiting_network = false;
+            if wait_res.timed_out() && !st.aborted && !st.eof && !st.pages.contains_key(&page_idx) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "buffering stream timeout",
+                ));
+            }
         }
     }
 
@@ -1406,6 +1428,8 @@ impl AudioEngine {
                 let mut stream_ekor: Option<Arc<PagedSparseBuffer>> = None;
                 let mut volume: f32 = 0.85;
                 let mut active_gen: u64 = 0;
+                let mut reopen_attempts: u8 = 0;
+                let mut active_bytes: Option<Vec<u8>> = None;
 
                 loop {
                     match rx.recv_timeout(Duration::from_millis(120)) {
@@ -1424,6 +1448,8 @@ impl AudioEngine {
                                 }
                                 dek = None;
                                 titipan = None;
+                                active_bytes = None;
+                                reopen_attempts = 0;
                                 if let Some(lama) = stream_ekor.take() {
                                     lama.abort();
                                 }
@@ -1486,6 +1512,9 @@ impl AudioEngine {
                                             );
                                             sink = Some(new_sink);
                                             dek = Some(kendali);
+                                            if let Some(p) = pantau.as_mut() {
+                                                p.reset_posisi(awal, kini_ms());
+                                            }
                                         } else {
                                             new_sink.stop();
                                         }
@@ -1532,11 +1561,13 @@ impl AudioEngine {
                                 }
                                 dek = None;
                                 titipan = None;
+                                reopen_attempts = 0;
                                 if let Some(lama) = stream_ekor.take() {
                                     lama.abort();
                                 }
                                 active_gen = generation;
                                 let n_bytes = bytes.len();
+                                active_bytes = Some(bytes.clone());
                                 if !pastikan_keluaran(
                                     &mut keluaran,
                                     &mut pantau,
@@ -1599,6 +1630,9 @@ impl AudioEngine {
                                             );
                                             sink = Some(new_sink);
                                             dek = Some(kendali);
+                                            if let Some(p) = pantau.as_mut() {
+                                                p.reset_posisi(awal, kini_ms());
+                                            }
                                         } else {
                                             new_sink.stop();
                                         }
@@ -1667,6 +1701,8 @@ impl AudioEngine {
                                 }
                                 dek = None;
                                 titipan = None;
+                                active_bytes = None;
+                                reopen_attempts = 0;
                                 if let Some(lama) = stream_ekor.take() {
                                     lama.abort();
                                 }
@@ -1675,6 +1711,7 @@ impl AudioEngine {
                                         s.status = PlaybackStatus::Idle;
                                         s.position_ms = 0;
                                         s.finished = false;
+                                        s.buffering = false;
                                     }
                                 }
                             }
@@ -1774,10 +1811,8 @@ impl AudioEngine {
                         Err(RecvTimeoutError::Disconnected) => break,
                     }
 
-                    // Pantau perangkat keluaran: headset dicabut / Bluetooth putus
-                    // mematikan stream tanpa kabar ke aplikasi. Begitu terdeteksi:
-                    // jeda bersih (posisi tetap), buang sink + stream mati, tandai
-                    // perlu dibuka ulang. `Play` lalu memulai ulang dari posisi itu.
+                    // Pantau perangkat keluaran: headset dicabut / Bluetooth putus /
+                    // stream WASAPI mati diam-diam saat main game fullscreen.
                     if let (Some(p), Some(s_ref), Some(d)) =
                         (pantau.as_mut(), sink.as_ref(), dek.as_ref())
                     {
@@ -1789,10 +1824,15 @@ impl AudioEngine {
                                     .lock()
                                     .map(|s| s.status == PlaybackStatus::Playing)
                                     .unwrap_or(false);
+                            let sedang_buffering = aktif_bg
+                                .lock()
+                                .ok()
+                                .and_then(|g| g.as_ref().map(|b| b.is_buffering()))
+                                .unwrap_or(false);
                             let daftar = perangkat::baca_daftar();
-                            if p.mati(kini, d.posisi_ms(laju), memutar, daftar.as_ref()) {
+                            let pos = d.posisi_ms(laju);
+                            if p.mati(kini, pos, memutar, daftar.as_ref()) {
                                 tracing::warn!("perangkat audio hilang; pemutaran dijeda");
-                                let pos = d.posisi_ms(laju);
                                 d.batalkan_ekor();
                                 if let Some(old) = sink.take() {
                                     old.stop();
@@ -1814,6 +1854,104 @@ impl AudioEngine {
                                         st.status = PlaybackStatus::Paused;
                                         st.position_ms = pos;
                                         st.finished = false;
+                                        st.buffering = false;
+                                    }
+                                    st.perangkat_hilang = true;
+                                }
+                                continue;
+                            }
+
+                            // Auto-heal WASAPI: nama perangkat masih sama, data sudah
+                            // siap di RAM (bukan buffering), tapi posisi macet >= 3 detik
+                            // (sering terjadi saat main game fullscreen di Windows).
+                            if p.stream_macet_lokal(kini, memutar, sedang_buffering)
+                                && reopen_attempts < 2
+                            {
+                                reopen_attempts += 1;
+                                tracing::warn!(
+                                    pos_ms = pos,
+                                    percobaan = reopen_attempts,
+                                    "stream audio WASAPI macet meski data siap; membuka ulang perangkat audio"
+                                );
+                                d.batalkan_ekor();
+                                if let Some(old) = sink.take() {
+                                    old.stop();
+                                }
+                                dek = None;
+                                titipan = None;
+                                if let Some(lama) = stream_ekor.take() {
+                                    lama.abort();
+                                }
+                                keluaran = None;
+                                pantau = None;
+
+                                if pastikan_keluaran(
+                                    &mut keluaran,
+                                    &mut pantau,
+                                    &mut laju,
+                                    &state_bg,
+                                    active_gen,
+                                    kini_ms(),
+                                ) {
+                                    if let Some(handle) = keluaran.as_ref().map(|k| &k.handle) {
+                                        let stream_opt = aktif_bg
+                                            .lock()
+                                            .ok()
+                                            .and_then(|g| g.clone());
+                                        let bytes_opt = active_bytes.clone();
+                                        let (loudness, durasi_meta, _) = info_lagu(&state_bg);
+                                        let rebuilt = std::panic::catch_unwind(
+                                            std::panic::AssertUnwindSafe(|| {
+                                                let trek = if let Some(sb) = stream_opt {
+                                                    let src = buat_sumber_stream(sb)?;
+                                                    src.jadi_trek(
+                                                        laju,
+                                                        loudness,
+                                                        durasi_meta,
+                                                        0,
+                                                        None,
+                                                    )
+                                                } else if let Some(b) = bytes_opt {
+                                                    let (src, guard) = buat_sumber(&b)?;
+                                                    src.jadi_trek(
+                                                        laju,
+                                                        loudness,
+                                                        durasi_meta,
+                                                        0,
+                                                        guard,
+                                                    )
+                                                } else {
+                                                    return Err("tidak ada sumber audio aktif".into());
+                                                };
+                                                buat_dek(handle, trek, laju, &dsp_bg, volume, pos)
+                                            }),
+                                        );
+                                        match rebuilt {
+                                            Ok(Ok((new_sink, kendali, awal))) => {
+                                                tracing::info!(
+                                                    awal_ms = awal,
+                                                    laju,
+                                                    "OutputStream berhasil dibuka ulang secara otomatis"
+                                                );
+                                                sink = Some(new_sink);
+                                                dek = Some(kendali);
+                                                if let Some(p_baru) = pantau.as_mut() {
+                                                    p_baru.reset_posisi(awal, kini_ms());
+                                                }
+                                                continue;
+                                            }
+                                            Ok(Err(e)) => tracing::warn!(error = %e, "reopen OutputStream gagal membangun ulang sink"),
+                                            Err(panik) => tracing::warn!(panic = %panik_message(&panik), "panic saat reopen OutputStream"),
+                                        }
+                                    }
+                                }
+                                // Fallback: tandai perangkat hilang supaya tombol Play langsung memuat ulang bersih.
+                                if let Ok(mut st) = state_bg.lock() {
+                                    if st.generation == active_gen {
+                                        st.status = PlaybackStatus::Paused;
+                                        st.position_ms = pos;
+                                        st.finished = false;
+                                        st.buffering = false;
                                     }
                                     st.perangkat_hilang = true;
                                 }
@@ -1827,6 +1965,14 @@ impl AudioEngine {
                         let pindah = d.ambil_pindah();
                         let pos_ms = d.posisi_ms(laju);
                         let is_empty = s_ref.empty();
+                        let sedang_buffering = aktif_bg
+                            .lock()
+                            .ok()
+                            .and_then(|g| g.as_ref().map(|b| b.is_buffering()))
+                            .unwrap_or(false);
+                        if pos_ms > 0 && reopen_attempts > 0 {
+                            reopen_attempts = 0;
+                        }
                         if let Ok(mut st) = state_bg.lock() {
                             if st.generation == active_gen {
                                 let naik = pindah
@@ -1845,9 +1991,11 @@ impl AudioEngine {
                                     }
                                 }
                                 st.position_ms = pos_ms;
+                                st.buffering = sedang_buffering;
                                 if is_empty && st.status == PlaybackStatus::Playing {
                                     st.status = PlaybackStatus::Idle;
                                     st.finished = true;
+                                    st.buffering = false;
                                 }
                             }
                         }
@@ -1894,6 +2042,7 @@ impl AudioEngine {
             s.durasi_ms = 0;
             s.mulai_ms = 0;
             s.pindah = None;
+            s.buffering = false;
             Some(prev)
         } else {
             None

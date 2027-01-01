@@ -89,6 +89,29 @@ impl Pantau {
         self.cek_terakhir_ms = None;
     }
 
+    /// Reset acuan posisi saat lagu baru mulai diputar agar posisi lagu lama
+    /// tidak memicu deteksi macet palsu.
+    pub fn reset_posisi(&mut self, posisi_ms: u64, sekarang_ms: u64) {
+        self.posisi_terakhir = posisi_ms;
+        self.sejak_ms = sekarang_ms;
+    }
+
+    /// `true` bila audio berstatus memutar dan data TIDAK sedang menunggu
+    /// jaringan (`!sedang_buffering`), namun posisi sama sekali tidak maju
+    /// selama >= [`BATAS_MACET_MS`] — tanda thread callback WASAPI/cpal mati
+    /// diam-diam (mis. terputus saat main game fullscreen) meski nama perangkat
+    /// masih sama.
+    pub fn stream_macet_lokal(
+        &self,
+        sekarang_ms: u64,
+        sedang_memutar: bool,
+        sedang_buffering: bool,
+    ) -> bool {
+        sedang_memutar
+            && !sedang_buffering
+            && sekarang_ms.saturating_sub(self.sejak_ms) >= BATAS_MACET_MS
+    }
+
     /// `true` bila stream yang terbuka sudah pasti/hampir pasti mati.
     ///
     /// - Perangkat yang dibuka tidak ada lagi di daftar → mati (dicabut).
@@ -225,5 +248,21 @@ mod tests {
         assert!(p.waktunya_periksa(0));
         assert!(!p.waktunya_periksa(JEDA_PERIKSA_MS - 1));
         assert!(p.waktunya_periksa(JEDA_PERIKSA_MS));
+    }
+
+    #[test]
+    fn macet_lokal_tanpa_buffering_terdeteksi_meski_nama_perangkat_sama() {
+        let mut p = Pantau::baru(Some("Headphones".into()), 0);
+        let d = daftar(&["Headphones"], Some("Headphones"));
+        // Posisi 0 tidak maju selama 3 detik saat Playing & bukan buffering.
+        assert!(!p.mati(0, 0, true, Some(&d)));
+        assert!(!p.stream_macet_lokal(2_000, true, false));
+        // Saat sedang buffering jaringan: TIDAK dianggap WASAPI mati.
+        assert!(!p.stream_macet_lokal(3_500, true, true));
+        // Bukan buffering & posisi macet >= 3 detik: WASAPI mati terdeteksi!
+        assert!(p.stream_macet_lokal(3_000, true, false));
+        // Reset saat lagu baru mulai -> timer kembali bersih.
+        p.reset_posisi(0, 3_000);
+        assert!(!p.stream_macet_lokal(4_000, true, false));
     }
 }

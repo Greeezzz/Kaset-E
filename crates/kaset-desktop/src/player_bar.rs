@@ -111,6 +111,7 @@ fn tombol_alat(
 pub fn render(root: &Root, _lebar_jendela: f32, cx: &mut Context<Root>) -> Div {
     let playing = matches!(root.audio_snap.status, PlaybackStatus::Playing);
     let resolving = root.resolving_track_id.is_some()
+        || root.audio_snap.buffering
         || matches!(root.audio_snap.status, PlaybackStatus::Loading)
         || root.ulang.sedang_menunggu()
         || root.autoplay_loading;

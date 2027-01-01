@@ -342,6 +342,7 @@ impl Root {
                     || next_snap.generation != root.audio_snap.generation;
                 let volume_changed = (next_snap.volume - root.audio_snap.volume).abs() > 0.001;
                 let loudness_changed = next_snap.loudness_db != root.audio_snap.loudness_db;
+                let buffering_changed = next_snap.buffering != root.audio_snap.buffering;
 
                 let mut sudah_skip_rusak = false;
                 if status_changed {
@@ -454,7 +455,11 @@ impl Root {
                 }
 
                 if !sudah_skip_rusak
-                    && (sec_changed || status_changed || volume_changed || loudness_changed)
+                    && (sec_changed
+                        || status_changed
+                        || volume_changed
+                        || loudness_changed
+                        || buffering_changed)
                 {
                     root.audio_snap = next_snap;
                     cx.notify();
@@ -1069,8 +1074,8 @@ impl Root {
             hapus_riwayat_rx: None,
             auth_boot: false,
             http_client: kaset_core::http_client::build_streaming_client(
-                Some(Duration::from_secs(60)),
-                Some(Duration::from_secs(10)),
+                Some(Duration::from_secs(15)),
+                Some(Duration::from_secs(8)),
             )
             .unwrap_or_else(|_| reqwest::Client::new()),
             prefetch: Arc::new(Mutex::new(kaset_core::prefetch::PrefetchCache::new())),
@@ -1226,6 +1231,7 @@ impl Root {
             self.animations_enabled,
             playing,
             self.resolving_track_id.is_some()
+                || self.audio_snap.buffering
                 || self.ulang.sedang_menunggu()
                 || self.autoplay_loading,
             self.auth.syncing,
