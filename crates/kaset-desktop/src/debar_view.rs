@@ -272,6 +272,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
             )
             .on_click(cx.listener(|this, _, _w, cx| {
                 this.debar.sub_tab = DebarSubTab::Chat;
+                this.debar.unread_count = 0;
                 cx.notify();
             })),
         )
@@ -307,7 +308,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
     // 3. Isi sub-tab aktif.
     match sub {
         DebarSubTab::Chat => wrap.child(render_chat(root, window, cx)),
-        DebarSubTab::Queue => wrap.child(render_shared_queue(root, &room, cx)),
+        DebarSubTab::Queue => wrap.child(render_shared_queue(root, &room, window, cx)),
         DebarSubTab::Members => wrap.child(render_members(root, &room)),
     }
 }
@@ -724,9 +725,11 @@ fn render_chat(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
 fn render_shared_queue(
     root: &Root,
     room: &kaset_core::debar::DebarRoom,
+    window: &Window,
     cx: &mut Context<Root>,
 ) -> Div {
     let can_add = root.debar.is_host || room.queue_open;
+    let search_focused = root.debar.queue_search_focus.is_focused(window);
     let mut wrap = div().w_full().flex().flex_col().gap_2().child(
         div()
             .w_full()
@@ -773,27 +776,330 @@ fn render_shared_queue(
     );
 
     if can_add {
-        wrap = wrap.child(
-            div()
-                .id("debar-add-current")
+        // Kotak cari lagu langsung di dalam tab Antrean Debar.
+        let search_row = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1p5()
+            .child(
+                div()
+                    .id("debar-q-search-field")
+                    .track_focus(&root.debar.queue_search_focus)
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h(px(32.0))
+                    .px_2p5()
+                    .rounded(theme::r_md())
+                    .bg(theme::panel_2())
+                    .border_1()
+                    .border_color(if search_focused {
+                        theme::accent()
+                    } else {
+                        theme::line()
+                    })
+                    .cursor_text()
+                    .flex()
+                    .items_center()
+                    .text_size(theme::ts_label())
+                    .font_family(theme::font_body())
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.debar.queue_search_focus.focus(window);
+                            this.debar
+                                .queue_search_caret
+                                .koreksi(&this.debar.queue_search_input);
+                            cx.notify();
+                        }),
+                    )
+                    .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        use crate::text_input::{self, Aksi};
+                        match text_input::kunci(
+                            &mut this.debar.queue_search_input,
+                            &mut this.debar.queue_search_caret,
+                            &ev.keystroke,
+                            120,
+                        ) {
+                            Aksi::Batal => {
+                                this.debar.queue_search_input.clear();
+                                this.debar.queue_search_caret = text_input::Caret::default();
+                                this.debar.queue_search_results.clear();
+                                this.root_focus.focus(window);
+                            }
+                            Aksi::Kirim => {
+                                this.debar_search_queue_tracks(cx);
+                                return;
+                            }
+                            Aksi::Salin(t) | Aksi::Potong(t) => {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                            }
+                            Aksi::Tempel => {
+                                if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                                    text_input::sisip(
+                                        &mut this.debar.queue_search_input,
+                                        &mut this.debar.queue_search_caret,
+                                        t.trim(),
+                                        120,
+                                    );
+                                }
+                            }
+                            Aksi::Berubah | Aksi::Diam => {}
+                        }
+                        cx.notify();
+                    }))
+                    .child(bidang_teks::isi(
+                        cx.entity().clone(),
+                        &root.debar.queue_search_input,
+                        root.debar.queue_search_caret,
+                        search_focused,
+                        Rc::clone(&root.debar.queue_search_tampil),
+                        root.bi("Cari lagu untuk antrean…", "Search track to queue…"),
+                        |r| {
+                            Some((
+                                &mut r.debar.queue_search_input,
+                                &mut r.debar.queue_search_caret,
+                            ))
+                        },
+                    )),
+            )
+            .when(!root.debar.queue_search_input.is_empty(), |el| {
+                el.child(
+                    div()
+                        .id("debar-q-search-clear")
+                        .flex_none()
+                        .w(px(28.0))
+                        .h(px(32.0))
+                        .rounded(theme::r_md())
+                        .bg(theme::panel_2())
+                        .hover(|s| s.bg(theme::panel_3()))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(theme::ts_label())
+                        .text_color(theme::muted())
+                        .on_click(cx.listener(|this, _, _w, cx| {
+                            this.debar.queue_search_input.clear();
+                            this.debar.queue_search_caret = crate::text_input::Caret::default();
+                            this.debar.queue_search_results.clear();
+                            this.debar.queue_search_loading = false;
+                            cx.notify();
+                        }))
+                        .child("×"),
+                )
+            })
+            .child(
+                div()
+                    .id("debar-q-search-go")
+                    .flex_none()
+                    .h(px(32.0))
+                    .px_2p5()
+                    .rounded(theme::r_md())
+                    .bg(theme::accent())
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(theme::ts_label())
+                    .font_family(theme::font_body())
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme::accent_ink())
+                    .hover(|s| s.opacity(0.9))
+                    .on_click(cx.listener(|this, _, _w, cx| {
+                        this.debar_search_queue_tracks(cx);
+                    }))
+                    .child(root.bi("Cari", "Find")),
+            );
+
+        wrap = wrap.child(search_row);
+
+        if root.debar.queue_search_loading {
+            wrap = wrap.child(
+                div()
+                    .w_full()
+                    .px_2()
+                    .py_1()
+                    .text_size(px(11.0))
+                    .font_family(theme::font_body())
+                    .text_color(theme::muted())
+                    .child(root.bi("Mencari lagu…", "Searching tracks…")),
+            );
+        } else if !root.debar.queue_search_results.is_empty() {
+            let mut list_box = div()
                 .w_full()
-                .h(px(32.0))
+                .p_2()
                 .rounded(theme::r_md())
-                .bg(theme::accent())
-                .cursor_pointer()
+                .bg(theme::panel_2())
                 .flex()
-                .items_center()
-                .justify_center()
-                .text_size(theme::ts_label())
-                .font_family(theme::font_body())
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme::accent_ink())
-                .hover(|s| s.opacity(0.9))
-                .on_click(cx.listener(|this, _, _w, cx| {
-                    this.debar_enqueue_current_track(cx);
-                }))
-                .child(root.bi("+ Tambah Lagu Aktif", "+ Queue Current Track")),
-        );
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(px(10.0))
+                        .font_family(theme::font_body())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::muted())
+                        .child(root.bi(
+                            "Hasil pencarian · klik + untuk antrekan",
+                            "Search results · click + to queue",
+                        )),
+                );
+            for (idx, trk) in root.debar.queue_search_results.iter().enumerate() {
+                let row_clone = trk.clone();
+                list_box = list_box.child(
+                    div()
+                        .w_full()
+                        .px_2()
+                        .py_1()
+                        .rounded(theme::r_sm())
+                        .bg(theme::panel())
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .font_family(theme::font_body())
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme::ink())
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .line_clamp(1)
+                                        .child(SharedString::from(trk.title.clone())),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .font_family(theme::font_body())
+                                        .text_color(theme::muted())
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .line_clamp(1)
+                                        .child(SharedString::from(trk.artist.clone())),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("debar-qres-add-{idx}")))
+                                .flex_none()
+                                .h(px(24.0))
+                                .px_2()
+                                .rounded(theme::r_pill())
+                                .bg(theme::accent())
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme::accent_ink())
+                                .hover(|s| s.opacity(0.9))
+                                .on_click(cx.listener(move |this, _, _w, cx| {
+                                    this.debar_enqueue_track(row_clone.clone(), cx);
+                                }))
+                                .child("+"),
+                        ),
+                );
+            }
+            wrap = wrap.child(list_box);
+        } else if root.debar.queue_search_input.trim().is_empty() && !root.home_recent.is_empty() {
+            // Quick-pick 4 lagu terakhir dari riwayat pengguna.
+            let mut qp = div()
+                .w_full()
+                .p_2()
+                .rounded(theme::r_md())
+                .bg(theme::panel_2())
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(px(10.0))
+                        .font_family(theme::font_body())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::muted())
+                        .child(root.bi(
+                            "Tambah cepat (baru diputar) · atau klik ••• pada lagu mana saja",
+                            "Quick add (recent) · or use ••• on any track",
+                        )),
+                );
+            for (idx, trk) in root.home_recent.iter().take(4).enumerate() {
+                let row_clone = trk.clone();
+                qp = qp.child(
+                    div()
+                        .w_full()
+                        .px_2()
+                        .py_1()
+                        .rounded(theme::r_sm())
+                        .bg(theme::panel())
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .font_family(theme::font_body())
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme::ink())
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .line_clamp(1)
+                                        .child(SharedString::from(trk.title.clone())),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .font_family(theme::font_body())
+                                        .text_color(theme::muted())
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .line_clamp(1)
+                                        .child(SharedString::from(trk.artist.clone())),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("debar-qp-add-{idx}")))
+                                .flex_none()
+                                .h(px(22.0))
+                                .px_2()
+                                .rounded(theme::r_pill())
+                                .bg(theme::panel_3())
+                                .hover(|s| s.bg(theme::accent()).text_color(theme::accent_ink()))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme::ink())
+                                .on_click(cx.listener(move |this, _, _w, cx| {
+                                    this.debar_enqueue_track(row_clone.clone(), cx);
+                                }))
+                                .child("+"),
+                        ),
+                );
+            }
+            wrap = wrap.child(qp);
+        }
     }
 
     if room.queue.is_empty() {

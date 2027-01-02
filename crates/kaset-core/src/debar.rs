@@ -17,10 +17,11 @@ use crate::auth::{SUPABASE_ANON_KEY, SUPABASE_URL};
 use crate::clock;
 use crate::http_client;
 
-/// Batas drift yang diabaikan agar pemutaran tidak tersendat.
-pub const DRIFT_IGNORE_MS: u64 = 350;
+/// Batas drift yang diabaikan agar pemutaran tidak tersendat / re-buffer
+/// (memperhitungkan resolusi header HTTP `Date` 1 detik + jitter jaringan).
+pub const DRIFT_IGNORE_MS: u64 = 1_200;
 /// Ambang drift besar yang memicu hard seek & banner RESYNC.
-pub const DRIFT_HARD_MS: u64 = 1_800;
+pub const DRIFT_HARD_MS: u64 = 3_200;
 /// Maksimal kompensasi transit jaringan agar paket basi tidak melompat jauh.
 const MAX_TRANSIT_COMP_MS: i64 = 15_000;
 /// Batas ring buffer obrolan di RAM.
@@ -746,20 +747,23 @@ mod tests {
         let target = target_position_ms(&r, 1_700_000_000_500);
         assert_eq!(target, 60_500);
 
-        // Zona 1: <= 350ms -> abaikan
+        // Zona 1: <= 1200ms -> abaikan
         assert_eq!(evaluate_drift(60_300, target), (200, DriftAction::Ignore));
-        assert_eq!(evaluate_drift(60_850, target), (-350, DriftAction::Ignore));
-
-        // Zona 2: 351..=1800ms -> soft seek
         assert_eq!(
-            evaluate_drift(59_500, target),
-            (1_000, DriftAction::SoftSeek(60_500))
+            evaluate_drift(61_700, target),
+            (-1_200, DriftAction::Ignore)
         );
 
-        // Zona 3: > 1800ms -> hard seek
+        // Zona 2: 1201..=3200ms -> soft seek
         assert_eq!(
-            evaluate_drift(57_000, target),
-            (3_500, DriftAction::HardSeek(60_500))
+            evaluate_drift(58_500, target),
+            (2_000, DriftAction::SoftSeek(60_500))
+        );
+
+        // Zona 3: > 3200ms -> hard seek
+        assert_eq!(
+            evaluate_drift(56_500, target),
+            (4_000, DriftAction::HardSeek(60_500))
         );
 
         // Saat Host jeda, target tetap di host_pos_ms tanpa kompensasi waktu.

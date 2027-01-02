@@ -286,6 +286,9 @@ fun ArtistSheet(
             onUnduh = aksiUnduh,
             onBatalUnduh = aksiBatal,
             onHapusUnduhan = aksiBatal,
+            onAddToDebar = if (model.debarBisaTambahAntrean()) {
+                { model.debarTambahLagu(menu) }
+            } else null,
             laguAktif = state.videoId == menu.videoId,
         )
     }

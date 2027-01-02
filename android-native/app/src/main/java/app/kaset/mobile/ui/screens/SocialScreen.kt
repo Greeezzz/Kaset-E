@@ -151,11 +151,12 @@ fun SocialScreen(
                     modifier = Modifier.weight(1f),
                 )
                 val debarAktif = model.debarRoom != null
+                val unread = model.debarUnreadCount
                 KasetChip(
-                    teks = if (debarAktif) {
-                        "● Debar ${model.debarListenerCount()}"
-                    } else {
-                        "Debar"
+                    teks = when {
+                        debarAktif && unread > 0 -> "● Debar ${model.debarListenerCount()} · +$unread"
+                        debarAktif -> "● Debar ${model.debarListenerCount()}"
+                        else -> "Debar"
                     },
                     aktif = debarAktif,
                     onClick = { model.bukaDebar() },

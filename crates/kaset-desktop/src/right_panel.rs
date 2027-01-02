@@ -120,6 +120,9 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
         .on_click(cx.listener(|this, _, _w, cx| {
             this.right_now_playing = false;
             this.panel_tab = crate::queue_panel::PanelTab::Debar;
+            if this.debar.sub_tab == crate::debar_state::DebarSubTab::Chat {
+                this.debar.unread_count = 0;
+            }
             cx.notify();
         }))
         .when(debar_live, |el| {
@@ -129,6 +132,28 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
             SharedString::from(format!("Debar {debar_count}"))
         } else {
             SharedString::from("Debar")
+        })
+        .when(root.debar.unread_count > 0 && !is_debar, |el| {
+            el.child(
+                div()
+                    .px_1()
+                    .min_w(px(16.0))
+                    .h(px(16.0))
+                    .rounded_full()
+                    .bg(theme::accent())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(10.0))
+                    .font_family(theme::font_mono())
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme::accent_ink())
+                    .child(SharedString::from(if root.debar.unread_count > 9 {
+                        "9+".to_string()
+                    } else {
+                        root.debar.unread_count.to_string()
+                    })),
+            )
         });
 
     let header = div()

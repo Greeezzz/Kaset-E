@@ -256,14 +256,23 @@ class KasetAppModel(
         private set
     var debarError by mutableStateOf<String?>(null)
         private set
+    var debarQueueSearchResults by mutableStateOf<List<AndroidTrack>>(emptyList())
+        private set
+    var debarQueueSearching by mutableStateOf(false)
+        private set
+    var debarUnreadCount by mutableStateOf(0)
+        private set
 
     private var debarLoopJob: Job? = null
+    private var debarQueueSearchJob: Job? = null
     private var debarLastMsgId: Long = 0L
     private var debarSeq: Long = 1L
     private var debarLastPushHash: String = ""
     private var debarLastPushAtMs: Long = 0L
     private var debarLastHeartbeatAtMs: Long = 0L
     private var debarLastSeekAtMs: Long = 0L
+    private var debarLastTrackSwitchAtMs: Long = 0L
+    private var debarInitialSeekDone: Boolean = false
     private var debarLastSyncedVideoId: String? = null
     private var debarLastTargetPosMs: Long = 0L
 
@@ -1877,6 +1886,7 @@ class KasetAppModel(
 
     fun bukaDebar() {
         debarError = null
+        debarUnreadCount = 0
         debarSheetOpen = true
     }
 
@@ -1884,12 +1894,21 @@ class KasetAppModel(
         debarSheetOpen = false
     }
 
+    fun debarTandaiDibaca() {
+        debarUnreadCount = 0
+    }
+
+    fun debarBisaTambahAntrean(): Boolean =
+        debarRoom?.let { debarIsHost || it.queueOpen } == true
+
     fun debarListenerCount(): Int =
         if (debarMembers.isNotEmpty()) debarMembers.size else if (debarRoom != null) 1 else 0
 
     private fun resetDebarLocal() {
         debarLoopJob?.cancel()
         debarLoopJob = null
+        debarQueueSearchJob?.cancel()
+        debarQueueSearchJob = null
         debarRoom = null
         debarMembers = emptyList()
         debarMessages = emptyList()
@@ -1898,12 +1917,17 @@ class KasetAppModel(
         debarLastDriftMs = 0L
         debarBusy = false
         debarError = null
+        debarQueueSearchResults = emptyList()
+        debarQueueSearching = false
+        debarUnreadCount = 0
         debarLastMsgId = 0L
         debarSeq = 1L
         debarLastPushHash = ""
         debarLastPushAtMs = 0L
         debarLastHeartbeatAtMs = 0L
         debarLastSeekAtMs = 0L
+        debarLastTrackSwitchAtMs = 0L
+        debarInitialSeekDone = false
         debarLastSyncedVideoId = null
         debarLastTargetPosMs = 0L
     }
@@ -2031,26 +2055,80 @@ class KasetAppModel(
         }
     }
 
-    fun debarTambahLaguAktif() {
+    fun debarTambahLagu(track: AndroidTrack) {
         val room = debarRoom ?: return
-        val st = PlaybackStateHolder.state.value
-        val vid = st.videoId ?: return
-        val title = st.title.ifBlank { "Tanpa Judul" }
-        val artist = st.artist.ifBlank { "—" }
-        val dur = st.durationMs.takeIf { it > 0L }
+        if (!debarIsHost && !room.queueOpen) {
+            laporPesan(I18n.p("Antrean dikunci oleh Host.", "Queue is locked by the host."))
+            return
+        }
+        val title = track.title.ifBlank { "Tanpa Judul" }
+        val artist = track.artist.ifBlank { "—" }
+        val dur = track.durationMs?.takeIf { it > 0L }
         val gen = authGen
         scope.launch {
-            repo.debarEnqueueTrack(room.code, vid, title, artist, dur)
+            repo.debarEnqueueTrack(room.code, track.videoId, title, artist, dur)
                 .onSuccess { updatedQueue ->
                     if (gen != authGen || debarRoom?.code != room.code) return@onSuccess
                     debarRoom = debarRoom?.copy(queue = updatedQueue)
-                    laporPesan(I18n.p("Ditambahkan ke antrean Debar", "Added to Debar queue"))
+                    laporPesan(
+                        I18n.p(
+                            "\"$title\" masuk antrean Debar",
+                            "Added \"$title\" to Debar queue",
+                        ),
+                    )
+                }
+                .onFailure {
+                    if (gen != authGen) return@onFailure
+                    debarError = pesanError(it)
+                    laporPesan(pesanError(it))
+                }
+        }
+    }
+
+    fun debarTambahLaguAktif() {
+        val st = PlaybackStateHolder.state.value
+        val vid = st.videoId ?: return
+        debarTambahLagu(
+            AndroidTrack(
+                videoId = vid,
+                title = st.title.ifBlank { "Tanpa Judul" },
+                artist = st.artist.ifBlank { "—" },
+                album = null,
+                durationMs = st.durationMs.takeIf { it > 0L },
+                coverKey = vid,
+                coverUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
+            ),
+        )
+    }
+
+    fun debarCariLaguAntrean(query: String) {
+        val bersih = query.trim()
+        debarQueueSearchJob?.cancel()
+        if (bersih.isEmpty()) {
+            debarQueueSearchResults = emptyList()
+            debarQueueSearching = false
+            return
+        }
+        val gen = authGen
+        debarQueueSearching = true
+        debarQueueSearchJob = scope.launch {
+            repo.search(bersih)
+                .onSuccess { list ->
+                    if (gen != authGen) return@onSuccess
+                    debarQueueSearchResults = list.take(6)
                 }
                 .onFailure {
                     if (gen != authGen) return@onFailure
                     debarError = pesanError(it)
                 }
+            if (gen == authGen) debarQueueSearching = false
         }
+    }
+
+    fun debarBersihkanCariAntrean() {
+        debarQueueSearchJob?.cancel()
+        debarQueueSearchResults = emptyList()
+        debarQueueSearching = false
     }
 
     fun debarHostPutarAntrean(uid: String) {
@@ -2148,9 +2226,20 @@ class KasetAppModel(
                 val now = System.currentTimeMillis()
                 val curRoom = debarRoom ?: break
 
-                // Host mendorong perubahan lagu/jeda/posisi atau keepalive setiap 8 detik.
+                // Host: auto-next lagu pertama dari Antrean Debar saat lagu aktif habis,
+                // lalu dorong perubahan lagu/jeda/posisi atau keepalive setiap 8 detik.
                 if (debarIsHost) {
                     val st = PlaybackStateHolder.state.value
+                    val laguHabis = !st.isPlaying &&
+                        !st.isBuffering &&
+                        !st.isResolving &&
+                        st.durationMs > 0L &&
+                        st.positionMs >= st.durationMs - 1_500L &&
+                        st.repeatMode != "one"
+                    if (laguHabis && curRoom.queue.isNotEmpty()) {
+                        debarHostPutarAntrean(curRoom.queue.first().uid)
+                        continue
+                    }
                     val posBucket = st.positionMs / 5_000L
                     val hash = "${st.videoId}|${st.isPlaying}|${curRoom.queueOpen}|${curRoom.queue.size}|$posBucket"
                     val perluPush = hash != debarLastPushHash || (now - debarLastPushAtMs) >= 8_000L
@@ -2185,16 +2274,33 @@ class KasetAppModel(
                             )
                             return@onSuccess
                         }
+                        val prevQueueSize = debarRoom?.queue?.size ?: 0
                         debarRoom = snap.room
                         debarMembers = snap.members
                         debarLastTargetPosMs = snap.targetPosMs
                         debarError = null
+                        if (debarIsHost && snap.room.queue.size > prevQueueSize) {
+                            val baruItem = snap.room.queue.lastOrNull()
+                            if (baruItem != null) {
+                                laporPesan(
+                                    I18n.p(
+                                        "Antrean Debar baru: ${baruItem.title} (+${baruItem.addedBy})",
+                                        "New Debar request: ${baruItem.title} (+${baruItem.addedBy})",
+                                    ),
+                                )
+                            }
+                        }
                         if (snap.newMessages.isNotEmpty()) {
+                            val myUid = auth?.userId.orEmpty()
                             val existingIds = debarMessages.mapTo(HashSet()) { it.id }
                             val baru = snap.newMessages.filter { existingIds.add(it.id) }
                             if (baru.isNotEmpty()) {
                                 debarMessages = (debarMessages + baru).takeLast(100)
                                 debarLastMsgId = maxOf(debarLastMsgId, baru.maxOf { it.id })
+                                if (!debarSheetOpen) {
+                                    val dariTeman = baru.count { it.userId != myUid }
+                                    if (dariTeman > 0) debarUnreadCount += dariTeman
+                                }
                             }
                         }
                         if (debarIsHost) {
@@ -2219,8 +2325,11 @@ class KasetAppModel(
             debarLastDriftMs = 0L
             return
         }
+        val now = System.currentTimeMillis()
         if (st.videoId != hostVid) {
-            if (debarLastSyncedVideoId != hostVid || !st.isResolving) {
+            val bolehGanti = debarLastSyncedVideoId != hostVid ||
+                (!st.isResolving && (now - debarLastTrackSwitchAtMs) >= 6_000L)
+            if (bolehGanti) {
                 val track = AndroidTrack(
                     videoId = hostVid,
                     title = room.trackTitle?.takeIf { it.isNotBlank() } ?: "Lagu Debar",
@@ -2231,33 +2340,58 @@ class KasetAppModel(
                     coverUrl = "https://i.ytimg.com/vi/$hostVid/hqdefault.jpg",
                 )
                 debarLastSyncedVideoId = hostVid
+                debarLastTrackSwitchAtMs = now
+                debarInitialSeekDone = false
+                debarLastSeekAtMs = 0L
                 playback.playQueue(listOf(track), 0)
             }
             debarConn = "DRIFT"
             debarLastDriftMs = targetPosMs
             return
         }
-        if (st.isResolving) return
+        // Jangan pernah kirim toggle/seek saat ExoPlayer masih resolve atau buffering
+        // agar tidak memicu re-stream berulang di tengah lagu.
+        if (st.isResolving || st.isBuffering || st.status == "idle") return
 
         if (!room.isPlaying) {
             if (st.isPlaying) playback.playPause()
             debarConn = "PAUSED"
             debarLastDriftMs = 0L
             return
-        } else if (!st.isPlaying && !st.isBuffering) {
+        } else if (!st.isPlaying) {
             playback.playPause()
+            return
+        }
+
+        // Lompatan awal tepat sekali setelah bergabung / ganti lagu bila Host sudah jauh berjalan.
+        if (!debarInitialSeekDone) {
+            debarInitialSeekDone = true
+            val awalEval = repo.debarEvaluateDrift(st.positionMs, targetPosMs)
+            if (kotlin.math.abs(awalEval.signedDriftMs) > 2_000L) {
+                debarLastSeekAtMs = now
+                debarLastDriftMs = awalEval.signedDriftMs
+                debarConn = "DRIFT"
+                playback.seekTo(awalEval.seekTargetMs)
+                return
+            }
         }
 
         val eval = repo.debarEvaluateDrift(st.positionMs, targetPosMs)
         debarLastDriftMs = eval.signedDriftMs
-        if (eval.action == "ignore") {
-            debarConn = "SYNC"
-        } else {
-            debarConn = "DRIFT"
-            val now = System.currentTimeMillis()
-            if (now - debarLastSeekAtMs >= 5_000L) {
-                debarLastSeekAtMs = now
-                playback.seekTo(eval.seekTargetMs)
+        // Di Android ExoPlayer, seekTo() mengosongkan buffer & membuka HTTP range
+        // baru (terasa seperti mulai stream ulang). Maka soft drift (<=3.2 detik)
+        // dibiarkan mengalir mulus, dan auto-seek hanya jalan saat hard drift (>3.2 detik)
+        // dengan cooldown 12 detik.
+        when (eval.action) {
+            "ignore", "soft" -> {
+                debarConn = "SYNC"
+            }
+            else -> {
+                debarConn = "DRIFT"
+                if ((now - debarLastSeekAtMs) >= 12_000L && (now - debarLastTrackSwitchAtMs) >= 5_000L) {
+                    debarLastSeekAtMs = now
+                    playback.seekTo(eval.seekTargetMs)
+                }
             }
         }
     }

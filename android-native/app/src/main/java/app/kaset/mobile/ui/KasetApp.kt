@@ -732,6 +732,9 @@ fun KasetApp() {
                     walkman = false
                     model.bukaArtis(menuW.artist)
                 },
+                onAddToDebar = if (model.debarBisaTambahAntrean()) {
+                    { model.debarTambahLagu(menuW) }
+                } else null,
                 laguAktif = state.videoId == menuW.videoId,
             )
         }

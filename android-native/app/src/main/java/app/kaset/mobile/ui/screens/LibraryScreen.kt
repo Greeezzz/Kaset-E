@@ -777,6 +777,9 @@ fun PlaylistDetailScreen(
             onBatalUnduh = aksiBatal,
             onHapusUnduhan = aksiBatal,
             onArtis = { model.bukaArtis(menu.artist) },
+            onAddToDebar = if (model.debarBisaTambahAntrean()) {
+                { model.debarTambahLagu(menu) }
+            } else null,
             onRemoveFromPlaylist = {
                 model.hapusLaguDariPlaylist(playlist.id, menu.videoId)
                 versi++

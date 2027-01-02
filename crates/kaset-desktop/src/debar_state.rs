@@ -27,7 +27,7 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
 /// Interval detak sinkronisasi Host bila tidak ada perubahan mendadak.
 const HOST_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(4);
 /// Jeda minimum antar koreksi seek otomatis pendengar agar tidak stuttering.
-const AUTO_SEEK_COOLDOWN: Duration = Duration::from_secs(4);
+const AUTO_SEEK_COOLDOWN: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DebarConn {
@@ -77,6 +77,10 @@ pub enum DebarEvent {
         room_code: String,
         result: Result<DebarMessage, String>,
     },
+    QueueSearchResult {
+        gen: u64,
+        result: Result<Vec<TrackRow>, String>,
+    },
 }
 
 pub struct DebarState {
@@ -112,6 +116,16 @@ pub struct DebarState {
     pub chat_caret: text_input::Caret,
     pub chat_focus: FocusHandle,
     pub chat_tampil: Rc<bidang_teks::Keadaan>,
+    /// Pencarian lagu cepat di dalam sub-tab Antrean Debar.
+    pub queue_search_input: String,
+    pub queue_search_caret: text_input::Caret,
+    pub queue_search_focus: FocusHandle,
+    pub queue_search_tampil: Rc<bidang_teks::Keadaan>,
+    pub queue_search_results: Vec<TrackRow>,
+    pub queue_search_loading: bool,
+    queue_search_gen: u64,
+    /// Jumlah pesan obrolan baru yang belum dilihat (badge pada tab Debar).
+    pub unread_count: usize,
     /// Penjaga rate-limit chat & antrean.
     pub rate: RateGuard,
     // Penjadwal internal (tanpa spam jaringan).
@@ -149,6 +163,14 @@ impl DebarState {
             chat_caret: text_input::Caret::default(),
             chat_focus: cx.focus_handle(),
             chat_tampil: Default::default(),
+            queue_search_input: String::new(),
+            queue_search_caret: text_input::Caret::default(),
+            queue_search_focus: cx.focus_handle(),
+            queue_search_tampil: Default::default(),
+            queue_search_results: Vec::new(),
+            queue_search_loading: false,
+            queue_search_gen: 0,
+            unread_count: 0,
             rate: RateGuard::default(),
             poll_in_flight: false,
             push_in_flight: false,
@@ -187,6 +209,11 @@ impl DebarState {
         self.last_host_sig = None;
         self.last_auto_seek = None;
         self.host_seq = 1;
+        self.queue_search_input.clear();
+        self.queue_search_caret = text_input::Caret::default();
+        self.queue_search_results.clear();
+        self.queue_search_loading = false;
+        self.unread_count = 0;
     }
 
     /// Ringkasan singkat untuk Discord RPC saat berada di ruang Debar aktif.
@@ -501,8 +528,17 @@ impl Root {
         }
     }
 
-    /// Tambahkan lagu yang sedang dipilih/diputar ke antrean bersama Debar.
-    pub(crate) fn debar_enqueue_current_track(&mut self, cx: &mut Context<Self>) {
+    /// Apakah pengguna saat ini diizinkan menambah lagu ke antrean bersama Debar.
+    pub(crate) fn debar_can_enqueue(&self) -> bool {
+        self.debar
+            .room
+            .as_ref()
+            .is_some_and(|r| self.debar.is_host || r.queue_open)
+    }
+
+    /// Tambahkan lagu tertentu (dari pencarian Debar, quick-pick, atau menu `•••`)
+    /// ke antrean bersama Debar tanpa mengganggu lagu yang sedang diputar.
+    pub(crate) fn debar_enqueue_track(&mut self, trk: TrackRow, cx: &mut Context<Self>) {
         let Some(room) = self.debar.room.clone() else {
             return;
         };
@@ -514,17 +550,6 @@ impl Root {
             cx.notify();
             return;
         }
-        let Some(trk) = self.selected_track.clone() else {
-            self.show_toast(
-                self.bi(
-                    "Pilih atau putar lagu dulu untuk ditambahkan ke antrean Debar.",
-                    "Select or play a track first to add to the Debar queue.",
-                ),
-                ToastKind::Info,
-            );
-            cx.notify();
-            return;
-        };
         if !self.debar.rate.allow_queue(Instant::now()) {
             self.show_toast(
                 self.bi(
@@ -565,6 +590,85 @@ impl Root {
                 result: res,
             });
         });
+        cx.notify();
+    }
+
+    /// Tambahkan lagu yang sedang dipilih/diputar ke antrean bersama Debar.
+    #[allow(dead_code)]
+    pub(crate) fn debar_enqueue_current_track(&mut self, cx: &mut Context<Self>) {
+        let Some(trk) = self.selected_track.clone() else {
+            self.show_toast(
+                self.bi(
+                    "Pilih atau putar lagu dulu untuk ditambahkan ke antrean Debar.",
+                    "Select or play a track first to add to the Debar queue.",
+                ),
+                ToastKind::Info,
+            );
+            cx.notify();
+            return;
+        };
+        self.debar_enqueue_track(trk, cx);
+    }
+
+    /// Cari lagu cepat langsung dari dalam tab Antrean Debar.
+    pub(crate) fn debar_search_queue_tracks(&mut self, cx: &mut Context<Self>) {
+        let q = self.debar.queue_search_input.trim().to_string();
+        if q.is_empty() {
+            self.debar.queue_search_results.clear();
+            self.debar.queue_search_loading = false;
+            cx.notify();
+            return;
+        }
+        self.debar.queue_search_gen = self.debar.queue_search_gen.wrapping_add(1);
+        let gen = self.debar.queue_search_gen;
+        self.debar.queue_search_loading = true;
+        let state = std::sync::Arc::clone(&self.state);
+        let tx = self.debar.tx.clone();
+        cx.notify();
+
+        self.rt.spawn(async move {
+            if !state.catalog_is_live() {
+                state.upgrade_catalog().await;
+            }
+            let res = state
+                .catalog()
+                .search(&q)
+                .await
+                .map(|r| {
+                    r.tracks
+                        .into_iter()
+                        .take(6)
+                        .map(|t| TrackRow::from_track(&t))
+                        .collect()
+                })
+                .map_err(|e| e.to_string());
+            let _ = tx.send(DebarEvent::QueueSearchResult { gen, result: res });
+        });
+    }
+
+    /// Host mengambil lagu teratas dari antrean bersama Debar (dipakai auto-next).
+    pub(crate) fn debar_host_pop_next_queued(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<TrackRow> {
+        if !self.debar.is_host {
+            return None;
+        }
+        let item = self.debar.room.as_mut().and_then(|r| {
+            if r.queue.is_empty() {
+                None
+            } else {
+                Some(r.queue.remove(0))
+            }
+        })?;
+        self.debar.last_host_push = None;
+        cx.notify();
+        Some(TrackRow {
+            video_id: item.video_id,
+            title: item.title,
+            artist: item.artist,
+            duration_ms: item.duration_ms,
+        })
     }
 
     /// Host memutar langsung satu lagu dari antrean bersama lalu menghapusnya dari antrean.
@@ -745,8 +849,9 @@ impl Root {
             return;
         }
 
-        // Jangan mengganggu saat stream sedang resolving/loading.
+        // Jangan mengganggu saat stream sedang resolving/loading/buffering.
         if self.resolving_track_id.is_some()
+            || self.audio_snap.buffering
             || matches!(self.audio_snap.status, PlaybackStatus::Loading)
         {
             return;
@@ -924,6 +1029,22 @@ impl Root {
                                 continue;
                             }
                             self.debar.members = snap.members;
+                            let my_uid = self
+                                .auth
+                                .session
+                                .as_ref()
+                                .map(|s| s.user_id.as_str())
+                                .unwrap_or("");
+                            let sedang_lihat_chat = self.panel_open
+                                && !self.right_now_playing
+                                && self.panel_tab == crate::queue_panel::PanelTab::Debar
+                                && self.debar.sub_tab == DebarSubTab::Chat;
+                            let mut baru_dari_teman = 0usize;
+                            for m in &snap.new_messages {
+                                if m.id > self.debar.last_msg_id && m.user_id != my_uid {
+                                    baru_dari_teman += 1;
+                                }
+                            }
                             if let Some(last) = snap.new_messages.last() {
                                 self.debar.last_msg_id = self.debar.last_msg_id.max(last.id);
                             }
@@ -931,13 +1052,35 @@ impl Root {
                                 &mut self.debar.messages,
                                 snap.new_messages,
                             );
+                            if !sedang_lihat_chat && baru_dari_teman > 0 {
+                                self.debar.unread_count =
+                                    self.debar.unread_count.saturating_add(baru_dari_teman);
+                            }
                             if self.debar.is_host {
                                 // Hormati lagu yang ditambahkan pendengar ke antrean bersama.
+                                let mut ada_request_baru: Option<String> = None;
                                 if let Some(cur) = self.debar.room.as_mut() {
                                     if snap.room.seq > cur.seq {
+                                        if snap.room.queue.len() > cur.queue.len() {
+                                            if let Some(last_item) = snap.room.queue.last() {
+                                                ada_request_baru = Some(format!(
+                                                    "{} (+{})",
+                                                    last_item.title, last_item.added_by
+                                                ));
+                                            }
+                                        }
                                         cur.queue = snap.room.queue;
                                         cur.seq = snap.room.seq;
                                     }
+                                }
+                                if let Some(info) = ada_request_baru {
+                                    self.show_toast(
+                                        format!(
+                                            "{}: {info}",
+                                            self.bi("Antrean Debar baru", "New Debar request")
+                                        ),
+                                        ToastKind::Info,
+                                    );
                                 }
                                 self.debar.conn = DebarConn::Sync;
                             } else {
@@ -1017,6 +1160,17 @@ impl Root {
                             self.debar.last_msg_id = self.debar.last_msg_id.max(msg.id);
                             debar::append_messages_capped(&mut self.debar.messages, vec![msg]);
                         }
+                        Err(e) => self.show_toast(e, ToastKind::Danger),
+                    }
+                    changed = true;
+                }
+                DebarEvent::QueueSearchResult { gen, result } => {
+                    if gen != self.debar.queue_search_gen {
+                        continue;
+                    }
+                    self.debar.queue_search_loading = false;
+                    match result {
+                        Ok(rows) => self.debar.queue_search_results = rows,
                         Err(e) => self.show_toast(e, ToastKind::Danger),
                     }
                     changed = true;

@@ -529,7 +529,9 @@ fn render_track_menu(
 ) -> Stateful<Div> {
     let t1 = track.clone();
     let t2 = track.clone();
+    let t_debar = track.clone();
     let t3 = track.clone();
+    let debar_can_add = root.debar_can_enqueue();
     let artis_menu = track.artist.clone();
     let title = track.title.clone();
     let mut c = context_menu_card("track-context-menu")
@@ -575,6 +577,24 @@ fn render_track_menu(
                         this.close_overlay(cx);
                     },
                 ))
+                .when(debar_can_add, |el| {
+                    el.child(ui::tombol_kb(
+                        menu_item(
+                            "tm-debar-add",
+                            "plus",
+                            root.bi("Tambah ke Antrean Debar", "Add to Debar Queue"),
+                            false,
+                        ),
+                        root,
+                        ui::Lapisan::Modal,
+                        ui::Ukur::MENU,
+                        cx,
+                        move |this, _window, cx| {
+                            this.debar_enqueue_track(t_debar.clone(), cx);
+                            this.close_overlay(cx);
+                        },
+                    ))
+                })
                 .child(ui::tombol_kb(
                     menu_item(
                         "tm-picker",

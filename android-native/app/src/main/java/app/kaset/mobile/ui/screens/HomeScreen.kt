@@ -507,6 +507,9 @@ fun HomeScreen(
             onHapusUnduhan = aksiBatal,
             onRelated = { onOpenRelated(menu) },
             onArtis = { model.bukaArtis(menu.artist) },
+            onAddToDebar = if (model.debarBisaTambahAntrean()) {
+                { model.debarTambahLagu(menu) }
+            } else null,
             laguAktif = state.videoId == menu.videoId,
         )
     }

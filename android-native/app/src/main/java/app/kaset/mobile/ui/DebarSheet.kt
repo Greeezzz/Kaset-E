@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,7 +74,12 @@ fun DebarSheet(
     val loggedIn = model.auth?.loggedIn == true
     var joinInput by remember { mutableStateOf("") }
     var chatInput by remember { mutableStateOf("") }
+    var queueSearchInput by remember { mutableStateOf("") }
     var subTab by remember { mutableStateOf("CHAT") }
+
+    LaunchedEffect(subTab) {
+        if (subTab == "CHAT") model.debarTandaiDibaca()
+    }
 
     fun copyCode(code: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -481,21 +487,157 @@ fun DebarSheet(
                     }
                     Spacer(Modifier.height(8.dp))
                     if (model.debarIsHost || room.queueOpen) {
-                        KasetButton(
-                            I18n.p("+ Tambah Lagu Aktif", "+ Queue Current Track"),
-                            onClick = { model.debarTambahLaguAktif() },
-                            aksen = true,
-                            kecil = true,
-                            enabled = state.videoId != null,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            KasetTextField(
+                                nilai = queueSearchInput,
+                                onNilai = {
+                                    queueSearchInput = it
+                                    if (it.isBlank()) model.debarBersihkanCariAntrean()
+                                },
+                                placeholder = I18n.p("Cari lagu untuk antrean…", "Search track to queue…"),
+                                imeAction = ImeAction.Done,
+                                onIme = {
+                                    if (queueSearchInput.isNotBlank()) {
+                                        model.debarCariLaguAntrean(queueSearchInput)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (queueSearchInput.isNotEmpty()) {
+                                KasetChip(
+                                    teks = "×",
+                                    onClick = {
+                                        queueSearchInput = ""
+                                        model.debarBersihkanCariAntrean()
+                                    },
+                                )
+                            }
+                            KasetButton(
+                                I18n.p("Cari", "Find"),
+                                onClick = { model.debarCariLaguAntrean(queueSearchInput) },
+                                aksen = true,
+                                kecil = true,
+                                enabled = queueSearchInput.isNotBlank() && !model.debarQueueSearching,
+                            )
+                        }
                         Spacer(Modifier.height(8.dp))
+                    }
+                    val quickPicks = remember(model.recents, model.likedTracks) {
+                        if (model.recents.isNotEmpty()) model.recents.take(4) else model.likedTracks.take(4)
                     }
                     LazyColumn(
                         Modifier.weight(1f),
                         contentPadding = PaddingValues(bottom = 20.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        if (model.debarIsHost || room.queueOpen) {
+                            if (model.debarQueueSearching) {
+                                item(key = "q_searching") {
+                                    Text(
+                                        I18n.p("Mencari lagu…", "Searching tracks…"),
+                                        style = Body12,
+                                        color = KasetInkMuted,
+                                    )
+                                }
+                            } else if (model.debarQueueSearchResults.isNotEmpty()) {
+                                item(key = "q_res_hdr") {
+                                    Text(
+                                        I18n.p("Hasil pencarian · ketuk + untuk antrekan", "Search results · tap + to queue"),
+                                        style = Mono10,
+                                        color = KasetInkMuted,
+                                    )
+                                }
+                                items(model.debarQueueSearchResults, key = { "res_${it.videoId}" }) { trk ->
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(KasetPanel)
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                trk.title,
+                                                style = Body13.copy(fontWeight = FontWeight.SemiBold),
+                                                color = KasetInk,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                trk.artist.ifBlank { "—" },
+                                                style = Body12,
+                                                color = KasetInkMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        KasetChip(
+                                            teks = "+",
+                                            aktif = true,
+                                            onClick = { model.debarTambahLagu(trk) },
+                                        )
+                                    }
+                                }
+                            } else if (queueSearchInput.isBlank() && quickPicks.isNotEmpty()) {
+                                item(key = "q_qp_hdr") {
+                                    Text(
+                                        I18n.p(
+                                            "Tambah cepat · atau ketuk ••• pada lagu mana saja",
+                                            "Quick add · or tap ••• on any track",
+                                        ),
+                                        style = Mono10,
+                                        color = KasetInkMuted,
+                                    )
+                                }
+                                items(quickPicks, key = { "qp_${it.videoId}" }) { trk ->
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(KasetPanel)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                trk.title,
+                                                style = Body12.copy(fontWeight = FontWeight.SemiBold),
+                                                color = KasetInk,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                trk.artist.ifBlank { "—" },
+                                                style = Mono10,
+                                                color = KasetInkMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        KasetChip(
+                                            teks = "+",
+                                            onClick = { model.debarTambahLagu(trk) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "q_shared_hdr") {
+                            Text(
+                                "${I18n.p("Antrean bersama", "Shared queue")} (${room.queue.size})",
+                                style = Mono10,
+                                color = KasetInkMuted,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
                         if (room.queue.isEmpty()) {
                             item(key = "q_empty") {
                                 Text(

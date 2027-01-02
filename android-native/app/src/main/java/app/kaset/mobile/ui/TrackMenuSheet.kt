@@ -63,6 +63,7 @@ fun TrackMenuSheet(
     onUnduh: (() -> Unit)? = null,
     onBatalUnduh: (() -> Unit)? = null,
     onHapusUnduhan: (() -> Unit)? = null,
+    onAddToDebar: (() -> Unit)? = null,
     laguAktif: Boolean = false,
 ) {
     val artisAda = track.artist.isNotBlank()
@@ -136,6 +137,13 @@ fun TrackMenuSheet(
                         label = item.label,
                         tint = if (item.aksen) KasetAccentText else KasetInk,
                     ) { jalankan(aksi) }
+                    if (item.jenis == "tambah_ke_antrean" && onAddToDebar != null) {
+                        MenuRow(
+                            icon = KasetIcons.Plus,
+                            label = I18n.p("Tambah ke Antrean Debar", "Add to Debar Queue"),
+                            tint = KasetAccentText,
+                        ) { jalankan(onAddToDebar) }
+                    }
                 }
             }
             Box1()

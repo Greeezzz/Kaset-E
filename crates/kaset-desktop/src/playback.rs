@@ -97,6 +97,14 @@ impl Root {
     }
 
     pub(crate) fn play_next(&mut self, cx: &mut Context<Self>) {
+        // Host Debar: jika ada lagu di antrean bersama Debar (dan bukan Repeat One),
+        // otomatis putar lagu teratas antrean Debar dulu agar tersinkron ke semua pendengar.
+        if self.debar.is_host && self.repeat_mode != RepeatMode::One {
+            if let Some(debar_next) = self.debar_host_pop_next_queued(cx) {
+                self.start_playback(debar_next, cx);
+                return;
+            }
+        }
         // Repeat One: ulangi lagu aktif. Selain itu, `advance` menangani
         // Repeat All (bungkus ke awal) dan Off (berhenti).
         let next = self.state.with_queue(|q| {
