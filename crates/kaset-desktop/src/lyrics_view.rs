@@ -300,6 +300,19 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
         pal.tint
     };
 
+    let translucent = theme::wallpaper_active() || theme::ui_opacity() < 0.99;
+    let tint_op = if translucent {
+        if theme::mode() == theme::Mode::Dark {
+            0.34
+        } else {
+            0.38
+        }
+    } else if theme::mode() == theme::Mode::Dark {
+        0.85
+    } else {
+        0.90
+    };
+
     let mut body = div()
         .id("wide-lyrics")
         .relative()
@@ -318,14 +331,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
                 .bottom(px(0.0))
                 .bg(gpui::linear_gradient(
                     180.0,
-                    gpui::linear_color_stop(
-                        tint.opacity(if theme::mode() == theme::Mode::Dark {
-                            0.85
-                        } else {
-                            0.90
-                        }),
-                        0.0,
-                    ),
+                    gpui::linear_color_stop(tint.opacity(tint_op), 0.0),
                     gpui::linear_color_stop(pal.bg.opacity(0.0), 0.48),
                 )),
         )
@@ -476,7 +482,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
             .h(px(28.0))
             .bg(gpui::linear_gradient(
                 180.0,
-                gpui::linear_color_stop(pal.bg.opacity(0.65), 0.0),
+                gpui::linear_color_stop(pal.bg.opacity(if translucent { 0.35 } else { 0.65 }), 0.0),
                 gpui::linear_color_stop(pal.bg.opacity(0.0), 1.0),
             ));
     let fade_bawah = div()
@@ -488,7 +494,14 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> gpui::Sta
         .bg(gpui::linear_gradient(
             180.0,
             gpui::linear_color_stop(pal.bg.opacity(0.0), 0.0),
-            gpui::linear_color_stop(pal.bg, 1.0),
+            gpui::linear_color_stop(
+                if translucent {
+                    pal.bg.opacity(0.45)
+                } else {
+                    pal.bg
+                },
+                1.0,
+            ),
         ));
 
     // Full-width edge-to-edge sejajar header sampul tanpa max_w pemotong;

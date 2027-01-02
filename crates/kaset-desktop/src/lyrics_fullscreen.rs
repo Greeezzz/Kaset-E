@@ -651,6 +651,8 @@ fn render_lyrics_stage(
                     .max_w(px(920.0))
                     .min_h(px(lh + 20.0))
                     .flex_shrink_0()
+                    .rounded(px(12.0))
+                    .overflow_hidden()
                     .flex()
                     .flex_row()
                     .items_start()
@@ -658,8 +660,10 @@ fn render_lyrics_stage(
                     .pl(px(18.0))
                     .pr(px(14.0))
                     .py(px(10.0))
-                    .when(aktif, |el| el.bg(pal.accent_soft))
-                    .when(!aktif, |el| el.hover(|s| s.bg(pal.hover)))
+                    .when(aktif, |el| el.bg(pal.line_active_bg))
+                    .when(!aktif, |el| {
+                        el.bg(pal.line_scrim).hover(|s| s.bg(pal.hover))
+                    })
                     .child(rail)
                     .child(text_col)
                     .when(parsed.is_synced, |el| {
@@ -887,6 +891,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
         lyrics::LyricsState::Idle => (root.bi("Siap", "Ready"), false),
     };
 
+    let pakai_wp = !dim && root.wallpaper_path.is_some();
     let mut body = div()
         .w_full()
         .h_full()
@@ -894,8 +899,26 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
         .flex_col()
         .relative()
         .occlude()
-        .bg(pal.bg)
+        .bg(if pakai_wp { theme::canvas() } else { pal.bg })
         .text_color(pal.ink);
+
+    // Jika Mode Redup mati dan pengguna memakai wallpaper kustom, tampilkan
+    // wallpaper di belakang lapisan scrim lirik agar serasi dengan jendela utama.
+    if !dim {
+        if let Some(wp) = root.wallpaper_path.clone() {
+            let op = root.wallpaper_opacity.clamp(0.10, 1.00);
+            body = body
+                .child(
+                    div().absolute().inset_0().overflow_hidden().child(
+                        gpui::img(wp)
+                            .size_full()
+                            .object_fit(gpui::ObjectFit::Cover)
+                            .opacity(op),
+                    ),
+                )
+                .child(div().absolute().inset_0().bg(pal.bg));
+        }
+    }
 
     // Wash ambient atas: mode gelap & Mode Redup memakai tint cover ter-clamp,
     // Terminal Kertas memakai kertas hangat agar kontras >= 5.3:1.
@@ -908,6 +931,13 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
     } else {
         pal.tint
     };
+    let tint_alpha = if dim {
+        0.72
+    } else if pakai_wp {
+        0.34
+    } else {
+        0.88
+    };
     body = body.child(
         div()
             .absolute()
@@ -917,7 +947,7 @@ pub fn render(root: &Root, window: &Window, cx: &mut Context<Root>) -> Div {
             .bottom(px(0.0))
             .bg(gpui::linear_gradient(
                 180.0,
-                gpui::linear_color_stop(tint.opacity(if dim { 0.72 } else { 0.88 }), 0.0),
+                gpui::linear_color_stop(tint.opacity(tint_alpha), 0.0),
                 gpui::linear_color_stop(pal.bg.opacity(0.0), 0.56),
             )),
     );

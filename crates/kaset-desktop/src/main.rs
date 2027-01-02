@@ -497,9 +497,11 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.pulihkan_fokus(window, cx);
 
-        // Mode mini: hanya dek ringkas; fokus & shortcut tetap di `root`.
+        // Mode mini & Floating Lyrics: paksa permukaan UI 100% solid (terpisah
+        // dari custom wallpaper & opacity jendela utama agar teks & lirik tetap tajam).
         if self.mini.is_some() {
-            return div()
+            theme::set_force_solid(true);
+            let out = div()
                 .id("root")
                 .size_full()
                 .flex()
@@ -521,7 +523,10 @@ impl Render for Root {
                 )
                 .child(mini_player::render(self, window, cx))
                 .into_any_element();
+            theme::set_force_solid(false);
+            return out;
         }
+        theme::set_force_solid(false);
 
         let tampil_panel_kanan =
             self.panel_open && !(self.dek_terlihat() && self.right_now_playing);

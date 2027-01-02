@@ -366,6 +366,9 @@ static MODE: AtomicU8 = AtomicU8::new(0);
 static ACCENT_RGB: AtomicU32 = AtomicU32::new(DEFAULT_ACCENT_RGB);
 static WALLPAPER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static UI_OPACITY_PCT: AtomicU8 = AtomicU8::new(100);
+/// Paksa permukaan UI 100% solid (dipakai Mode Mini & Floating Lyrics agar
+/// tidak ikut transparan / tembus wallpaper desktop).
+static FORCE_SOLID_UI: AtomicBool = AtomicBool::new(false);
 
 pub fn mode() -> Mode {
     if MODE.load(Ordering::Relaxed) == 1 {
@@ -416,6 +419,18 @@ pub fn set_ui_opacity(opacity: f32) {
     UI_OPACITY_PCT.store(pct, Ordering::Relaxed);
 }
 
+pub fn set_force_solid(solid: bool) {
+    FORCE_SOLID_UI.store(solid, Ordering::Relaxed);
+}
+
+pub fn effective_ui_opacity() -> f32 {
+    if FORCE_SOLID_UI.load(Ordering::Relaxed) {
+        UI_OPACITY_MAX
+    } else {
+        ui_opacity()
+    }
+}
+
 pub fn toggle_mode() -> Mode {
     let next = mode().toggle();
     set_mode(next);
@@ -427,7 +442,7 @@ pub fn toggle_mode() -> Mode {
 /// panel UI langsung terlihat di seluruh antarmuka tanpa restart.
 pub fn current() -> Theme {
     let accent = accent_rgb();
-    let op = ui_opacity();
+    let op = effective_ui_opacity();
     match mode() {
         Mode::Dark => tema_gelap(accent, op),
         Mode::Light => tema_terang(accent, op),
@@ -534,6 +549,11 @@ pub struct LirikPalette {
     pub seg_empty: Hsla,
     pub line: Hsla,
     pub hover: Hsla,
+    /// Latar pelindung lembut tiap baris lirik saat wallpaper/transparansi aktif
+    /// agar teks lirik tidak menyatu dengan gambar latar.
+    pub line_scrim: Hsla,
+    /// Latar baris lirik aktif (lebih pekat saat wallpaper/transparansi aktif).
+    pub line_active_bg: Hsla,
 }
 
 fn lirik_gelap() -> LirikPalette {
@@ -543,13 +563,47 @@ fn lirik_gelap() -> LirikPalette {
     } else {
         aksen_teks_aman(ac, 0x0E1016, true)
     };
+    let op = effective_ui_opacity();
+    let translucent = wallpaper_active() || op < 0.99;
+    let a_bg = (op * 255.0).round().clamp(64.0, 255.0) as u8;
+    let a_panel = ((op + 0.08).clamp(0.38, 1.0) * 255.0).round() as u8;
+    let (bg, panel, line_scrim, line_active_bg) = if translucent && a_bg < 254 {
+        (
+            warna_a(with_alpha(0x0E1016, a_bg)),
+            warna_a(with_alpha(0x14161C, a_panel)),
+            warna_a(0x0B0D138A),
+            warna_a(0x0B0D13CC),
+        )
+    } else if translucent {
+        (
+            warna(0x0E1016),
+            warna(0x14161C),
+            warna_a(0x0B0D1370),
+            warna_a(with_alpha(ac, 0x33)),
+        )
+    } else {
+        (
+            warna(0x0E1016),
+            warna(0x14161C),
+            gpui::Hsla::transparent_black(),
+            warna_a(with_alpha(ac, 0x29)),
+        )
+    };
     LirikPalette {
-        bg: warna(0x0E1016),
+        bg,
         tint: warna(0x1D2029),
-        panel: warna(0x14161C),
+        panel,
         ink: warna(0xF4F5F8),
-        ink_near: warna(0xC3C8D4),
-        ink_far: warna(0x8B92A3),
+        ink_near: if translucent {
+            warna(0xD8DCE6)
+        } else {
+            warna(0xC3C8D4)
+        },
+        ink_far: if translucent {
+            warna(0xABB2C2)
+        } else {
+            warna(0x8B92A3)
+        },
         accent: warna(ac),
         accent_ink: warna(aksen_ink_aman(ac)),
         accent_text: warna(txt),
@@ -557,7 +611,9 @@ fn lirik_gelap() -> LirikPalette {
         seg_fill: warna(ac),
         seg_empty: warna(0x2F3542),
         line: warna_a(0xF4F5F814),
-        hover: warna_a(0xF4F5F80F),
+        hover: warna_a(0xF4F5F81A),
+        line_scrim,
+        line_active_bg,
     }
 }
 
@@ -578,13 +634,43 @@ fn lirik_terang() -> LirikPalette {
     } else {
         txt
     };
+    let op = effective_ui_opacity();
+    let translucent = wallpaper_active() || op < 0.99;
+    let a_bg = (op * 255.0).round().clamp(64.0, 255.0) as u8;
+    let a_panel = ((op + 0.08).clamp(0.42, 1.0) * 255.0).round() as u8;
+    let (bg, panel, line_scrim, line_active_bg) = if translucent && a_bg < 254 {
+        (
+            warna_a(with_alpha(0xF5F4F0, a_bg)),
+            warna_a(with_alpha(0xFFFFFF, a_panel)),
+            warna_a(0xFFFFFFAD),
+            warna_a(0xFFFFFFE6),
+        )
+    } else if translucent {
+        (
+            warna(0xF5F4F0),
+            warna(0xFFFFFF),
+            warna_a(0xFFFFFF99),
+            warna_a(with_alpha(soft, 0x33)),
+        )
+    } else {
+        (
+            warna(0xF5F4F0),
+            warna(0xFFFFFF),
+            gpui::Hsla::transparent_black(),
+            warna_a(with_alpha(soft, 0x29)),
+        )
+    };
     LirikPalette {
-        bg: warna(0xF5F4F0),
+        bg,
         tint: warna(0xE9E7E0),
-        panel: warna(0xFFFFFF),
+        panel,
         ink: warna(0x14161A),
-        ink_near: warna(0x383D49),
-        ink_far: warna(0x59606E),
+        ink_near: warna(0x282C36),
+        ink_far: if translucent {
+            warna(0x3F4654)
+        } else {
+            warna(0x59606E)
+        },
         accent: warna(ac),
         accent_ink: warna(aksen_ink_aman(ac)),
         accent_text: warna(txt),
@@ -592,7 +678,9 @@ fn lirik_terang() -> LirikPalette {
         seg_fill: warna(seg),
         seg_empty: warna(0xC9C5B9),
         line: warna_a(0x14161A14),
-        hover: warna_a(0x14161A0D),
+        hover: warna_a(0x14161A12),
+        line_scrim,
+        line_active_bg,
     }
 }
 
@@ -618,6 +706,8 @@ fn lirik_redup_malam() -> LirikPalette {
         seg_empty: warna(0x232833),
         line: warna_a(0xF4F5F814),
         hover: warna_a(0xF4F5F80D),
+        line_scrim: gpui::Hsla::transparent_black(),
+        line_active_bg: warna_a(with_alpha(ac, 0x1F)),
     }
 }
 

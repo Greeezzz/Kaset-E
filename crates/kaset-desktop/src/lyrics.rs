@@ -700,8 +700,10 @@ fn render_line(
         .pl(px(18.0))
         .pr(px(12.0))
         .py(px(10.0))
-        .when(is_active, |el| el.bg(pal.accent_soft))
-        .when(!is_active, |el| el.hover(|s| s.bg(pal.hover)));
+        .when(is_active, |el| el.bg(pal.line_active_bg))
+        .when(!is_active, |el| {
+            el.bg(pal.line_scrim).hover(|s| s.bg(pal.hover))
+        });
 
     if let Some(ts) = ts {
         let target = (ts - root.lyrics_offset).max(0);
