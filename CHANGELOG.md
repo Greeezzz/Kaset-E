@@ -2,6 +2,21 @@
 
 Seluruh perubahan penting pada **Kaset** (Desktop Windows GPUI & Android Native) dicatat di berkas ini.
 
+## [2.1.2] - 2027-01-02
+
+### Upgrade Antrean Debar & Sinkronisasi (Desktop & Android)
+- **Kotak cari lagu langsung di dalam tab Antrean Debar** + **Quick-Pick 4 lagu terakhir** sehingga Host maupun Pendengar (saat izin `Bebas`) bisa langsung melempar lagu ke antrean bersama dengan sekali klik `+` tanpa mengganggu lagu yang sedang diputar.
+- **Opsi `"Tambah ke Antrean Debar"` di menu titik tiga (`•••`)** pada seluruh daftar lagu (Beranda, Cari, Playlist, Disukai, Riwayat, Artis, & Walkman) yang otomatis muncul selama berada di ruang Debar.
+- **Auto-next Antrean Debar (Host)**: ketika lagu aktif selesai, Host otomatis memutar lagu teratas dari Antrean Debar dan langsung menyinkronkannya ke seluruh pendengar.
+- **Notifikasi & badge pesan baru**: muncul badge angka di tab `Debar` saat ada obrolan/stamp masuk ketika membuka tab lain, serta notifikasi singkat ke Host saat teman menambahkan lagu baru ke antrean.
+- **Fix Android Debar tiba-tiba memulai stream ulang di tengah lagu**: penyesuaian ambang drift (`1.2 dtk` abaikan / `3.2 dtk` hard seek), pencegahan `seekTo()` pada soft drift maupun saat ExoPlayer sedang resolving/buffering, *grace period* ganti lagu 6 detik, dan cooldown auto-seek 12 detik.
+
+### Tampilan Lirik & Mode Mini Desktop
+- **Panel Lirik utama & Lirik Layar Penuh ikut Custom Wallpaper + Opacity panel UI**, dilengkapi *scrim backdrop* lembut di setiap baris lirik dan latar baris aktif lebih tegas agar teks lirik tetap kontras dan tidak menyatu dengan gambar latar ramai/terang (**Mode Redup** tetap gelap pekat).
+- **Mode Mini & Floating Desktop Lyrics dipisah dari opacity/wallpaper** dan selalu dirender **100% solid** mengikuti tema aktif (Clean Dark / Kertas) agar teks dan tombol mini tetap tajam di atas jendela aplikasi lain.
+
+---
+
 ## [2.1.1] - 2027-01-01
 
 ### Debar (Dengar Bareng Real-Time) di Android

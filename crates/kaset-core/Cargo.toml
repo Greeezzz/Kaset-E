@@ -1,6 +1,6 @@
 [package]
 name = "kaset-core"
-version = "2.1.1"
+version = "2.1.2"
 description = "Domain Kaset: katalog, resolver, db, antrean, lirik, impor. Bebas dari framework UI."
 authors = ["Kaset"]
 edition = "2021"
